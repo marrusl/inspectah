@@ -36,6 +36,7 @@ mod fixture_structure_test;
 mod kernel_argument_api_test;
 mod machine_state_api_test;
 mod row_families;
+mod scheduled_hosts;
 mod scheduled_outcome_test;
 mod system_tuning_fixtures_test;
 mod units_presets;

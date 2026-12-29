@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Button, ExpandableSection, Label } from "@patternfly/react-core";
 import type { NotCarriedRow } from "../api/types";
 import { rpmUploadKey } from "../hooks/useRpmUpload";
+import { PACKAGE_ITEM_PREFIX } from "./PackageList";
 
 /** DOM id of the group, the target of the Export dialog's review link. */
 export const NOT_CARRIED_GROUP_ID = "not-carried-group";
@@ -21,6 +22,8 @@ export interface NotCarriedGroupProps {
   reveal?: boolean;
   /** Called after a reveal was handled, so the caller can clear it. */
   onRevealed?: () => void;
+  /** A search result's or link's item id; expands the group when it names a row. */
+  revealItemId?: string;
 }
 
 const NO_PENDING: ReadonlySet<string> = new Set();
@@ -39,7 +42,8 @@ export function notCarriedPendingKey(row: NotCarriedRow): string {
   return rpmUploadKey(row.item_id.key);
 }
 
-const ROW_TESTID_PREFIX = "not-carried-row-";
+/** Prefix of a row's test id; the rest is `notCarriedRowKey`. */
+export const NOT_CARRIED_ROW_TESTID_PREFIX = "not-carried-row-";
 const REST_TESTID = "not-carried-rest";
 
 /** The row keys of the named list and of the rest, in display order. */
@@ -60,8 +64,8 @@ function includeButtons(section: HTMLElement | null): Map<string, HTMLElement> {
   for (const li of section.querySelectorAll<HTMLElement>("li[data-testid]")) {
     const id = li.getAttribute("data-testid") ?? "";
     const button = li.querySelector<HTMLElement>("button");
-    if (id.startsWith(ROW_TESTID_PREFIX) && button) {
-      buttons.set(id.slice(ROW_TESTID_PREFIX.length), button);
+    if (id.startsWith(NOT_CARRIED_ROW_TESTID_PREFIX) && button) {
+      buttons.set(id.slice(NOT_CARRIED_ROW_TESTID_PREFIX.length), button);
     }
   }
   return buttons;
@@ -129,9 +133,25 @@ export function NotCarriedGroup({
   pendingKeys = NO_PENDING,
   reveal = false,
   onRevealed,
+  revealItemId,
 }: NotCarriedGroupProps) {
   const [expanded, setExpanded] = useState(false);
   const [restExpanded, setRestExpanded] = useState(false);
+  // A reveal of one of our rows expands the group in the same render, so
+  // App finds the row on the page.
+  const revealedRow = rows.some(
+    (row) => `${PACKAGE_ITEM_PREFIX}${notCarriedRowKey(row)}` === revealItemId,
+  )
+    ? revealItemId
+    : undefined;
+  const [lastReveal, setLastReveal] = useState<string>();
+  if (revealedRow !== lastReveal) {
+    setLastReveal(revealedRow);
+    if (revealedRow !== undefined) {
+      setExpanded(true);
+      setRestExpanded(true);
+    }
+  }
   const sectionRef = useRef<HTMLElement>(null);
   // The row whose Include was pressed, while its request runs and until the
   // view after it arrives; the element around the group, which holds the
@@ -217,7 +237,7 @@ export function NotCarriedGroup({
     return (
       <li
         key={key}
-        data-testid={`not-carried-row-${key}`}
+        data-testid={`${NOT_CARRIED_ROW_TESTID_PREFIX}${key}`}
         className={
           row.owns_enabled_unit
             ? "inspectah-not-carried__row inspectah-not-carried__row--owner"

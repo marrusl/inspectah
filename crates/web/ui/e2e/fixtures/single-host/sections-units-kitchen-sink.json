@@ -170,217 +170,251 @@
   {
     "display_name": "Scheduled Tasks",
     "id": "scheduled_tasks",
-    "items": [
+    "items": [],
+    "subsections": [
       {
-        "detail": null,
-        "id": "cron:etc/cron.d/0hourly",
-        "searchable_text": "0hourly cron.d cron etc/cron.d/0hourly",
-        "subtitle": "cron.d",
-        "title": "0hourly"
+        "id": "cron",
+        "items": [
+          {
+            "detail": null,
+            "id": "cron:etc/cron.d/backup-daily",
+            "searchable_text": "backup-daily cron.d cron etc/cron.d/backup-daily",
+            "subtitle": "cron.d",
+            "title": "backup-daily",
+            "jobs": []
+          },
+          {
+            "detail": null,
+            "id": "cron:etc/cron.d/complex-job",
+            "searchable_text": "complex-job cron.d cron etc/cron.d/complex-job",
+            "subtitle": "cron.d",
+            "title": "complex-job",
+            "jobs": []
+          },
+          {
+            "detail": null,
+            "id": "cron:etc/crontab",
+            "searchable_text": "crontab crontab cron etc/crontab",
+            "subtitle": "crontab",
+            "title": "crontab",
+            "jobs": []
+          },
+          {
+            "detail": null,
+            "id": "cron:etc/cron.daily/cleanup.sh",
+            "searchable_text": "cleanup.sh cron.daily cron etc/cron.daily/cleanup.sh",
+            "subtitle": "cron.daily",
+            "title": "cleanup.sh",
+            "jobs": []
+          }
+        ]
       },
       {
-        "detail": null,
-        "id": "cron:etc/cron.d/backup-daily",
-        "searchable_text": "backup-daily cron.d cron etc/cron.d/backup-daily",
-        "subtitle": "cron.d",
-        "title": "backup-daily"
+        "id": "at",
+        "items": [
+          {
+            "at_job": {
+              "command": "",
+              "outcome": {
+                "kind": "at_job_command_not_recorded"
+              },
+              "user": ""
+            },
+            "detail": null,
+            "id": "at:var/spool/at/spool",
+            "searchable_text": "var/spool/at/spool :  at",
+            "subtitle": ": ",
+            "title": "var/spool/at/spool"
+          }
+        ]
       },
       {
-        "detail": null,
-        "id": "cron:etc/cron.d/complex-job",
-        "searchable_text": "complex-job cron.d cron etc/cron.d/complex-job",
-        "subtitle": "cron.d",
-        "title": "complex-job"
+        "id": "local_timers",
+        "items": [
+          {
+            "detail": "Daily backup job\n/usr/local/bin/backup.sh",
+            "id": "timer:etc/systemd/system/driftify-backup.timer",
+            "searchable_text": "driftify-backup *-*-* 03:00:00 Daily backup job\n/usr/local/bin/backup.sh timer",
+            "subtitle": "*-*-* 03:00:00",
+            "title": "driftify-backup",
+            "unit": "driftify-backup.timer",
+            "unit_row": false
+          },
+          {
+            "detail": "MyApp Daily Report Timer\n/usr/local/bin/generate-report.sh",
+            "id": "timer:etc/systemd/system/myapp-report.timer",
+            "searchable_text": "myapp-report daily MyApp Daily Report Timer\n/usr/local/bin/generate-report.sh timer",
+            "subtitle": "daily",
+            "title": "myapp-report",
+            "unit": "myapp-report.timer",
+            "unit_row": true
+          }
+        ]
       },
       {
-        "detail": null,
-        "id": "cron:etc/crontab",
-        "searchable_text": "crontab crontab cron etc/crontab",
-        "subtitle": "crontab",
-        "title": "crontab"
-      },
-      {
-        "detail": null,
-        "id": "cron:etc/cron.hourly/0anacron",
-        "searchable_text": "0anacron cron.hourly cron etc/cron.hourly/0anacron",
-        "subtitle": "cron.hourly",
-        "title": "0anacron"
-      },
-      {
-        "detail": null,
-        "id": "cron:etc/cron.daily/cleanup.sh",
-        "searchable_text": "cleanup.sh cron.daily cron etc/cron.daily/cleanup.sh",
-        "subtitle": "cron.daily",
-        "title": "cleanup.sh"
-      },
-      {
-        "detail": "Daily backup job\n/usr/local/bin/backup.sh",
-        "id": "timer:etc/systemd/system/driftify-backup.timer",
-        "searchable_text": "driftify-backup *-*-* 03:00:00 Daily backup job\n/usr/local/bin/backup.sh timer",
-        "subtitle": "*-*-* 03:00:00",
-        "title": "driftify-backup",
-        "unit": "driftify-backup.timer",
-        "unit_row": false
-      },
-      {
-        "detail": "MyApp Daily Report Timer\n/usr/local/bin/generate-report.sh",
-        "id": "timer:etc/systemd/system/myapp-report.timer",
-        "searchable_text": "myapp-report daily MyApp Daily Report Timer\n/usr/local/bin/generate-report.sh timer",
-        "subtitle": "daily",
-        "title": "myapp-report",
-        "unit": "myapp-report.timer",
-        "unit_row": true
-      },
-      {
-        "detail": "Discard unused filesystem blocks once a week\n/usr/sbin/fstrim --listed-in /etc/fstab:/proc/self/mountinfo --verbose --quiet-unsupported",
-        "id": "timer:usr/lib/systemd/system/fstrim.timer",
-        "searchable_text": "fstrim weekly Discard unused filesystem blocks once a week\n/usr/sbin/fstrim --listed-in /etc/fstab:/proc/self/mountinfo --verbose --quiet-unsupported timer",
-        "subtitle": "weekly",
-        "title": "fstrim",
-        "unit": "fstrim.timer",
-        "unit_row": false
-      },
-      {
-        "detail": "Daily rotation of log files\n/usr/sbin/logrotate /etc/logrotate.conf",
-        "id": "timer:usr/lib/systemd/system/logrotate.timer",
-        "searchable_text": "logrotate daily Daily rotation of log files\n/usr/sbin/logrotate /etc/logrotate.conf timer",
-        "subtitle": "daily",
-        "title": "logrotate",
-        "unit": "logrotate.timer",
-        "unit_row": false
-      },
-      {
-        "detail": "Reboot Automatically After System Update\n/usr/lib/systemd/systemd-sysupdate reboot",
-        "id": "timer:usr/lib/systemd/system/systemd-sysupdate-reboot.timer",
-        "searchable_text": "systemd-sysupdate-reboot 4:10 Reboot Automatically After System Update\n/usr/lib/systemd/systemd-sysupdate reboot timer",
-        "subtitle": "4:10",
-        "title": "systemd-sysupdate-reboot",
-        "unit": "systemd-sysupdate-reboot.timer",
-        "unit_row": false
-      },
-      {
-        "detail": "Automatic System Update\n/usr/lib/systemd/systemd-sysupdate update",
-        "id": "timer:usr/lib/systemd/system/systemd-sysupdate.timer",
-        "searchable_text": "systemd-sysupdate Sat Automatic System Update\n/usr/lib/systemd/systemd-sysupdate update timer",
-        "subtitle": "Sat",
-        "title": "systemd-sysupdate",
-        "unit": "systemd-sysupdate.timer",
-        "unit_row": false
-      },
-      {
-        "detail": "Daily Cleanup of Temporary Directories\nsystemd-tmpfiles --clean",
-        "id": "timer:usr/lib/systemd/system/systemd-tmpfiles-clean.timer",
-        "searchable_text": "systemd-tmpfiles-clean Daily Cleanup of Temporary Directories\nsystemd-tmpfiles --clean timer",
-        "subtitle": null,
-        "title": "systemd-tmpfiles-clean",
-        "unit": "systemd-tmpfiles-clean.timer",
-        "unit_row": false
-      },
-      {
-        "detail": "MD array scrubbing\n/usr/share/mdadm/mdcheck --duration ${MDADM_CHECK_DURATION}",
-        "id": "timer:usr/lib/systemd/system/mdcheck_start.timer",
-        "searchable_text": "mdcheck_start Sun *-*-1..7 1:05:00 MD array scrubbing\n/usr/share/mdadm/mdcheck --duration ${MDADM_CHECK_DURATION} timer",
-        "subtitle": "Sun *-*-1..7 1:05:00",
-        "title": "mdcheck_start",
-        "unit": "mdcheck_start.timer",
-        "unit_row": false
-      },
-      {
-        "detail": "Timer to wait for more drives before activating degraded array %I.\n/usr/sbin/mdadm --run /dev/%i",
-        "id": "timer:usr/lib/systemd/system/mdadm-last-resort@.timer",
-        "searchable_text": "mdadm-last-resort@ Timer to wait for more drives before activating degraded array %I.\n/usr/sbin/mdadm --run /dev/%i timer",
-        "subtitle": null,
-        "title": "mdadm-last-resort@",
-        "unit": "mdadm-last-resort@.timer",
-        "unit_row": false
-      },
-      {
-        "detail": "MD array scrubbing - continuation\n/usr/share/mdadm/mdcheck --continue --duration ${MDADM_CHECK_DURATION}",
-        "id": "timer:usr/lib/systemd/system/mdcheck_continue.timer",
-        "searchable_text": "mdcheck_continue 1:00:00 MD array scrubbing - continuation\n/usr/share/mdadm/mdcheck --continue --duration ${MDADM_CHECK_DURATION} timer",
-        "subtitle": "1:00:00",
-        "title": "mdcheck_continue",
-        "unit": "mdcheck_continue.timer",
-        "unit_row": false
-      },
-      {
-        "detail": "Reminder for degraded MD arrays\n/usr/sbin/mdadm --monitor --oneshot $MDADM_MONITOR_ARGS",
-        "id": "timer:usr/lib/systemd/system/mdmonitor-oneshot.timer",
-        "searchable_text": "mdmonitor-oneshot 2:00:00 Reminder for degraded MD arrays\n/usr/sbin/mdadm --monitor --oneshot $MDADM_MONITOR_ARGS timer",
-        "subtitle": "2:00:00",
-        "title": "mdmonitor-oneshot",
-        "unit": "mdmonitor-oneshot.timer",
-        "unit_row": false
-      },
-      {
-        "detail": "Weekly RAID setup health check\n/usr/sbin/raid-check",
-        "id": "timer:usr/lib/systemd/system/raid-check.timer",
-        "searchable_text": "raid-check Sun *-*-* 01:00:00 Weekly RAID setup health check\n/usr/sbin/raid-check timer",
-        "subtitle": "Sun *-*-* 01:00:00",
-        "title": "raid-check",
-        "unit": "raid-check.timer",
-        "unit_row": false
-      },
-      {
-        "detail": "Insights Client Timer Task\n/usr/bin/insights-client",
-        "id": "timer:usr/lib/systemd/system/insights-client.timer",
-        "searchable_text": "insights-client daily Insights Client Timer Task\n/usr/bin/insights-client timer",
-        "subtitle": "daily",
-        "title": "insights-client",
-        "unit": "insights-client.timer",
-        "unit_row": false
-      },
-      {
-        "detail": "yggdrasil canonical-facts service timer\ntouch /var/lib/yggdrasil/canonical-facts.json",
-        "id": "timer:usr/lib/systemd/system/rhc-canonical-facts.timer",
-        "searchable_text": "rhc-canonical-facts daily yggdrasil canonical-facts service timer\ntouch /var/lib/yggdrasil/canonical-facts.json timer",
-        "subtitle": "daily",
-        "title": "rhc-canonical-facts",
-        "unit": "rhc-canonical-facts.timer",
-        "unit_row": false
-      },
-      {
-        "detail": "Refresh fwupd metadata regularly\n/usr/bin/fwupdmgr refresh",
-        "id": "timer:usr/lib/systemd/system/fwupd-refresh.timer",
-        "searchable_text": "fwupd-refresh *-*-* *:00:00 Refresh fwupd metadata regularly\n/usr/bin/fwupdmgr refresh timer",
-        "subtitle": "*-*-* *:00:00",
-        "title": "fwupd-refresh",
-        "unit": "fwupd-refresh.timer",
-        "unit_row": false
-      },
-      {
-        "detail": "dnf makecache --timer\n/usr/bin/dnf makecache --timer",
-        "id": "timer:usr/lib/systemd/system/dnf-makecache.timer",
-        "searchable_text": "dnf-makecache dnf makecache --timer\n/usr/bin/dnf makecache --timer timer",
-        "subtitle": null,
-        "title": "dnf-makecache",
-        "unit": "dnf-makecache.timer",
-        "unit_row": false
-      },
-      {
-        "detail": "Podman auto-update timer\n/usr/bin/podman auto-update",
-        "id": "timer:usr/lib/systemd/system/podman-auto-update.timer",
-        "searchable_text": "podman-auto-update daily Podman auto-update timer\n/usr/bin/podman auto-update timer",
-        "subtitle": "daily",
-        "title": "podman-auto-update",
-        "unit": "podman-auto-update.timer",
-        "unit_row": false
-      },
-      {
-        "detail": "Daily AIDE file integrity check\n/usr/sbin/aide --check",
-        "id": "timer:usr/lib/systemd/system/aide-check.timer",
-        "searchable_text": "aide-check daily Daily AIDE file integrity check\n/usr/sbin/aide --check timer",
-        "subtitle": "daily",
-        "title": "aide-check",
-        "unit": "aide-check.timer",
-        "unit_row": false
-      },
-      {
-        "detail": null,
-        "id": "at:var/spool/at/spool",
-        "searchable_text": "var/spool/at/spool :  at",
-        "subtitle": ": ",
-        "title": "var/spool/at/spool"
+        "id": "from_packages",
+        "items": [
+          {
+            "detail": null,
+            "id": "cron:etc/cron.d/0hourly",
+            "searchable_text": "0hourly cron.d cron etc/cron.d/0hourly",
+            "subtitle": "cron.d",
+            "title": "0hourly",
+            "jobs": []
+          },
+          {
+            "detail": null,
+            "id": "cron:etc/cron.hourly/0anacron",
+            "searchable_text": "0anacron cron.hourly cron etc/cron.hourly/0anacron",
+            "subtitle": "cron.hourly",
+            "title": "0anacron",
+            "jobs": []
+          },
+          {
+            "detail": "Discard unused filesystem blocks once a week\n/usr/sbin/fstrim --listed-in /etc/fstab:/proc/self/mountinfo --verbose --quiet-unsupported",
+            "id": "timer:usr/lib/systemd/system/fstrim.timer",
+            "searchable_text": "fstrim weekly Discard unused filesystem blocks once a week\n/usr/sbin/fstrim --listed-in /etc/fstab:/proc/self/mountinfo --verbose --quiet-unsupported timer",
+            "subtitle": "weekly",
+            "title": "fstrim",
+            "unit": "fstrim.timer",
+            "unit_row": false
+          },
+          {
+            "detail": "Daily rotation of log files\n/usr/sbin/logrotate /etc/logrotate.conf",
+            "id": "timer:usr/lib/systemd/system/logrotate.timer",
+            "searchable_text": "logrotate daily Daily rotation of log files\n/usr/sbin/logrotate /etc/logrotate.conf timer",
+            "subtitle": "daily",
+            "title": "logrotate",
+            "unit": "logrotate.timer",
+            "unit_row": false
+          },
+          {
+            "detail": "Reboot Automatically After System Update\n/usr/lib/systemd/systemd-sysupdate reboot",
+            "id": "timer:usr/lib/systemd/system/systemd-sysupdate-reboot.timer",
+            "searchable_text": "systemd-sysupdate-reboot 4:10 Reboot Automatically After System Update\n/usr/lib/systemd/systemd-sysupdate reboot timer",
+            "subtitle": "4:10",
+            "title": "systemd-sysupdate-reboot",
+            "unit": "systemd-sysupdate-reboot.timer",
+            "unit_row": false
+          },
+          {
+            "detail": "Automatic System Update\n/usr/lib/systemd/systemd-sysupdate update",
+            "id": "timer:usr/lib/systemd/system/systemd-sysupdate.timer",
+            "searchable_text": "systemd-sysupdate Sat Automatic System Update\n/usr/lib/systemd/systemd-sysupdate update timer",
+            "subtitle": "Sat",
+            "title": "systemd-sysupdate",
+            "unit": "systemd-sysupdate.timer",
+            "unit_row": false
+          },
+          {
+            "detail": "Daily Cleanup of Temporary Directories\nsystemd-tmpfiles --clean",
+            "id": "timer:usr/lib/systemd/system/systemd-tmpfiles-clean.timer",
+            "searchable_text": "systemd-tmpfiles-clean Daily Cleanup of Temporary Directories\nsystemd-tmpfiles --clean timer",
+            "subtitle": null,
+            "title": "systemd-tmpfiles-clean",
+            "unit": "systemd-tmpfiles-clean.timer",
+            "unit_row": false
+          },
+          {
+            "detail": "MD array scrubbing\n/usr/share/mdadm/mdcheck --duration ${MDADM_CHECK_DURATION}",
+            "id": "timer:usr/lib/systemd/system/mdcheck_start.timer",
+            "searchable_text": "mdcheck_start Sun *-*-1..7 1:05:00 MD array scrubbing\n/usr/share/mdadm/mdcheck --duration ${MDADM_CHECK_DURATION} timer",
+            "subtitle": "Sun *-*-1..7 1:05:00",
+            "title": "mdcheck_start",
+            "unit": "mdcheck_start.timer",
+            "unit_row": false
+          },
+          {
+            "detail": "Timer to wait for more drives before activating degraded array %I.\n/usr/sbin/mdadm --run /dev/%i",
+            "id": "timer:usr/lib/systemd/system/mdadm-last-resort@.timer",
+            "searchable_text": "mdadm-last-resort@ Timer to wait for more drives before activating degraded array %I.\n/usr/sbin/mdadm --run /dev/%i timer",
+            "subtitle": null,
+            "title": "mdadm-last-resort@",
+            "unit": "mdadm-last-resort@.timer",
+            "unit_row": false
+          },
+          {
+            "detail": "MD array scrubbing - continuation\n/usr/share/mdadm/mdcheck --continue --duration ${MDADM_CHECK_DURATION}",
+            "id": "timer:usr/lib/systemd/system/mdcheck_continue.timer",
+            "searchable_text": "mdcheck_continue 1:00:00 MD array scrubbing - continuation\n/usr/share/mdadm/mdcheck --continue --duration ${MDADM_CHECK_DURATION} timer",
+            "subtitle": "1:00:00",
+            "title": "mdcheck_continue",
+            "unit": "mdcheck_continue.timer",
+            "unit_row": false
+          },
+          {
+            "detail": "Reminder for degraded MD arrays\n/usr/sbin/mdadm --monitor --oneshot $MDADM_MONITOR_ARGS",
+            "id": "timer:usr/lib/systemd/system/mdmonitor-oneshot.timer",
+            "searchable_text": "mdmonitor-oneshot 2:00:00 Reminder for degraded MD arrays\n/usr/sbin/mdadm --monitor --oneshot $MDADM_MONITOR_ARGS timer",
+            "subtitle": "2:00:00",
+            "title": "mdmonitor-oneshot",
+            "unit": "mdmonitor-oneshot.timer",
+            "unit_row": false
+          },
+          {
+            "detail": "Weekly RAID setup health check\n/usr/sbin/raid-check",
+            "id": "timer:usr/lib/systemd/system/raid-check.timer",
+            "searchable_text": "raid-check Sun *-*-* 01:00:00 Weekly RAID setup health check\n/usr/sbin/raid-check timer",
+            "subtitle": "Sun *-*-* 01:00:00",
+            "title": "raid-check",
+            "unit": "raid-check.timer",
+            "unit_row": false
+          },
+          {
+            "detail": "Insights Client Timer Task\n/usr/bin/insights-client",
+            "id": "timer:usr/lib/systemd/system/insights-client.timer",
+            "searchable_text": "insights-client daily Insights Client Timer Task\n/usr/bin/insights-client timer",
+            "subtitle": "daily",
+            "title": "insights-client",
+            "unit": "insights-client.timer",
+            "unit_row": false
+          },
+          {
+            "detail": "yggdrasil canonical-facts service timer\ntouch /var/lib/yggdrasil/canonical-facts.json",
+            "id": "timer:usr/lib/systemd/system/rhc-canonical-facts.timer",
+            "searchable_text": "rhc-canonical-facts daily yggdrasil canonical-facts service timer\ntouch /var/lib/yggdrasil/canonical-facts.json timer",
+            "subtitle": "daily",
+            "title": "rhc-canonical-facts",
+            "unit": "rhc-canonical-facts.timer",
+            "unit_row": false
+          },
+          {
+            "detail": "Refresh fwupd metadata regularly\n/usr/bin/fwupdmgr refresh",
+            "id": "timer:usr/lib/systemd/system/fwupd-refresh.timer",
+            "searchable_text": "fwupd-refresh *-*-* *:00:00 Refresh fwupd metadata regularly\n/usr/bin/fwupdmgr refresh timer",
+            "subtitle": "*-*-* *:00:00",
+            "title": "fwupd-refresh",
+            "unit": "fwupd-refresh.timer",
+            "unit_row": false
+          },
+          {
+            "detail": "dnf makecache --timer\n/usr/bin/dnf makecache --timer",
+            "id": "timer:usr/lib/systemd/system/dnf-makecache.timer",
+            "searchable_text": "dnf-makecache dnf makecache --timer\n/usr/bin/dnf makecache --timer timer",
+            "subtitle": null,
+            "title": "dnf-makecache",
+            "unit": "dnf-makecache.timer",
+            "unit_row": false
+          },
+          {
+            "detail": "Podman auto-update timer\n/usr/bin/podman auto-update",
+            "id": "timer:usr/lib/systemd/system/podman-auto-update.timer",
+            "searchable_text": "podman-auto-update daily Podman auto-update timer\n/usr/bin/podman auto-update timer",
+            "subtitle": "daily",
+            "title": "podman-auto-update",
+            "unit": "podman-auto-update.timer",
+            "unit_row": false
+          },
+          {
+            "detail": "Daily AIDE file integrity check\n/usr/sbin/aide --check",
+            "id": "timer:usr/lib/systemd/system/aide-check.timer",
+            "searchable_text": "aide-check daily Daily AIDE file integrity check\n/usr/sbin/aide --check timer",
+            "subtitle": "daily",
+            "title": "aide-check",
+            "unit": "aide-check.timer",
+            "unit_row": false
+          }
+        ]
       }
     ]
   }

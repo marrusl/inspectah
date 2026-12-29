@@ -16,7 +16,10 @@ export function crontabSwitches(
   );
 }
 
-/** The id of a cron file's Scheduled Tasks row (Rust: `generic_row_id`). */
+/** Prefix of a cron file's Scheduled Tasks row id (Rust: `generic_row_id`). */
+export const CRON_ROW_PREFIX = "cron:";
+
+/** The id of a cron file's Scheduled Tasks row. */
 export function cronRowId(path: string): string {
-  return `cron:${path}`;
+  return `${CRON_ROW_PREFIX}${path}`;
 }

@@ -114,9 +114,9 @@ const crontabSwitch = () => screen.findByRole("checkbox", { name: SWITCH });
 async function openScheduledTasks() {
   fireEvent.click(await link(/^Scheduled Tasks/));
   const control = await crontabSwitch();
-  // Opening a section moves focus to its first row, a frame later.
+  // Opening the section moves focus to its heading, a frame later.
   await waitFor(() =>
-    expect(screen.getByTestId("context-item-cron:etc/cron.d/backup")).toHaveFocus(),
+    expect(screen.getByRole("heading", { level: 2, name: "Scheduled Tasks" })).toHaveFocus(),
   );
   return control;
 }
@@ -144,7 +144,7 @@ describe("a personal crontab's switch", () => {
     expect(screen.getAllByRole("checkbox")).toHaveLength(1);
     // The control: the rows with no switch are on the page.
     for (const id of ["cron:etc/cron.d/backup", "cron:var/spool/cron/batch"]) {
-      expect(document.getElementById(`context-item-${id}`)).not.toBeNull();
+      expect(screen.getByTestId(`context-item-${id}`)).toBeInTheDocument();
     }
     expect(
       within(await link(/^Scheduled Tasks/)).getByLabelText("1 decisions"),

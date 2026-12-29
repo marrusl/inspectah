@@ -619,6 +619,86 @@ async fn row_families_crontab_switch() {
     .await;
 }
 
+/// The RHEL 10 host's Scheduled Tasks, and the steps that change what its
+/// rows say: `cronie` excluded, and local users created in the image, each
+/// then undone.
+#[tokio::test]
+async fn scheduled_rhel10_host() {
+    let app = app(Arc::new(AppState {
+        session: Arc::new(Mutex::new(RefineSession::new(
+            crate::scheduled_hosts::rhel10(),
+        ))),
+    }));
+    let scan = self::app(Arc::new(AppState {
+        session: Arc::new(Mutex::new(RefineSession::new(
+            crate::scheduled_hosts::rhel10_scan(),
+        ))),
+    }));
+    for (endpoint, path) in ROW_FAMILY_ENDPOINTS {
+        let body = get_json(&app, path).await;
+        if *endpoint != "health" {
+            assert_eq!(
+                scheduled_rows(&body),
+                scheduled_rows(&get_json(&scan, path).await),
+                "{path}: leaving sections out changed the Scheduled Tasks rows"
+            );
+        }
+        compare_or_write(&format!("scheduled-rhel10.{endpoint}.json"), path, &body);
+    }
+    let steps = [
+        (
+            serde_json::json!({"kind": "Op", "op": "SetInclude", "target": {
+                "item_id": {"kind": "Package", "key": {"name": "cronie", "arch": "aarch64"}},
+                "include": false}}),
+            "cronie",
+        ),
+        (
+            serde_json::json!({"kind": "Op", "op": "SetLocalUserDelivery",
+                "target": {"delivery": "image"}}),
+            "users-in-image",
+        ),
+    ];
+    for (op, name) in steps {
+        let done = format!("scheduled-rhel10-{name}.op.json");
+        record_step(&app, "/api/op", op, &done).await;
+        let undone = format!("scheduled-rhel10-{name}-undone.view.json");
+        record_step(&app, "/api/undo", serde_json::json!({}), &undone).await;
+    }
+}
+
+/// The parts of a view or a sections body the Scheduled Tasks page reads.
+fn scheduled_rows(body: &serde_json::Value) -> Vec<&serde_json::Value> {
+    let sections = body.as_array().into_iter().flatten();
+    ["cron_files", "local_timers"]
+        .iter()
+        .filter_map(|field| body.get(field))
+        .chain(sections.filter(|section| section["id"] == "scheduled_tasks"))
+        .collect()
+}
+
+/// Every kind of row the Scheduled Tasks page shows on a single host, and
+/// the same host once its export masks `crond.service`.
+#[tokio::test]
+async fn scheduled_kinds_host() {
+    let app = app(Arc::new(AppState {
+        session: Arc::new(Mutex::new(RefineSession::new(
+            crate::scheduled_hosts::every_kind(),
+        ))),
+    }));
+    for (endpoint, path) in ROW_FAMILY_ENDPOINTS {
+        let body = get_json(&app, path).await;
+        compare_or_write(&format!("scheduled-kinds.{endpoint}.json"), path, &body);
+    }
+    record_step(
+        &app,
+        "/api/op",
+        serde_json::json!({"kind": "Op", "op": "SetInclude", "target": {
+            "item_id": {"kind": "Unit", "key": {"unit": "crond.service"}}, "include": true}}),
+        "scheduled-kinds-crond-masked.op.json",
+    )
+    .await;
+}
+
 /// A host's mounts for the Mount points tests: fstab `/` and `/boot`, two
 /// swap lines with mount point `none`, one byte-identical repeated line,
 /// a `noauto` CIFS mount with `credentials=` and a long option string, and

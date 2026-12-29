@@ -1,4 +1,4 @@
-import { test, expect } from "@playwright/test";
+import { test, expect, type Page } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
 import * as fs from "fs";
 import * as path from "path";
@@ -25,6 +25,18 @@ function recorded(name: string): string {
 
 const SWITCH = "Carry /var/spool/cron/appuser";
 const NARROW_DESKTOP = { width: 800, height: 800 };
+const WIDE_DESKTOP = { width: 1600, height: 1000 };
+
+async function expectNoViolations(page: Page) {
+  // Let transitions settle: a fading section reads as low contrast.
+  await page.evaluate(() =>
+    Promise.all(document.getAnimations().map((a) => a.finished.catch(() => undefined))),
+  );
+  const results = await new AxeBuilder({ page }).include("main").analyze();
+  expect(
+    results.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target).join(" ")}`),
+  ).toEqual([]);
+}
 
 test.describe("Scheduled Tasks", () => {
   let view: string;
@@ -61,8 +73,10 @@ test.describe("Scheduled Tasks", () => {
       page.getByRole("navigation", { name: "Sections" }),
       "Scheduled Tasks",
     ).click();
-    // Opening a section moves focus to its first row.
-    await expect(page.getByTestId("context-item-cron:etc/cron.d/backup")).toBeFocused();
+    // Opening the section moves focus to its heading.
+    await expect(
+      page.getByRole("heading", { level: 2, name: "Scheduled Tasks" }),
+    ).toBeFocused();
   });
 
   test.afterEach(async ({ page }) => {
@@ -138,13 +152,123 @@ test.describe("Scheduled Tasks", () => {
     await expect(control).toBeFocused();
     expect(await row.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
 
-    // Let transitions settle: a fading section reads as low contrast.
-    await page.evaluate(() =>
-      Promise.all(document.getAnimations().map((a) => a.finished.catch(() => undefined))),
+    await expectNoViolations(page);
+  });
+});
+
+/** The host with every kind of row, opened on the page. */
+test.describe("Scheduled Tasks, every kind of row", () => {
+  let view: string;
+
+  test.beforeEach(async ({ page }) => {
+    await applyMockApi(page, "single-host", {});
+    view = recorded("scheduled-kinds.view");
+    for (const [url, body] of [
+      ["**/api/groups", () => recorded("scheduled-kinds.groups")],
+      ["**/api/health", () => recorded("scheduled-kinds.health")],
+      ["**/api/snapshot/sections", () => recorded("scheduled-kinds.sections")],
+      ["**/api/view", () => view],
+      ["**/api/op", () => (view = recorded("scheduled-kinds-crond-masked.op"))],
+    ] as const) {
+      await page.route(url, (route) =>
+        route.fulfill({ status: 200, contentType: "application/json", body: body() }),
+      );
+    }
+    await page.goto("/");
+    await expect(page.locator(".inspectah-statsbar")).toBeVisible();
+    await sidebarLink(
+      page.getByRole("navigation", { name: "Sections" }),
+      "Scheduled Tasks",
+    ).click();
+    await expect(
+      page.getByRole("heading", { level: 2, name: "Scheduled Tasks" }),
+    ).toBeFocused();
+  });
+
+  test.afterEach(async ({ page }) => {
+    await clearMocks(page);
+  });
+
+  for (const [width, size] of [
+    ["wide", WIDE_DESKTOP],
+    ["narrow", NARROW_DESKTOP],
+  ] as const) {
+    test(`passes axe and cuts nothing off at a ${width} desktop width`, async ({ page }) => {
+      await page.setViewportSize(size);
+      await expectNoViolations(page);
+      const toggle = page.getByRole("button", { name: /^From packages/ });
+      await toggle.click();
+      await expect(toggle).toHaveAttribute("aria-expanded", "true");
+      await expect(page.getByTestId("context-item-timer:usr/lib/systemd/system/fstrim.timer")).toBeVisible();
+      await expectNoViolations(page);
+      await page.getByRole("checkbox", { name: SWITCH }).click();
+      await expect(page.getByText("Nothing runs it", { exact: true })).toHaveCount(5);
+      await expectNoViolations(page);
+
+      const cut = await page.getByRole("main").evaluate((main) =>
+        Array.from(main.querySelectorAll("[data-testid^='context-item-'], [role='listitem']"))
+          .filter((row) => row.scrollWidth > row.clientWidth)
+          .map((row) => row.textContent),
+      );
+      expect(cut).toEqual([]);
+    });
+  }
+
+  test("links wrap under the path when the page is narrow", async ({ page }) => {
+    const row = page.getByTestId("context-item-cron:etc/cron.d/backup-daily");
+    const title = row.getByText("/etc/cron.d/backup-daily", { exact: true });
+    const link = row.getByRole("link", { name: /in Configuration Files$/ });
+    await page.setViewportSize(WIDE_DESKTOP);
+    const top = async () => ({
+      title: (await title.boundingBox())!,
+      link: (await link.boundingBox())!,
+    });
+    const wide = await top();
+    expect(wide.link.y).toBeLessThan(wide.title.y + wide.title.height);
+    // Narrower than a desktop window usually is, so the row has to wrap.
+    await page.setViewportSize({ width: 600, height: 800 });
+    const narrow = await top();
+    expect(narrow.link.y).toBeGreaterThanOrEqual(narrow.title.y + narrow.title.height);
+  });
+
+  test("the keyboard alone reads down the page and works every control", async ({ page }) => {
+    const focused = () =>
+      page.evaluate(() => {
+        const el = document.activeElement;
+        return el?.getAttribute("aria-label") ?? el?.textContent ?? "";
+      });
+    const tab = async () => {
+      await page.keyboard.press("Tab");
+      return focused();
+    };
+    expect(await tab()).toBe("/etc/cron.d/backup-daily in Configuration Files");
+    expect(await tab()).toBe("dbuser in Users & Groups");
+    expect(await tab()).toBe("appuser in Users & Groups");
+    expect(await tab()).toBe("Show 2 more jobs in /etc/cron.d/backup-daily");
+
+    await page.keyboard.press("Enter");
+    const jobs = page
+      .getByRole("list", { name: "Jobs in /etc/cron.d/backup-daily" })
+      .getByRole("listitem");
+    await expect(jobs).toHaveCount(7);
+    await expect(jobs.nth(5)).toBeFocused();
+    expect(await tab()).toBe("/etc/crontab in Configuration Files");
+    expect(await tab()).toBe("/etc/cron.daily/cleanup.sh in Configuration Files");
+    // A crontab's switch comes before its links.
+    expect(await tab()).toBe(SWITCH);
+    await page.keyboard.press("Space");
+    await expect(page.getByTestId("scheduled-tasks-announcer")).toContainText(
+      "/etc/cron.d/backup-daily: Nothing runs it.",
     );
-    const results = await new AxeBuilder({ page }).include("main").analyze();
-    expect(
-      results.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target).join(" ")}`),
-    ).toEqual([]);
+    await expect(page.getByRole("checkbox", { name: SWITCH })).toBeFocused();
+    expect(await tab()).toBe("crond.service in Systemd units");
+
+    const toggle = page.getByRole("button", { name: /^From packages/ });
+    await toggle.focus();
+    await page.keyboard.press("Enter");
+    await expect(toggle).toHaveAttribute("aria-expanded", "true");
+    expect(await tab()).toBe("Packages");
+    await page.keyboard.press("Enter");
+    await expect(page.getByRole("heading", { level: 2, name: "Packages" })).toBeVisible();
   });
 });

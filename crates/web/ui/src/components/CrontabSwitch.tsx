@@ -11,10 +11,12 @@ import type { CrontabSwitchRow } from "./crontabs";
 export interface CrontabSwitchProps {
   row: CrontabSwitchRow;
   controls: CrontabControls;
+  /** The id of what the row says the image does with the crontab. */
+  describedBy: string;
 }
 
 /** A personal crontab's switch and, under its row, its last failed request. */
-export function CrontabSwitch({ row, controls }: CrontabSwitchProps) {
+export function CrontabSwitch({ row, controls, describedBy }: CrontabSwitchProps) {
   const controlRef = useRef<DispositionControlHandle>(null);
   const pending = controls.isPending(row.path);
   const failure = controls.failure(row.path);
@@ -30,6 +32,7 @@ export function CrontabSwitch({ row, controls }: CrontabSwitchProps) {
         itemId={{ kind: "CronJob", key: { path: row.path } }}
         label={`Carry ${row.host_path}`}
         pending={pending}
+        describedBy={describedBy}
         onChange={(include, acknowledged) => {
           returnFocus();
           controls.setInclude(row.path, include, acknowledged);

@@ -4,6 +4,12 @@ import { AngleRightIcon, AngleDownIcon } from "@patternfly/react-icons";
 import type { UserDecision } from "../api/types";
 import { sha512Crypt } from "../utils/crypt";
 
+/** Prefix of a user's GlobalSearch and reveal item id; the name follows. */
+export const USER_ITEM_PREFIX = "users:";
+
+/** Prefix of a card's test id; the user's name follows. */
+export const USER_CARD_TESTID_PREFIX = "user-card-";
+
 /** A failed request on a user, kept by the owner of the Users guard. */
 export interface UserFailure {
   /**
@@ -185,7 +191,7 @@ export function UserCard({
   };
 
   return (
-    <div data-testid={`user-card-${user.name}`} style={cardStyle}>
+    <div data-testid={`${USER_CARD_TESTID_PREFIX}${user.name}`} style={cardStyle}>
       {/* Header row */}
       <div
         style={{

@@ -1981,6 +1981,16 @@ fn generic_rows(items: &[GenericRefItem]) -> Vec<ContextItem> {
                         search.push(' ');
                         search.push_str(&item.tags.join(" "));
                     }
+                    // By the path the page shows, which starts with `/`.
+                    if let Some(
+                        ScheduledSource::CronJob { path, .. }
+                        | ScheduledSource::Timer { path, .. }
+                        | ScheduledSource::AtJob { file: path, .. },
+                    ) = &item.scheduled
+                    {
+                        search.push_str(" /");
+                        search.push_str(path.trim_start_matches('/'));
+                    }
                     for job in cron.iter().flat_map(|cron| &cron.jobs) {
                         for field in [&job.schedule, &job.command].into_iter().chain(&job.user) {
                             search.push(' ');

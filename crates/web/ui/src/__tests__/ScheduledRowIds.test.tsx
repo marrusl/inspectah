@@ -1,17 +1,17 @@
 /**
  * Scheduled rows that share a name are distinct rows (spec § 11.1). The
  * server gives each row an id of its kind and its source, so no two rows
- * share a key, DOM id or search entry, and search and reveal land on the
+ * share a key or search entry, and search and reveal land on the
  * row searched for.
  *
  * Mounts `App` with `fetch` as the only thing replaced. The ids are the
  * ones the server sends: see `api_test::each_scheduled_row_has_its_own_id`.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import App from "../App";
-import type { ReferenceSection } from "../api/types";
+import type { ContextItem, ReferenceSection } from "../api/types";
 import { emptyView } from "../test-utils/emptyView";
 
 /** The ids the server sends: each row's kind and source. */
@@ -27,6 +27,19 @@ const WORKER_TEMPLATE_ID = `timer:${WORKER_TEMPLATE_PATH}`;
 const WORKER_A_ID = `timer-instance:${JSON.stringify([WORKER_TEMPLATE_PATH, "worker@a"])}`;
 const WORKER_B_ID = `timer-instance:${JSON.stringify([WORKER_TEMPLATE_PATH, "worker@b"])}`;
 
+/** A timer row; its name is in its search text. */
+function timer(id: string, name: string, searchable_text = `${name} daily timer`): ContextItem {
+  return {
+    id,
+    title: name,
+    subtitle: "daily",
+    detail: null,
+    searchable_text,
+    unit: `${name}.timer`,
+    unit_row: false,
+  };
+}
+
 /**
  * Rows that share a name or a path: a shadowed timer's `/etc` and vendor
  * descriptions, and a timer template beside its instances.
@@ -35,40 +48,21 @@ const SECTIONS: ReferenceSection[] = [
   {
     id: "scheduled_tasks",
     display_name: "Scheduled Tasks",
-    items: [
+    items: [],
+    subsections: [
       {
-        id: ETC_TIMER_ID,
-        title: "backup",
-        subtitle: "daily",
-        detail: null,
-        searchable_text: "backup daily local backup timer",
-        unit: "backup.timer",
-        unit_row: false,
+        id: "local_timers",
+        items: [
+          timer(ETC_TIMER_ID, "backup", "backup daily local backup timer"),
+          timer(WORKER_TEMPLATE_ID, "worker@"),
+          timer(WORKER_A_ID, "worker@a"),
+          timer(WORKER_B_ID, "worker@b"),
+        ],
       },
       {
-        id: VENDOR_TIMER_ID,
-        title: "backup",
-        subtitle: "weekly",
-        detail: null,
-        searchable_text: "backup weekly vendor backup timer",
-        unit: "backup.timer",
-        unit_row: false,
+        id: "from_packages",
+        items: [timer(VENDOR_TIMER_ID, "backup", "backup weekly vendor backup timer")],
       },
-      ...(
-        [
-          [WORKER_TEMPLATE_ID, "worker@"],
-          [WORKER_A_ID, "worker@a"],
-          [WORKER_B_ID, "worker@b"],
-        ] as const
-      ).map(([id, name]) => ({
-        id,
-        title: name,
-        subtitle: "daily",
-        detail: "Worker %i\n/usr/local/bin/worker %i",
-        searchable_text: `${name} daily Worker %i\n/usr/local/bin/worker %i timer`,
-        unit: `${name}.timer`,
-        unit_row: false,
-      })),
     ],
   },
 ];
@@ -139,10 +133,10 @@ async function scheduledRows() {
   await userEvent.click(
     await within(nav).findByRole("link", { name: /^Scheduled Tasks/ }),
   );
-  const list = await screen.findByRole("list", {
-    name: "Scheduled Tasks context items",
-  });
-  return within(list).getAllByRole("listitem");
+  fireEvent.click(await screen.findByRole("button", { name: /^From packages/ }));
+  return ["Local timers", /^From packages/].flatMap((name) =>
+    within(screen.getByRole("list", { name })).getAllByRole("listitem"),
+  );
 }
 
 /** Search all sections for `query`, select its one result. */
@@ -160,26 +154,11 @@ describe("scheduled rows that share a name", () => {
     const rows = await scheduledRows();
     expect(rows.map((r) => r.getAttribute("data-testid"))).toEqual([
       `context-item-${ETC_TIMER_ID}`,
-      `context-item-${VENDOR_TIMER_ID}`,
       `context-item-${WORKER_TEMPLATE_ID}`,
       `context-item-${WORKER_A_ID}`,
       `context-item-${WORKER_B_ID}`,
+      `context-item-${VENDOR_TIMER_ID}`,
     ]);
-    for (const id of [
-      ETC_TIMER_ID,
-      VENDOR_TIMER_ID,
-      WORKER_TEMPLATE_ID,
-      WORKER_A_ID,
-      WORKER_B_ID,
-    ]) {
-      // Compared as strings: an id is host data, and an instance's holds
-      // quotes, which would end a CSS attribute selector built from it.
-      expect(
-        Array.from(document.querySelectorAll("[id]")).filter(
-          (el) => el.id === `context-item-${id}`,
-        ),
-      ).toHaveLength(1);
-    }
   });
 
   it("search reaches and focuses the vendor description of a shadowed timer", async () => {

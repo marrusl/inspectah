@@ -33,6 +33,14 @@ const SUBSECTION_NAMES: Record<string, string> = {
 export const STORAGE_INTRO =
   "Read-only: how the scanned host mounted its filesystems, for planning the deployment. Nothing here needs a decision.";
 
+/** The line above the Scheduled Tasks groups. */
+export const SCHEDULED_TASKS_INTRO =
+  "What happens to this host's scheduled tasks in the image. Cron jobs stay in cron. To leave out this host's copy of a cron file, exclude it in Configuration Files.";
+
+/** What the image does with every row of "From packages". */
+export const FROM_PACKAGES_TEXT =
+  "These come with packages. The image has a task when it has the task's package.";
+
 /** The line a group with no rows shows under its heading (spec § 5). */
 export const EMPTY_GROUP_TEXT = "No entries recorded in this snapshot.";
 

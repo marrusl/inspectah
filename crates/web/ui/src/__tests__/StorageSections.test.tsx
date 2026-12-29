@@ -104,8 +104,8 @@ describe("Storage sections in the app", () => {
     serveSession("row-families");
     render(<App />);
     const nav = await sidebar();
-    await userEvent.click(await within(nav).findByRole("link", { name: /^Scheduled Tasks/ }));
-    await screen.findByRole("heading", { level: 2, name: "Scheduled Tasks" });
+    await userEvent.click(await within(nav).findByRole("link", { name: /^Non-RPM/ }));
+    await screen.findByRole("heading", { level: 2, name: /^Non-RPM/ });
     await waitFor(() =>
       expect(document.activeElement?.getAttribute("data-testid") ?? "").toMatch(
         /^context-item-/,

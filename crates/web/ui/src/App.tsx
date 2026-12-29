@@ -40,7 +40,13 @@ import { isTextInput } from "./hooks/useKeyboard";
 import { Sidebar } from "./components/Sidebar";
 import { NAV_FOCUS_FRAMES, focusActiveNavItem } from "./components/navFocus";
 import { HEADING_FOCUS_SECTIONS, MainContent } from "./components/MainContent";
-import { PACKAGE_ROW_SELECTOR } from "./components/PackageList";
+import {
+  PACKAGE_ITEM_PREFIX,
+  PACKAGE_ROW_SELECTOR,
+  PACKAGE_ROW_TESTID_PREFIX,
+} from "./components/PackageList";
+import { NOT_CARRIED_ROW_TESTID_PREFIX } from "./components/NotCarriedGroup";
+import { USER_CARD_TESTID_PREFIX, USER_ITEM_PREFIX } from "./components/UserCard";
 import { changedUsers } from "./components/userHistory";
 import type { HistoryChange } from "./components/userHistory";
 import type { PinOutcome } from "./components/LanguagePackageList";
@@ -259,8 +265,9 @@ function SingleHostApp({
       }
     }
 
-    // Mount points: the section heading, so a screen reader hears the
-    // name and reads on into the intro line (storage mounts spec § 7). MainContent gives it tabIndex -1.
+    // Mount points and Scheduled Tasks: the section heading, so a screen
+    // reader hears the name and reads on into the intro line. MainContent
+    // gives it tabIndex -1.
     if (HEADING_FOCUS_SECTIONS.has(section)) {
       const heading = container.querySelector<HTMLElement>("h2");
       if (heading) {
@@ -805,6 +812,21 @@ function SingleHostApp({
         );
         focusTarget =
           el?.querySelector<HTMLElement>("input[role='switch']") ?? null;
+      } else if (itemId.startsWith(PACKAGE_ITEM_PREFIX)) {
+        // A package's row in the list, else its row under Not carried,
+        // whose Include button takes focus.
+        const nameArch = itemId.slice(PACKAGE_ITEM_PREFIX.length);
+        el = elementByTestId(`${PACKAGE_ROW_TESTID_PREFIX}${nameArch}`);
+        if (!el) {
+          el = elementByTestId(`${NOT_CARRIED_ROW_TESTID_PREFIX}${nameArch}`);
+          focusTarget = el?.querySelector("button") ?? null;
+        }
+      } else if (itemId.startsWith(USER_ITEM_PREFIX)) {
+        // A user's card: the button that opens it takes focus.
+        el = elementByTestId(
+          `${USER_CARD_TESTID_PREFIX}${itemId.slice(USER_ITEM_PREFIX.length)}`,
+        );
+        focusTarget = el?.querySelector("button") ?? null;
       } else if (activeSection === "units") {
         // The units section names its rows by row key, not by test id
         // (spec § 6.11); an id that names no row finds nothing.
@@ -1100,6 +1122,7 @@ function SingleHostApp({
                 revealItemId={revealItemId}
                 onSetUndoFocusTarget={handleSetUndoFocusTarget}
                 onNavigateToItem={handleNavigateFromSearch}
+                onSelectSection={handleSidebarSelect}
                 onToggleLangEnv={handleToggleLangEnv}
                 onSetPackagePin={handleSetPackagePin}
                 onSetBulkPackagePin={handleSetBulkPackagePin}

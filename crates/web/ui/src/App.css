@@ -1054,8 +1054,8 @@ body,
   gap: var(--pf-t--global--spacer--sm);
 }
 
-/* A row with a switch: its notes and its failure take lines of their own
-   under the name. */
+/* A Scheduled Tasks row: what the image does with the task, the switch's
+   notes and its failure take lines of their own under the name. */
 .inspectah-context-row__main--control {
   flex-wrap: wrap;
   row-gap: 0;
@@ -1095,12 +1095,6 @@ body,
   font-size: var(--pf-t--global--font--size--body--sm);
 }
 
-/* A scheduled timer row's unit: a link to its unit row, or the name alone. */
-.inspectah-context-row__unit {
-  flex: none;
-  font-size: var(--pf-t--global--font--size--body--sm);
-}
-
 .inspectah-context-row__detail {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -1112,6 +1106,59 @@ body,
   background: var(--pf-t--global--background--color--secondary--default);
   border-radius: var(--pf-t--global--border--radius--small);
   margin-top: var(--pf-t--global--spacer--xs);
+}
+
+/* The name gives way to the links until it is this narrow; then they wrap
+   under it. */
+.inspectah-task__name {
+  flex-basis: 16rem;
+}
+
+.inspectah-task__links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--pf-t--global--spacer--md);
+  font-size: var(--pf-t--global--font--size--body--sm);
+}
+
+.inspectah-task__outcome {
+  flex-basis: 100%;
+  min-width: 0;
+  font-size: var(--pf-t--global--font--size--body--sm);
+  overflow-wrap: anywhere;
+}
+
+/* The section's intro, and the line above the packages' tasks. */
+.inspectah-task-text {
+  color: var(--pf-t--global--text--color--subtle);
+}
+
+.inspectah-task__jobs {
+  margin-top: var(--pf-t--global--spacer--xs);
+  padding-left: var(--pf-t--global--spacer--md);
+  font-family: var(--pf-t--global--font--family--mono);
+  font-size: var(--pf-t--global--font--size--body--sm);
+}
+
+/* Schedule, user, command: columns of one width on every row, so the
+   schedules and the commands of the whole page line up. */
+.inspectah-task__job {
+  display: grid;
+  grid-template-columns: 14ch 10ch minmax(0, 1fr);
+  column-gap: var(--pf-t--global--spacer--sm);
+}
+
+.inspectah-task__job--no-user {
+  grid-template-columns: 14ch minmax(0, 1fr);
+}
+
+.inspectah-task__job > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.inspectah-task__more {
+  margin-left: var(--pf-t--global--spacer--md);
 }
 
 .inspectah-context-subsection {

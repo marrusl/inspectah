@@ -1,10 +1,6 @@
-import type { ReactNode } from "react";
 import { Content, EmptyState, EmptyStateBody } from "@patternfly/react-core";
 import { CubesIcon } from "@patternfly/react-icons";
-import type {
-  ContextItem as ContextItemType,
-  ReferenceSection,
-} from "../api/types";
+import type { ReferenceSection } from "../api/types";
 import { ContextItem } from "./ContextItem";
 import {
   EMPTY_GROUP_TEXT,
@@ -23,18 +19,9 @@ export interface ContextListProps {
    * A reason with no entry shows the generic text.
    */
   emptyStates?: SectionEmptyStates;
-  /** Opens the unit row a scheduled timer row names. */
-  onNavigateToUnit?: (unit: string) => void;
-  /** The switch a row offers, if any. */
-  controlFor?: (item: ContextItemType) => ReactNode;
 }
 
-export function ContextList({
-  section,
-  emptyStates,
-  onNavigateToUnit,
-  controlFor,
-}: ContextListProps) {
+export function ContextList({ section, emptyStates }: ContextListProps) {
   const name = sectionName(section.id, section.display_name);
   // Every group the server sends renders, an empty one included: the
   // server sends an empty group only where its absence would say less
@@ -66,12 +53,7 @@ export function ContextList({
       {section.items.length > 0 && (
         <div role="list" aria-label={`${name} context items`}>
           {section.items.map((item) => (
-            <ContextItem
-              key={item.id}
-              item={item}
-              onNavigateToUnit={onNavigateToUnit}
-              control={controlFor?.(item)}
-            />
+            <ContextItem key={item.id} item={item} />
           ))}
         </div>
       )}
@@ -101,13 +83,7 @@ export function ContextList({
             ) : (
               <div role="list" aria-label={`${groupName} context items`}>
                 {sub.items.map((item) => (
-                  <ContextItem
-                    key={item.id}
-                    item={item}
-                    groupName={groupName}
-                    onNavigateToUnit={onNavigateToUnit}
-                    control={controlFor?.(item)}
-                  />
+                  <ContextItem key={item.id} item={item} groupName={groupName} />
                 ))}
               </div>
             )}

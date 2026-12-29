@@ -25,6 +25,7 @@ import type {
 } from "../api/types";
 import { unitSearchEntries } from "./unitOutcome";
 import { configSearchText } from "./configSearchText";
+import { taskTitle } from "./scheduledTasks";
 import { sectionName, subsectionName } from "../catalog/sectionText";
 import {
   machineStateItemId,
@@ -232,6 +233,8 @@ export const GlobalSearch = forwardRef<GlobalSearchHandle, GlobalSearchProps>(
           const label = isAggregateMode
             ? (serverLabel ?? section.id)
             : sectionName(section.id, serverLabel);
+          // Single-host mode calls a task what its page does.
+          const isTasks = !isAggregateMode && section.id === "scheduled_tasks";
           for (const ci of section.items) {
             results.push({
               sectionId: section.id,
@@ -249,7 +252,7 @@ export const GlobalSearch = forwardRef<GlobalSearchHandle, GlobalSearchProps>(
                 results.push({
                   sectionId: section.id,
                   sectionLabel: groupLabel,
-                  title: ci.title,
+                  title: isTasks ? taskTitle(ci) : ci.title,
                   itemId: ci.id,
                 });
               }

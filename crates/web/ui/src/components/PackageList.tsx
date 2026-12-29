@@ -33,6 +33,12 @@ import {
 
 // --- Types ---
 
+/** Prefix of a package's GlobalSearch and reveal item id; `name.arch` follows. */
+export const PACKAGE_ITEM_PREFIX = "packages:";
+
+/** Prefix of a package row's test id; `name.arch` follows. */
+export const PACKAGE_ROW_TESTID_PREFIX = "package-row-";
+
 /**
  * The rows j/k/g/G move between, in document order: group rows, the shown
  * members of expanded groups, and individual package rows.

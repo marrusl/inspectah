@@ -18,6 +18,7 @@ import {
 import type {
   ViewResponse,
   CronFileDto,
+  LocalTimerView,
   KernelArgumentDto,
   RefinedConfig,
   RefinementOp,
@@ -39,8 +40,7 @@ import { DecisionList } from "./DecisionList";
 import { configSearchText } from "./configSearchText";
 import type { DecisionItemKind } from "./DecisionItem";
 import { ContextList } from "./ContextList";
-import { CrontabSwitch } from "./CrontabSwitch";
-import { cronRowId } from "./crontabs";
+import { ScheduledTasksSection } from "./ScheduledTasksSection";
 import { VersionChangesTable } from "./VersionChangesTable";
 import { UsersGroupsSection } from "./UsersGroupsSection";
 import type { UserFailure } from "./UserCard";
@@ -49,7 +49,11 @@ import { ServiceSection } from "./ServiceSection";
 import { ContainerSection } from "./ContainerSection";
 import { SectionSearch } from "./SectionSearch";
 import { RepoBar } from "./RepoBar";
-import { PackageList, PACKAGE_ROW_SELECTOR } from "./PackageList";
+import {
+  PackageList,
+  PACKAGE_ITEM_PREFIX,
+  PACKAGE_ROW_SELECTOR,
+} from "./PackageList";
 import { singleHostPackages } from "./singleHostPackages";
 import { LanguagePackageList } from "./LanguagePackageList";
 import type { PinOutcome } from "./LanguagePackageList";
@@ -95,10 +99,12 @@ const SECTION_LABELS: Record<string, string> = {
 /**
  * Sections whose heading takes focus when they open, so a screen reader
  * hears the section name and reads on into what follows it (storage
- * mounts spec § 7). `App`'s `focusSectionContent` focuses it.
+ * mounts spec § 7, scheduled tasks spec § 7). `App`'s
+ * `focusSectionContent` focuses it.
  */
 export const HEADING_FOCUS_SECTIONS: ReadonlySet<string> = new Set([
   "storage",
+  "scheduled_tasks",
 ]);
 
 export interface MainContentProps {
@@ -135,6 +141,8 @@ export interface MainContentProps {
   onSetUndoFocusTarget?: (testId: string | null) => void;
   /** Navigate to a specific item in another section (shadowed config owners). */
   onNavigateToItem?: (sectionId: string, itemId: string) => void;
+  /** Open a section as a sidebar click does, for a link that names no row. */
+  onSelectSection?: (sectionId: string) => void;
   /** Toggle a language package environment include/exclude. */
   onToggleLangEnv?: (ecosystem: string, path: string) => void;
   /** Toggle a single unmanaged file include/exclude. */
@@ -176,6 +184,7 @@ export interface MainContentProps {
 /** The rows of a view not loaded yet: one array, so its identity is stable. */
 const NO_KERNEL_ARGUMENTS: KernelArgumentDto[] = [];
 const NO_CRON_FILES: CronFileDto[] = [];
+const NO_LOCAL_TIMERS: LocalTimerView[] = [];
 
 /** The prefix of a 422 the session sends for a file it will not carry. */
 const NOT_CARRIED_PREFIX = "not carried:";
@@ -286,6 +295,7 @@ export function MainContent({
   revealItemId,
   onSetUndoFocusTarget,
   onNavigateToItem,
+  onSelectSection,
   onToggleLangEnv,
   onToggleUnmanagedFile,
   onToggleUnmanagedGroup,
@@ -322,6 +332,14 @@ export function MainContent({
   ) {
     setFilterClearedFor({ activeSection, filterClearCounter });
     setFilterText("");
+  }
+
+  // A package row a link or global search opens must be on the page, so
+  // the repo filter, which could hide it, goes with the same render.
+  const [lastReveal, setLastReveal] = useState(revealItemId);
+  if (lastReveal !== revealItemId) {
+    setLastReveal(revealItemId);
+    if (revealItemId?.startsWith(PACKAGE_ITEM_PREFIX)) setRepoFilter(null);
   }
 
   // Deferred post-ungroup focus: waits for the re-render with new package rows
@@ -1008,6 +1026,14 @@ export function MainContent({
           pendingKeys={packageGuard.pendingKeys}
           reveal={revealNotCarried}
           onRevealed={onNotCarriedRevealed}
+          revealItemId={
+            // A package listed above too is revealed there.
+            packageListPackages.some(
+              (pkg) => `${PACKAGE_ITEM_PREFIX}${pkg.name}` === revealItemId,
+            )
+              ? undefined
+              : revealItemId
+          }
         />
         {confirmPackage && (
           <Modal
@@ -1451,27 +1477,27 @@ export function MainContent({
             {section.ifcfg_note}
           </Alert>
         )}
-        <ContextList
-          key={lookupId}
-          section={section}
-          emptyStates={SECTION_EMPTY_STATES[lookupId]}
-          onNavigateToUnit={
-            onNavigateToItem &&
-            ((unit) => onNavigateToItem("units", unit))
-          }
-          controlFor={
-            lookupId === "scheduled_tasks"
-              ? (item) => {
-                  const row = crontabControls.rows.find(
-                    (r) => cronRowId(r.path) === item.id,
-                  );
-                  return (
-                    row && <CrontabSwitch row={row} controls={crontabControls} />
-                  );
-                }
-              : undefined
-          }
-        />
+        {activeSection === "scheduled_tasks" && hasRows ? (
+          <ScheduledTasksSection
+            section={section}
+            cronFiles={viewData?.cron_files ?? NO_CRON_FILES}
+            localTimers={viewData?.local_timers ?? NO_LOCAL_TIMERS}
+            crontabControls={crontabControls}
+            configItemId={configItemId}
+            revealItemId={revealItemId}
+            onNavigate={(sectionId, itemId) =>
+              itemId === undefined
+                ? onSelectSection?.(sectionId)
+                : onNavigateToItem?.(sectionId, itemId)
+            }
+          />
+        ) : (
+          <ContextList
+            key={lookupId}
+            section={section}
+            emptyStates={SECTION_EMPTY_STATES[lookupId]}
+          />
+        )}
       </>
     );
   }

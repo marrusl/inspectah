@@ -40,44 +40,42 @@ const SECTIONS: ReferenceSection[] = [
   {
     id: "scheduled_tasks",
     display_name: "Scheduled Tasks",
-    items: [
+    items: [],
+    subsections: [
       {
-        ...recordedContextItem("scheduled_tasks", "cron:etc/cron.d/backup"),
-        id: "/etc/cron.d/nightly",
-        title: "nightly",
-        subtitle: "file",
-        detail: null,
-        searchable_text: "nightly file cron",
-      },
-      {
-        ...recordedContextItem("scheduled_tasks", "timer:logrotate"),
-        id: "backup",
-        title: "backup",
-        subtitle: "daily",
-        detail: null,
-        searchable_text: "backup daily timer",
-        unit: TIMER_UNIT,
-        unit_row: true,
-      },
-      {
-        ...recordedContextItem("scheduled_tasks", "timer:logrotate"),
-        id: "backup\\x2djob",
-        title: "backup\\x2djob",
-        subtitle: "hourly",
-        detail: null,
-        searchable_text: "backup\\x2djob hourly timer",
-        unit: ESCAPED_UNIT,
-        unit_row: true,
-      },
-      {
-        ...recordedContextItem("scheduled_tasks", "timer:logrotate"),
-        id: "cleanup",
-        title: "cleanup",
-        subtitle: "weekly",
-        detail: null,
-        searchable_text: "cleanup weekly timer",
-        unit: UNROWED_UNIT,
-        unit_row: false,
+        id: "local_timers",
+        items: [
+          {
+            ...recordedContextItem("scheduled_tasks", "timer:logrotate"),
+            id: "backup",
+            title: "backup",
+            subtitle: "daily",
+            detail: null,
+            searchable_text: "backup daily timer",
+            unit: TIMER_UNIT,
+            unit_row: true,
+          },
+          {
+            ...recordedContextItem("scheduled_tasks", "timer:logrotate"),
+            id: "backup\\x2djob",
+            title: "backup\\x2djob",
+            subtitle: "hourly",
+            detail: null,
+            searchable_text: "backup\\x2djob hourly timer",
+            unit: ESCAPED_UNIT,
+            unit_row: true,
+          },
+          {
+            ...recordedContextItem("scheduled_tasks", "timer:logrotate"),
+            id: "cleanup",
+            title: "cleanup",
+            subtitle: "weekly",
+            detail: null,
+            searchable_text: "cleanup weekly timer",
+            unit: UNROWED_UNIT,
+            unit_row: false,
+          },
+        ],
       },
     ],
   },
@@ -151,13 +149,13 @@ async function openScheduledTasks() {
   expect(
     await screen.findByRole("heading", { level: 2, name: "Scheduled Tasks" }),
   ).toBeInTheDocument();
-  return screen.getByRole("list", { name: "Scheduled Tasks context items" });
+  return screen.getByRole("list", { name: "Local timers" });
 }
 
 describe("scheduled timer row", () => {
   it("offers no include control on any scheduled row", async () => {
     const list = await openScheduledTasks();
-    expect(within(list).getAllByRole("listitem")).toHaveLength(4);
+    expect(within(list).getAllByRole("listitem")).toHaveLength(3);
     expect(within(list).queryAllByRole("checkbox")).toHaveLength(0);
     expect(within(list).queryAllByRole("switch")).toHaveLength(0);
   });
@@ -171,7 +169,7 @@ describe("scheduled timer row", () => {
 
   it("opens the timer's unit row from its link", async () => {
     const list = await openScheduledTasks();
-    await userEvent.click(within(list).getByRole("link", { name: TIMER_UNIT }));
+    await userEvent.click(within(list).getByRole("link", { name: `${TIMER_UNIT} in Systemd units` }));
     expect(
       await screen.findByRole("heading", { level: 2, name: "Systemd units" }),
     ).toBeInTheDocument();
@@ -183,7 +181,7 @@ describe("scheduled timer row", () => {
   it("opens a unit row whose name holds a backslash", async () => {
     const list = await openScheduledTasks();
     await userEvent.click(
-      within(list).getByRole("link", { name: ESCAPED_UNIT }),
+      within(list).getByRole("link", { name: `${ESCAPED_UNIT} in Systemd units` }),
     );
     expect(
       await screen.findByRole("heading", { level: 2, name: "Systemd units" }),
@@ -242,8 +240,8 @@ describe("U27: the units section resets on remount (§ 6.11 Routes)", () => {
     await userEvent.click(
       await within(nav).findByRole("link", { name: /^Scheduled Tasks/ }),
     );
-    const list = await screen.findByRole("list", { name: "Scheduled Tasks context items" });
-    await userEvent.click(within(list).getByRole("link", { name: TIMER_UNIT }));
+    const list = await screen.findByRole("list", { name: "Local timers" });
+    await userEvent.click(within(list).getByRole("link", { name: `${TIMER_UNIT} in Systemd units` }));
 
     const row = await screen.findByTestId(`service-item-${TIMER_UNIT}`);
     await waitFor(() => expect(row).toHaveFocus());

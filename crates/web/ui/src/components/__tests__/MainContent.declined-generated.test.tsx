@@ -3,14 +3,13 @@
  * § 11.1, T21 refine half): the flatpak provisioning service on the
  * flatpak list. The text is the server's, shown as given.
  */
-import { decidedRow, recordedContextItem, recordedFlatpak } from "../../test-utils/recordedRows";
+import { decidedRow, recordedFlatpak } from "../../test-utils/recordedRows";
 import { describe, it, expect, vi } from "vitest";
-import { render, screen, within } from "@testing-library/react";
+import { render, screen } from "@testing-library/react";
 import { MainContent } from "../MainContent";
 import type {
   DeclinedGeneratedView,
   FlatpakDecisionDto,
-  ReferenceSection,
   ViewResponse,
 } from "../../api/types";
 import { emptyView } from "../../test-utils/emptyView";
@@ -40,24 +39,6 @@ const FLATPAK_DECLINE: DeclinedGeneratedView = {
   },
 };
 
-/** The Scheduled Tasks section as the server sends it, with one timer. */
-const SCHEDULED: ReferenceSection = {
-  id: "scheduled_tasks",
-  display_name: "Scheduled Tasks",
-  items: [
-    {
-      ...recordedContextItem("scheduled_tasks", "timer:logrotate"),
-      id: "timer:cron-backup",
-      title: "cron-backup",
-      subtitle: "daily",
-      detail: null,
-      searchable_text: "cron-backup daily timer",
-      unit: "cron-backup.timer",
-      unit_row: true,
-    },
-  ],
-};
-
 const FLATPAK: FlatpakDecisionDto = {
   ...recordedFlatpak(),
   app_id: "org.gimp.GIMP",
@@ -74,19 +55,17 @@ const FLATPAK: FlatpakDecisionDto = {
 function renderSection(
   activeSection: string,
   viewData: ViewResponse,
-  onNavigateToItem?: (sectionId: string, itemId: string) => void,
 ) {
   return render(
     <MainContent
       activeSection={activeSection}
       loading={false}
       viewData={viewData}
-      sections={[SCHEDULED]}
+      sections={[]}
       onViewUpdate={vi.fn()}
       onMutationError={vi.fn()}
       sectionSearchOpen={false}
       onSectionSearchClose={vi.fn()}
-      onNavigateToItem={onNavigateToItem}
     />,
   );
 }
@@ -115,22 +94,5 @@ describe("declined flatpak provisioning service", () => {
     expect(
       screen.getByTestId("flatpak-item-org.gimp.GIMP"),
     ).not.toHaveAttribute("aria-describedby");
-  });
-});
-
-describe("scheduled timer unit link without navigation", () => {
-  it("names the unit as text when the view cannot navigate", () => {
-    renderSection("scheduled_tasks", emptyView());
-    const row = screen.getByTestId("context-item-timer:cron-backup");
-    expect(within(row).getByText("cron-backup.timer")).toBeInTheDocument();
-    expect(within(row).queryByRole("link")).toBeNull();
-  });
-
-  it("links the unit when the view can navigate", () => {
-    renderSection("scheduled_tasks", emptyView(), vi.fn());
-    const row = screen.getByTestId("context-item-timer:cron-backup");
-    expect(
-      within(row).getByRole("link", { name: "cron-backup.timer" }),
-    ).toBeInTheDocument();
   });
 });

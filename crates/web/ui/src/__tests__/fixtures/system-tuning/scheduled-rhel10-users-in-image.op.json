@@ -1,0 +1,2915 @@
+{
+  "autosave": {
+    "state": "none"
+  },
+  "baseline_summary": {
+    "baseline_count": 0,
+    "image_digest": "sha256:c31402d782de91c78d59f7fb838d7bfed8919aa50dd5e9491f6ce0fddba77870",
+    "image_ref": "registry.redhat.io/rhel10/rhel-bootc:latest",
+    "review_count": 2,
+    "strategy": "os-release",
+    "user_added_count": 34
+  },
+  "batch_exclude_targets": {
+    "config": 10,
+    "containers": 0,
+    "identity": 0,
+    "kernel_boot": 0,
+    "language_packages": 0,
+    "non_rpm_software": 0,
+    "packages": 220,
+    "packages-group": 220,
+    "scheduled_tasks": 1,
+    "selinux": 0,
+    "services-scheduling": 14,
+    "software": 0,
+    "system-config": 10,
+    "system_tuning": 0,
+    "units": 13,
+    "unmanaged_files": 0,
+    "users_groups": 0
+  },
+  "config_files": [
+    {
+      "advisories": [],
+      "entry": {
+        "aggregate": null,
+        "category": "other",
+        "content": "# Daily backup — driftify synthetic fixture\n# inspectah should convert this to a systemd timer\n0 2 * * * root /usr/local/bin/backup.sh >> /var/log/myapp/backup.log 2>&1\n",
+        "diff_against_rpm": null,
+        "disposition": {
+          "edited": false,
+          "include": true,
+          "kind": "decided"
+        },
+        "kind": "unowned",
+        "package": null,
+        "path": "/etc/cron.d/backup-daily",
+        "rpm_va_flags": null,
+        "variant_selection": "Only"
+      },
+      "level": "plain",
+      "ownership": {
+        "host": {
+          "group": {
+            "id": 0,
+            "kind": "named",
+            "name": "root"
+          },
+          "mode": "0644",
+          "owner": {
+            "id": 0,
+            "kind": "named",
+            "name": "root"
+          },
+          "state": "recorded"
+        },
+        "kind": "file"
+      },
+      "triage": {
+        "primary_reason": "config_unowned",
+        "triage": {
+          "mode": "single_host",
+          "site": null
+        }
+      }
+    },
+    {
+      "advisories": [],
+      "entry": {
+        "aggregate": null,
+        "category": "other",
+        "content": "#!/bin/sh\n# Cleanup script — driftify synthetic fixture\nfind /tmp -name 'myapp-*' -mtime +7 -delete\n",
+        "diff_against_rpm": null,
+        "disposition": {
+          "edited": false,
+          "include": true,
+          "kind": "decided"
+        },
+        "kind": "unowned",
+        "package": null,
+        "path": "/etc/cron.daily/cleanup.sh",
+        "rpm_va_flags": null,
+        "variant_selection": "Only"
+      },
+      "level": "plain",
+      "ownership": {
+        "host": {
+          "group": {
+            "id": 0,
+            "kind": "named",
+            "name": "root"
+          },
+          "mode": "0755",
+          "owner": {
+            "id": 0,
+            "kind": "named",
+            "name": "root"
+          },
+          "state": "recorded"
+        },
+        "kind": "file"
+      },
+      "triage": {
+        "primary_reason": "config_unowned",
+        "triage": {
+          "mode": "single_host",
+          "site": null
+        }
+      }
+    },
+    {
+      "advisories": [],
+      "entry": {
+        "aggregate": null,
+        "category": "other",
+        "content": "SHELL=/bin/bash\nPATH=/sbin:/bin:/usr/sbin:/usr/bin\nMAILTO=root\n\n# For details see man 4 crontabs\n\n# Example of job definition:\n# .---------------- minute (0 - 59)\n# |  .------------- hour (0 - 23)\n# |  |  .---------- day of month (1 - 31)\n# |  |  |  .------- month (1 - 12) OR jan,feb,mar,apr ...\n# |  |  |  |  .---- day of week (0 - 6) (Sunday=0 or 7) OR sun,mon,tue,wed,thu,fri,sat\n# |  |  |  |  |\n# *  *  *  *  * user-name  command to be executed\n\n# BEGIN DRIFTIFY logrotate\n30 2 * * * root /usr/bin/logrotate /etc/logrotate.conf\n# END DRIFTIFY logrotate\n",
+        "diff_against_rpm": null,
+        "disposition": {
+          "edited": false,
+          "include": true,
+          "kind": "decided"
+        },
+        "kind": "rpm_owned_modified",
+        "package": "crontabs",
+        "path": "/etc/crontab",
+        "rpm_va_flags": "S.5....T.",
+        "variant_selection": "Only"
+      },
+      "level": "plain",
+      "ownership": {
+        "host": {
+          "group": {
+            "id": 0,
+            "kind": "named",
+            "name": "root"
+          },
+          "mode": "0644",
+          "owner": {
+            "id": 0,
+            "kind": "named",
+            "name": "root"
+          },
+          "state": "recorded"
+        },
+        "kind": "file"
+      },
+      "triage": {
+        "primary_reason": "config_modified",
+        "triage": {
+          "mode": "single_host",
+          "site": null
+        }
+      }
+    },
+    {
+      "advisories": [],
+      "entry": {
+        "aggregate": null,
+        "category": "other",
+        "content": "[Unit]\nDescription=driftify unit whose [Install] names an Also= member\n\n[Service]\nType=oneshot\nExecStart=/bin/true\n\n[Install]\nWantedBy=multi-user.target\nAlso=driftify-also-member.service\n",
+        "diff_against_rpm": null,
+        "disposition": {
+          "edited": false,
+          "include": true,
+          "kind": "decided"
+        },
+        "kind": "unowned",
+        "package": null,
+        "path": "/etc/systemd/system/driftify-also-main.service",
+        "rpm_va_flags": null,
+        "variant_selection": "Only"
+      },
+      "level": "plain",
+      "ownership": {
+        "host": {
+          "group": {
+            "id": 0,
+            "kind": "named",
+            "name": "root"
+          },
+          "mode": "0644",
+          "owner": {
+            "id": 0,
+            "kind": "named",
+            "name": "root"
+          },
+          "state": "recorded"
+        },
+        "kind": "file"
+      },
+      "triage": {
+        "primary_reason": "config_unowned",
+        "triage": {
+          "mode": "single_host",
+          "site": null
+        }
+      }
+    },
+    {
+      "advisories": [],
+      "entry": {
+        "aggregate": null,
+        "category": "other",
+        "content": "[Unit]\nDescription=driftify Also= member of driftify-also-main.service\n\n[Service]\nType=oneshot\nExecStart=/bin/true\n\n[Install]\nWantedBy=multi-user.target\n",
+        "diff_against_rpm": null,
+        "disposition": {
+          "edited": false,
+          "include": true,
+          "kind": "decided"
+        },
+        "kind": "unowned",
+        "package": null,
+        "path": "/etc/systemd/system/driftify-also-member.service",
+        "rpm_va_flags": null,
+        "variant_selection": "Only"
+      },
+      "level": "plain",
+      "ownership": {
+        "host": {
+          "group": {
+            "id": 0,
+            "kind": "named",
+            "name": "root"
+          },
+          "mode": "0644",
+          "owner": {
+            "id": 0,
+            "kind": "named",
+            "name": "root"
+          },
+          "state": "recorded"
+        },
+        "kind": "file"
+      },
+      "triage": {
+        "primary_reason": "config_unowned",
+        "triage": {
+          "mode": "single_host",
+          "site": null
+        }
+      }
+    },
+    {
+      "advisories": [],
+      "entry": {
+        "aggregate": null,
+        "category": "other",
+        "content": "[Unit]\nDescription=Run backup script\n\n[Service]\nType=oneshot\nExecStart=/usr/local/bin/backup.sh\n",
+        "diff_against_rpm": null,
+        "disposition": {
+          "edited": false,
+          "include": true,
+          "kind": "decided"
+        },
+        "kind": "unowned",
+        "package": null,
+        "path": "/etc/systemd/system/driftify-backup.service",
+        "rpm_va_flags": null,
+        "variant_selection": "Only"
+      },
+      "level": "plain",
+      "ownership": {
+        "host": {
+          "group": {
+            "id": 0,
+            "kind": "named",
+            "name": "root"
+          },
+          "mode": "0644",
+          "owner": {
+            "id": 0,
+            "kind": "named",
+            "name": "root"
+          },
+          "state": "recorded"
+        },
+        "kind": "file"
+      },
+      "triage": {
+        "primary_reason": "config_unowned",
+        "triage": {
+          "mode": "single_host",
+          "site": null
+        }
+      }
+    },
+    {
+      "advisories": [],
+      "entry": {
+        "aggregate": null,
+        "category": "other",
+        "content": "[Unit]\nDescription=Daily backup job\n\n[Timer]\nOnCalendar=*-*-* 03:00:00\nPersistent=true\n\n[Install]\nWantedBy=timers.target\n",
+        "diff_against_rpm": null,
+        "disposition": {
+          "edited": false,
+          "include": true,
+          "kind": "decided"
+        },
+        "kind": "unowned",
+        "package": null,
+        "path": "/etc/systemd/system/driftify-backup.timer",
+        "rpm_va_flags": null,
+        "variant_selection": "Only"
+      },
+      "level": "plain",
+      "ownership": {
+        "host": {
+          "group": {
+            "id": 0,
+            "kind": "named",
+            "name": "root"
+          },
+          "mode": "0644",
+          "owner": {
+            "id": 0,
+            "kind": "named",
+            "name": "root"
+          },
+          "state": "recorded"
+        },
+        "kind": "file"
+      },
+      "triage": {
+        "primary_reason": "config_unowned",
+        "triage": {
+          "mode": "single_host",
+          "site": null
+        }
+      }
+    },
+    {
+      "advisories": [],
+      "entry": {
+        "aggregate": null,
+        "category": "other",
+        "content": "[Unit]\nDescription=driftify static unit pulled in by a hand-made link\n\n[Service]\nType=oneshot\nExecStart=/bin/true\n",
+        "diff_against_rpm": null,
+        "disposition": {
+          "edited": false,
+          "include": true,
+          "kind": "decided"
+        },
+        "kind": "unowned",
+        "package": null,
+        "path": "/etc/systemd/system/driftify-static.service",
+        "rpm_va_flags": null,
+        "variant_selection": "Only"
+      },
+      "level": "plain",
+      "ownership": {
+        "host": {
+          "group": {
+            "id": 0,
+            "kind": "named",
+            "name": "root"
+          },
+          "mode": "0644",
+          "owner": {
+            "id": 0,
+            "kind": "named",
+            "name": "root"
+          },
+          "state": "recorded"
+        },
+        "kind": "file"
+      },
+      "triage": {
+        "primary_reason": "config_unowned",
+        "triage": {
+          "mode": "single_host",
+          "site": null
+        }
+      }
+    },
+    {
+      "advisories": [],
+      "entry": {
+        "aggregate": null,
+        "category": "other",
+        "content": "[Service]\nLimitNOFILE=8192\n",
+        "diff_against_rpm": null,
+        "disposition": {
+          "kind": "informational"
+        },
+        "kind": "unowned",
+        "package": null,
+        "path": "/etc/systemd/system/httpd.service.d/limits.conf",
+        "rpm_va_flags": null,
+        "shadowed_by": "units",
+        "variant_selection": "Only"
+      },
+      "level": "locked",
+      "ownership": {
+        "host": {
+          "group": {
+            "id": 0,
+            "kind": "named",
+            "name": "root"
+          },
+          "mode": "0644",
+          "owner": {
+            "id": 0,
+            "kind": "named",
+            "name": "root"
+          },
+          "state": "recorded"
+        },
+        "kind": "file"
+      },
+      "triage": {
+        "primary_reason": "config_unowned",
+        "triage": {
+          "mode": "single_host",
+          "site": null
+        }
+      }
+    },
+    {
+      "advisories": [],
+      "entry": {
+        "aggregate": null,
+        "category": "other",
+        "content": "[Service]\nTimeoutStartSec=600\nLimitNOFILE=65535\n",
+        "diff_against_rpm": null,
+        "disposition": {
+          "kind": "informational"
+        },
+        "kind": "unowned",
+        "package": null,
+        "path": "/etc/systemd/system/httpd.service.d/override.conf",
+        "rpm_va_flags": null,
+        "shadowed_by": "units",
+        "variant_selection": "Only"
+      },
+      "level": "locked",
+      "ownership": {
+        "host": {
+          "group": {
+            "id": 0,
+            "kind": "named",
+            "name": "root"
+          },
+          "mode": "0644",
+          "owner": {
+            "id": 0,
+            "kind": "named",
+            "name": "root"
+          },
+          "state": "recorded"
+        },
+        "kind": "file"
+      },
+      "triage": {
+        "primary_reason": "config_unowned",
+        "triage": {
+          "mode": "single_host",
+          "site": null
+        }
+      }
+    },
+    {
+      "advisories": [],
+      "entry": {
+        "aggregate": null,
+        "category": "other",
+        "content": "[Unit]\nDescription=MyApp Daily Report\nAfter=network.target\n\n[Service]\nType=oneshot\nUser=root\nExecStart=/usr/local/bin/generate-report.sh\nStandardOutput=journal\n",
+        "diff_against_rpm": null,
+        "disposition": {
+          "edited": false,
+          "include": true,
+          "kind": "decided"
+        },
+        "kind": "unowned",
+        "package": null,
+        "path": "/etc/systemd/system/myapp-report.service",
+        "rpm_va_flags": null,
+        "variant_selection": "Only"
+      },
+      "level": "plain",
+      "ownership": {
+        "host": {
+          "group": {
+            "id": 0,
+            "kind": "named",
+            "name": "root"
+          },
+          "mode": "0644",
+          "owner": {
+            "id": 0,
+            "kind": "named",
+            "name": "root"
+          },
+          "state": "recorded"
+        },
+        "kind": "file"
+      },
+      "triage": {
+        "primary_reason": "config_unowned",
+        "triage": {
+          "mode": "single_host",
+          "site": null
+        }
+      }
+    },
+    {
+      "advisories": [],
+      "entry": {
+        "aggregate": null,
+        "category": "other",
+        "content": "[Unit]\nDescription=MyApp Daily Report Timer\n\n[Timer]\nOnCalendar=daily\nPersistent=true\n\n[Install]\nWantedBy=timers.target\n",
+        "diff_against_rpm": null,
+        "disposition": {
+          "edited": false,
+          "include": true,
+          "kind": "decided"
+        },
+        "kind": "unowned",
+        "package": null,
+        "path": "/etc/systemd/system/myapp-report.timer",
+        "rpm_va_flags": null,
+        "variant_selection": "Only"
+      },
+      "level": "plain",
+      "ownership": {
+        "host": {
+          "group": {
+            "id": 0,
+            "kind": "named",
+            "name": "root"
+          },
+          "mode": "0644",
+          "owner": {
+            "id": 0,
+            "kind": "named",
+            "name": "root"
+          },
+          "state": "recorded"
+        },
+        "kind": "file"
+      },
+      "triage": {
+        "primary_reason": "config_unowned",
+        "triage": {
+          "mode": "single_host",
+          "site": null
+        }
+      }
+    },
+    {
+      "advisories": [],
+      "entry": {
+        "aggregate": null,
+        "category": "other",
+        "content": "[Unit]\nDescription=OpenSSH server daemon\nDocumentation=man:sshd(8) man:sshd_config(5)\nAfter=network.target sshd-keygen.target\nWants=sshd-keygen.target\n# Migration for Fedora 38 change to remove group ownership for standard host keys\n# See https://fedoraproject.org/wiki/Changes/SSHKeySignSuidBit\nWants=ssh-host-keys-migration.service\n\n[Service]\nType=notify\nEnvironmentFile=-/etc/sysconfig/sshd\nExecStart=/usr/sbin/sshd -o LogLevel=VERBOSE -D $OPTIONS\nExecReload=/bin/kill -HUP $MAINPID\nKillMode=process\nRestart=on-failure\nRestartSec=42s\n\n[Install]\nWantedBy=multi-user.target\n",
+        "diff_against_rpm": null,
+        "disposition": {
+          "kind": "informational"
+        },
+        "kind": "unowned",
+        "package": null,
+        "path": "/etc/systemd/system/sshd.service",
+        "rpm_va_flags": null,
+        "shadowed_by": "units",
+        "variant_selection": "Only"
+      },
+      "level": "locked",
+      "ownership": {
+        "host": {
+          "group": {
+            "id": 0,
+            "kind": "named",
+            "name": "root"
+          },
+          "mode": "0644",
+          "owner": {
+            "id": 0,
+            "kind": "named",
+            "name": "root"
+          },
+          "state": "recorded"
+        },
+        "kind": "file"
+      },
+      "triage": {
+        "primary_reason": "config_unowned",
+        "triage": {
+          "mode": "single_host",
+          "site": null
+        }
+      }
+    }
+  ],
+  "containerfile_preview": "FROM registry.redhat.io/rhel10/rhel-bootc:latest\n# Checked against RHEL 10.2 (digest sha256:c31402d782de). latest moves to each\n# new RHEL 10 minor release. verify-base.sh, after the packages, stops the\n# build if the base no longer has what this file relies on, and notes a\n# different release.\n\n# === Custom Repositories (2) ===\nCOPY config/etc/yum.repos.d/ /etc/yum.repos.d/\n\n# === GPG Keys (1) ===\nCOPY config/etc/pki/rpm-gpg/ /etc/pki/rpm-gpg/\n# Not copied: /etc/pki/rpm-gpg/RPM-GPG-KEY-redhat-release: the base image ships it (redhat-release, unmodified on the source host)\n\n# === Repo-less RPM packages ===\n# Repo-less package: gateb-probe (cached RPM, no repository provenance)\n# WARNING: This package has no upstream repo and no GPG verification.\n# Pre-excluded. Uncomment after verifying provenance:\n# COPY repoless-packages/gateb-probe-1.0-1.noarch.rpm /tmp/\n# RUN dnf localinstall -y /tmp/gateb-probe-1.0-1.noarch.rpm \\\n#     && rm /tmp/gateb-probe-1.0-1.noarch.rpm\n\n# \"Container Management\" degraded (member excluded): members rendered individually\n\n# === Packages (34) ===\nCOPY verify-base.sh /tmp/verify-base.sh\nRUN dnf install -y \\\n    at \\\n    audit \\\n    audit-rules \\\n    bat \\\n    cockpit \\\n    cronie \\\n    device-mapper-multipath \\\n    fd-find \\\n    firewalld \\\n    git \\\n    grub2-efi-aa64-cdboot \\\n    grub2-tools-extra \\\n    htop \\\n    httpd \\\n    info \\\n    langpacks-en \\\n    man-pages \\\n    nginx \\\n    nmap-ncat \\\n    nodejs \\\n    python3-pip \\\n    rsync \\\n    rsyslog \\\n    sssd \\\n    sssd-kcm \\\n    strace \\\n    tcl \\\n    tcpdump \\\n    tmux \\\n    tree \\\n    tuned \\\n    unzip \\\n    vim-enhanced \\\n    wget \\\n    && dnf clean all \\\n    && rm -rf \\\n        /var/cache/dnf \\\n        /var/lib/dnf/history* \\\n        /var/lib/rhsm \\\n        /var/log/dnf* \\\n        /var/log/hawkey.log \\\n        /var/log/rhsm \\\n    && bash /tmp/verify-base.sh && rm /tmp/verify-base.sh\n\n# Not carried: not user-installed on the source host, and nothing this image installs needs it (13)\n#   13 packages with no enabled unit and no changed files, listed in audit-report.md\n\n# === Service Drop-ins ===\n# 3 unit drop-in(s): override snippets for systemd units\nCOPY drop-ins/etc/systemd/system/ /etc/systemd/system/\n\n# === Scheduled Tasks ===\n# Personal crontabs, copied to /var/spool/cron at boot: appuser\nCOPY config/usr/share/inspectah/crontabs/ /usr/share/inspectah/crontabs/\nCOPY config/usr/lib/tmpfiles.d/inspectah-crontabs.conf /usr/lib/tmpfiles.d/\n# Local timers carried with their configuration or drop-in row (2): driftify-backup.timer, myapp-report.timer\n# FIXME: 2 at job(s) found. Add to cron or write a systemd timer\n#   at job: no command recorded, file var/spool/at/spool\n#   at job: ${SHELL:-/bin/sh} << ''marcinDELIMITER0c863098''; touch /tmp/driftify-at-probe; marcinDELIMITER0c863098\n\n# === Configuration Files ===\n# 10 config file(s) captured\n\nCOPY config/etc/ /etc/\n\n# === Systemd Unit State ===\n# FIXME: tmp.mount is masked on the source host, where /tmp is then a directory on the root filesystem. Not carried: the bootc base image mounts /tmp from this unit, and without it /tmp is read-only.\nRUN systemctl set-default -- multi-user.target \\\n && systemctl enable -- \\\n        driftify-also-member.service \\\n        getty@tty2.service \\\n        httpd.service \\\n        nginx.service \\\n        myapp-report.timer \\\n && systemctl disable -- cockpit.socket \\\n && systemctl mask -- \\\n        bluetooth.service \\\n        kdump.service\n# Advisory: driftify-also-main.service is enabled on the source host. Not carried: /etc/systemd/system/driftify-also-main.service sets [Install] for driftify-also-main.service, so the units systemctl enable reaches through Also= in the image may not be the ones recorded.\n#   After reading that file, add after the configuration COPY:\n#     RUN systemctl enable -- driftify-also-main.service\n# Advisory: multi-user.target.wants/driftify-static.service is a link on the source host that driftify-static.service's [Install] section there does not make (it names no link: none, only Also=, or a list a drop-in reset to empty). Not carried.\n#   To carry it, add after the configuration COPY: RUN systemctl add-wants -- multi-user.target driftify-static.service\n\n# === Users and Groups ===\n# Local user delivery is set to Image, which is for testing,\n# not recommended for production. Local users the base and packages lack are\n# created here, and the kickstart and blueprint create them at provisioning.\n# /etc/passwd and /etc/group are machine-local: a host that changed either\n# keeps its own copy on update, so a later image cannot change these users.\n# New groups use the host's gid when one is fixed, so files owned by number still match.\n# useradd -G writes only /etc/group, so a base group is copied there first.\nRUN groupadd -g 1000 opsadmin\nRUN grep -q '^wheel:' /etc/group || grep '^wheel:' /usr/lib/group >> /etc/group\nRUN groupadd -g 1001 appgroup\nRUN groupadd -g 1050 developers\nRUN groupadd -g 1002 dbuser\nRUN useradd -M -u 1000 -g opsadmin -G wheel -s '/bin/bash' -d '/home/opsadmin' opsadmin\nRUN useradd -M -u 1001 -g appgroup -G developers -s '/bin/bash' -d '/home/appuser' appuser\nRUN useradd -M -u 1002 -g dbuser -G developers -s '/sbin/nologin' -d '/home/dbuser' dbuser\n# Home directories are created at boot by systemd-tmpfiles, not in the image.\n# tmpfiles resets their owner and mode on every boot; to change that on one\n# host, put a file named inspectah-users.conf in /etc/tmpfiles.d/.\nCOPY config/usr/lib/tmpfiles.d/inspectah-users.conf /usr/lib/tmpfiles.d/\n# These users' SSH keys are not in this image. Provision them at install time\n# with kickstart (sshkey --username=<user>), cloud-init, or a systemd credential.\n# Scan with --preserve ssh-keys to put them in the image.\n# opsadmin had 1 key in /home/opsadmin/.ssh/authorized_keys on the host.\n# appuser had 1 key in /home/appuser/.ssh/authorized_keys on the host.\n\n# Carried file ownership: getfacl is not installed, so ACLs were not checked; local users in the image, not recommended for production; audit-report.md lists each.\n\n# === Validate bootc compatibility ===\nRUN bootc container lint\n",
+  "credentials_in_image": {
+    "hashes": false,
+    "keys": false
+  },
+  "cron_files": [
+    {
+      "host_path": "/etc/cron.d/0hourly",
+      "path": "etc/cron.d/0hourly",
+      "provisioned_users": []
+    },
+    {
+      "host_path": "/etc/cron.d/backup-daily",
+      "outcome": {
+        "kind": "cron_file_copied"
+      },
+      "path": "etc/cron.d/backup-daily",
+      "provisioned_users": []
+    },
+    {
+      "host_path": "/etc/crontab",
+      "outcome": {
+        "kind": "cron_file_copied"
+      },
+      "path": "etc/crontab",
+      "provisioned_users": []
+    },
+    {
+      "host_path": "/etc/cron.hourly/0anacron",
+      "path": "etc/cron.hourly/0anacron",
+      "provisioned_users": []
+    },
+    {
+      "host_path": "/etc/cron.daily/cleanup.sh",
+      "outcome": {
+        "kind": "cron_file_copied"
+      },
+      "path": "etc/cron.daily/cleanup.sh",
+      "provisioned_users": []
+    },
+    {
+      "advisories": [],
+      "disposition": {
+        "edited": false,
+        "include": true,
+        "kind": "decided"
+      },
+      "host_path": "/var/spool/cron/appuser",
+      "level": "plain",
+      "outcome": {
+        "kind": "crontab_copied",
+        "user": "appuser"
+      },
+      "path": "var/spool/cron/appuser",
+      "provisioned_users": []
+    }
+  ],
+  "declined_generated": [],
+  "default_target": {
+    "advisories": [],
+    "declined": null,
+    "disposition": {
+      "edited": false,
+      "include": true,
+      "kind": "decided"
+    },
+    "level": "plain",
+    "target": "multi-user.target"
+  },
+  "flatpaks": [],
+  "generation": 3,
+  "has_unmanaged_scan": false,
+  "image_users_without_login": [
+    "opsadmin",
+    "appuser",
+    "dbuser"
+  ],
+  "kernel_arguments": [],
+  "left_unchanged": [],
+  "local_timers": [
+    {
+      "file_row": {
+        "key": {
+          "path": "/etc/systemd/system/driftify-backup.timer"
+        },
+        "kind": "Config"
+      },
+      "id": "timer:etc/systemd/system/driftify-backup.timer",
+      "outcome": {
+        "kind": "local_timer_not_enabled_on_host"
+      }
+    },
+    {
+      "file_row": {
+        "key": {
+          "path": "/etc/systemd/system/myapp-report.timer"
+        },
+        "kind": "Config"
+      },
+      "id": "timer:etc/systemd/system/myapp-report.timer",
+      "outcome": {
+        "kind": "local_timer_enabled"
+      }
+    }
+  ],
+  "local_user_delivery": "image",
+  "machine_state": [],
+  "machine_state_notices": [],
+  "machine_state_steps": [],
+  "manual_links": [
+    {
+      "advisories": [
+        "# Advisory: multi-user.target.wants/driftify-static.service is a link on the source host that driftify-static.service's [Install] section there does not make (it names no link: none, only Also=, or a list a drop-in reset to empty). Not carried.",
+        "#   To carry it, add after the configuration COPY: RUN systemctl add-wants -- multi-user.target driftify-static.service"
+      ],
+      "cause": "static_unit",
+      "parent": "multi-user.target",
+      "relation": "wants",
+      "unit": "driftify-static.service"
+    }
+  ],
+  "mount_findings": [],
+  "not_carried_notice": null,
+  "not_carried_packages": [
+    {
+      "changed_files": false,
+      "display_name": "buildah",
+      "enabled_units": [],
+      "item_id": {
+        "key": {
+          "arch": "aarch64",
+          "name": "buildah"
+        },
+        "kind": "Package"
+      },
+      "notable": false,
+      "owns_enabled_unit": false,
+      "source_repo": "rhel-10-for-aarch64-appstream-rpms"
+    },
+    {
+      "changed_files": false,
+      "display_name": "dnf-plugins-core",
+      "enabled_units": [],
+      "item_id": {
+        "key": {
+          "arch": "noarch",
+          "name": "dnf-plugins-core"
+        },
+        "kind": "Package"
+      },
+      "notable": false,
+      "owns_enabled_unit": false,
+      "source_repo": "rhel-10-for-aarch64-baseos-rpms"
+    },
+    {
+      "changed_files": false,
+      "display_name": "dracut-config-rescue",
+      "enabled_units": [],
+      "item_id": {
+        "key": {
+          "arch": "aarch64",
+          "name": "dracut-config-rescue"
+        },
+        "kind": "Package"
+      },
+      "notable": false,
+      "owns_enabled_unit": false,
+      "source_repo": "rhel-10-for-aarch64-baseos-rpms"
+    },
+    {
+      "changed_files": false,
+      "display_name": "grubby",
+      "enabled_units": [],
+      "item_id": {
+        "key": {
+          "arch": "aarch64",
+          "name": "grubby"
+        },
+        "kind": "Package"
+      },
+      "notable": false,
+      "owns_enabled_unit": false,
+      "source_repo": "rhel-10-for-aarch64-baseos-rpms"
+    },
+    {
+      "changed_files": false,
+      "display_name": "initscripts-rename-device",
+      "enabled_units": [],
+      "item_id": {
+        "key": {
+          "arch": "aarch64",
+          "name": "initscripts-rename-device"
+        },
+        "kind": "Package"
+      },
+      "notable": false,
+      "owns_enabled_unit": false,
+      "source_repo": "rhel-10-for-aarch64-baseos-rpms"
+    },
+    {
+      "changed_files": false,
+      "display_name": "libsysfs",
+      "enabled_units": [],
+      "item_id": {
+        "key": {
+          "arch": "aarch64",
+          "name": "libsysfs"
+        },
+        "kind": "Package"
+      },
+      "notable": false,
+      "owns_enabled_unit": false,
+      "source_repo": "rhel-10-for-aarch64-baseos-rpms"
+    },
+    {
+      "changed_files": false,
+      "display_name": "lshw",
+      "enabled_units": [],
+      "item_id": {
+        "key": {
+          "arch": "aarch64",
+          "name": "lshw"
+        },
+        "kind": "Package"
+      },
+      "notable": false,
+      "owns_enabled_unit": false,
+      "source_repo": "rhel-10-for-aarch64-baseos-rpms"
+    },
+    {
+      "changed_files": false,
+      "display_name": "lsscsi",
+      "enabled_units": [],
+      "item_id": {
+        "key": {
+          "arch": "aarch64",
+          "name": "lsscsi"
+        },
+        "kind": "Package"
+      },
+      "notable": false,
+      "owns_enabled_unit": false,
+      "source_repo": "rhel-10-for-aarch64-baseos-rpms"
+    },
+    {
+      "changed_files": false,
+      "display_name": "parted",
+      "enabled_units": [],
+      "item_id": {
+        "key": {
+          "arch": "aarch64",
+          "name": "parted"
+        },
+        "kind": "Package"
+      },
+      "notable": false,
+      "owns_enabled_unit": false,
+      "source_repo": "rhel-10-for-aarch64-baseos-rpms"
+    },
+    {
+      "changed_files": false,
+      "display_name": "prefixdevname",
+      "enabled_units": [],
+      "item_id": {
+        "key": {
+          "arch": "aarch64",
+          "name": "prefixdevname"
+        },
+        "kind": "Package"
+      },
+      "notable": false,
+      "owns_enabled_unit": false,
+      "source_repo": "rhel-10-for-aarch64-baseos-rpms"
+    },
+    {
+      "changed_files": false,
+      "display_name": "rootfiles",
+      "enabled_units": [],
+      "item_id": {
+        "key": {
+          "arch": "noarch",
+          "name": "rootfiles"
+        },
+        "kind": "Package"
+      },
+      "notable": false,
+      "owns_enabled_unit": false,
+      "source_repo": "rhel-10-for-aarch64-baseos-rpms"
+    },
+    {
+      "changed_files": false,
+      "display_name": "samba-core-libs",
+      "enabled_units": [],
+      "item_id": {
+        "key": {
+          "arch": "aarch64",
+          "name": "samba-core-libs"
+        },
+        "kind": "Package"
+      },
+      "notable": false,
+      "owns_enabled_unit": false,
+      "source_repo": "rhel-10-for-aarch64-baseos-rpms"
+    },
+    {
+      "changed_files": false,
+      "display_name": "samba-ndr-libs",
+      "enabled_units": [],
+      "item_id": {
+        "key": {
+          "arch": "aarch64",
+          "name": "samba-ndr-libs"
+        },
+        "kind": "Package"
+      },
+      "notable": false,
+      "owns_enabled_unit": false,
+      "source_repo": "rhel-10-for-aarch64-baseos-rpms"
+    }
+  ],
+  "package_groups": [
+    {
+      "added_count": 0,
+      "effective_included": 0,
+      "effective_member_count": 0,
+      "locked_count": 0,
+      "member_count": 0,
+      "members": [],
+      "name": "Minimal Install",
+      "optional_spillover_count": 0,
+      "render_state": "inert"
+    },
+    {
+      "added_count": 2,
+      "degradation_reason": "member_excluded",
+      "effective_included": 0,
+      "effective_member_count": 1,
+      "locked_count": 0,
+      "member_count": 2,
+      "members": [
+        {
+          "in_base_image": false,
+          "locked": false,
+          "name": "buildah",
+          "overlap_groups": []
+        },
+        {
+          "in_base_image": false,
+          "locked": false,
+          "name": "podman",
+          "overlap_groups": []
+        }
+      ],
+      "name": "Container Management",
+      "optional_spillover_count": 0,
+      "render_state": "degraded"
+    }
+  ],
+  "packages": [
+    {
+      "advisories": [],
+      "entry": {
+        "aggregate": null,
+        "arch": "aarch64",
+        "disposition": {
+          "edited": false,
+          "include": true,
+          "kind": "decided"
+        },
+        "epoch": "0",
+        "name": "cronie",
+        "release": "14.el10",
+        "repo_attribution": {
+          "id": "rhel-10-for-aarch64-baseos-rpms",
+          "kind": "exact"
+        },
+        "source_repo": "rhel-10-for-aarch64-baseos-rpms",
+        "state": "added",
+        "version": "1.7.0"
+      },
+      "level": "plain",
+      "triage": {
+        "primary_reason": "package_user_added",
+        "triage": {
+          "mode": "single_host",
+          "site": null
+        }
+      }
+    },
+    {
+      "advisories": [],
+      "entry": {
+        "aggregate": null,
+        "arch": "aarch64",
+        "disposition": {
+          "edited": false,
+          "include": true,
+          "kind": "decided"
+        },
+        "epoch": "0",
+        "name": "audit-rules",
+        "release": "5.el10",
+        "repo_attribution": {
+          "id": "rhel-10-for-aarch64-baseos-rpms",
+          "kind": "exact"
+        },
+        "source_repo": "rhel-10-for-aarch64-baseos-rpms",
+        "state": "added",
+        "version": "4.0.3"
+      },
+      "level": "plain",
+      "triage": {
+        "primary_reason": "package_user_added",
+        "triage": {
+          "mode": "single_host",
+          "site": null
+        }
+      }
+    },
+    {
+      "advisories": [],
+      "entry": {
+        "aggregate": null,
+        "arch": "aarch64",
+        "disposition": {
+          "edited": false,
+          "include": true,
+          "kind": "decided"
+        },
+        "epoch": "0",
+        "name": "audit",
+        "release": "5.el10",
+        "repo_attribution": {
+          "id": "rhel-10-for-aarch64-baseos-rpms",
+          "kind": "exact"
+        },
+        "source_repo": "rhel-10-for-aarch64-baseos-rpms",
+        "state": "added",
+        "version": "4.0.3"
+      },
+      "level": "plain",
+      "triage": {
+        "primary_reason": "package_user_added",
+        "triage": {
+          "mode": "single_host",
+          "site": null
+        }
+      }
+    },
+    {
+      "advisories": [],
+      "entry": {
+        "aggregate": null,
+        "arch": "noarch",
+        "disposition": {
+          "edited": false,
+          "include": true,
+          "kind": "decided"
+        },
+        "epoch": "0",
+        "name": "firewalld",
+        "release": "4.el10_2",
+        "repo_attribution": {
+          "id": "rhel-10-for-aarch64-baseos-rpms",
+          "kind": "exact"
+        },
+        "source_repo": "rhel-10-for-aarch64-baseos-rpms",
+        "state": "added",
+        "version": "2.4.3"
+      },
+      "level": "plain",
+      "triage": {
+        "primary_reason": "package_user_added",
+        "triage": {
+          "mode": "single_host",
+          "site": null
+        }
+      }
+    },
+    {
+      "advisories": [],
+      "entry": {
+        "aggregate": null,
+        "arch": "aarch64",
+        "disposition": {
+          "edited": false,
+          "include": true,
+          "kind": "decided"
+        },
+        "epoch": "1",
+        "name": "grub2-tools-extra",
+        "release": "46.el10_2",
+        "repo_attribution": {
+          "id": "rhel-10-for-aarch64-baseos-rpms",
+          "kind": "exact"
+        },
+        "source_repo": "rhel-10-for-aarch64-baseos-rpms",
+        "state": "added",
+        "version": "2.12"
+      },
+      "level": "plain",
+      "triage": {
+        "primary_reason": "package_user_added",
+        "triage": {
+          "mode": "single_host",
+          "site": null
+        }
+      }
+    },
+    {
+      "advisories": [],
+      "entry": {
+        "aggregate": null,
+        "arch": "aarch64",
+        "disposition": {
+          "edited": false,
+          "include": true,
+          "kind": "decided"
+        },
+        "epoch": "0",
+        "name": "rsyslog",
+        "release": "5.el10_2.2",
+        "repo_attribution": {
+          "id": "rhel-10-for-aarch64-appstream-rpms",
+          "kind": "exact"
+        },
+        "source_repo": "rhel-10-for-aarch64-appstream-rpms",
+        "state": "added",
+        "version": "8.2510.0"
+      },
+      "level": "plain",
+      "triage": {
+        "primary_reason": "package_user_added",
+        "triage": {
+          "mode": "single_host",
+          "site": null
+        }
+      }
+    },
+    {
+      "advisories": [],
+      "entry": {
+        "aggregate": null,
+        "arch": "noarch",
+        "disposition": {
+          "edited": false,
+          "include": true,
+          "kind": "decided"
+        },
+        "epoch": "0",
+        "name": "langpacks-en",
+        "release": "3.el10",
+        "repo_attribution": {
+          "id": "rhel-10-for-aarch64-appstream-rpms",
+          "kind": "exact"
+        },
+        "source_repo": "rhel-10-for-aarch64-appstream-rpms",
+        "state": "added",
+        "version": "4.1"
+      },
+      "level": "plain",
+      "triage": {
+        "primary_reason": "package_user_added",
+        "triage": {
+          "mode": "single_host",
+          "site": null
+        }
+      }
+    },
+    {
+      "advisories": [],
+      "entry": {
+        "aggregate": null,
+        "arch": "aarch64",
+        "disposition": {
+          "edited": false,
+          "include": true,
+          "kind": "decided"
+        },
+        "epoch": "1",
+        "name": "grub2-efi-aa64-cdboot",
+        "release": "46.el10_2",
+        "repo_attribution": {
+          "id": "rhel-10-for-aarch64-baseos-rpms",
+          "kind": "exact"
+        },
+        "source_repo": "rhel-10-for-aarch64-baseos-rpms",
+        "state": "added",
+        "version": "2.12"
+      },
+      "level": "plain",
+      "triage": {
+        "primary_reason": "package_user_added",
+        "triage": {
+          "mode": "single_host",
+          "site": null
+        }
+      }
+    },
+    {
+      "advisories": [],
+      "entry": {
+        "aggregate": null,
+        "arch": "noarch",
+        "disposition": {
+          "edited": false,
+          "include": false,
+          "kind": "decided",
+          "reason": {
+            "cause": "no_repo_source",
+            "kind": "needs_review"
+          }
+        },
+        "epoch": "0",
+        "name": "epel-release",
+        "release": "9.el10_3",
+        "repo_attribution": {
+          "kind": "pseudo",
+          "recorded": "@commandline",
+          "which": "commandline"
+        },
+        "repo_enabling_from": [
+          "epel"
+        ],
+        "source_repo": "@commandline",
+        "state": "added",
+        "version": "10"
+      },
+      "level": "plain",
+      "triage": {
+        "primary_reason": "package_no_repo_source",
+        "triage": {
+          "investigate": null,
+          "mode": "single_host"
+        }
+      }
+    },
+    {
+      "advisories": [],
+      "entry": {
+        "aggregate": null,
+        "arch": "aarch64",
+        "disposition": {
+          "edited": false,
+          "include": true,
+          "kind": "decided"
+        },
+        "epoch": "0",
+        "name": "git",
+        "release": "1.el10_3",
+        "repo_attribution": {
+          "id": "rhel-10-for-aarch64-appstream-rpms",
+          "kind": "exact"
+        },
+        "source_repo": "rhel-10-for-aarch64-appstream-rpms",
+        "state": "added",
+        "version": "2.52.1"
+      },
+      "level": "plain",
+      "triage": {
+        "primary_reason": "package_user_added",
+        "triage": {
+          "mode": "single_host",
+          "site": null
+        }
+      }
+    },
+    {
+      "advisories": [],
+      "entry": {
+        "aggregate": null,
+        "arch": "aarch64",
+        "disposition": {
+          "edited": false,
+          "include": true,
+          "kind": "decided"
+        },
+        "epoch": "0",
+        "name": "httpd",
+        "release": "13.el10_2.8",
+        "repo_attribution": {
+          "id": "rhel-10-for-aarch64-appstream-rpms",
+          "kind": "exact"
+        },
+        "source_repo": "rhel-10-for-aarch64-appstream-rpms",
+        "state": "added",
+        "version": "2.4.63"
+      },
+      "level": "plain",
+      "triage": {
+        "primary_reason": "package_user_added",
+        "triage": {
+          "mode": "single_host",
+          "site": null
+        }
+      }
+    },
+    {
+      "advisories": [],
+      "entry": {
+        "aggregate": null,
+        "arch": "aarch64",
+        "disposition": {
+          "edited": false,
+          "include": true,
+          "kind": "decided"
+        },
+        "epoch": "2",
+        "name": "vim-enhanced",
+        "release": "26.el10_3",
+        "repo_attribution": {
+          "id": "rhel-10-for-aarch64-appstream-rpms",
+          "kind": "exact"
+        },
+        "source_repo": "rhel-10-for-aarch64-appstream-rpms",
+        "state": "added",
+        "version": "9.1.083"
+      },
+      "level": "plain",
+      "triage": {
+        "primary_reason": "package_user_added",
+        "triage": {
+          "mode": "single_host",
+          "site": null
+        }
+      }
+    },
+    {
+      "advisories": [],
+      "entry": {
+        "aggregate": null,
+        "arch": "aarch64",
+        "disposition": {
+          "edited": false,
+          "include": true,
+          "kind": "decided"
+        },
+        "epoch": "2",
+        "name": "nginx",
+        "release": "16.el10_3.3",
+        "repo_attribution": {
+          "id": "rhel-10-for-aarch64-appstream-rpms",
+          "kind": "exact"
+        },
+        "source_repo": "rhel-10-for-aarch64-appstream-rpms",
+        "state": "added",
+        "version": "1.26.3"
+      },
+      "level": "plain",
+      "triage": {
+        "primary_reason": "package_user_added",
+        "triage": {
+          "mode": "single_host",
+          "site": null
+        }
+      }
+    },
+    {
+      "advisories": [],
+      "entry": {
+        "aggregate": null,
+        "arch": "aarch64",
+        "disposition": {
+          "edited": false,
+          "include": true,
+          "kind": "decided"
+        },
+        "epoch": "0",
+        "name": "tmux",
+        "release": "14.20230918gitb202a2f.el10",
+        "repo_attribution": {
+          "id": "rhel-10-for-aarch64-baseos-rpms",
+          "kind": "exact"
+        },
+        "source_repo": "rhel-10-for-aarch64-baseos-rpms",
+        "state": "added",
+        "version": "3.3a"
+      },
+      "level": "plain",
+      "triage": {
+        "primary_reason": "package_user_added",
+        "triage": {
+          "mode": "single_host",
+          "site": null
+        }
+      }
+    },
+    {
+      "advisories": [],
+      "entry": {
+        "aggregate": null,
+        "arch": "aarch64",
+        "disposition": {
+          "edited": false,
+          "include": true,
+          "kind": "decided"
+        },
+        "epoch": "0",
+        "name": "wget",
+        "release": "8.el10_2",
+        "repo_attribution": {
+          "id": "rhel-10-for-aarch64-appstream-rpms",
+          "kind": "exact"
+        },
+        "source_repo": "rhel-10-for-aarch64-appstream-rpms",
+        "state": "added",
+        "version": "1.24.5"
+      },
+      "level": "plain",
+      "triage": {
+        "primary_reason": "package_user_added",
+        "triage": {
+          "mode": "single_host",
+          "site": null
+        }
+      }
+    },
+    {
+      "advisories": [],
+      "entry": {
+        "aggregate": null,
+        "arch": "noarch",
+        "disposition": {
+          "edited": false,
+          "include": true,
+          "kind": "decided"
+        },
+        "epoch": "0",
+        "name": "python3-pip",
+        "release": "11.el10_2",
+        "repo_attribution": {
+          "id": "rhel-10-for-aarch64-appstream-rpms",
+          "kind": "exact"
+        },
+        "source_repo": "rhel-10-for-aarch64-appstream-rpms",
+        "state": "added",
+        "version": "23.3.2"
+      },
+      "level": "plain",
+      "triage": {
+        "primary_reason": "package_user_added",
+        "triage": {
+          "mode": "single_host",
+          "site": null
+        }
+      }
+    },
+    {
+      "advisories": [],
+      "entry": {
+        "aggregate": null,
+        "arch": "aarch64",
+        "disposition": {
+          "edited": false,
+          "include": true,
+          "kind": "decided"
+        },
+        "epoch": "1",
+        "name": "nodejs",
+        "release": "1.el10_3",
+        "repo_attribution": {
+          "id": "rhel-10-for-aarch64-appstream-rpms",
+          "kind": "exact"
+        },
+        "source_repo": "rhel-10-for-aarch64-appstream-rpms",
+        "state": "added",
+        "version": "22.23.5"
+      },
+      "level": "plain",
+      "triage": {
+        "primary_reason": "package_user_added",
+        "triage": {
+          "mode": "single_host",
+          "site": null
+        }
+      }
+    },
+    {
+      "advisories": [],
+      "entry": {
+        "aggregate": null,
+        "arch": "aarch64",
+        "disposition": {
+          "edited": false,
+          "include": true,
+          "kind": "decided"
+        },
+        "epoch": "14",
+        "name": "tcpdump",
+        "release": "10.el10",
+        "repo_attribution": {
+          "id": "rhel-10-for-aarch64-appstream-rpms",
+          "kind": "exact"
+        },
+        "source_repo": "rhel-10-for-aarch64-appstream-rpms",
+        "state": "added",
+        "version": "4.99.4"
+      },
+      "level": "plain",
+      "triage": {
+        "primary_reason": "package_user_added",
+        "triage": {
+          "mode": "single_host",
+          "site": null
+        }
+      }
+    },
+    {
+      "advisories": [],
+      "entry": {
+        "aggregate": null,
+        "arch": "aarch64",
+        "disposition": {
+          "edited": false,
+          "include": true,
+          "kind": "decided"
+        },
+        "epoch": "4",
+        "name": "nmap-ncat",
+        "release": "5.el10",
+        "repo_attribution": {
+          "id": "rhel-10-for-aarch64-appstream-rpms",
+          "kind": "exact"
+        },
+        "source_repo": "rhel-10-for-aarch64-appstream-rpms",
+        "state": "added",
+        "version": "7.92"
+      },
+      "level": "plain",
+      "triage": {
+        "primary_reason": "package_user_added",
+        "triage": {
+          "mode": "single_host",
+          "site": null
+        }
+      }
+    },
+    {
+      "advisories": [],
+      "entry": {
+        "aggregate": null,
+        "arch": "aarch64",
+        "disposition": {
+          "edited": false,
+          "include": true,
+          "kind": "decided"
+        },
+        "epoch": "0",
+        "name": "at",
+        "release": "14.el10_1",
+        "repo_attribution": {
+          "id": "rhel-10-for-aarch64-baseos-rpms",
+          "kind": "exact"
+        },
+        "source_repo": "rhel-10-for-aarch64-baseos-rpms",
+        "state": "added",
+        "version": "3.2.5"
+      },
+      "level": "plain",
+      "triage": {
+        "primary_reason": "package_user_added",
+        "triage": {
+          "mode": "single_host",
+          "site": null
+        }
+      }
+    },
+    {
+      "advisories": [],
+      "entry": {
+        "aggregate": null,
+        "arch": "aarch64",
+        "disposition": {
+          "edited": false,
+          "include": true,
+          "kind": "decided"
+        },
+        "epoch": "0",
+        "name": "strace",
+        "release": "3.el10",
+        "repo_attribution": {
+          "id": "rhel-10-for-aarch64-baseos-rpms",
+          "kind": "exact"
+        },
+        "source_repo": "rhel-10-for-aarch64-baseos-rpms",
+        "state": "added",
+        "version": "6.12"
+      },
+      "level": "plain",
+      "triage": {
+        "primary_reason": "package_user_added",
+        "triage": {
+          "mode": "single_host",
+          "site": null
+        }
+      }
+    },
+    {
+      "advisories": [],
+      "entry": {
+        "aggregate": null,
+        "arch": "aarch64",
+        "disposition": {
+          "edited": false,
+          "include": true,
+          "kind": "decided"
+        },
+        "epoch": "0",
+        "name": "rsync",
+        "release": "4.el10_3",
+        "repo_attribution": {
+          "id": "rhel-10-for-aarch64-baseos-rpms",
+          "kind": "exact"
+        },
+        "source_repo": "rhel-10-for-aarch64-baseos-rpms",
+        "state": "added",
+        "version": "3.5.0"
+      },
+      "level": "plain",
+      "triage": {
+        "primary_reason": "package_user_added",
+        "triage": {
+          "mode": "single_host",
+          "site": null
+        }
+      }
+    },
+    {
+      "advisories": [],
+      "entry": {
+        "aggregate": null,
+        "arch": "noarch",
+        "disposition": {
+          "edited": false,
+          "include": true,
+          "kind": "decided"
+        },
+        "epoch": "0",
+        "name": "man-pages",
+        "release": "13.el10_2",
+        "repo_attribution": {
+          "id": "rhel-10-for-aarch64-baseos-rpms",
+          "kind": "exact"
+        },
+        "source_repo": "rhel-10-for-aarch64-baseos-rpms",
+        "state": "added",
+        "version": "6.06"
+      },
+      "level": "plain",
+      "triage": {
+        "primary_reason": "package_user_added",
+        "triage": {
+          "mode": "single_host",
+          "site": null
+        }
+      }
+    },
+    {
+      "advisories": [],
+      "entry": {
+        "aggregate": null,
+        "arch": "aarch64",
+        "disposition": {
+          "edited": false,
+          "include": true,
+          "kind": "decided"
+        },
+        "epoch": "0",
+        "name": "unzip",
+        "release": "69.el10",
+        "repo_attribution": {
+          "id": "rhel-10-for-aarch64-baseos-rpms",
+          "kind": "exact"
+        },
+        "source_repo": "rhel-10-for-aarch64-baseos-rpms",
+        "state": "added",
+        "version": "6.0"
+      },
+      "level": "plain",
+      "triage": {
+        "primary_reason": "package_user_added",
+        "triage": {
+          "mode": "single_host",
+          "site": null
+        }
+      }
+    },
+    {
+      "advisories": [],
+      "entry": {
+        "aggregate": null,
+        "arch": "aarch64",
+        "disposition": {
+          "edited": false,
+          "include": true,
+          "kind": "decided"
+        },
+        "epoch": "0",
+        "name": "tree",
+        "release": "8.el10",
+        "repo_attribution": {
+          "id": "rhel-10-for-aarch64-baseos-rpms",
+          "kind": "exact"
+        },
+        "source_repo": "rhel-10-for-aarch64-baseos-rpms",
+        "state": "added",
+        "version": "2.1.0"
+      },
+      "level": "plain",
+      "triage": {
+        "primary_reason": "package_user_added",
+        "triage": {
+          "mode": "single_host",
+          "site": null
+        }
+      }
+    },
+    {
+      "advisories": [],
+      "entry": {
+        "aggregate": null,
+        "arch": "aarch64",
+        "disposition": {
+          "edited": false,
+          "include": true,
+          "kind": "decided"
+        },
+        "epoch": "0",
+        "name": "info",
+        "release": "6.el10",
+        "repo_attribution": {
+          "id": "rhel-10-for-aarch64-baseos-rpms",
+          "kind": "exact"
+        },
+        "source_repo": "rhel-10-for-aarch64-baseos-rpms",
+        "state": "added",
+        "version": "7.1"
+      },
+      "level": "plain",
+      "triage": {
+        "primary_reason": "package_user_added",
+        "triage": {
+          "mode": "single_host",
+          "site": null
+        }
+      }
+    },
+    {
+      "advisories": [],
+      "entry": {
+        "aggregate": null,
+        "arch": "aarch64",
+        "disposition": {
+          "edited": false,
+          "include": true,
+          "kind": "decided"
+        },
+        "epoch": "0",
+        "name": "bat",
+        "release": "4.el10_3",
+        "repo_attribution": {
+          "id": "epel",
+          "kind": "exact"
+        },
+        "source_repo": "epel",
+        "state": "added",
+        "version": "0.26.1"
+      },
+      "level": "plain",
+      "triage": {
+        "primary_reason": "package_user_added",
+        "triage": {
+          "mode": "single_host",
+          "site": null
+        }
+      }
+    },
+    {
+      "advisories": [],
+      "entry": {
+        "aggregate": null,
+        "arch": "aarch64",
+        "disposition": {
+          "edited": false,
+          "include": true,
+          "kind": "decided"
+        },
+        "epoch": "0",
+        "name": "htop",
+        "release": "5.el10_0",
+        "repo_attribution": {
+          "id": "epel",
+          "kind": "exact"
+        },
+        "source_repo": "epel",
+        "state": "added",
+        "version": "3.3.0"
+      },
+      "level": "plain",
+      "triage": {
+        "primary_reason": "package_user_added",
+        "triage": {
+          "mode": "single_host",
+          "site": null
+        }
+      }
+    },
+    {
+      "advisories": [],
+      "entry": {
+        "aggregate": null,
+        "arch": "aarch64",
+        "disposition": {
+          "edited": false,
+          "include": true,
+          "kind": "decided"
+        },
+        "epoch": "0",
+        "name": "fd-find",
+        "release": "1.el10_3",
+        "repo_attribution": {
+          "id": "epel",
+          "kind": "exact"
+        },
+        "source_repo": "epel",
+        "state": "added",
+        "version": "10.5.2"
+      },
+      "level": "plain",
+      "triage": {
+        "primary_reason": "package_user_added",
+        "triage": {
+          "mode": "single_host",
+          "site": null
+        }
+      }
+    },
+    {
+      "advisories": [],
+      "entry": {
+        "aggregate": null,
+        "arch": "aarch64",
+        "disposition": {
+          "edited": false,
+          "include": true,
+          "kind": "decided"
+        },
+        "epoch": "0",
+        "name": "device-mapper-multipath",
+        "release": "18.el10",
+        "repo_attribution": {
+          "id": "rhel-10-for-aarch64-baseos-rpms",
+          "kind": "exact"
+        },
+        "source_repo": "rhel-10-for-aarch64-baseos-rpms",
+        "state": "added",
+        "version": "0.9.9"
+      },
+      "level": "plain",
+      "triage": {
+        "primary_reason": "package_user_added",
+        "triage": {
+          "mode": "single_host",
+          "site": null
+        }
+      }
+    },
+    {
+      "advisories": [],
+      "entry": {
+        "aggregate": null,
+        "arch": "aarch64",
+        "disposition": {
+          "edited": false,
+          "include": true,
+          "kind": "decided"
+        },
+        "epoch": "0",
+        "name": "cockpit",
+        "release": "1.el10_3",
+        "repo_attribution": {
+          "id": "rhel-10-for-aarch64-baseos-rpms",
+          "kind": "exact"
+        },
+        "source_repo": "rhel-10-for-aarch64-baseos-rpms",
+        "state": "added",
+        "version": "366.1.1"
+      },
+      "level": "plain",
+      "triage": {
+        "primary_reason": "package_user_added",
+        "triage": {
+          "mode": "single_host",
+          "site": null
+        }
+      }
+    },
+    {
+      "advisories": [],
+      "entry": {
+        "aggregate": null,
+        "arch": "noarch",
+        "disposition": {
+          "edited": false,
+          "include": true,
+          "kind": "decided"
+        },
+        "epoch": "0",
+        "name": "tuned",
+        "release": "1.el10",
+        "repo_attribution": {
+          "id": "rhel-10-for-aarch64-baseos-rpms",
+          "kind": "exact"
+        },
+        "source_repo": "rhel-10-for-aarch64-baseos-rpms",
+        "state": "added",
+        "version": "2.28.0"
+      },
+      "level": "plain",
+      "triage": {
+        "primary_reason": "package_user_added",
+        "triage": {
+          "mode": "single_host",
+          "site": null
+        }
+      }
+    },
+    {
+      "advisories": [],
+      "entry": {
+        "aggregate": null,
+        "arch": "aarch64",
+        "disposition": {
+          "edited": false,
+          "include": true,
+          "kind": "decided"
+        },
+        "epoch": "0",
+        "name": "sssd",
+        "release": "3.el10_3",
+        "repo_attribution": {
+          "id": "rhel-10-for-aarch64-baseos-rpms",
+          "kind": "exact"
+        },
+        "source_repo": "rhel-10-for-aarch64-baseos-rpms",
+        "state": "added",
+        "version": "2.13.1"
+      },
+      "level": "plain",
+      "triage": {
+        "primary_reason": "package_user_added",
+        "triage": {
+          "mode": "single_host",
+          "site": null
+        }
+      }
+    },
+    {
+      "advisories": [],
+      "entry": {
+        "aggregate": null,
+        "arch": "aarch64",
+        "disposition": {
+          "edited": false,
+          "include": true,
+          "kind": "decided"
+        },
+        "epoch": "0",
+        "name": "sssd-kcm",
+        "release": "3.el10_3",
+        "repo_attribution": {
+          "id": "rhel-10-for-aarch64-baseos-rpms",
+          "kind": "exact"
+        },
+        "source_repo": "rhel-10-for-aarch64-baseos-rpms",
+        "state": "added",
+        "version": "2.13.1"
+      },
+      "level": "plain",
+      "triage": {
+        "primary_reason": "package_user_added",
+        "triage": {
+          "mode": "single_host",
+          "site": null
+        }
+      }
+    },
+    {
+      "advisories": [],
+      "entry": {
+        "aggregate": null,
+        "arch": "noarch",
+        "cache_path": "/var/cache/dnf/local/packages/gateb-probe-1.0-1.noarch.rpm",
+        "disposition": {
+          "edited": false,
+          "include": false,
+          "kind": "decided",
+          "reason": {
+            "kind": "unknown_provenance"
+          }
+        },
+        "epoch": "0",
+        "name": "gateb-probe",
+        "release": "1",
+        "repo_attribution": {
+          "kind": "pseudo",
+          "recorded": "@commandline",
+          "which": "commandline"
+        },
+        "repoless_annotation": "No repo source: repo '@commandline' not in enabled repos, cached RPM bundled (pre-excluded, no GPG verification)",
+        "repoless_cached": true,
+        "source_repo": "@commandline",
+        "state": "added",
+        "version": "1.0"
+      },
+      "level": "warn",
+      "triage": {
+        "primary_reason": "package_no_repo_source",
+        "triage": {
+          "investigate": null,
+          "mode": "single_host"
+        }
+      }
+    },
+    {
+      "advisories": [],
+      "entry": {
+        "aggregate": null,
+        "arch": "aarch64",
+        "disposition": {
+          "edited": false,
+          "include": true,
+          "kind": "decided"
+        },
+        "epoch": "1",
+        "name": "tcl",
+        "release": "4.el10",
+        "repo_attribution": {
+          "id": "rhel-10-for-aarch64-baseos-rpms",
+          "kind": "exact"
+        },
+        "source_repo": "rhel-10-for-aarch64-baseos-rpms",
+        "state": "added",
+        "version": "8.6.13"
+      },
+      "level": "plain",
+      "triage": {
+        "primary_reason": "package_user_added",
+        "triage": {
+          "mode": "single_host",
+          "site": null
+        }
+      }
+    }
+  ],
+  "quadlets": [],
+  "repo_groups": [
+    {
+      "carriage_count": 0,
+      "carriage_included": 0,
+      "control": "none",
+      "dependency_count": 114,
+      "is_distro": true,
+      "kept": true,
+      "listed_count": 11,
+      "listed_included": 11,
+      "owns": [
+        "/etc/pki/rpm-gpg/RPM-GPG-KEY-redhat-release",
+        "/etc/yum.repos.d/redhat.repo"
+      ],
+      "package_count": 11,
+      "provenance": "verified",
+      "section_id": "rhel-10-for-aarch64-appstream-rpms",
+      "tier": "distro"
+    },
+    {
+      "carriage_count": 0,
+      "carriage_included": 0,
+      "control": "none",
+      "dependency_count": 51,
+      "is_distro": true,
+      "kept": true,
+      "listed_count": 20,
+      "listed_included": 20,
+      "owns": [
+        "/etc/pki/rpm-gpg/RPM-GPG-KEY-redhat-release",
+        "/etc/yum.repos.d/redhat.repo"
+      ],
+      "package_count": 20,
+      "provenance": "verified",
+      "section_id": "rhel-10-for-aarch64-baseos-rpms",
+      "tier": "distro"
+    },
+    {
+      "carriage_count": 0,
+      "carriage_included": 0,
+      "control": "none",
+      "dependency_count": 0,
+      "is_distro": false,
+      "kept": true,
+      "listed_count": 2,
+      "listed_included": 0,
+      "owns": [],
+      "package_count": 2,
+      "provenance": "unknown",
+      "section_id": "@commandline",
+      "tier": "none"
+    },
+    {
+      "carriage_count": 2,
+      "carriage_included": 2,
+      "control": "full",
+      "dependency_count": 5,
+      "is_distro": false,
+      "kept": true,
+      "listed_count": 3,
+      "listed_included": 3,
+      "owns": [
+        "/etc/pki/rpm-gpg/RPM-GPG-KEY-EPEL-10",
+        "/etc/yum.repos.d/epel.repo"
+      ],
+      "package_count": 3,
+      "provenance": "verified",
+      "section_id": "epel",
+      "tier": "third_party"
+    },
+    {
+      "carriage_count": 2,
+      "carriage_included": 2,
+      "control": "carriage_only",
+      "dependency_count": 0,
+      "is_distro": false,
+      "kept": true,
+      "listed_count": 0,
+      "listed_included": 0,
+      "owns": [
+        "/etc/pki/rpm-gpg/RPM-GPG-KEY-EPEL-10",
+        "/etc/yum.repos.d/epel-testing.repo"
+      ],
+      "package_count": 0,
+      "provenance": "disabled",
+      "section_id": "epel-testing",
+      "tier": "third_party"
+    },
+    {
+      "carriage_count": 2,
+      "carriage_included": 2,
+      "control": "carriage_only",
+      "dependency_count": 0,
+      "is_distro": false,
+      "kept": true,
+      "listed_count": 0,
+      "listed_included": 0,
+      "owns": [
+        "/etc/pki/rpm-gpg/RPM-GPG-KEY-EPEL-10",
+        "/etc/yum.repos.d/epel-testing.repo"
+      ],
+      "package_count": 0,
+      "provenance": "disabled",
+      "section_id": "epel-testing-debuginfo",
+      "tier": "third_party"
+    },
+    {
+      "carriage_count": 2,
+      "carriage_included": 2,
+      "control": "carriage_only",
+      "dependency_count": 0,
+      "is_distro": false,
+      "kept": true,
+      "listed_count": 0,
+      "listed_included": 0,
+      "owns": [
+        "/etc/pki/rpm-gpg/RPM-GPG-KEY-EPEL-10",
+        "/etc/yum.repos.d/epel-testing.repo"
+      ],
+      "package_count": 0,
+      "provenance": "disabled",
+      "section_id": "epel-testing-source",
+      "tier": "third_party"
+    }
+  ],
+  "repo_owned": [
+    {
+      "destination": "/etc/pki/rpm-gpg/RPM-GPG-KEY-EPEL-10",
+      "export": {
+        "kept_by": [],
+        "state": "ships"
+      },
+      "kind": "gpg_key",
+      "owners": [
+        {
+          "control": "full",
+          "kept": true,
+          "section_id": "epel"
+        },
+        {
+          "control": "none",
+          "kept": true,
+          "section_id": "epel-debuginfo"
+        },
+        {
+          "control": "none",
+          "kept": true,
+          "section_id": "epel-source"
+        },
+        {
+          "control": "carriage_only",
+          "kept": true,
+          "section_id": "epel-testing"
+        },
+        {
+          "control": "carriage_only",
+          "kept": true,
+          "section_id": "epel-testing-debuginfo"
+        },
+        {
+          "control": "carriage_only",
+          "kept": true,
+          "section_id": "epel-testing-source"
+        }
+      ],
+      "ownership": {
+        "host": {
+          "group": {
+            "id": 0,
+            "kind": "named",
+            "name": "root"
+          },
+          "mode": "0644",
+          "owner": {
+            "id": 0,
+            "kind": "named",
+            "name": "root"
+          },
+          "state": "recorded"
+        },
+        "kind": "file"
+      },
+      "recorded_paths": [
+        "/etc/pki/rpm-gpg/RPM-GPG-KEY-EPEL-10"
+      ]
+    },
+    {
+      "destination": "/etc/pki/rpm-gpg/RPM-GPG-KEY-redhat-release",
+      "export": {
+        "package": "redhat-release",
+        "state": "base_image"
+      },
+      "kind": "gpg_key",
+      "owners": [
+        {
+          "control": "none",
+          "kept": true,
+          "section_id": "rhel-10-for-aarch64-appstream-rpms"
+        },
+        {
+          "control": "none",
+          "kept": true,
+          "section_id": "rhel-10-for-aarch64-baseos-rpms"
+        }
+      ],
+      "ownership": {
+        "host": {
+          "group": {
+            "id": 0,
+            "kind": "named",
+            "name": "root"
+          },
+          "mode": "0644",
+          "owner": {
+            "id": 0,
+            "kind": "named",
+            "name": "root"
+          },
+          "state": "recorded"
+        },
+        "kind": "file"
+      },
+      "recorded_paths": [
+        "/etc/pki/rpm-gpg/RPM-GPG-KEY-redhat-release"
+      ]
+    },
+    {
+      "destination": "/etc/yum.repos.d/epel-testing.repo",
+      "export": {
+        "kept_by": [],
+        "state": "ships"
+      },
+      "kind": "repo_file",
+      "owners": [
+        {
+          "control": "carriage_only",
+          "kept": true,
+          "section_id": "epel-testing"
+        },
+        {
+          "control": "carriage_only",
+          "kept": true,
+          "section_id": "epel-testing-debuginfo"
+        },
+        {
+          "control": "carriage_only",
+          "kept": true,
+          "section_id": "epel-testing-source"
+        }
+      ],
+      "ownership": {
+        "host": {
+          "group": {
+            "id": 0,
+            "kind": "named",
+            "name": "root"
+          },
+          "mode": "0644",
+          "owner": {
+            "id": 0,
+            "kind": "named",
+            "name": "root"
+          },
+          "state": "recorded"
+        },
+        "kind": "file"
+      },
+      "recorded_paths": [
+        "/etc/yum.repos.d/epel-testing.repo"
+      ]
+    },
+    {
+      "destination": "/etc/yum.repos.d/epel.repo",
+      "export": {
+        "kept_by": [],
+        "state": "ships"
+      },
+      "kind": "repo_file",
+      "owners": [
+        {
+          "control": "full",
+          "kept": true,
+          "section_id": "epel"
+        },
+        {
+          "control": "none",
+          "kept": true,
+          "section_id": "epel-debuginfo"
+        },
+        {
+          "control": "none",
+          "kept": true,
+          "section_id": "epel-source"
+        }
+      ],
+      "ownership": {
+        "host": {
+          "group": {
+            "id": 0,
+            "kind": "named",
+            "name": "root"
+          },
+          "mode": "0644",
+          "owner": {
+            "id": 0,
+            "kind": "named",
+            "name": "root"
+          },
+          "state": "recorded"
+        },
+        "kind": "file"
+      },
+      "recorded_paths": [
+        "/etc/yum.repos.d/epel.repo"
+      ]
+    },
+    {
+      "destination": "/etc/yum.repos.d/redhat.repo",
+      "export": {
+        "state": "default_repo_file"
+      },
+      "kind": "repo_file",
+      "owners": [
+        {
+          "control": "none",
+          "kept": true,
+          "section_id": "rhel-10-for-aarch64-appstream-rpms"
+        },
+        {
+          "control": "none",
+          "kept": true,
+          "section_id": "rhel-10-for-aarch64-baseos-rpms"
+        }
+      ],
+      "ownership": {
+        "host": {
+          "group": {
+            "id": 0,
+            "kind": "named",
+            "name": "root"
+          },
+          "mode": "0644",
+          "owner": {
+            "id": 0,
+            "kind": "named",
+            "name": "root"
+          },
+          "state": "recorded"
+        },
+        "kind": "file"
+      },
+      "recorded_paths": [
+        "/etc/yum.repos.d/redhat.repo"
+      ]
+    }
+  ],
+  "session_is_sensitive": false,
+  "stats": {
+    "can_redo": false,
+    "can_undo": true,
+    "needs_review_count": 2,
+    "ops_applied": 1,
+    "sections": [
+      {
+        "excluded": 2,
+        "included": 34,
+        "informational": 0,
+        "kind": "package",
+        "total": 36
+      },
+      {
+        "excluded": 0,
+        "included": 10,
+        "informational": 3,
+        "kind": "config",
+        "total": 13
+      }
+    ]
+  },
+  "sysctl": {
+    "reason": "",
+    "state": "unavailable"
+  },
+  "tuned": [],
+  "undetermined_installs": [],
+  "unit_dropins": [
+    {
+      "advisories": [],
+      "config_paths": [
+        "/etc/systemd/system/httpd.service.d/override.conf"
+      ],
+      "disposition": {
+        "edited": false,
+        "include": true,
+        "kind": "decided"
+      },
+      "kind": "service",
+      "level": "plain",
+      "ownership": {
+        "host": {
+          "group": {
+            "id": 0,
+            "kind": "named",
+            "name": "root"
+          },
+          "mode": "0644",
+          "owner": {
+            "id": 0,
+            "kind": "named",
+            "name": "root"
+          },
+          "state": "recorded"
+        },
+        "kind": "file"
+      },
+      "path": "/etc/systemd/system/httpd.service.d/override.conf",
+      "shadow_type": "drop_in",
+      "triage": {
+        "primary_reason": "service_drop_in_present",
+        "triage": {
+          "mode": "single_host",
+          "site": null
+        }
+      },
+      "unit": "httpd.service"
+    },
+    {
+      "advisories": [],
+      "config_paths": [
+        "/etc/systemd/system/httpd.service.d/limits.conf"
+      ],
+      "disposition": {
+        "edited": false,
+        "include": true,
+        "kind": "decided"
+      },
+      "kind": "service",
+      "level": "plain",
+      "ownership": {
+        "host": {
+          "group": {
+            "id": 0,
+            "kind": "named",
+            "name": "root"
+          },
+          "mode": "0644",
+          "owner": {
+            "id": 0,
+            "kind": "named",
+            "name": "root"
+          },
+          "state": "recorded"
+        },
+        "kind": "file"
+      },
+      "path": "/etc/systemd/system/httpd.service.d/limits.conf",
+      "shadow_type": "drop_in",
+      "triage": {
+        "primary_reason": "service_drop_in_present",
+        "triage": {
+          "mode": "single_host",
+          "site": null
+        }
+      },
+      "unit": "httpd.service"
+    },
+    {
+      "advisories": [
+        {
+          "key": "full_shadow"
+        }
+      ],
+      "config_paths": [
+        "/etc/systemd/system/sshd.service"
+      ],
+      "disposition": {
+        "edited": false,
+        "include": true,
+        "kind": "decided"
+      },
+      "kind": "service",
+      "level": "plain",
+      "ownership": {
+        "host": {
+          "group": {
+            "id": 0,
+            "kind": "named",
+            "name": "root"
+          },
+          "mode": "0644",
+          "owner": {
+            "id": 0,
+            "kind": "named",
+            "name": "root"
+          },
+          "state": "recorded"
+        },
+        "kind": "file"
+      },
+      "path": "/etc/systemd/system/sshd.service",
+      "shadow_type": "full_shadow",
+      "triage": {
+        "primary_reason": "service_drop_in_present",
+        "triage": {
+          "mode": "single_host",
+          "site": null
+        }
+      },
+      "unit": "sshd.service"
+    }
+  ],
+  "unit_states": [
+    {
+      "advisories": [
+        {
+          "action": "mask",
+          "key": "target_needs_unit"
+        }
+      ],
+      "current_state": "masked",
+      "data_paths": [],
+      "declined": {
+        "reason": "TargetNeedsUnit",
+        "renders": "fixme",
+        "text": "tmp.mount is masked on the source host, where /tmp is then a directory on the root filesystem. Not carried: the bootc base image mounts /tmp from this unit, and without it /tmp is read-only."
+      },
+      "default_state": "disable",
+      "disposition": {
+        "edited": false,
+        "include": true,
+        "kind": "decided"
+      },
+      "fragment": "vendor",
+      "kind": "mount",
+      "level": "plain",
+      "owning_package": "systemd",
+      "required_config": [],
+      "triage": {
+        "primary_reason": "service_non_default_state",
+        "triage": {
+          "mode": "single_host",
+          "site": null
+        }
+      },
+      "unit": "tmp.mount"
+    },
+    {
+      "advisories": [],
+      "current_state": "masked",
+      "data_paths": [],
+      "default_state": "enable",
+      "disposition": {
+        "edited": false,
+        "include": true,
+        "kind": "decided"
+      },
+      "fragment": "vendor",
+      "kind": "service",
+      "level": "plain",
+      "owning_package": "bluez",
+      "required_config": [],
+      "triage": {
+        "primary_reason": "service_non_default_state",
+        "triage": {
+          "mode": "single_host",
+          "site": null
+        }
+      },
+      "unit": "bluetooth.service"
+    },
+    {
+      "advisories": [],
+      "also": [
+        {
+          "links": "installed",
+          "unit": "driftify-also-member.service"
+        }
+      ],
+      "current_state": "enabled",
+      "data_paths": [],
+      "declined": {
+        "reason": "AlsoMember",
+        "renders": "advisory",
+        "text": "driftify-also-main.service is enabled on the source host. Not carried: /etc/systemd/system/driftify-also-main.service sets [Install] for driftify-also-main.service, so the units systemctl enable reaches through Also= in the image may not be the ones recorded."
+      },
+      "default_state": "disable",
+      "disposition": {
+        "edited": false,
+        "include": true,
+        "kind": "decided"
+      },
+      "fragment": "local",
+      "kind": "service",
+      "level": "plain",
+      "required_config": [],
+      "triage": {
+        "primary_reason": "service_unknown_origin",
+        "triage": {
+          "investigate": null,
+          "mode": "single_host"
+        }
+      },
+      "unit": "driftify-also-main.service",
+      "unit_file_path": "/etc/systemd/system/driftify-also-main.service"
+    },
+    {
+      "advisories": [],
+      "current_state": "enabled",
+      "data_paths": [],
+      "default_state": "disable",
+      "disposition": {
+        "edited": false,
+        "include": true,
+        "kind": "decided"
+      },
+      "fragment": "local",
+      "kind": "service",
+      "level": "plain",
+      "required_config": [],
+      "triage": {
+        "primary_reason": "service_unknown_origin",
+        "triage": {
+          "investigate": null,
+          "mode": "single_host"
+        }
+      },
+      "unit": "driftify-also-member.service",
+      "unit_file_path": "/etc/systemd/system/driftify-also-member.service"
+    },
+    {
+      "advisories": [],
+      "current_state": "enabled",
+      "data_paths": [],
+      "default_state": "disable",
+      "disposition": {
+        "edited": false,
+        "include": true,
+        "kind": "decided"
+      },
+      "fragment": "vendor",
+      "kind": "service",
+      "level": "plain",
+      "owning_package": "httpd",
+      "required_config": [],
+      "triage": {
+        "primary_reason": "service_non_default_state",
+        "triage": {
+          "mode": "single_host",
+          "site": null
+        }
+      },
+      "unit": "httpd.service"
+    },
+    {
+      "advisories": [],
+      "current_state": "masked",
+      "data_paths": [],
+      "default_state": "enable",
+      "disposition": {
+        "edited": false,
+        "include": true,
+        "kind": "decided"
+      },
+      "fragment": "vendor",
+      "kind": "service",
+      "level": "plain",
+      "owning_package": "kdump-utils",
+      "required_config": [],
+      "triage": {
+        "primary_reason": "service_non_default_state",
+        "triage": {
+          "mode": "single_host",
+          "site": null
+        }
+      },
+      "unit": "kdump.service"
+    },
+    {
+      "advisories": [],
+      "current_state": "enabled",
+      "data_paths": [],
+      "default_state": "disable",
+      "disposition": {
+        "edited": false,
+        "include": true,
+        "kind": "decided"
+      },
+      "fragment": "vendor",
+      "kind": "service",
+      "level": "plain",
+      "owning_package": "nginx",
+      "required_config": [],
+      "triage": {
+        "primary_reason": "service_non_default_state",
+        "triage": {
+          "mode": "single_host",
+          "site": null
+        }
+      },
+      "unit": "nginx.service"
+    },
+    {
+      "advisories": [],
+      "current_state": "disabled",
+      "data_paths": [],
+      "default_state": "enable",
+      "disposition": {
+        "edited": false,
+        "include": true,
+        "kind": "decided"
+      },
+      "fragment": "vendor",
+      "kind": "socket",
+      "level": "plain",
+      "owning_package": "cockpit-ws",
+      "required_config": [],
+      "triage": {
+        "primary_reason": "service_non_default_state",
+        "triage": {
+          "mode": "single_host",
+          "site": null
+        }
+      },
+      "unit": "cockpit.socket"
+    },
+    {
+      "advisories": [],
+      "current_state": "enabled",
+      "data_paths": [],
+      "default_state": "disable",
+      "disposition": {
+        "edited": false,
+        "include": true,
+        "kind": "decided"
+      },
+      "fragment": "local",
+      "kind": "timer",
+      "level": "plain",
+      "required_config": [],
+      "triage": {
+        "primary_reason": "service_unknown_origin",
+        "triage": {
+          "investigate": null,
+          "mode": "single_host"
+        }
+      },
+      "unit": "myapp-report.timer",
+      "unit_file_path": "/etc/systemd/system/myapp-report.timer"
+    },
+    {
+      "advisories": [
+        {
+          "key": "instance_reads_unknown"
+        },
+        {
+          "key": "instance_carried_alone"
+        }
+      ],
+      "current_state": "enabled",
+      "data_paths": [],
+      "default_state": "disable",
+      "disposition": {
+        "edited": false,
+        "include": true,
+        "kind": "decided"
+      },
+      "fragment": "vendor",
+      "instance_of": "getty@.service",
+      "kind": "service",
+      "level": "plain",
+      "owning_package": "systemd",
+      "required_config": [],
+      "triage": {
+        "primary_reason": "service_non_default_state",
+        "triage": {
+          "mode": "single_host",
+          "site": null
+        }
+      },
+      "unit": "getty@tty2.service"
+    }
+  ],
+  "users_groups_decisions": [
+    {
+      "advisories": [],
+      "classification": "interactive",
+      "classification_rationale": "shell=bash, home=/home/opsadmin, password=password_set, sudo=yes, ssh_keys=1, groups=wheel",
+      "disposition": {
+        "edited": false,
+        "include": true,
+        "kind": "decided"
+      },
+      "gid": 1000,
+      "has_subuid": true,
+      "has_sudo": true,
+      "home": "/home/opsadmin",
+      "level": "plain",
+      "name": "opsadmin",
+      "password_choice": "none",
+      "password_status": "password_set",
+      "shell": "/bin/bash",
+      "ssh_key_count": 1,
+      "supplementary_groups": [
+        "wheel"
+      ],
+      "uid": 1000
+    },
+    {
+      "advisories": [],
+      "classification": "interactive",
+      "classification_rationale": "shell=bash, home=/home/appuser, password=locked, sudo=yes, ssh_keys=1, groups=developers",
+      "disposition": {
+        "edited": false,
+        "include": true,
+        "kind": "decided"
+      },
+      "gid": 1001,
+      "has_subuid": true,
+      "has_sudo": true,
+      "home": "/home/appuser",
+      "level": "plain",
+      "name": "appuser",
+      "password_choice": "none",
+      "password_status": "locked",
+      "shell": "/bin/bash",
+      "ssh_key_count": 1,
+      "supplementary_groups": [
+        "developers"
+      ],
+      "uid": 1001
+    },
+    {
+      "advisories": [],
+      "classification": "non-interactive",
+      "classification_rationale": "shell=nologin, home=/home/dbuser, password=locked, sudo=no, groups=developers",
+      "disposition": {
+        "edited": false,
+        "include": true,
+        "kind": "decided"
+      },
+      "gid": 1002,
+      "has_subuid": true,
+      "has_sudo": false,
+      "home": "/home/dbuser",
+      "level": "plain",
+      "name": "dbuser",
+      "password_choice": "none",
+      "password_status": "locked",
+      "shell": "/sbin/nologin",
+      "supplementary_groups": [
+        "developers"
+      ],
+      "uid": 1002
+    }
+  ],
+  "version_changes": []
+}

@@ -1,5 +1,5 @@
 import { recordedContextItem } from "../../test-utils/recordedRows";
-import { describe, it, expect, vi } from "vitest";
+import { describe, it, expect } from "vitest";
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { ContextItem } from "../ContextItem";
@@ -125,57 +125,5 @@ describe("ContextItem", () => {
     const el = screen.getByTestId("context-item-svc-1");
     expect(el).toBeInTheDocument();
     expect(el).toHaveAttribute("tabindex", "-1");
-  });
-  describe("scheduled timer row", () => {
-    const timerRow: ContextItemType = {
-      ...recordedContextItem("scheduled_tasks", "timer:logrotate"),
-      id: "backup",
-      title: "backup",
-      subtitle: "daily",
-      detail: "/usr/local/bin/backup.sh",
-      searchable_text: "backup daily timer",
-      unit: "backup.timer",
-      unit_row: true,
-    };
-
-    it("links to the unit row and offers no include control", async () => {
-      const user = userEvent.setup();
-      const onNavigateToUnit = vi.fn();
-      render(
-        <ContextItem item={timerRow} onNavigateToUnit={onNavigateToUnit} />,
-      );
-
-      const link = screen.getByRole("link", { name: "backup.timer" });
-      await user.click(link);
-      expect(onNavigateToUnit).toHaveBeenCalledExactlyOnceWith("backup.timer");
-      // The link does not also open the row's detail.
-      expect(
-        screen.queryByText("/usr/local/bin/backup.sh"),
-      ).not.toBeInTheDocument();
-      expect(screen.queryByRole("checkbox")).not.toBeInTheDocument();
-      expect(screen.queryByRole("switch")).not.toBeInTheDocument();
-    });
-
-    it("names the unit as text when the unit has no row", () => {
-      const onNavigateToUnit = vi.fn();
-      render(
-        <ContextItem
-          item={{ ...timerRow, unit: "cleanup.timer", unit_row: false }}
-          onNavigateToUnit={onNavigateToUnit}
-        />,
-      );
-      expect(screen.getByText("cleanup.timer")).toBeInTheDocument();
-      expect(screen.queryByRole("link")).not.toBeInTheDocument();
-    });
-
-    it("names no unit on a row that is not a timer", () => {
-      render(<ContextItem item={mockItem} onNavigateToUnit={vi.fn()} />);
-      expect(screen.queryByRole("link")).not.toBeInTheDocument();
-      expect(
-        screen
-          .getByTestId("context-item-svc-1")
-          .querySelector("[data-testid^='context-item-unit-']"),
-      ).toBeNull();
-    });
   });
 });

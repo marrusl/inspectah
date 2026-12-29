@@ -368,17 +368,21 @@ test.describe("Systemd units section", () => {
     // this test would pass on nothing.
     const sections = JSON.parse(fs.readFileSync(SECTIONS_BODY, "utf-8")) as {
       id: string;
-      items: { id: string; unit?: string; unit_row?: boolean }[];
+      subsections?: { items: { id: string; unit?: string; unit_row?: boolean }[] }[];
     }[];
     const timer = sections
       .find((s) => s.id === "scheduled_tasks")
-      ?.items.find((item) => item.unit_row === true);
+      ?.subsections?.flatMap((group) => group.items)
+      .find((item) => item.unit_row === true);
     expect(timer, "a scheduled_tasks timer row with unit_row: true").toBeDefined();
 
     await setupUnits(page);
     await page.goto("/");
     await sidebarEntry(page, /^Scheduled Tasks /).click();
-    await page.getByTestId(`context-item-unit-${timer!.id}`).click();
+    await page
+      .getByTestId(`context-item-${timer!.id}`)
+      .getByRole("link", { name: `${timer!.unit} in Systemd units` })
+      .click();
 
     await expect(page.getByTestId("service-section")).toBeVisible();
     await expect(page.getByTestId(`service-item-${timer!.unit}`)).toBeFocused();
