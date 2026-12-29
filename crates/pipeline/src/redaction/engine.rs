@@ -19,7 +19,7 @@ use std::sync::LazyLock;
 use crate::redaction::patterns::{
     GENERIC_CREDENTIAL_PATTERN, PATTERNS, Reach, SCHEME_SEPARATOR, SCHEME_SEPARATOR_RE,
     SECRET_GROUP, SecretPattern, account_hash_finding, account_row_hash, is_credential_name,
-    scan_shadow, value_runs_to_line_end,
+    is_quadlet_secret_name, scan_shadow, value_runs_to_line_end,
 };
 use crate::render::language_packages::scrub_manifest_auth;
 use crate::render::safety::{KernelArg, kernel_args, kernel_name_eq};
@@ -952,6 +952,13 @@ fn eligible_match(
     // bracketed line, and every other pattern, is searched as usual: an
     // exemption for every `[...]` line kept `[{"token":"x"}]` whole.
     if headers_kept && lines.is_repo_id_header() {
+        return None;
+    }
+
+    // Filter 1c: skip a quadlet's `Secret=`, which takes the name of a
+    // podman secret. A placeholder there breaks the unit and reports a
+    // credential that is not there.
+    if path.is_some_and(|path| is_quadlet_secret_name(content, whole.range(), path)) {
         return None;
     }
 

@@ -276,7 +276,7 @@ pub(crate) static PATTERNS: LazyLock<Vec<SecretPattern>> = LazyLock::new(|| {
             reach: Reach::DataLines,
             detection_method: DetectionMethod::Pattern,
             confidence: Confidence::High,
-            accept: None,
+            accept: Some(is_no_podman_secret_flag),
             paths: None,
             remediation:
                 "Use environment variables or a secrets manager instead of inline passwords",
@@ -478,7 +478,7 @@ pub(crate) static PATTERNS: LazyLock<Vec<SecretPattern>> = LazyLock::new(|| {
             reach: Reach::DataLines,
             detection_method: DetectionMethod::Pattern,
             confidence: Confidence::High,
-            accept: None,
+            accept: Some(is_no_podman_secret_flag),
             paths: None,
             remediation:
                 "Use environment variables or a secrets manager instead of inline passwords",
@@ -968,6 +968,52 @@ fn joined_line_before(content: &str, at: usize) -> &str {
         })
         .map_or(0, |(newline, _)| newline + 1);
     &text[start..]
+}
+
+/// Whether a `key=value` match is not podman's `--secret=name`, which the
+/// flag pattern leaves with a space ([`is_podman_secret`]).
+fn is_no_podman_secret_flag(content: &str, caps: &Captures<'_>) -> bool {
+    let (Some(whole), Some(value)) = (caps.get(0), caps.name(SECRET_GROUP)) else {
+        return true;
+    };
+    let key_and_equals = &content[..value.start()];
+    let Some(before) = key_and_equals
+        .strip_suffix('=')
+        .and_then(|text| text.strip_suffix(SECRET_FLAG))
+    else {
+        return true;
+    };
+    before.len() + 2 != whole.start()
+        || before.ends_with(|c: char| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
+        || !is_podman_secret(content, before.len(), value.as_str())
+}
+
+/// The quadlet types with a `Secret=` key (podman-systemd.unit(5)).
+const SECRET_QUADLET_SUFFIXES: &[&str] = &[".container", ".build"];
+
+/// The end of every directory podman reads quadlets from.
+const QUADLET_DIR: &str = "containers/systemd/";
+
+/// Whether the match `whole` in the file at `path` is the `Secret=` key of
+/// a quadlet or its drop-in. It takes the name of a secret podman holds,
+/// never the secret. A line that `\` joins to the one before is part of
+/// that key's value.
+pub(crate) fn is_quadlet_secret_name(content: &str, whole: Range<usize>, path: &str) -> bool {
+    let is_key = content[whole.clone()]
+        .strip_prefix("Secret")
+        .is_some_and(|rest| rest.trim_start().starts_with('='));
+    if !is_key {
+        return false;
+    }
+    let Some((_, unit)) = path.split_once(QUADLET_DIR) else {
+        return false;
+    };
+    let unit = match unit.rsplit_once(".d/") {
+        Some((unit, drop_in)) if drop_in.ends_with(".conf") => unit,
+        _ => unit,
+    };
+    SECRET_QUADLET_SUFFIXES.iter().any(|s| unit.ends_with(s))
+        && joined_line_before(content, whole.start).trim().is_empty()
 }
 
 /// Flags that end in a credential word and take something else:

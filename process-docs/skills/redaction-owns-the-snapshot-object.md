@@ -774,7 +774,11 @@ text, since it is a way for a credential to ship. podman's `--secret`
 `buildah` as a word before it in the same command. That ships the
 `--secret` of a program in the container (`podman run IMAGE --secret x`),
 an accepted limit: telling the two apart takes a copy of podman's option
-list, which goes stale with each release. A hash after `--password` is left
+list, which goes stale with each release. The key patterns apply the same
+rule to `--secret=x`, and `is_quadlet_secret_name` keeps a quadlet's
+`Secret=`, which only ever names a podman secret: a placeholder there
+breaks the unit. It needs the file's path, so it is a filter in
+`eligible_match` and not an `accept`. A hash after `--password` is left
 to the hash patterns, which name it a hash and keep its quotes.
 
 **A login under an ordinary word is found by what it decodes to.** `auth`

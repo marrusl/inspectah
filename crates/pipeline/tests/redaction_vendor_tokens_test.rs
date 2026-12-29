@@ -1150,11 +1150,14 @@ fn what_is_no_credential_after_a_flag_is_left_alone() {
         "ExecStart=/usr/bin/podman run \\\n  --name web \\\n  --secret mysecret \\\n  quay.io/team/app",
         "podman run -d --secret mysecret,type=env,target=DB_PW quay.io/team/app",
         "podman build --secret id=token,src=/run/token .",
+        "podman run --secret=mysecret quay.io/team/app",
+        "podman run --secret=\"mysecret,type=env\" quay.io/team/app",
         "sh -c \"podman run --secret mysecret quay.io/team/app\"",
         "docker service create --name web --secret mysecret web",
         // Known limit: this one is the program's own.
         "podman run quay.io/team/app --secret appsecret",
         "PodmanArgs=--secret mysecret",
+        "PodmanArgs=--env 'A=1;2' --secret=mysecret",
         "$PODMAN run --secret id=token,src=/run/token web",
         // A switch, and a flag that takes a key's id.
         "systemctl --no-ask-password restart web",
@@ -1335,5 +1338,89 @@ fn a_registry_login_is_found_by_what_it_decodes_to() {
             redacted("/etc/myapp/registry.txt", &text),
             (text.clone(), Vec::new())
         );
+    }
+}
+
+/// A quadlet's `Secret=` names a secret podman holds
+/// (podman-systemd.unit(5)), so the unit is exported as written with
+/// nothing in the review: in a `.container`, a `.build` and a drop-in, and
+/// for the options spelling beside it.
+#[test]
+fn a_quadlet_secret_is_a_name() {
+    let quadlet = |name: &str, content: &str| QuadletUnit {
+        path: format!("etc/containers/systemd/{name}"),
+        name: name.into(),
+        content: content.into(),
+        disposition: Disposition::included(),
+        ..Default::default()
+    };
+    let container = "[Container]\nImage=quay.io/team/web\n\
+        Secret=db-password,type=env,target=DB_PW\nSecret=db-password\n\
+        Secret = db-token\nPodmanArgs=--secret=db-password --secret db-token\n";
+    let build = "[Build]\nImageTag=localhost/web\nSecret=id=token,src=/run/token\n";
+    let drop_in = "[Container]\nSecret=db-password\n";
+    let mut snapshot = config_snapshot(
+        "/etc/containers/systemd/web.container.d/10-secret.conf",
+        drop_in,
+    );
+    snapshot.containers = Some(ContainerSection {
+        quadlet_units: vec![
+            quadlet("web.container", container),
+            quadlet("web.build", build),
+        ],
+        ..Default::default()
+    });
+    redact(&mut snapshot, &RedactOptions::default());
+    let files = exported(&snapshot);
+    for (name, want) in [
+        ("quadlet/web.container", container),
+        ("quadlet/web.build", build),
+        ("web.container.d/10-secret.conf", drop_in),
+    ] {
+        let (_, text) = files.iter().find(|(path, _)| path.ends_with(name)).unwrap();
+        assert_eq!(text, want, "{name}");
+    }
+    assert!(snapshot.redactions.is_empty(), "{:?}", snapshot.redactions);
+}
+
+/// `Secret=` is a credential in any other file, and in a quadlet wherever
+/// it is not the unit's own key.
+#[test]
+fn a_secret_key_elsewhere_is_redacted() {
+    for (path, before, after) in [
+        ("/etc/agent/agent.conf", "Secret=", ""),
+        ("/etc/systemd/system/agent.service", "Secret=", ""),
+        ("/etc/containers/systemd/web.volume", "Secret=", ""),
+        ("/opt/agent/web.container", "Secret=", ""),
+        (
+            "/etc/containers/systemd/web.container",
+            "Environment=Secret=",
+            "",
+        ),
+        (
+            "/etc/containers/systemd/web.container",
+            "Environment=A=1 \\\n  Secret=",
+            " B=2",
+        ),
+        (
+            "/etc/containers/systemd/web.container",
+            "client_secret=",
+            "",
+        ),
+        ("/etc/containers/systemd/web.container", "Label=secret=", ""),
+        ("/etc/agent/start.sh", "agent --secret=", " -v"),
+        (
+            "/etc/agent/start.sh",
+            "podman pull x; agent --secret=",
+            " -v",
+        ),
+    ] {
+        let (text, names) = redacted(path, &format!("{before}hunter2{after}\n"));
+        assert_eq!(
+            text,
+            format!("{before}REDACTED_PASSWORD_1{after}\n"),
+            "{path}"
+        );
+        assert_eq!(names, ["password"], "{path}: {before}");
     }
 }

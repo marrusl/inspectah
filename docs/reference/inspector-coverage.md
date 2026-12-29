@@ -663,8 +663,10 @@ Compose files get two passes. The compose scrubber rewrites credentials by its o
   secret podman holds. For any other program `--secret` is redacted. Known
   limit: the program in the container is not told from podman, so its own
   secret in `podman run IMAGE --secret ...` or `podman exec` is not
-  redacted. `--secret=db` and a quadlet's `Secret=db` are redacted too,
-  although they name a secret: put the name back before a build.
+  redacted.
+- **Quadlet secrets**: `Secret=` in a `.container` or `.build` quadlet, or
+  in a drop-in of one, takes the name of a secret podman holds, so the
+  line stays as written. In any other file `Secret=` is redacted.
 - **False-positive filtering**: known non-sensitive values after
   `password:` or `passwd:` (NSS and PAM tokens such as `files`, `sss`,
   `required`, `pam_unix.so`) are filtered out before redaction. Files
