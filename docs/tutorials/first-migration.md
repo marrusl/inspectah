@@ -286,17 +286,22 @@ its default.
 - **Exclude:** `strace`, `tcpdump`, and `tmux`. These are debugging tools
   from past troubleshooting and do not belong in a production image.
   Toggle each to excluded.
-- **Exclude the EPEL repository, then take `htop` back.** Four packages
-  come from EPEL: `bat`, `fd-find`, `htop`, and `the_silver_searcher`.
-  The EPEL switch starts on, and its label counts these four and the
-  dependencies `dnf` installs with them. Click it once to turn EPEL off.
-  `bat`, `fd-find`, `htop`, and `the_silver_searcher` move to "From
-  excluded repos". Then include `htop` again, because you do want it on
-  the host.
+- **From EPEL, keep only `htop`.** Four packages come from EPEL: `bat`,
+  `fd-find`, `htop`, and `the_silver_searcher`. The EPEL switch under
+  Repositories is on, and its label counts these four and the
+  dependencies `dnf` installs with them. Leave it on, because `htop`
+  installs from EPEL, and toggle `bat`, `fd-find`, and
+  `the_silver_searcher` to excluded. The label now starts "1 of 4
+  packages".
+
+Turning the EPEL switch off instead would also leave its `.repo` file and
+key out of the image. If you then took `htop` back, the Containerfile
+would have a `# FIXME:` in place of its install, because nothing in the
+image would say where to get it.
 
 `epel-release` is the one Investigate item. It is excluded by default and
 this tutorial leaves it that way. The EPEL `.repo` files still ship in
-the image, which is how `htop` installs.
+the image because the EPEL switch is on, which is how `htop` installs.
 
 ### Configs: drop what is stale
 
@@ -396,8 +401,8 @@ httpd-2.4.62-13.el9_8.9.aarch64
 ```
 
 `rpm -q` exits with a non-zero status when any package is missing, so
-expect one here. `strace`, `tmux`, `tcpdump`, and `bat` are gone, `htop`
-is back, and `httpd` is installed. The package decisions from Step 5
+expect one here. `strace`, `tmux`, `tcpdump`, and `bat` are gone, and
+`htop` and `httpd` are installed. The package decisions from Step 5
 reached the image.
 
 The config exclusion is different. `/etc/nsswitch.conf.bak` is not in the
@@ -480,7 +485,8 @@ Compare it with the Containerfile inside the scan tarball from Step 1:
   export captures 56: the 57, less `/etc/nsswitch.conf.bak`.
 - Repositories: `epel-release` is repo-less on this host, so the scan
   excludes it by default and neither Containerfile installs it unless you
-  include it in refine. The EPEL repo files still ship.
+  include it in refine. The EPEL repo files ship in both, because the EPEL
+  switch stayed on.
 - Services: the export enables and masks the same units as the scan
   tarball's Containerfile. The recorded excerpt above also enables
   `sshd.service`, because refine used to add an enable for a unit file
