@@ -42,6 +42,8 @@ export interface TaskRow {
   /** Users the jobs run as who are created at provisioning. */
   provisionedUsers: readonly ProvisionedCronUser[];
   jobs: readonly CronLine[];
+  /** A timer's description and command, which search matches. */
+  detail?: string;
 }
 
 /** The outcomes that carry a label: the task will not run in the image. */
@@ -216,5 +218,6 @@ export function taskRow(
     note: item.subtitle ?? undefined,
     outcome: timer?.outcome,
     links: timerLinks(item, timer, configItemId),
+    detail: item.detail?.trim() ? item.detail : undefined,
   };
 }

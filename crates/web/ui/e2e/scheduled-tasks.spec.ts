@@ -214,6 +214,47 @@ test.describe("Scheduled Tasks, every kind of row", () => {
     });
   }
 
+  for (const [width, size] of [
+    ["wide", WIDE_DESKTOP],
+    ["narrow", NARROW_DESKTOP],
+  ] as const) {
+    test(`a timer's details open from the keyboard at a ${width} desktop width`, async ({
+      page,
+    }) => {
+      await page.setViewportSize(size);
+      const local = page.getByRole("button", { name: "Details for driftify-backup.timer" });
+      await page
+        .getByRole("link", {
+          name: "/etc/systemd/system/driftify-backup.timer in Configuration Files",
+        })
+        .focus();
+      await page.keyboard.press("Tab");
+      await expect(local).toBeFocused();
+      await page.keyboard.press("Enter");
+      await expect(local).toHaveAttribute("aria-expanded", "true");
+      await expect(page.getByText("Daily backup job")).toBeVisible();
+
+      const toggle = page.getByRole("button", { name: /^From packages/ });
+      await toggle.focus();
+      await page.keyboard.press("Enter");
+      await page.keyboard.press("Tab"); // To the group's link to Packages.
+      await page.keyboard.press("Tab");
+      const packaged = page.getByRole("button", { name: "Details for fstrim.timer" });
+      await expect(packaged).toBeFocused();
+      const command = page.getByText("--quiet-unsupported");
+      await expect(command).toBeHidden();
+      await page.keyboard.press("Space");
+      await expect(command).toBeVisible();
+      await expect(packaged).toBeFocused();
+      await expectNoViolations(page);
+
+      const row = page.getByTestId("context-item-timer:usr/lib/systemd/system/fstrim.timer");
+      expect(await row.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+      await page.keyboard.press("Space");
+      await expect(command).toBeHidden();
+    });
+  }
+
   test("links wrap under the path when the page is narrow", async ({ page }) => {
     const row = page.getByTestId("context-item-cron:etc/cron.d/backup-daily");
     const title = row.getByText("/etc/cron.d/backup-daily", { exact: true });

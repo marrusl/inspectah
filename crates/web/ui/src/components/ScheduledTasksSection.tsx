@@ -6,6 +6,7 @@ import {
   ExpandableSection,
   Label,
 } from "@patternfly/react-core";
+import { AngleDownIcon, AngleRightIcon } from "@patternfly/react-icons";
 import type {
   CronFileDto,
   CronLine,
@@ -52,7 +53,7 @@ export interface ScheduledTasksSectionProps {
   crontabControls: CrontabControls;
   /** The item id a link to a Configuration path reveals. */
   configItemId: (path: string) => string;
-  /** A row being revealed: its group opens, and all its jobs show. */
+  /** A row being revealed: its group opens, and its jobs and details show. */
   revealItemId?: string;
   /** Opens a row in another section, or the section when given no row. */
   onNavigate: (sectionId: string, itemId?: string) => void;
@@ -189,6 +190,17 @@ function RowLink({
   );
 }
 
+/** Whether a disclosure is open. One that is revealed opens in that render. */
+function useOpenOnReveal(revealed: boolean) {
+  const [expanded, setExpanded] = useState(revealed);
+  const [wasRevealed, setWasRevealed] = useState(revealed);
+  if (revealed !== wasRevealed) {
+    setWasRevealed(revealed);
+    if (revealed) setExpanded(true);
+  }
+  return [expanded, setExpanded] as const;
+}
+
 /** The collapsed group, which opens in the render that reveals its row. */
 function PackageTasks({
   name,
@@ -203,12 +215,7 @@ function PackageTasks({
   onNavigate: ScheduledTasksSectionProps["onNavigate"];
   children: (labelledBy: string) => ReactNode;
 }) {
-  const [expanded, setExpanded] = useState(revealed);
-  const [wasRevealed, setWasRevealed] = useState(revealed);
-  if (revealed !== wasRevealed) {
-    setWasRevealed(revealed);
-    if (revealed) setExpanded(true);
-  }
+  const [expanded, setExpanded] = useOpenOnReveal(revealed);
   const toggleId = `subsection-${FROM_PACKAGES}`;
   return (
     <ExpandableSection
@@ -250,6 +257,9 @@ function TaskRowItem({
   const crontab = crontabControls.rows.find((c) => cronRowId(c.path) === row.id);
   const label = row.outcome && outcomeLabel(row.outcome);
   const outcomeId = `${domId}-outcome`;
+  const detailsId = `${domId}-details`;
+  // A reveal does not say what the search matched, so it always opens them.
+  const [detailsOpen, setDetailsOpen] = useOpenOnReveal(revealed);
   return (
     <div
       role="listitem"
@@ -271,11 +281,24 @@ function TaskRowItem({
             describedBy={outcomeId}
           />
         )}
-        {row.links.length > 0 && (
+        {(row.links.length > 0 || row.detail !== undefined) && (
           <div className="inspectah-task__links">
             {row.links.map((link) => (
               <RowLink key={link.name} link={link} onNavigate={onNavigate} />
             ))}
+            {row.detail !== undefined && (
+              <Button
+                variant="link"
+                isInline
+                icon={detailsOpen ? <AngleDownIcon /> : <AngleRightIcon />}
+                aria-label={`Details for ${row.title}`}
+                aria-expanded={detailsOpen}
+                aria-controls={detailsId}
+                onClick={() => setDetailsOpen((open) => !open)}
+              >
+                Details
+              </Button>
+            )}
           </div>
         )}
         {row.outcome && (
@@ -307,6 +330,16 @@ function TaskRowItem({
       </div>
       {row.jobs.length > 0 && (
         <JobLines path={row.title} jobs={row.jobs} revealed={revealed} />
+      )}
+      {/* Always in the document, so `aria-controls` names an element. */}
+      {row.detail !== undefined && (
+        <pre
+          id={detailsId}
+          className="inspectah-context-row__detail"
+          hidden={!detailsOpen}
+        >
+          {row.detail}
+        </pre>
       )}
     </div>
   );

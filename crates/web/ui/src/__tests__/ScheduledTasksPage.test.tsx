@@ -13,7 +13,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import App from "../App";
-import type { ViewResponse } from "../api/types";
+import type { ReferenceSection, ViewResponse } from "../api/types";
 import { recordedOp, recordedSections, recordedView } from "./fixtures/recorded";
 
 const RECORDED = import.meta.glob<{ default: unknown }>(
@@ -26,6 +26,7 @@ const APPUSER_LINE = /appuser is created when the machine is provisioned/;
 
 let session: string;
 let view: ViewResponse;
+let sections: ReferenceSection[];
 /** What the next op answers; Undo answers with the view before it. */
 let nextView: ViewResponse;
 let undoView: ViewResponse;
@@ -35,6 +36,7 @@ let viewRequests: number;
 function serve(name: string) {
   session = name;
   view = recordedView(name);
+  sections = recordedSections(name);
 }
 
 beforeEach(() => {
@@ -48,7 +50,7 @@ beforeEach(() => {
       viewRequests += 1;
       return view;
     },
-    "/api/snapshot/sections": () => recordedSections(session),
+    "/api/snapshot/sections": () => sections,
     "/api/viewed": () => ({ ids: [] }),
     "/api/ops": () => [],
     "/api/op": () => (view = nextView),
@@ -77,6 +79,11 @@ const timer = (name: string) => task(`timer:etc/systemd/system/${name}.timer`);
 const list = (name: string | RegExp) => screen.getByRole("list", { name });
 const announcer = () => screen.getByTestId("scheduled-tasks-announcer");
 const fromPackages = () => screen.getByRole("button", { name: /^From packages/ });
+const details = (name: string) =>
+  screen.getByRole("button", { name: `Details for ${name}.timer` });
+/** What a timer's button opens, whether or not it is open. */
+const detailText = (name: string) =>
+  document.getElementById(details(name).getAttribute("aria-controls")!);
 const jobs = (path: string) =>
   within(list(`Jobs in ${path}`)).getAllByRole("listitem");
 
@@ -455,7 +462,80 @@ describe("a row's links open the row that decides it", () => {
   });
 });
 
+describe("a timer's details", () => {
+  it.each([
+    ["driftify-backup", "Daily backup job\n/usr/local/bin/backup.sh"],
+    ["logrotate", "Daily rotation of log files\n/usr/sbin/logrotate /etc/logrotate.conf"],
+  ])("open and close from the keyboard for %s, with focus kept", async (name, text) => {
+    await openTasks("scheduled-rhel10");
+    await userEvent.click(fromPackages());
+    const button = details(name);
+    const expectOpen = (open: boolean) => {
+      expect(button).toHaveAttribute("aria-expanded", String(open));
+      const content = detailText(name)!;
+      expect(content.textContent).toBe(text);
+      expect(content.hidden).toBe(!open);
+      expect(button).toHaveFocus();
+    };
+    expect(button).toHaveTextContent(/^Details$/);
+    button.focus();
+    expectOpen(false);
+    await userEvent.keyboard("{Enter}");
+    expectOpen(true);
+    await userEvent.keyboard(" ");
+    expectOpen(false);
+    expect(announcer()).toHaveTextContent(/^$/);
+  });
+
+  it("are on every timer that has them, after its links, and on no other row", async () => {
+    serve("scheduled-rhel10");
+    const local = sections
+      .find((s) => s.id === "scheduled_tasks")!
+      .subsections!.find((g) => g.id === "local_timers")!;
+    local.items.find((i) => i.title === "driftify-backup")!.detail = null;
+    render(<App />);
+    await openSection(/^Scheduled Tasks/);
+    await heading();
+    await userEvent.click(fromPackages());
+
+    const withButton = screen
+      .getAllByRole("button", { name: /^Details for / })
+      .map((button) => button.closest("[data-testid]")!.getAttribute("data-testid")!);
+    expect(withButton).toHaveLength(16);
+    expect(withButton.every((id) => id.startsWith("context-item-timer:"))).toBe(true);
+    expect(within(timer("driftify-backup")).queryByRole("button")).toBeNull();
+
+    const report = timer("myapp-report");
+    const stops = Array.from(report.querySelectorAll("a, button"));
+    expect(stops).toHaveLength(3);
+    expect(stops[2]).toBe(details("myapp-report"));
+
+    // Row places, not host text, and no id twice.
+    const ids = screen
+      .getAllByRole("button", { name: /^Details for / })
+      .map((button) => button.getAttribute("aria-controls")!);
+    expect(new Set(ids).size).toBe(16);
+    expect(ids.every((id) => /^task-[a-z_]+-\d+-details$/.test(id))).toBe(true);
+  });
+});
+
 describe("global search", () => {
+  it("opens the details of a timer that only they match, and lets them close", async () => {
+    serve("scheduled-rhel10");
+    render(<App />);
+    await search("--quiet-unsupported", "timer:usr/lib/systemd/system/fstrim.timer");
+    expect(details("fstrim")).toHaveAttribute("aria-expanded", "true");
+    expect(detailText("fstrim")).toBeVisible();
+    expect(detailText("fstrim")).toHaveTextContent("--quiet-unsupported");
+    // Only the row it opened.
+    expect(details("logrotate")).toHaveAttribute("aria-expanded", "false");
+
+    await userEvent.click(details("fstrim"));
+    expect(detailText("fstrim")).not.toBeVisible();
+    await search("--quiet-unsupported", "timer:usr/lib/systemd/system/fstrim.timer");
+    expect(detailText("fstrim")).toBeVisible();
+  });
+
   it("opens the packages' own tasks and focuses the row", async () => {
     serve("scheduled-rhel10");
     render(<App />);

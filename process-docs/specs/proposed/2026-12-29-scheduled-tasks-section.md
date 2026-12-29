@@ -72,6 +72,8 @@ driftify-backup.timer                  03:00      -> Configuration Files
 
 **Job lines** show the schedule, user and command as the file has them. A personal crontab has no user column. A file with more than five jobs shows five and a "Show N more" button; a row that search or a link reveals shows them all. A script directory row shows its period instead.
 
+**Timer details.** A timer with a description or a command, in Local timers and in From packages, has a "Details" button that shows them. It is closed until the operator opens it, and open on a row that search or a link reveals, because search matches that text.
+
 ## 3. What each row says
 
 (Label) is a compact outline PatternFly `Label`. "Not carried" is grey, as in Systemd units (`unitOutcome.ts`). "Nothing runs it" is orange, because the operator can fix it. Everything else is plain text.
@@ -199,7 +201,7 @@ Measured on both releases with hand-written files: jobs run as the right user, a
 | Sidebar count | Same rule, the number of switches: one per personal crontab that can be carried, 1 on the RHEL 10 fixture. With none it is 0, which marks the section as needing no decision. |
 | Exclude all | Switches off the personal crontabs and nothing else. With none, the menu is not offered, by the existing `batch_exclude_targets` rule. |
 | Undo, redo | The switch sends `SetInclude` on `CronJob`, through `usePendingGuard`. The op is refused for any path that is not a personal crontab. |
-| Global search | Every row, by path, user, schedule or command. A result in "From packages" opens the group in the same render, as `MachineStateGroup` does. A revealed cron row shows all its job lines. |
+| Global search | Every row, by path, user, schedule or command. A result in "From packages" opens the group in the same render, as `MachineStateGroup` does. A revealed cron row shows all its job lines, and a revealed timer its details. |
 | Deep links | `#scheduled_tasks` and the `cron:`, `timer:`, `timer-instance:` and `at:` row ids are unchanged. |
 | Links out | "Configuration Files" opens and focuses that file's row (`navigateToConfig`). No link when there is no row. |
 | Empty page | The existing empty state. With only package rows, the intro and the collapsed group. |
@@ -207,7 +209,7 @@ Measured on both releases with hand-written files: jobs run as the right user, a
 ## 7. Keyboard, screen reader and layout
 
 - **On opening the section,** focus goes to the `h2` (add `scheduled_tasks` to `HEADING_FOCUS_SECTIONS`).
-- **Tab order** is reading order: each row's switch, links, then "Show N more". Rows are `tabIndex={-1}`, for reveal only. Collapsed rows are `hidden`.
+- **Tab order** is reading order: each row's switch, links, a timer's "Details" button, then "Show N more". Rows are `tabIndex={-1}`, for reveal only. Collapsed rows are `hidden`.
 - **Headings and lists:** `h2`, then one `h3` per group. Each group is a list named by its heading, and each file's jobs are a list named "Jobs in {path}". "From packages" is an `h3` holding a button with `aria-expanded` and `aria-controls`.
 - **Switch:** `DispositionControl`, a native checkbox that Space toggles, named "Carry {path}" and described by the row's outcome text. Links name their row, for example "/etc/crontab in Configuration Files". DOM ids come from row indexes, not host text.
 - **After a change,** one polite live region says the new outcome with its path. Nothing is announced on load.
