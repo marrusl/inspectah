@@ -147,7 +147,7 @@ export function NotCarriedGroup({
   // The browser drops focus to the body when the pending Include is
   // disabled. When that request settles, give focus back to the Include:
   // on failure the row stays and focus is where it was; on success the row
-  // leaves at the refetch and the effect below moves focus on. As in
+  // leaves with the new view and the effect below moves focus on. As in
   // MachineStateGroup, only if nothing else has taken focus meanwhile.
   useEffect(() => {
     const included = includedRef.current;
@@ -163,7 +163,7 @@ export function NotCarriedGroup({
     if (button && !button.hasAttribute("disabled")) button.focus();
   }, [pendingKeys]);
 
-  // An included row leaves the list when the view refetches, taking its
+  // An included row leaves the list with the new view, taking its
   // focused Include button with it. Move focus on, but only if it fell to
   // the body: a user who moved on keeps their place. A row still listed
   // once its request has settled was not included, so stop tracking it.

@@ -81,7 +81,7 @@ test.describe("Containerfile panel", () => {
     const code = page.locator(".inspectah-cf-panel__code");
     await expect(code).toContainText(HTTPD_INSTALL_LINE);
 
-    // Wire sequence: next GET /api/view returns after-exclude: httpd leaves
+    // Wire sequence: the op answers with after-exclude: httpd leaves
     // the install list, and its unit's enable is omitted with the reason.
     await mockSequence(
       page,
@@ -99,7 +99,7 @@ test.describe("Containerfile panel", () => {
     );
     await toggle.click({ force: true });
 
-    // After refetch, httpd is no longer installed, and its unit says why
+    // With that view, httpd is no longer installed, and its unit says why
     await expect(code).not.toContainText(HTTPD_INSTALL_LINE, { timeout: 5000 });
     await expect(code).toContainText("# Omitted: httpd.service (package 'httpd' was excluded)");
   });

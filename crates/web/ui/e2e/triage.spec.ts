@@ -26,7 +26,7 @@ test.describe("Triage workflow", () => {
   });
 
   // ── 1. Package toggle ─────────────────────────────────────────────
-  test("package toggle — stats update via GET refetch", async ({ page }) => {
+  test("package toggle — stats update from the answer", async ({ page }) => {
     const statsBar = page.locator(".inspectah-statsbar");
     await expect(statsBar.getByText(/Packages:\s*4 included/)).toBeVisible();
 
@@ -52,7 +52,7 @@ test.describe("Triage workflow", () => {
   });
 
   // ── 2. Config toggle ──────────────────────────────────────────────
-  test("config toggle — stats update via GET refetch", async ({ page }) => {
+  test("config toggle — stats update from the answer", async ({ page }) => {
     // Navigate to Config Files section
     await sidebarLink(page.locator(".inspectah-layout__sidebar"), "Configuration Files").click();
 
@@ -81,7 +81,7 @@ test.describe("Triage workflow", () => {
     await toggle.click({ force: true });
 
     // The recording is the view after excluding this file, so the count
-    // moves only when the refetched view carries the config change.
+    // moves only when the view shown carries the config change.
     await expect(
       statsBar.getByText(/Configs:\s*1 included \/ 2 excluded/),
     ).toBeVisible({ timeout: 5000 });

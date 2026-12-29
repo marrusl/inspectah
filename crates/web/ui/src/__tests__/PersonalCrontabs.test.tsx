@@ -41,6 +41,10 @@ const refused: Reply = { status: 500, body: { error: "connection reset" } };
 
 let view: ViewResponse;
 let ops: unknown[];
+/** How many times the page asked for the view. */
+let viewRequests: number;
+/** What a view request gets instead of the view, while set. */
+let interceptView: (() => Promise<Reply>) | undefined;
 /** Settles the op request in flight. */
 let settle: (reply: Reply) => void;
 
@@ -49,6 +53,8 @@ beforeEach(() => {
   // One applied op, so Undo and Reset to defaults are offered.
   view.stats = { ...view.stats, ops_applied: 1, can_undo: true };
   ops = [];
+  viewRequests = 0;
+  interceptView = undefined;
   settle = () => {
     throw new Error("no op is in flight");
   };
@@ -73,6 +79,10 @@ beforeEach(() => {
         });
         if (reply.status === 200) view = reply.body as ViewResponse;
         return answer(reply);
+      }
+      if (url === "/api/view") {
+        viewRequests += 1;
+        if (interceptView) return answer(await interceptView());
       }
       const routes: Record<string, () => unknown> = {
         "/api/health": () => body("health"),
@@ -165,6 +175,23 @@ describe("a personal crontab's switch", () => {
     expect(control).toBeEnabled();
   });
 
+  // The answer to the change is the view to show: another request for it
+  // can be slow or fail, and the switch is enabled by then.
+  it.each([
+    { later: "is not answered", reply: () => new Promise<Reply>(() => {}) },
+    { later: "fails", reply: async () => refused },
+  ])("shows the answer when a later view request $later", async ({ reply }) => {
+    render(<App />);
+    const control = await openScheduledTasks();
+    await press(control);
+    interceptView = reply;
+    await act(async () =>
+      settle({ status: 200, body: recordedOp("row-families-crontab-excluded") }),
+    );
+    await waitFor(() => expect(control).toBeEnabled());
+    expect(control).not.toBeChecked();
+  });
+
   it("shows the unresolved credential hint beside it", async () => {
     const row = view.cron_files.find((c) => c.path === CRONTAB);
     row?.advisories?.push({ key: "unresolved_redaction_hint" });
@@ -244,6 +271,7 @@ describe("a personal crontab's failed request", () => {
       ...recordedOp("row-families-crontab-excluded"),
       generation: view.generation + 1,
     };
+    viewRequests = 0;
     await act(async () =>
       settle({
         status: 422,
@@ -254,6 +282,7 @@ describe("a personal crontab's failed request", () => {
       await screen.findByText("Nothing to change: the crontab is already left out."),
     ).toBeInTheDocument();
     await waitFor(() => expect(control).not.toBeChecked());
+    expect(viewRequests).toBe(1);
   });
 });
 

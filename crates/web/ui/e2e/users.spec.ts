@@ -14,8 +14,8 @@ const __dirname = path.dirname(__filename);
 const FIXTURES_DIR = path.join(__dirname, "fixtures");
 
 /**
- * The POST to /api/local-user-delivery, and the view refetch that follows
- * it, answer with the view at Image.
+ * The POST to /api/local-user-delivery, and any later view request,
+ * answer with the view at Image.
  */
 async function mockImageDelivery(page: Page) {
   await mockSequence(
@@ -86,7 +86,7 @@ test.describe("Users & Groups", () => {
     ]);
     expect(request.postDataJSON()).toEqual({ delivery: "image" });
 
-    // The refetched view has the switch at Image.
+    // The view it answers with has the switch at Image.
     await expect(image).toBeChecked();
     await expect(warning).toBeVisible();
   });

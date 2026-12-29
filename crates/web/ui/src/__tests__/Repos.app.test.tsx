@@ -130,6 +130,37 @@ describe("a package whose repo the export no longer carries", () => {
   });
 });
 
+describe("a repository's switch", () => {
+  it.each([
+    { later: "is not answered", reply: () => new Promise<never>(() => {}) },
+    {
+      later: "fails",
+      reply: () => Promise.reject(new TypeError("Failed to fetch")),
+    },
+  ])("shows the answer when a later view request $later", async ({ reply }) => {
+    const kept = fixture("repos.view") as { generation: number };
+    const excluded = fixture("repos-excluded.view") as { generation: number };
+    excluded.generation = kept.generation + 1;
+    serve(kept, excluded);
+    render(<App />);
+    const baseos = await screen.findByTestId("repo-bar-row-baseos");
+    const control = within(baseos).getByRole("switch");
+    expect(control).toBeChecked();
+
+    const answered = globalThis.fetch;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((url: string, init?: RequestInit) =>
+        url === "/api/view" ? reply() : answered(url, init),
+      ),
+    );
+    await userEvent.click(control);
+    await waitFor(() => expect(posts).toHaveLength(1));
+    await waitFor(() => expect(control).toBeEnabled());
+    expect(control).not.toBeChecked();
+  });
+});
+
 describe("the preview of a package whose repo the export no longer carries", () => {
   it("shows the carriage-only FIXME naming the switch that restores it", () => {
     const { containerfile_preview } = fixture("repos-excluded.view") as {

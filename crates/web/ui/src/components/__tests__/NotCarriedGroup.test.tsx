@@ -300,10 +300,10 @@ describe("NotCarriedGroup", () => {
     expect(scroll).toHaveBeenCalledTimes(1);
   });
 
-  // Including a package takes its row off the list once the view refetches,
-  // so the focused Include button leaves the page; focus must not fall to
-  // the body. The real order: the request is pending, it settles, then the
-  // refetched view drops the row.
+  // Including a package takes its row off the list with the view the
+  // request answers with, so the focused Include button leaves the page;
+  // focus must not fall to the body. The real order: the request is
+  // pending, the new view drops the row, then the request settles.
   describe("focus after Include removes its row", () => {
     const notable = row("firewalld", "noarch", ["firewalld.service"]);
     const rest = ["python3-firewall", "atop", "zsh"].map((n) =>
@@ -325,7 +325,7 @@ describe("NotCarriedGroup", () => {
 
     /**
      * Presses Include on `name` from the keyboard, then plays the request
-     * out: pending, settled, and the view `after` (unchanged on failure).
+     * out: pending, the view `after` (unchanged on failure), and settled.
      */
     async function includeByKeyboard(
       rows: NotCarriedRow[],
@@ -346,7 +346,7 @@ describe("NotCarriedGroup", () => {
       // (jsdom's blur() ignores a button already disabled).
       button.blur();
       rerender(page(rows, [key]));
-      rerender(page(rows));
+      rerender(page(after, [key]));
       rerender(page(after));
       return { rerender };
     }

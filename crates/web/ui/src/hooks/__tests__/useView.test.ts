@@ -158,10 +158,8 @@ describe("useView", () => {
     expect(result.current.data).toEqual(newer);
   });
 
-  // A refused repo op's recovery reaches the view through `invalidate`
-  // (App passes MainContent `onViewUpdate={() => view.invalidate()}`), as
-  // the next op's update does, so the two fetches can answer either way
-  // round.
+  // Two Undos in a row each refetch through `invalidate`, so the two
+  // fetches can answer either way round.
   it("an older fetch answering after a newer one leaves the newer view shown", async () => {
     const answers = holdFetches();
     const { result } = renderHook(() => useView());

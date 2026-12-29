@@ -43,6 +43,12 @@ runGuarded(key, () =>
   value containing a separator can collide. A single-field identity in an
   instance that holds one kind can be the field itself. `name.arch` is
   safe because an RPM arch never contains a dot.
+- **Publish the view the request answered with.** `MainContent`'s
+  `onViewUpdate` is App's `view.publish` (`useView.ts`), which shows the
+  view in the same render the guard releases in and never replaces a newer
+  generation. Refetching instead leaves the control enabled at its old
+  value until the fetch lands, and for good if it fails. So pass
+  `onViewUpdate` only a view the server sent.
 - **Put the success and error handling inside the request.** The key is
   released in a `finally` after them, on success and on failure, so the
   control re-enables for a retry. If the request factory throws instead of

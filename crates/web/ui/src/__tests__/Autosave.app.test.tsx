@@ -2,7 +2,7 @@
 /**
  * The save state in both apps (autosave spec § 2.4 to § 3): a change whose
  * response says the save failed shows the alert and the toolbar label even
- * when the refetch after it fails, the alert is the first thing in the
+ * when a refetch after it fails, the alert is the first thing in the
  * main content, and focus goes to the main content when the alert leaves
  * with its button focused. `fetch` is the only thing replaced, so the real
  * client records each view.
@@ -121,7 +121,7 @@ describe("single host", () => {
     await userEvent.click(await screen.findByRole("checkbox", { name: "tool-a.x86_64" }));
   }
 
-  it("shows a failure a direct change reports, though the refetch fails", async () => {
+  it("shows a failure a direct change reports", async () => {
     render(<App />);
     await toggleToolA();
     const button = await alertButton();

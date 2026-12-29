@@ -1086,7 +1086,11 @@ function SingleHostApp({
                 loading={viewLoading}
                 viewData={view.data}
                 sections={sections.data}
-                onViewUpdate={() => view.invalidate()}
+                // Every section passes the view a change or a refetch
+                // answered with. A refetch here would leave the control
+                // enabled at its old value until it landed, and for good
+                // if it failed.
+                onViewUpdate={view.publish}
                 onMutationError={onSectionMutationError}
                 sectionSearchOpen={sectionSearchOpen}
                 onSectionSearchClose={onSectionSearchClose}

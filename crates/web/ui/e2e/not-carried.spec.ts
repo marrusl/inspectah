@@ -62,8 +62,8 @@ const FAILURE = {
 
 test.describe("Not carried", () => {
   // The single-host view the server would send, with only the not-carried
-  // fields varying. Stateful: an include changes what GET /api/view returns,
-  // since the packages view refetches after an op.
+  // fields varying. Stateful: an include changes what POST /api/op and
+  // GET /api/view return.
   let current: Record<string, unknown>;
   let opBodies: unknown[];
 
