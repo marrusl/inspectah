@@ -69,9 +69,8 @@ adjustments artifact. No canvas, no TUI.
 ### Factor Build
 
 The 1.x flagship. A `crates/factor/` depending on core only, consuming
-the published refined-aggregate contract, with the canvas UI as its own
-bundle. Role archives and the editor UI live here. Factor output
-formats sit outside the 1.0 stability promise.
+refined aggregates, with the canvas UI as its own bundle. Role archives
+and the editor UI live here.
 
 ## Parked
 
