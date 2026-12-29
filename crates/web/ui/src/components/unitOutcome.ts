@@ -396,7 +396,10 @@ export function linkLabel(link: Pick<ManualLinkView, "cause" | "relation" | "not
       : "Only the vendor unit names it";
   }
   if (link.cause === "host_install_only" && leavesOutFiles(link)) {
-    return `${NOT_CARRIED}: only this host's files name it`;
+    // As above: for a pair, "only this host's files" can be false.
+    return link.relation === "also"
+      ? `${NOT_CARRIED}: the vendor unit does not pair them`
+      : `${NOT_CARRIED}: only this host's files name it`;
   }
   return NOT_CARRIED;
 }

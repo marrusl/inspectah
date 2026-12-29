@@ -432,6 +432,7 @@ describe("search finds the notes and labels a row shows, and no hidden one (§ 6
   const OMITTED = ["# Omitted: a.service links (excluded from the export)"];
   it.each<[string, Partial<ManualLinkView>, string]>([
     ["left out", { cause: "host_install_only", advisories: OMITTED, not_applied: [FILE] }, "not carried: only this host's files name it"],
+    ["left-out Also=", { cause: "host_install_only", relation: "also", advisories: OMITTED, not_applied: [FILE] }, "not carried: the vendor unit does not pair them"],
     ["vendor-only", { cause: "vendor_install_only" }, "only the vendor unit names it"],
     ["vendor-only Also=", { cause: "vendor_install_only", relation: "also" }, "vendor unit pairs them, the host's does not"],
   ])("holds a %s link's label, and not on a link without it", (_case, over, label) => {
