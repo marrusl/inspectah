@@ -666,6 +666,17 @@ Compose files get two passes. The compose scrubber rewrites credentials by its o
     Secret's name under `pullSecret` or `secretKey`, which can hold the
     credential itself, and the path in `SecureBootPrivateKey=` in
     `uki.conf`.
+- **Assignments quoted whole**: in `Environment="DB_PASSWORD=two words"`
+  the value is redacted up to the closing quote, which stays. So it is
+  after `export`, `declare`, `env`, `-e` and `--env`, and in a YAML list
+  item (`- "DB_PASSWORD=two words"`). Anywhere else the quoted text can be
+  a command, as in `sh -c "DB_PASSWORD=x agent --run"`, and only the first
+  word is redacted. Known limits:
+  - In a list on one line or in JSON (`["DB_PASSWORD=two words"]`), the
+    words after the first stay.
+  - A YAML list item that is a command starting with such an assignment is
+    replaced to its closing quote, unless the item before it is `-c`.
+  - A value of one word loses its closing quote.
 - **Flags left as written**: the argument of a credential flag stays when
   it is a variable such as `$TOKEN`, an unquoted word that starts with `-`
   (it reads as the next flag), a slot in a template or usage text

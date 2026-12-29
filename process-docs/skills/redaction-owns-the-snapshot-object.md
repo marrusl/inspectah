@@ -781,6 +781,15 @@ the finding loses its name and the line its comment. A name
 added to `credential_keys!` that is also a flag's (`passphrase`) must leave
 the flag to the flag pattern, or `--passphrase=$PW` loses its variable.
 
+**A quoted text that starts with an assignment can be a command.**
+`Environment="DB_PASSWORD=two words"` holds one value and
+`sh -c "DB_PASSWORD=x agent --run"` a command, and only what is before the
+quote tells them apart (`is_quoted_assignment`). The whole text goes only
+where that says an assignment follows; elsewhere the generic pattern takes
+the first word. That pattern also takes the closing quote of a one-word
+value, and the merge of overlapping spans keeps it, so a new pattern for
+quoted text can add to a span and never shorten one.
+
 **A flag's name does not say that a credential follows.** The flag
 patterns (`credential_flag`) take their names from `credential_keys!`
 through `flag_credential_keys!`, so a key added there is read as a flag

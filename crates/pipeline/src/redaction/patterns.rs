@@ -921,6 +921,13 @@ pub(crate) static PATTERNS: LazyLock<Vec<SecretPattern>> = LazyLock::new(|| {
             r"(?:requirepass|rootpw(?:[ \t]+--[a-z\-]+)*)[ \t]+",
             WORD_VALUE,
         ),
+        // An assignment quoted whole, as in `Environment="DB_PASSWORD=two
+        // words"`. The generic pattern's `\S+` stops at the first space
+        // there and shipped the rest. The secret ends before the closing
+        // quote, or with the line if there is none. A one-word value still
+        // loses that quote to the generic pattern.
+        quoted_assignment("\"", r#"[^"\\\r\n]|\\[^\r\n]?"#),
+        quoted_assignment("'", r"[^'\\\r\n]|\\[^\r\n]?|''"),
     ]
 });
 
@@ -968,6 +975,61 @@ fn credential_directive(directive: &str, value: &str) -> SecretPattern {
         paths: None,
         remediation: "Use environment variables or a secrets manager instead of inline passwords",
     }
+}
+
+/// A pattern for the value of a credential assignment that is quoted whole
+/// with `quote`, its value made of `character`s.
+fn quoted_assignment(quote: &str, character: &str) -> SecretPattern {
+    SecretPattern {
+        regex: Regex::new(&format!(
+            "(?i){quote}[a-z0-9_]*{}=(?P<{SECRET_GROUP}>(?:{character})+)",
+            credential_key!()
+        ))
+        .expect("a quoted assignment pattern compiles"),
+        accept: Some(is_quoted_assignment),
+        ..credential_directive("", "")
+    }
+}
+
+/// The words before a quoted assignment that say it is one: shell commands
+/// and the options of `declare` and podman.
+const ASSIGNMENT_OPENERS: &[&str] = &["export", "declare", "-x", "env", "-e", "--env"];
+
+/// Whether a quoted text that starts with a credential assignment is that
+/// assignment alone and not a command (`sh -c "DB_PASSWORD=x agent --run"`),
+/// where what follows the first word is no password. It is after a unit's
+/// `Environment=`, after one of [`ASSIGNMENT_OPENERS`] with nothing but
+/// other assignments between, and as a list item, unless the item before is
+/// a shell's `-c`.
+fn is_quoted_assignment(content: &str, caps: &Captures<'_>) -> bool {
+    let Some(whole) = caps.get(0) else {
+        return false;
+    };
+    let line = joined_line_before(content, whole.start());
+    let opens = |word: &str| {
+        let name = word.rsplit(['/', '=']).next().unwrap_or(word);
+        ASSIGNMENT_OPENERS.contains(&name)
+    };
+    let sets_environment = if line.trim() == "-" {
+        let before = content[..whole.start()].trim_end_matches([' ', '\t', '-']);
+        let item = before.trim_end().trim_end_matches(['"', '\'']);
+        let flag = item.rsplit([' ', '\t', '\n', '"', '\'']).next();
+        !flag.is_some_and(|flag| flag.starts_with('-') && flag.ends_with('c'))
+    } else if let Some((key, items)) = line.split_once('=')
+        && key.trim().ends_with("Environment")
+    {
+        items.is_empty() || items.ends_with(char::is_whitespace)
+    } else if let Some(option) = line.strip_suffix('=') {
+        option.ends_with("--env")
+    } else {
+        line.ends_with(char::is_whitespace)
+            && line
+                .split_whitespace()
+                .rev()
+                .find(|word| opens(word) || !word.contains('='))
+                .is_some_and(opens)
+    };
+    sets_environment && is_no_other_value(content, caps)
 }
 
 /// Whether the word after a credential directive is a credential. An empty

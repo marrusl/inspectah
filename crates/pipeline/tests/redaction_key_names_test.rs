@@ -278,6 +278,141 @@ fn an_exception_for_one_name_does_not_cover_another() {
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
+/// The value of an assignment that is quoted whole goes to its closing
+/// quote, which stays, where the line sets an environment.
+#[test]
+fn the_whole_value_of_a_quoted_assignment_is_redacted() {
+    const COMPOSE: &str = "/srv/app/compose.yaml";
+    let mut failures = Vec::new();
+    for (path, input, want) in [
+        (
+            UNIT,
+            r#"Environment="DB_PASSWORD=CEDAR9 MAPLE9""#,
+            r#"Environment="DB_PASSWORD=@""#,
+        ),
+        (
+            UNIT,
+            r#"Environment="DB_PASSWORD=CEDAR9 MAPLE9" "OTHER=x y""#,
+            r#"Environment="DB_PASSWORD=@" "OTHER=x y""#,
+        ),
+        (
+            UNIT,
+            r#"Environment="OTHER=x y" 'dbPassword=CEDAR9 MAPLE9' X=1"#,
+            r#"Environment="OTHER=x y" 'dbPassword=@' X=1"#,
+        ),
+        (
+            UNIT,
+            "Environment = \"A=b\" \\\n  \"DB_PASSWORD=CEDAR9 MAPLE9\"\nUser=x",
+            "Environment = \"A=b\" \\\n  \"DB_PASSWORD=@\"\nUser=x",
+        ),
+        (
+            UNIT,
+            r#"Environment="DB_PASSWORD=CEDAR9 \"MAPLE9 OAK9\" RIVER9" "X=1""#,
+            r#"Environment="DB_PASSWORD=@" "X=1""#,
+        ),
+        (
+            UNIT,
+            r"Environment='DB_PASSWORD=CEDAR9 it\'s MAPLE9' 'X=1'",
+            "Environment='DB_PASSWORD=@' 'X=1'",
+        ),
+        (
+            "/etc/systemd/system.conf.d/env.conf",
+            r#"DefaultEnvironment="DB_PASSWORD=CEDAR9 MAPLE9""#,
+            r#"DefaultEnvironment="DB_PASSWORD=@""#,
+        ),
+        (
+            UNIT,
+            r#"ExecStart=/usr/bin/env "DB_PASSWORD=CEDAR9 MAPLE9" /usr/bin/agent -v"#,
+            r#"ExecStart=/usr/bin/env "DB_PASSWORD=@" /usr/bin/agent -v"#,
+        ),
+        (
+            UNIT,
+            r#"ExecStart=podman run -e "DB_PASSWORD=CEDAR9 MAPLE9" --env='API_TOKEN=x' img"#,
+            r#"ExecStart=podman run -e "DB_PASSWORD=REDACTED_PASSWORD_2" --env='API_TOKEN=@ img"#,
+        ),
+        (
+            SCRIPT,
+            r#"podman run --env="DB_PASSWORD=CEDAR9 MAPLE9" img"#,
+            r#"podman run --env="DB_PASSWORD=@" img"#,
+        ),
+        (
+            SCRIPT,
+            r#"export "DB_PASSWORD=CEDAR9 MAPLE9" && agent "x y""#,
+            r#"export "DB_PASSWORD=@" && agent "x y""#,
+        ),
+        (
+            SCRIPT,
+            "  export X=1 'DB_PASSWORD=CEDAR9 MAPLE9'",
+            "  export X=1 'DB_PASSWORD=@'",
+        ),
+        (
+            SCRIPT,
+            r#"declare -x "DB_PASSWORD=CEDAR9 MAPLE9""#,
+            r#"declare -x "DB_PASSWORD=@""#,
+        ),
+        (
+            COMPOSE,
+            "environment:\n  - \"DB_PASSWORD=CEDAR9 MAPLE9\"\n  - 'X=1'",
+            "environment:\n  - \"DB_PASSWORD=@\"\n  - 'X=1'",
+        ),
+        // One word loses its closing quote, as it did.
+        (
+            UNIT,
+            r#"Environment="DB_PASSWORD=CEDAR9""#,
+            r#"Environment="DB_PASSWORD=@"#,
+        ),
+        // A command is no assignment: what follows its first word is no
+        // password.
+        (
+            UNIT,
+            r#"ExecStart=/bin/sh -c "DB_PASSWORD=CEDAR9 agent --run""#,
+            r#"ExecStart=/bin/sh -c "DB_PASSWORD=@ agent --run""#,
+        ),
+        (
+            SCRIPT,
+            r#"export X=1; sh -c "DB_PASSWORD=CEDAR9 agent --run""#,
+            r#"export X=1; sh -c "DB_PASSWORD=@ agent --run""#,
+        ),
+        (
+            SCRIPT,
+            r#"env X=1 sh -ec 'DB_PASSWORD=CEDAR9 agent --run'"#,
+            r#"env X=1 sh -ec 'DB_PASSWORD=@ agent --run'"#,
+        ),
+        (
+            SCRIPT,
+            r#"export CMD="DB_PASSWORD=CEDAR9 agent --run""#,
+            r#"export CMD="DB_PASSWORD=@ agent --run""#,
+        ),
+        (
+            YAML,
+            "command:\n  - sh\n  - -c\n  - \"DB_PASSWORD=CEDAR9 agent --run\"",
+            "command:\n  - sh\n  - -c\n  - \"DB_PASSWORD=@ agent --run\"",
+        ),
+        (
+            YAML,
+            "args:\n- \"-ec\"\n- 'DB_PASSWORD=CEDAR9 agent --run'",
+            "args:\n- \"-ec\"\n- 'DB_PASSWORD=@ agent --run'",
+        ),
+    ] {
+        let (text, _) = redacted(path, input);
+        if text != want.replace('@', PW) {
+            failures.push(format!("{path}: {input}\n  gave {text}"));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+
+    let secrets = ["CEDAR9", "MAPLE9"].map(str::to_owned);
+    for (path, input) in [
+        (UNIT, r#"Environment="DB_PASSWORD=CEDAR9 MAPLE9""#),
+        (SCRIPT, r#"export "DB_PASSWORD=CEDAR9 MAPLE9""#),
+    ] {
+        let mut snapshot = config_snapshot(path, input);
+        redact(&mut snapshot, &RedactOptions::default());
+        let survivors = survivors(&snapshot, &secrets);
+        assert!(survivors.is_empty(), "{}", survivors.join("\n"));
+    }
+}
+
 /// A reference and a placeholder under the new names do what they do under
 /// `password`: a key's value is replaced whatever it is.
 #[test]
