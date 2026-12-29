@@ -792,8 +792,11 @@ that ends an unquoted password (`--password x,`) stays, since a list or a
 sentence ends a word the same way. A list item is a pattern for each way to quote it
 (`flag_in_list`), with the quotes outside the secret, and all of them go
 through `is_flag_value`, so an exception holds in a list as it does in a
-command. The generic key pattern still takes `\S+` after `=`, so
-`sh -c "agent --password=x"` loses its closing quote.
+command. With `=`, the generic key pattern matches the flag too, and its
+`\S+` runs on past the argument; `is_left_to_the_flag_pattern` drops that
+match, but only when the flag pattern replaces the same value. So what the
+flag pattern leaves (`--password=$PW`, `"--password=" + pw`) is still
+replaced as any key's value is.
 
 **A quote right after a flag is told by what is before it.** In
 `"agent --password " + pw` it closes a string, and a placeholder there

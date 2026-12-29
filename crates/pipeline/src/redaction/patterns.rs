@@ -320,7 +320,7 @@ pub(crate) static PATTERNS: LazyLock<Vec<SecretPattern>> = LazyLock::new(|| {
             reach: Reach::DataLines,
             detection_method: DetectionMethod::Pattern,
             confidence: Confidence::High,
-            accept: Some(is_no_podman_secret_flag),
+            accept: Some(is_assigned_credential),
             paths: None,
             remediation:
                 "Use environment variables or a secrets manager instead of inline passwords",
@@ -522,7 +522,7 @@ pub(crate) static PATTERNS: LazyLock<Vec<SecretPattern>> = LazyLock::new(|| {
             reach: Reach::DataLines,
             detection_method: DetectionMethod::Pattern,
             confidence: Confidence::High,
-            accept: Some(is_no_podman_secret_flag),
+            accept: Some(is_assigned_credential),
             paths: None,
             remediation:
                 "Use environment variables or a secrets manager instead of inline passwords",
@@ -700,8 +700,8 @@ pub(crate) static PATTERNS: LazyLock<Vec<SecretPattern>> = LazyLock::new(|| {
         },
         // A credential as the argument after a flag named for one:
         // `--password x`, `--api-key x`, `--registry-token x`, Go's
-        // single-dash `-token x`. With `=` the generic pattern reads all but
-        // `--passphrase=`. [`is_flag_value`] leaves out what is no value.
+        // single-dash `-token x`, or `=` in place of the space.
+        // [`is_flag_value`] leaves out what is no value.
         credential_flag(&format!(
             r"(?:^|[^A-Za-z0-9_\-]){}(?:[ \t]+|=)(?P<{SECRET_GROUP}>{})",
             *FLAG_NAME, *WORD_ARGUMENT
@@ -950,11 +950,17 @@ fn flag_in_list(quote: &str, character: &str) -> String {
 /// ([`stands_for_a_value`]), the name of a podman secret
 /// ([`is_podman_secret`]) or a hash that a hash pattern replaces ([`is_left_to_a_hash_pattern`]).
 fn is_flag_value(content: &str, caps: &Captures<'_>) -> bool {
-    let (Some(flag), Some(value)) = (caps.name(FLAG_GROUP), caps.name(SECRET_GROUP)) else {
-        return false;
-    };
-    let text = value.as_str();
-    let before = &content[..value.start()];
+    match (caps.name(FLAG_GROUP), caps.name(SECRET_GROUP)) {
+        (Some(flag), Some(value)) => is_argument_of(content, flag.range(), value.range()),
+        _ => false,
+    }
+}
+
+/// [`is_flag_value`] for the argument at `value` after the flag at `flag`.
+fn is_argument_of(content: &str, flag: Range<usize>, value: Range<usize>) -> bool {
+    let name = &content[flag.clone()];
+    let text = &content[value.clone()];
+    let before = &content[..value.start];
     // The shell expands nothing in single quotes.
     let unquoted = text.trim_start_matches(['\\', '"']);
     let opening = &text[..text.len() - unquoted.len()];
@@ -963,19 +969,19 @@ fn is_flag_value(content: &str, caps: &Captures<'_>) -> bool {
     // The quote before a list's item is not in the match.
     let listed = before.ends_with(['"', '\'']);
     let names_a_member = listed
-        && content[value.end()..]
+        && content[value.end..]
             .trim_start_matches(['\\', '"', '\''])
             .trim_start()
             .starts_with(':');
     let is_blank = text.trim_matches(['\\', '"', '\'']).trim().is_empty();
     !expands
-        && (listed || !(is_blank || closes_a_string(content, flag.start(), value.start())))
+        && (listed || !(is_blank || closes_a_string(content, flag.start, value.start)))
         && !names_a_member
         && !text.starts_with('-')
-        && !takes_no_credential(content, flag.range(), text)
-        && !stands_for_a_value(flag.as_str(), text)
-        && !(flag.as_str() == SECRET_FLAG && is_podman_secret(content, flag.start(), text))
-        && !is_left_to_a_hash_pattern(content, value.range())
+        && !takes_no_credential(content, flag.clone(), text)
+        && !stands_for_a_value(name, text)
+        && !(name == SECRET_FLAG && is_podman_secret(content, flag.start, text))
+        && !is_left_to_a_hash_pattern(content, value)
 }
 
 /// Whether the argument at `argument`, after the flag at `flag`, is a quote
@@ -1122,6 +1128,49 @@ fn is_no_podman_secret_flag(content: &str, caps: &Captures<'_>) -> bool {
     before.len() + 2 != whole.start()
         || before.ends_with(|c: char| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
         || !is_podman_secret(content, before.len(), value.as_str())
+}
+
+/// Whether a `key=value` match is a credential, and this pattern's to
+/// replace: no secret podman holds ([`is_no_podman_secret_flag`]), and no
+/// argument the flag pattern replaces ([`is_left_to_the_flag_pattern`]).
+fn is_assigned_credential(content: &str, caps: &Captures<'_>) -> bool {
+    is_no_podman_secret_flag(content, caps) && !is_left_to_the_flag_pattern(content, caps)
+}
+
+/// A flag named for a credential and nothing else.
+static WHOLE_FLAG_NAME: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(&format!("(?i)^{}$", *FLAG_NAME)).expect("the whole flag pattern compiles")
+});
+
+/// [`WORD_ARGUMENT`] at the start of a text.
+static LEADING_ARGUMENT: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(&format!("(?i)^(?:{})", *WORD_ARGUMENT)).expect("the argument pattern compiles")
+});
+
+/// Whether a `key=value` match is a flag's (`--password=x`) whose argument
+/// the flag pattern replaces. That pattern finds the argument's end, where
+/// `\S+` takes the quote that closes the string the command is in. What the
+/// flag pattern leaves as written (`--password=$PW`) is still a value here.
+fn is_left_to_the_flag_pattern(content: &str, caps: &Captures<'_>) -> bool {
+    let Some(value) = caps.name(SECRET_GROUP) else {
+        return false;
+    };
+    let Some(before) = content[..value.start()].strip_suffix('=') else {
+        return false;
+    };
+    let name = before
+        .trim_end_matches(|c: char| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
+        .len();
+    let flag = &before[name..];
+    if !WHOLE_FLAG_NAME.is_match(flag) {
+        return false;
+    }
+    LEADING_ARGUMENT
+        .find(&content[value.start()..])
+        .is_some_and(|argument| {
+            let argument = value.start()..value.start() + argument.end();
+            is_argument_of(content, name..before.len(), argument)
+        })
 }
 
 /// The quadlet types with a `Secret=` key (podman-systemd.unit(5)).

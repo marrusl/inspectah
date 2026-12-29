@@ -1555,6 +1555,49 @@ fn a_flag_placeholder_covers_the_argument_alone() {
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
+/// With `=`, a flag's argument ends where it does after a space, so the
+/// text around it stays. What the flag rule leaves as written (`$PW`) is
+/// still a value after `--password=`, and never was after `--passphrase=`.
+#[test]
+fn a_flag_with_an_equals_sign_keeps_the_text_around_its_argument() {
+    const PW: &str = "REDACTED_PASSWORD_1";
+    let mut failures = Vec::new();
+    for (input, want) in [
+        (
+            r#"sh -c "agent --password=CEDAR9""#,
+            r#"sh -c "agent --password=@""#,
+        ),
+        (
+            r#"sh -c "agent --password='CEDAR9 MAPLE9' -v""#,
+            r#"sh -c "agent --password=@ -v""#,
+        ),
+        (r#"["--token=CEDAR9","-v"]"#, r#"["--token=@","-v"]"#),
+        (
+            r#"{"a":"agent --password=CEDAR9","b":"c"}"#,
+            r#"{"a":"agent --password=@","b":"c"}"#,
+        ),
+        (
+            r#"agent --password="CEDAR9";logger x"#,
+            "agent --password=@;logger x",
+        ),
+        ("x=$(agent --api-key=CEDAR9)", "x=$(agent --api-key=@)"),
+        (
+            "ExecStart=/usr/bin/agent --password=&&CEDAR9 -v",
+            "ExecStart=/usr/bin/agent --password=@ -v",
+        ),
+        ("agent --password=$PW -v", "agent --password=@ -v"),
+        ("agent --password=-CEDAR9 -v", "agent --password=@ -v"),
+        ("agent --passphrase=CEDAR9 -v", "agent --passphrase=@ -v"),
+        ("agent --passphrase=$PW -v", "agent --passphrase=$PW -v"),
+    ] {
+        let (text, _) = redacted("/etc/myapp/start.sh", input);
+        if text != want.replace('@', PW) {
+            failures.push(format!("{input}\n  gave {text}"));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
 /// A registry login outside a JSON file, and a login file held in base64
 /// as a Kubernetes Secret holds one. Only the value is replaced.
 #[test]

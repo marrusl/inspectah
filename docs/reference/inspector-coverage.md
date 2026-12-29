@@ -671,8 +671,9 @@ Compose files get two passes. The compose scrubber rewrites credentials by its o
 - **Where a flag's argument ends**: a string that ends right after the flag,
   as in `"agent --password " + pw`, stays as written: the flag has no
   argument there. `&&` or `||` ends an argument, and so does `;`, `)`, `&`
-  or `|` right after a quoted one. Known limits, where part or all of a
-  password is not redacted:
+  or `|` right after a quoted one. An argument after `=`
+  (`--password=Birch9`) ends the same way. Known limits, where part or all
+  of a password is not redacted:
   - Punctuation that ends an unquoted password, as the comma in
     `--password Birch9,`, stays while the rest is replaced: it cannot be
     told from the list or sentence around it.
@@ -686,8 +687,8 @@ Compose files get two passes. The compose scrubber rewrites credentials by its o
     `f` or `rb`.
   - A password in a string added to the one with the flag
     (`"--password " + "Birch9"`) stays.
-  - In a unit's `ExecStart=`, an unquoted value that starts with `&&` or
-    `||` stays as it is.
+  - In a unit's `ExecStart=`, an unquoted value after a space that starts
+    with `&&` or `||` stays as it is.
 
   One limit is the other way: a single `;`, `&` or `|` in an unquoted
   argument is read as part of the password, as it is in a unit's
