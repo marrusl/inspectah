@@ -94,6 +94,8 @@ beforeEach(() => {
         "/api/undo": () =>
           (view = newer({ stats: { ...view.stats, can_redo: true } })),
         "/api/redo": () => (view = newer()),
+        "/api/batch-toggle/scheduled_tasks": () =>
+          (view = recordedOp("row-families-crontab-excluded")),
         "/api/reset": () => (view = newer()),
       };
       return url in routes
@@ -201,6 +203,35 @@ describe("a personal crontab's switch", () => {
     expect(control).toHaveAccessibleDescription(
       /Redaction flagged a possible secret in this file/,
     );
+  });
+});
+
+describe("Exclude all on Scheduled Tasks", () => {
+  const MENU = "Actions for Scheduled Tasks";
+
+  it("switches the crontab off on the page", async () => {
+    render(<App />);
+    const control = await openScheduledTasks();
+    fireEvent.click(screen.getByRole("button", { name: MENU }));
+    await act(async () =>
+      (await screen.findByTestId("exclude-all-scheduled_tasks"))
+        .querySelector("button")!
+        .click(),
+    );
+    await waitFor(() => expect(control).not.toBeChecked());
+    expect(ops).toEqual([]);
+  });
+
+  it("is not offered on a host with no crontab to switch off", async () => {
+    view.cron_files = view.cron_files.filter((c) => c.disposition === undefined);
+    view.batch_exclude_targets.scheduled_tasks = 0;
+    render(<App />);
+    fireEvent.click(await link(/^Scheduled Tasks/));
+    expect(await screen.findByRole("list", { name: "Cron jobs" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: MENU })).toBeNull();
+    expect(
+      screen.getByRole("button", { name: "Actions for Systemd units" }),
+    ).toBeInTheDocument();
   });
 });
 
