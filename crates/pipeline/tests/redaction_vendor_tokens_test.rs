@@ -5,7 +5,7 @@
 //! in this source for a secret scanner to report.
 
 use base64::Engine;
-use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use base64::engine::general_purpose::{STANDARD, STANDARD_NO_PAD, URL_SAFE_NO_PAD};
 use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::traits::renderer::RenderContext;
 use inspectah_core::types::Disposition;
@@ -1066,6 +1066,75 @@ fn no_value_after_a_credential_flag_survives() {
     assert!(failures.is_empty(), "{failures:#?}");
 }
 
+/// The registry credentials a login writes, in every spelling a host file
+/// has them in: no fragment of the encoded or decoded credential reaches
+/// the snapshot, the review or an exported file, and a JSON file still
+/// parses with its registry named.
+#[test]
+fn no_registry_login_survives() {
+    let password = body("REGPASS7", 24);
+    let auth = STANDARD.encode(format!("deploy:{password}xx???x"));
+    assert!(auth.contains('/') && auth.ends_with('='), "{auth}");
+    let unpadded = STANDARD_NO_PAD.encode(format!("deploy:{password}"));
+    let identity = body("IDENTITY7", 40);
+    let registry = body("REGISTRY7", 40);
+    let login = serde_json::json!({
+        "auths": {
+            "registry.example.com": { "auth": auth },
+            "quay.io/team": { "auth": unpadded, "identitytoken": identity },
+            "other.example.com": { "registrytoken": registry },
+        },
+        "credHelpers": { "ecr.example.com": "ecr-login" },
+    });
+    let compact = login.to_string();
+    let pretty = serde_json::to_string_pretty(&login).unwrap();
+    let config_map = serde_json::json!({ "config.json": pretty }).to_string();
+    let secrets = [
+        password.clone(),
+        auth.trim_end_matches('=').to_string(),
+        auth[..16].to_string(),
+        unpadded.clone(),
+        identity.clone(),
+        registry.clone(),
+    ];
+    let mut failures = Vec::new();
+    for (path, content, json) in [
+        ("/etc/containers/auth.json", compact.clone(), true),
+        ("/etc/ostree/auth.json", pretty.clone(), true),
+        ("/etc/docker/config.json", compact.replace('/', "\\/"), true),
+        ("/etc/app/config-map.json", config_map.clone(), true),
+        // Escaped once more, as JSON in a JSON string in a JSON string.
+        (
+            "/etc/app/nested.json",
+            serde_json::json!({ "map": config_map }).to_string(),
+            true,
+        ),
+        (
+            "/etc/app/login.sh",
+            format!("echo '{compact}' > a.json\n"),
+            false,
+        ),
+        // On a comment line the login still works.
+        ("/etc/app/old.conf", format!("# {compact}\n"), false),
+    ] {
+        let mut snapshot = config_snapshot(path, &content);
+        redact(&mut snapshot, &RedactOptions::default());
+        for left in survivors(&snapshot, &secrets) {
+            failures.push(format!("{path}: {left}"));
+        }
+        let text = &snapshot.config.as_ref().unwrap().files[0].content;
+        if json && serde_json::from_str::<serde_json::Value>(text).is_err() {
+            failures.push(format!("{path}: no longer JSON: {text}"));
+        }
+        for kept in ["registry.example.com", "ecr-login"] {
+            if !text.contains(kept) {
+                failures.push(format!("{path}: lost {kept}: {text}"));
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{failures:#?}");
+}
+
 /// Text after a flag that ends in a credential word and is no credential:
 /// a file, a podman secret's name, a slot in a template or usage text, a
 /// sentence, shell and PAM syntax. It is exported byte for byte with no
@@ -1171,5 +1240,60 @@ fn a_flag_keeps_its_command_when_its_credential_goes() {
         let (text, names) = redacted("/etc/myapp/start.sh", &input);
         assert_eq!(text, want, "{input}");
         assert_eq!(names, [name], "{input}");
+    }
+}
+
+/// A registry login outside a JSON file, and a login file held in base64
+/// as a Kubernetes Secret holds one. Only the value is replaced.
+#[test]
+fn a_registry_login_is_found_by_what_it_decodes_to() {
+    let auth = STANDARD.encode(format!("deploy:{}", body("LOGIN", 20)));
+    let file = |indent: &str| {
+        STANDARD.encode(format!(
+            "{{{indent}\"auths\": {{\"quay.io\": {{\"auth\": \"{auth}\"}}}}}}"
+        ))
+    };
+    for (input, want) in [
+        (
+            format!("auth = \"{auth}\""),
+            "auth = \"REDACTED_REGISTRY_LOGIN_1\"",
+        ),
+        (
+            format!("//npm.example.com/:_auth={auth}"),
+            "//npm.example.com/:_auth=REDACTED_REGISTRY_LOGIN_1",
+        ),
+        (
+            format!("  .dockerconfigjson: {}", file("")),
+            "  .dockerconfigjson: REDACTED_REGISTRY_LOGIN_1",
+        ),
+        (
+            format!("  .dockerconfigjson: \"{}\"", file("\n  ")),
+            "  .dockerconfigjson: \"REDACTED_REGISTRY_LOGIN_1\"",
+        ),
+        (
+            "{\"identitytoken\":\"hunter2\",\"n\":1}".to_string(),
+            "{\"identitytoken\":\"REDACTED_REGISTRY_LOGIN_1\",\"n\":1}",
+        ),
+    ] {
+        let (text, names) = redacted("/etc/myapp/registry.txt", &input);
+        assert_eq!(text, want, "{input}");
+        assert_eq!(names, ["registry_login"], "{input}");
+    }
+    let no_login = STANDARD.encode("{\"kind\": \"settings\", \"n\": 1}");
+    let no_colon = STANDARD.encode("a value with no separator");
+    for text in [
+        "auth        required      pam_unix.so".to_string(),
+        "auth = required".to_string(),
+        "auth: perm_denied".to_string(),
+        "http_auth: basic".to_string(),
+        "{\"auths\":{\"quay.io\":{}},\"credsStore\":\"secretservice\"}".to_string(),
+        "{\"auth\":\"\",\"auth\":\"none\"}".to_string(),
+        format!("auth = \"{no_colon}\""),
+        format!("settings: {no_login}"),
+    ] {
+        assert_eq!(
+            redacted("/etc/myapp/registry.txt", &text),
+            (text.clone(), Vec::new())
+        );
     }
 }

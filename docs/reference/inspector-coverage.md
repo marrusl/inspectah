@@ -641,6 +641,7 @@ Compose files get two passes. The compose scrubber rewrites credentials by its o
 | Artifactory key | An API key or reference token, under any key or none | `AKCp...` |
 | age identity | An age secret key, under any key or none | `AGE-SECRET-KEY-1...` |
 | JSON Web Token | A signed or encrypted token whose header names an algorithm, under any key or none | `eyJ....eyJ....` |
+| Registry login | The `auth` value of a containers `auth.json` or Docker `config.json`, under any quoting, when it decodes to `user:password`; `identitytoken` and `registrytoken` beside it; and a whole login file in one line of base64, as a Kubernetes Secret holds it. The file is carried with placeholders, its registry names and credential helpers kept, so log in again on the image. | `"auth": "..."` |
 | Bearer token | The value after `Bearer` in an `Authorization` header, or after `Bearer` anywhere when it is 20 characters or more and holds a digit | `Authorization: Bearer ...` |
 
 ### Behaviors

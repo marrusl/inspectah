@@ -799,6 +799,40 @@ pub(crate) static PATTERNS: LazyLock<Vec<SecretPattern>> = LazyLock::new(|| {
             accept: Some(is_bearer_value),
             ..vendor_credential("bearer_token", "")
         },
+        // A registry login: the `auth` of an `auths` entry in a containers
+        // `auth.json` (containers-auth.json(5)) or Docker `config.json`,
+        // base64 of `user:password`. The word is a setting in many other
+        // files, so [`decodes_to_a_login`] asks that the value decode to
+        // one. Read under any quoting and after `=` too, which covers
+        // containerd's `auth = "..."` and npm's `_auth=...`. The quotes are
+        // no part of the secret, so the file stays JSON.
+        SecretPattern {
+            regex: Regex::new(&format!(
+                r#"(?i:(?:^|[^a-z0-9])auth\\*["']?[ \t]*[:=][ \t]*\\*["']?)(?P<{SECRET_GROUP}>{BASE64_BYTE}{{4,}}={{0,2}})"#
+            ))
+            .unwrap(),
+            accept: Some(decodes_to_a_login),
+            ..vendor_credential(REGISTRY_LOGIN, "")
+        },
+        // The tokens Docker keeps beside or in place of `auth`
+        // (docker/cli's `AuthConfig`). No other file has these names.
+        SecretPattern {
+            regex: Regex::new(&format!(
+                r#"(?i)["'](?:identity|registry)token\\*["'][ \t]*:[ \t]*\\*["'](?P<{SECRET_GROUP}>(?:[^"'\\\r\n]|\\+[^"'\\\r\n])+)"#
+            ))
+            .unwrap(),
+            ..vendor_credential(REGISTRY_LOGIN, "")
+        },
+        // A whole login file in base64, as a Kubernetes Secret holds one
+        // under `.dockerconfigjson`. Like a JSON Web Token's, its first
+        // byte is `{`.
+        SecretPattern {
+            accept: Some(decodes_to_a_login_file),
+            ..vendor_credential(
+                REGISTRY_LOGIN,
+                &format!("e[wy]{BASE64_BYTE}{{18,}}={{0,2}}"),
+            )
+        },
     ]
 });
 
@@ -980,6 +1014,59 @@ fn is_left_to_a_hash_pattern(content: &str, value: Range<usize>) -> bool {
                 .iter()
                 .any(|arg| arg == "--iscrypted")
     })
+}
+
+/// The name a registry login's findings and placeholders carry.
+const REGISTRY_LOGIN: &str = "registry_login";
+
+/// One character of a base64 value in either alphabet, a `/` escaped or
+/// not, as JSON allows.
+const BASE64_BYTE: &str = r"(?:[A-Za-z0-9+/_\-]|\\+/)";
+
+/// What the [`BASE64_BYTE`] run `text` decodes to, its padding and escapes
+/// aside. A last character that no encoder leaves over is dropped, so a
+/// damaged value is still read.
+fn decode_base64(text: &str) -> Option<Vec<u8>> {
+    let mut digits: String = text
+        .chars()
+        .filter(|c| !matches!(c, '\\' | '='))
+        .map(|c| match c {
+            '+' => '-',
+            '/' => '_',
+            c => c,
+        })
+        .collect();
+    if digits.len() % 4 == 1 {
+        digits.pop();
+    }
+    URL_SAFE_NO_PAD.decode(digits).ok()
+}
+
+/// Whether an `auth` value is a login: base64 of `user:password`, the user
+/// name some printable text. A word that is no base64 decodes to bytes that
+/// are neither.
+fn decodes_to_a_login(_content: &str, caps: &Captures<'_>) -> bool {
+    let login = caps
+        .name(SECRET_GROUP)
+        .and_then(|value| decode_base64(value.as_str()));
+    login.is_some_and(|login| {
+        login.iter().position(|&b| b == b':').is_some_and(|colon| {
+            std::str::from_utf8(&login[..colon])
+                .is_ok_and(|user| !user.is_empty() && !user.contains(char::is_control))
+        })
+    })
+}
+
+/// Whether a base64 value is a registry login file: it decodes to text with
+/// an `auths` member, or an `auth` one as the older `.dockercfg` has.
+fn decodes_to_a_login_file(_content: &str, caps: &Captures<'_>) -> bool {
+    caps.name(SECRET_GROUP)
+        .and_then(|value| decode_base64(value.as_str()))
+        .is_some_and(|file| {
+            [&b"\"auths\""[..], b"\"auth\""]
+                .iter()
+                .any(|member| file.windows(member.len()).any(|w| w == *member))
+        })
 }
 
 /// Whether the first part of a JSON Web Token's form is the token's

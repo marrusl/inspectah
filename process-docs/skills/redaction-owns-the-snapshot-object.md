@@ -776,6 +776,17 @@ the `--secret` of the program in the container. When the command cannot
 be followed, the argument is redacted. A hash after `--password` is left
 to the hash patterns, which name it a hash and keep its quotes.
 
+**A login under an ordinary word is found by what it decodes to.** `auth`
+is a setting in many files, so the registry login pattern asks that its
+value be base64 of `user:password` (`decodes_to_a_login`), not that the
+file have a known path: the same JSON is at `/etc/containers/auth.json`,
+`/etc/ostree/auth.json`, in a script's heredoc and in a Kubernetes Secret.
+The file is carried with placeholders and is no `machine_state` member.
+That class withholds service secrets which redaction does not parse
+(`/etc/chrony.keys`); this file it does, and the registry names and
+credential helpers in it are configuration. The secret excludes its
+quotes, so the file stays JSON.
+
 **A form is a credential's text, not one writer's spelling of it.** The
 first version of these patterns missed a JWT whose JSON was indented, a
 webhook URL with a port, a quoted value starting with `-`, and cut a

@@ -182,3 +182,52 @@ fn the_refine_export_writes_the_same_file() {
     assert_eq!(from_scan, from_refine);
     advice(file_section(&from_refine, APP_CONF));
 }
+
+/// Files that hold a host's registry logins, which no package owns:
+/// the scan carries each as a config file, with a placeholder for every
+/// credential and the registries it names, and neither export holds a
+/// credential.
+#[test]
+fn a_registry_login_file_is_carried_without_its_credentials() {
+    // base64 of `deploy:canary-registry-pw`, and an identity token.
+    let auth = ["ZGVwbG95OmNhbmFyeS1y", "ZWdpc3RyeS1wdw=="].concat();
+    let identity = "canary-identity-token";
+    let paths = ["/etc/containers/auth.json", "/etc/ostree/auth.json"];
+    let login = format!(
+        "{{\n\t\"auths\": {{\n\t\t\"registry.example.com\": {{\n\t\t\t\"auth\": \"{auth}\",\n\t\t\t\"identitytoken\": \"{identity}\"\n\t\t}}\n\t}}\n}}\n"
+    );
+    let host = paths
+        .into_iter()
+        .fold(SysctlHost::new(), |host, path| host.file(path, &login));
+    let snap = reload(&scan(host));
+    for tree in [render_export(&snap), export_session(&session(&snap))] {
+        let mut pending = vec![tree.path().to_path_buf()];
+        while let Some(path) = pending.pop() {
+            if path.is_dir() {
+                pending.extend(std::fs::read_dir(&path).unwrap().map(|e| e.unwrap().path()));
+                continue;
+            }
+            let bytes = std::fs::read(&path).unwrap();
+            let text = String::from_utf8_lossy(&bytes);
+            for secret in [&auth[..20], identity] {
+                assert!(!text.contains(secret), "{secret} in {}", path.display());
+            }
+        }
+        for path in paths {
+            let text = read(&tree, &format!("config{path}"));
+            serde_json::from_str::<serde_json::Value>(&text).expect("still JSON");
+            assert!(text.contains("registry.example.com"), "{text}");
+            assert!(text.contains("REDACTED_REGISTRY_LOGIN_"), "{text}");
+        }
+        let md = read(&tree, "secrets-review.md");
+        for path in paths {
+            let section = file_section(&md, path);
+            assert_eq!(rows(section).len(), 2, "{section}");
+            assert!(section.contains("`registry_login`"), "{section}");
+            assert!(
+                advice(section).contains("Carried in the image"),
+                "{section}"
+            );
+        }
+    }
+}
