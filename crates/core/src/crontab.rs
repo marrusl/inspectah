@@ -5,6 +5,8 @@ use serde::{Deserialize, Serialize};
 
 /// The schedule of a job that runs when cron starts.
 const AT_BOOT: &str = "@reboot";
+/// Before a schedule: cron does not log the job.
+const NO_LOG: char = '-';
 /// The fields of a shortcut schedule such as `@daily`.
 const SHORTCUT_FIELDS: usize = 1;
 /// The fields of any other schedule: minute to day of week.
@@ -40,11 +42,13 @@ impl CronLine {
 }
 
 /// The jobs in the crontab `text`, in its order. A line is a job when it
-/// opens with a digit, `*` or `@` and has a command; every other line is a
-/// comment, a variable, or one cron refuses.
+/// opens with a digit, `*` or `@`, after at most one `-`, and has a command;
+/// every other line is a comment, a variable, or one cron refuses. The `-`
+/// tells cron not to log the job and is not part of its schedule.
 pub fn cron_lines(text: &str, format: CrontabFormat) -> impl Iterator<Item = CronLine> + '_ {
     text.lines().filter_map(move |line| {
         let line = line.trim();
+        let line = line.strip_prefix(NO_LOG).unwrap_or(line);
         let schedule_fields = match line.chars().next()? {
             '@' => SHORTCUT_FIELDS,
             '*' | '0'..='9' => SCHEDULE_FIELDS,
@@ -104,6 +108,25 @@ mod tests {
                 Some(("0 2 * * *", None, "root /usr/bin/x")),
             ),
             (Personal, "@daily x", Some(("@daily", None, "x"))),
+            (
+                System,
+                "-*/5 * * * * root /opt/x",
+                Some(("*/5 * * * *", Some("root"), "/opt/x")),
+            ),
+            (
+                Personal,
+                "-0 2 * * * /opt/x -v",
+                Some(("0 2 * * *", None, "/opt/x -v")),
+            ),
+            (
+                Personal,
+                "-@reboot /opt/x",
+                Some(("@reboot", None, "/opt/x")),
+            ),
+            (System, "--0 2 * * * root x", None),
+            (System, "- 0 2 * * * root x", None),
+            (System, "-MAILTO=root", None),
+            (System, "-", None),
             (System, "@daily root", None),
             (Personal, "0 2 * * *", None),
             (System, "0 2 *", None),

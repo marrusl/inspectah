@@ -1132,6 +1132,22 @@ mod tests {
         assert_eq!(hints.len(), skipped.len() + listed.len(), "{hints:?}");
     }
 
+    /// A job cron is told not to log is still checked for credentials.
+    #[test]
+    fn a_job_cron_does_not_log_is_hinted() {
+        for (format, line) in [
+            (
+                CrontabFormat::System,
+                "-*/5 * * * * root sync --password x\n",
+            ),
+            (CrontabFormat::Personal, "-*/5 * * * * sync --password x\n"),
+        ] {
+            let mut hints = Vec::new();
+            check_cron_commands(line, "/etc/cron.d/quiet", format, &mut hints);
+            assert_eq!(hints.len(), 1, "{line}");
+        }
+    }
+
     // ---- Test 2: test_scan_cron_file_system_crontab ----
 
     #[test]
