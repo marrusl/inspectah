@@ -56,11 +56,12 @@ Keep it free of handler work and of `spawn_blocking`: its drop has no
 timeout.
 
 The server is a spawned task, so dropping its `JoinHandle` when the drain
-times out would detach it, not stop it. `serve_until_ctrl_c` aborts it: once
-any poll already under way returns, tokio never polls it again, so it cannot
-accept a connection while `exit_check` runs. The abort does not wait for a
-worker. With every worker blocked, the listener is closed only when one frees
-up or at runtime teardown.
+times out would detach it, not stop it. `serve_until_ctrl_c` aborts it
+instead, so tokio starts no new poll of it. The abort is a request, and
+nothing waits for it to take effect. A poll already under way can still
+accept a connection, and that can overlap `exit_check`. The listener closes
+only when a worker is free to drop the task, so with every worker blocked it
+can stay open until the process exits.
 
 ## A handler can outlive the drain while holding the session lock
 
