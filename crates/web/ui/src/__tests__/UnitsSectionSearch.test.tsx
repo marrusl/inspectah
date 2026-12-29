@@ -6,7 +6,7 @@
  * section, and opens section search with `/` as an operator does.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import App from "../App";
 import type { ReferenceSection, ViewResponse } from "../api/types";
@@ -19,7 +19,7 @@ import {
   type FilterValue,
   type UnitFields,
 } from "../components/unitOutcome";
-import { loadUnitFields } from "./fixtures/systemd-units/load";
+import { loadUnitFields, withFilesLeftOut } from "./fixtures/systemd-units/load";
 
 const kitchenSink = loadUnitFields("kitchen-sink");
 
@@ -224,6 +224,38 @@ describe("U24: section search in the units section (§ 6.12, § 9.2)", () => {
       expect(resultCount()).toBe(expected);
     },
   );
+
+  it("does not find an excluded unit by the note its row hides, and finds the carried one", async () => {
+    const note = "not enabled alongside it";
+    const fields = loadUnitFields("kitchen-sink");
+    const cups = fields.unit_states.find((r) => r.unit === "cups.service")!;
+    delete cups.declined;
+    cups.disposition = { kind: "decided", include: false, edited: false };
+    fields.unit_states.push({
+      ...cups,
+      unit: "carried-also.service",
+      disposition: { kind: "decided", include: true, edited: false },
+    });
+    await openUnits(fields);
+    expect(screen.getByTestId("service-item-cups.service")).not.toHaveTextContent(note);
+    await search(note);
+    expect(rowKeys()).toEqual([JSON.stringify(["unit_state", "carried-also.service"])]);
+    expect(rows()[0]).toHaveTextContent(note);
+  });
+
+  it.each([
+    ["only this host's files name it", ["manual_link", "wants", "multi-user.target", "left-out-link.service"]],
+    ["install settings not understood", ["undetermined_install", "left-out-install.service"]],
+  ])("finds the row labelled %s, and none while every install file is exported", async (label, key) => {
+    await openUnits(withFilesLeftOut());
+    await search(label);
+    expect(rowKeys()).toEqual([JSON.stringify(key)]);
+    cleanup();
+    await openUnits(kitchenSink);
+    await search(label);
+    expect(rows()).toHaveLength(0);
+    expect(screen.getByText(NO_MATCH_TITLE)).toBeInTheDocument();
+  });
 
   it("counts orphan drop-ins in the result count", async () => {
     await openUnits(kitchenSink);

@@ -826,17 +826,18 @@ of its search text. A row's search text holds the fields that identify
 it and the words the row shows (§ 2 item 10), lowercased:
 
 - a unit row: `unit`, `kind`, `owning_package` or fragment word,
-  `current_state`, `default_state`, `instance_of`, `declined.text`,
-  `attention_reason`, and the paths of its drop-ins (a drop-in match
-  shows the parent with all its drop-ins);
-- the default target: its `target`;
+  `current_state`, `default_state`, `instance_of`, `declined.text`, its
+  outcome label (string 15), the advisories it shows and not the ones it
+  hides, and the paths of its drop-ins (a drop-in match shows the parent
+  with all its drop-ins);
+- the default target: its `target` and its outcome label;
 - an orphan drop-in: `path` and `unit`;
 - a manual link: `unit`, `parent`, `relation` (the wire word), its
-  relation phrase (string 17, such as "required by") and its advisory
-  lines;
+  relation phrase (string 17, such as "required by"), its label
+  (string 18) and its advisory lines;
 - an undetermined install: `unit`, the words before its files as the row shows
   them (the wire word with `_` as a space, such as `upheld by`),
-  `install_files` and its advisory lines;
+  `install_files`, its label (string 18) and its advisory lines;
 - a mount finding: `unit`, `kind`, `mount_point` and its advisory lines.
 
 Global search indexes the same text for each row (table below, whose
@@ -861,7 +862,7 @@ the `units` reference section. Every units entry is a
 | Entry | Kind in `itemId` | Search text |
 |---|---|---|
 | Each `unit_states` row | `unit_state` | the unit row's section search text without its drop-ins' paths (each drop-in is its own entry) |
-| The default target | `default_target` | `target`, `default target` |
+| The default target | `default_target` | as section search, and `default target` |
 | Each `unit_dropins` entry | `dropin` | `path`, `unit`, as an orphan drop-in's |
 | Each manual link | `manual_link` | as section search |
 | Each undetermined install | `undetermined_install` | as section search |

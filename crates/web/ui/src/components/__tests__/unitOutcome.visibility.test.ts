@@ -3,7 +3,8 @@
  * (§ 6.3 item 3, § 6.4, § 6.9, § 6.11 the reveal's tests, § 6.12, § 7
  * strings 19 to 22). U7, U24 matching, U25 search text and U35 (b).
  */
-import { decidedRow } from "../../test-utils/recordedRows";
+import { decidedRow, lockedRow } from "../../test-utils/recordedRows";
+import { advisorySentences } from "../../api/disposition";
 import { recordedView } from "../../__tests__/fixtures/recorded";
 import { describe, it, expect } from "vitest";
 import type {
@@ -32,10 +33,12 @@ import {
   rowKey,
   rowKeyIgnored,
   rowMoveTarget,
+  reportedRowLabels,
   sectionSearchText,
   showGroups,
   shownRowCount,
   shownRowOrder,
+  unitRowPresentation,
   unitSearchEntries,
   type FilterValue,
   type GroupId,
@@ -265,7 +268,7 @@ describe("U24: section search matching (§ 6.12)", () => {
       default_state: "fielddefault",
       instance_of: "fieldtemplate@.service",
       declined: { renders: "fixme", reason: "R", text: "fielddeclined" },
-      advisories: [{ key: "instance_config_unchecked", path: "/etc/fieldattention" }],
+      advisories: [],
     };
     const keyed = keyFields({ ...kitchenSink, unit_states: [row] });
     const branch = groupUnits(keyed).find((g) => g.id === "other_units")!.branches[0];
@@ -279,7 +282,6 @@ describe("U24: section search matching (§ 6.12)", () => {
       "fielddefault",
       "fieldtemplate@.service",
       "fielddeclined",
-      "/etc/fieldattention",
       ksKeyed.dropins[0].record.data.path,
     ]) {
       expect(text).toContain(word);
@@ -289,6 +291,19 @@ describe("U24: section search matching (§ 6.12)", () => {
       unit_states: [{ ...row, owning_package: null, fragment: "shadowed" }],
     }).unitStates[0];
     expect(sectionSearchText(local)).toContain("shadowed");
+    // A declined row shows its reason in place of its advisories, so they are on a carried one.
+    const carried = keyFields({
+      ...kitchenSink,
+      unit_states: [
+        {
+          ...row,
+          ...decidedRow(true),
+          declined: undefined,
+          advisories: [{ key: "instance_config_unchecked", path: "/etc/fieldattention" }],
+        },
+      ],
+    }).unitStates[0];
+    expect(sectionSearchText(carried)).toContain("/etc/fieldattention");
   });
 
   it("builds the target's, an orphan's and a reported row's text", () => {
@@ -372,6 +387,89 @@ describe("U24: section search matching (§ 6.12)", () => {
     const dropin = keyFields({ ...kitchenSink, unit_dropins: [FIELD_DROPIN] }).dropins[0];
     expect(sectionSearchText(dropin)).toContain("fielddropinunit.service");
     expect(globalSearchText(dropin.record)).toContain("fielddropinunit.service");
+  });
+});
+
+describe("search finds the notes and labels a row shows, and no hidden one (§ 6.12)", () => {
+  const HTTPD = kitchenSink.unit_states.find((r) => r.unit === "httpd.service")!;
+  const ALSO_OFF = { key: "also_member_off" };
+  const READS_UNKNOWN = { key: "instance_reads_unknown" };
+  const [ALSO_OFF_TEXT, READS_UNKNOWN_TEXT] = advisorySentences([ALSO_OFF, READS_UNKNOWN]).map((s) => s.toLowerCase());
+
+  /** Both search texts of one unit row. */
+  function unitTexts(over: Partial<ServiceDecisionDto>): string[] {
+    const data = { ...HTTPD, declined: undefined, ...over, advisories: [ALSO_OFF, READS_UNKNOWN] };
+    const [head] = keyFields({ ...kitchenSink, unit_states: [data] }).unitStates;
+    return [sectionSearchText({ head, dropins: [] }), globalSearchText(head.record)];
+  }
+
+  it("holds every note of a carried row", () => {
+    for (const text of unitTexts(decidedRow(true))) {
+      expect(text).toContain(ALSO_OFF_TEXT);
+      expect(text).toContain(READS_UNKNOWN_TEXT);
+    }
+  });
+
+  it("leaves out the note an excluded row hides, and keeps the one it shows", () => {
+    for (const text of unitTexts(decidedRow(false))) {
+      expect(text).toContain(READS_UNKNOWN_TEXT);
+      expect(text).not.toContain(ALSO_OFF_TEXT);
+    }
+  });
+
+  it.each<[string, Partial<ServiceDecisionDto>, string]>([
+    ["a declined row, which shows its reason", { ...decidedRow(true), declined: { renders: "omitted", reason: "R", text: "shown reason" } }, "shown reason"],
+    ["a locked row, which shows its lock", lockedRow(), "incompatible service"],
+  ])("leaves out every note of %s", (_row, over, shown) => {
+    for (const text of unitTexts(over)) {
+      expect(text).toContain(shown);
+      expect(text).not.toContain(ALSO_OFF_TEXT);
+      expect(text).not.toContain(READS_UNKNOWN_TEXT);
+    }
+  });
+
+  const FILE = "/etc/systemd/system/a.service.d/10.conf";
+  const OMITTED = ["# Omitted: a.service links (excluded from the export)"];
+  it.each<[string, Partial<ManualLinkView>, string]>([
+    ["left out", { cause: "host_install_only", advisories: OMITTED, not_applied: [FILE] }, "not carried: only this host's files name it"],
+    ["vendor-only", { cause: "vendor_install_only" }, "only the vendor unit names it"],
+    ["vendor-only Also=", { cause: "vendor_install_only", relation: "also" }, "vendor unit pairs them, the host's does not"],
+  ])("holds a %s link's label, and not on a link without it", (_case, over, label) => {
+    const [labelled, plain] = keyFields({ ...kitchenSink, manual_links: [{ ...FIELD_LINK, ...over }, FIELD_LINK] }).manualLinks;
+    for (const textOf of [sectionSearchText, (k: typeof labelled) => globalSearchText(k.record)]) {
+      expect(textOf(labelled)).toContain(label);
+      expect(textOf(plain)).not.toContain(label);
+    }
+  });
+
+  it("holds an undetermined install's label only while a file is left out", () => {
+    const label = "not carried: install settings not understood";
+    const [leftOut, whole] = keyFields({
+      ...kitchenSink,
+      undetermined_installs: [{ ...FIELD_INSTALL, advisories: OMITTED, not_applied: [FILE] }, FIELD_INSTALL],
+    }).undeterminedInstalls;
+    for (const textOf of [sectionSearchText, (k: typeof whole) => globalSearchText(k.record)]) {
+      expect(textOf(leftOut)).toContain(label);
+      expect(textOf(whole)).not.toContain(label);
+    }
+  });
+
+  it.each([
+    ["kitchen-sink", kitchenSink],
+    ["planted", planted],
+  ])("finds exactly the rows of %s labelled Not carried by those words", (_name, fields) => {
+    const keyed = keyFields(fields);
+    const context = { groupId: "services" as const, unitRowKeys: new Set<string>(), configPaths: new Set<string>() };
+    const labelled = [
+      ...(keyed.defaultTarget?.record.data.declined ? [keyed.defaultTarget] : []),
+      ...keyed.unitStates.filter((k) => unitRowPresentation(k.record.data, context).outcome !== null),
+      ...[...keyed.manualLinks, ...keyed.undeterminedInstalls].filter((k) =>
+        reportedRowLabels(k.record).cause?.startsWith("Not carried"),
+      ),
+    ].map((k) => k.rowKey);
+    expect(labelled.length).toBeGreaterThan(0);
+    const found = unitSearchEntries(fields).filter((e) => e.searchText.includes("not carried"));
+    expect(found.map((e) => e.itemId).sort()).toEqual([...labelled].sort());
   });
 });
 

@@ -15,7 +15,7 @@ import App from "../App";
 import type { ReferenceSection, ViewResponse } from "../api/types";
 import { emptyView } from "../test-utils/emptyView";
 import type { UnitFields } from "../components/unitOutcome";
-import { loadUnitFields } from "./fixtures/systemd-units/load";
+import { loadUnitFields, withFilesLeftOut } from "./fixtures/systemd-units/load";
 import { recordedView } from "./fixtures/recorded";
 
 const kitchenSink = loadUnitFields("kitchen-sink");
@@ -214,6 +214,38 @@ describe("U25: every units row is a result under its row key (§ 6.12)", () => {
     // wg-quick@wg0.service's declined.text: "... provision the secret on the deployed host ...".
     const results = await globalSearch("provision the secret");
     expect(titles(results)).toContain("wg-quick@wg0.service");
+  });
+});
+
+describe("global search follows the notes and labels a row shows (§ 6.12)", () => {
+  it("does not find an excluded unit by the note its row hides, and finds the carried one", async () => {
+    const note = "not enabled alongside it";
+    const fields = cupsExcluded();
+    fields.unit_states.push({
+      ...fields.unit_states.find((r) => r.unit === "cups.service")!,
+      unit: "carried-also.service",
+      disposition: { kind: "decided", include: true, edited: false },
+    });
+    await openUnits(fields);
+    expect(screen.getByTestId("service-item-cups.service")).not.toHaveTextContent(note);
+    expect(screen.getByTestId("service-item-carried-also.service")).toHaveTextContent(note);
+    expect(titles(await globalSearch(note))).toEqual(["carried-also.service"]);
+  });
+
+  it("finds rows by the label that gives the cause while an install file is left out", async () => {
+    await openUnits(withFilesLeftOut());
+    expect(titles(await globalSearch("only this host's files name it"))).toEqual([
+      "left-out-link.service (wants multi-user.target)",
+    ]);
+    expect(titles(await globalSearch("install settings not understood"))).toEqual([
+      "left-out-install.service (install settings)",
+    ]);
+  });
+
+  it("finds no row by such a label while every install file is exported", async () => {
+    await openUnits(kitchenSink);
+    expect(titles(await globalSearch("only this host's files name it"))).toEqual([]);
+    expect(titles(await globalSearch("install settings not understood"))).toEqual([]);
   });
 });
 

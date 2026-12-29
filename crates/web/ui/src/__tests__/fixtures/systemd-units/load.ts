@@ -89,3 +89,23 @@ export function loadPlantedAfterInclude(): UnitFields {
   if (!after) throw new Error(`planted.units.json has no ${AFTER_INCLUDE_KEY}`);
   return withSharedUnitRow(after as Record<string, unknown>);
 }
+
+/**
+ * kitchen-sink with a link row and an undetermined install whose install
+ * file the export leaves out, each a recorded row with its name, cause and
+ * lines changed: the server then sends one `# Omitted:` line, which does not
+ * give the row's cause.
+ */
+export function withFilesLeftOut(): UnitFields {
+  const fields = loadUnitFields("kitchen-sink");
+  const link = fields.manual_links.find((l) => l.relation === "wants");
+  const [install] = fields.undetermined_installs;
+  if (!link || !install) throw new Error("kitchen-sink.units.json has no wants link or undetermined install");
+  const leftOut = (unit: string) => {
+    const file = `/etc/systemd/system/${unit}.d/10-install.conf`;
+    return { unit, advisories: [`# Omitted: ${unit} links (excluded from the export: ${file})`], not_applied: [file] };
+  };
+  fields.manual_links.push({ ...link, ...leftOut("left-out-link.service"), cause: "host_install_only" });
+  fields.undetermined_installs.push({ ...install, ...leftOut("left-out-install.service") });
+  return fields;
+}

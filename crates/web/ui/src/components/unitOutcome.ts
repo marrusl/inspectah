@@ -485,6 +485,21 @@ const DROP_IN_REASON = "service_drop_in_present";
  */
 const INCLUDED_ONLY_ADVISORIES: ReadonlySet<string> = new Set(["also_member_off", "target_needs_unit"]);
 
+/**
+ * The advisories a unit row shows, which are the ones search finds it by:
+ * none on a declined or locked row (§ 6.6 item 4), and on an excluded row
+ * none about a command it does not get.
+ */
+function shownAdvisories(row: ServiceDecisionDto): CarryAdvisory[] {
+  if (isLocked(row.disposition) || row.declined) return [];
+  return row.advisories.filter((a) => isIncluded(row.disposition) || !INCLUDED_ONLY_ADVISORIES.has(a.key));
+}
+
+/** The outcome label a unit row or the default target shows: on a declined one only. */
+function outcomeLabel(row: ServiceDecisionDto | DefaultTargetView): RowLabel | null {
+  return row.declined ? OUTCOME_LABEL : null;
+}
+
 /** A row's triage badge as other sections draw it: none at the routine level. */
 function triageBadge(triage: TriageTag): RowLabel | null {
   const level = triageBucketToAttention(triage);
@@ -527,11 +542,7 @@ export interface UnitRowPresentation {
   triageBadge: RowLabel | null;
   /** The outcome label, on a declined row (§ 6.6 item 2). */
   outcome: RowLabel | null;
-  /**
-   * The advisories the row's disposition control lists: never on a
-   * declined or locked row (§ 6.6 item 4), and on an excluded row none
-   * about a command it does not get.
-   */
+  /** The advisories the row's disposition control lists. */
   advisories: CarryAdvisory[];
   /** The word in parentheses: the package, else the fragment word (§ 6.6 item 9). */
   packageWord: string;
@@ -559,11 +570,8 @@ export function unitRowPresentation(row: ServiceDecisionDto, context: UnitRowCon
     toggleLabel: `Toggle ${row.unit}`,
     triageBadge:
       locked || row.triage.primary_reason === NON_DEFAULT_STATE_REASON ? null : triageBadge(row.triage),
-    outcome: row.declined ? OUTCOME_LABEL : null,
-    advisories:
-      locked || row.declined
-        ? []
-        : row.advisories.filter((a) => isIncluded(row.disposition) || !INCLUDED_ONLY_ADVISORIES.has(a.key)),
+    outcome: outcomeLabel(row),
+    advisories: shownAdvisories(row),
     packageWord: row.owning_package ?? row.fragment,
     kindChip: context.groupId === "other_units" ? row.kind : null,
     alsoMembers: (row.also ?? []).map((m) => {
@@ -661,7 +669,7 @@ export function defaultTargetPresentation(target: DefaultTargetView): DefaultTar
     locked,
     toggleable: !locked,
     toggleLabel: locked ? `${target.target} (locked)` : `Toggle ${target.target}`,
-    outcome: target.declined ? OUTCOME_LABEL : null,
+    outcome: outcomeLabel(target),
   };
 }
 
@@ -756,9 +764,10 @@ function unitStateFields(row: ServiceDecisionDto): (string | null | undefined)[]
     row.default_state,
     row.instance_of,
     row.declined?.text,
+    outcomeLabel(row)?.text,
     // The words a locked row's badge shows (§ 6.12: the words it shows).
     lockLabelOf(row.disposition),
-    ...advisorySentences(row.advisories),
+    ...advisorySentences(shownAdvisories(row)),
   ];
 }
 
@@ -776,7 +785,7 @@ function recordFields(record: UnitRecord): (string | null | undefined)[] {
     case "unit_state":
       return unitStateFields(record.data);
     case "default_target":
-      return [record.data.target];
+      return [record.data.target, outcomeLabel(record.data)?.text];
     case "dropin":
       return [record.data.path, record.data.unit];
     case "manual_link":
@@ -785,6 +794,7 @@ function recordFields(record: UnitRecord): (string | null | undefined)[] {
         record.data.parent,
         record.data.relation,
         RELATION_LABELS[record.data.relation],
+        linkLabel(record.data),
         ...record.data.advisories.map(commentText),
       ];
     case "undetermined_install":
@@ -792,6 +802,7 @@ function recordFields(record: UnitRecord): (string | null | undefined)[] {
         record.data.unit,
         INSTALL_FILES_PHRASE,
         ...record.data.install_files,
+        undeterminedLabel(record.data),
         ...record.data.advisories.map(commentText),
       ];
     case "mount_finding":
