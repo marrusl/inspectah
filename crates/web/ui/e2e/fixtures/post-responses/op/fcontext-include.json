@@ -192,7 +192,6 @@
     "target": "multi-user.target"
   },
   "flatpaks": [],
-  "generated_timers": [],
   "generation": 2,
   "has_unmanaged_scan": true,
   "image_users_without_login": [],

@@ -804,8 +804,6 @@ fn scheduled_timer_state() -> Arc<AppState> {
             source: "0 2 * * * root /usr/local/bin/backup.sh".into(),
             ..Default::default()
         }],
-        // The unit the cron job generates, which its operation carries.
-        generated_timer_units: vec![generated_backup()],
         systemd_timers: vec![
             SystemdTimer {
                 name: "backup".into(),
@@ -825,20 +823,6 @@ fn scheduled_timer_state() -> Arc<AppState> {
     Arc::new(AppState {
         session: Arc::new(Mutex::new(RefineSession::new(snap))),
     })
-}
-
-/// The unit the scheduled inspector generates from [`TIMER_CRON_PATH`].
-fn generated_backup() -> inspectah_core::types::scheduled::GeneratedTimerUnit {
-    inspectah_core::types::scheduled::GeneratedTimerUnit {
-        name: "cron-backup".into(),
-        cron_expr: "0 2 * * *".into(),
-        source_path: TIMER_CRON_PATH.into(),
-        timer_content: "[Timer]\nOnCalendar=*-*-* 02:00:00\n[Install]\nWantedBy=timers.target\n"
-            .into(),
-        service_content: "[Service]\nType=oneshot\nExecStart=/usr/local/bin/backup.sh\n".into(),
-        disposition: Disposition::included(),
-        ..Default::default()
-    }
 }
 
 /// T20 through the production handlers: a scheduled timer row names its
@@ -897,8 +881,9 @@ async fn a_scheduled_timer_row_names_its_unit_and_offers_no_include() {
     );
 }
 
-/// The services and scheduling group toggle reaches the cron job and the
-/// timer's unit row, and emits no timer operation.
+/// The services and scheduling group toggle reaches the timer's unit row.
+/// It emits no timer operation, and none for the cron file under `/etc`,
+/// which its configuration row decides.
 #[tokio::test]
 async fn the_scheduling_group_toggle_emits_no_timer_operation() {
     let state = scheduled_timer_state();
@@ -910,57 +895,12 @@ async fn the_scheduling_group_toggle_emits_no_timer_operation() {
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
     let items = timeline_items(&state);
-    assert!(
-        items.contains(&inspectah_refine::types::ItemId::CronJob {
-            path: TIMER_CRON_PATH.into()
-        }),
-        "{items:?}"
-    );
-    assert!(
-        items.contains(&inspectah_refine::types::ItemId::Unit {
+    assert_eq!(
+        items,
+        [inspectah_refine::types::ItemId::Unit {
             unit: "backup.timer".to_owned().try_into().unwrap()
-        }),
-        "{items:?}"
+        }]
     );
-    let kinds: Vec<serde_json::Value> = items
-        .iter()
-        .map(|item| serde_json::to_value(item).expect("an item id serializes")["kind"].clone())
-        .collect();
-    assert!(
-        !kinds.contains(&serde_json::json!("SystemdTimer")),
-        "{kinds:?}"
-    );
-}
-
-/// A scheduled section with the cron job of [`scheduled_timer_state`] and
-/// its generated unit, a cron job whose file holds no entry, and an at job.
-fn scheduled_bulk_state() -> Arc<AppState> {
-    let mut snap = InspectionSnapshot::new();
-    snap.scheduled_tasks = Some(ScheduledTaskSection {
-        cron_jobs: vec![
-            CronJob {
-                path: TIMER_CRON_PATH.into(),
-                disposition: Disposition::included(),
-                ..Default::default()
-            },
-            CronJob {
-                path: QUIET_CRON_PATH.into(),
-                disposition: Disposition::included(),
-                ..Default::default()
-            },
-        ],
-        generated_timer_units: vec![generated_backup()],
-        at_jobs: vec![inspectah_core::types::scheduled::AtJob {
-            file: "var/spool/at/a0000101b2c3d4".into(),
-            command: "/usr/local/bin/one-off".into(),
-            disposition: Disposition::included(),
-            ..Default::default()
-        }],
-        ..Default::default()
-    });
-    Arc::new(AppState {
-        session: Arc::new(Mutex::new(RefineSession::new(snap))),
-    })
 }
 
 /// A second "Exclude all" on a section already excluded changes nothing:
@@ -968,7 +908,7 @@ fn scheduled_bulk_state() -> Arc<AppState> {
 /// first and the next Undo reverts it.
 #[tokio::test]
 async fn an_exclude_all_that_changes_nothing_is_422_and_not_recorded() {
-    let state = scheduled_bulk_state();
+    let state = scheduled_timer_state();
     let api = app(state.clone());
     let exclude_all = || {
         post_json(
@@ -995,72 +935,9 @@ async fn an_exclude_all_that_changes_nothing_is_422_and_not_recorded() {
     assert_eq!(state.session.lock().unwrap().cursor(), cursor);
 }
 
-/// A cron job whose file holds no entry, so it generates no unit.
-const QUIET_CRON_PATH: &str = "/etc/cron.d/quiet";
-
-/// What the projected snapshot of `state` exports of `cron-backup`: whether
-/// its timer and service are staged, and whether the plan enables the
-/// timer from the scheduled section.
-fn generated_backup_exported(state: &AppState) -> (bool, bool, bool) {
-    use inspectah_pipeline::render::configtree::staged_writes;
-    use inspectah_pipeline::render::unit_plan::plan_units;
-    let snap = state.session.lock().unwrap().snapshot_projected();
-    let staged = staged_writes(&snap);
-    let at = |name: &str| {
-        staged
-            .writes
-            .keys()
-            .any(|d| d.as_str() == format!("/etc/systemd/system/{name}"))
-    };
-    let enabled = plan_units(&snap, &staged, &Default::default())
-        .scheduled
-        .iter()
-        .any(|p| p.name().as_str() == "cron-backup.timer");
-    (at("cron-backup.timer"), at("cron-backup.service"), enabled)
-}
-
-/// § 8 through the production handler: the services and scheduling group
-/// toggle emits the operations that change the export, a cron job that
-/// generates a unit and the generated-timer row, and none that would be
-/// refused, the at job and the cron job that generates nothing. Excluding
-/// drops the generated pair and its enable from what the export stages and
-/// plans; including again restores them. Presence first.
-#[tokio::test]
-async fn the_scheduling_group_toggle_carries_and_drops_generated_units() {
-    use inspectah_refine::types::ItemId;
-    let state = scheduled_bulk_state();
-    assert_eq!(generated_backup_exported(&state), (true, true, true));
-
-    let (status, body) = post_json(
-        &app(state.clone()),
-        "/api/batch-toggle/services-scheduling",
-        serde_json::json!({"include": false}),
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK, "{body}");
-    let items = timeline_items(&state);
-    assert_eq!(
-        items,
-        [
-            ItemId::CronJob {
-                path: TIMER_CRON_PATH.into()
-            },
-            ItemId::GeneratedTimer {
-                name: "cron-backup".into()
-            },
-        ],
-        "{items:?}"
-    );
-    assert_eq!(generated_backup_exported(&state), (false, false, false));
-
-    // One undo step carries all three again.
-    let (status, body) = post_json(&app(state.clone()), "/api/undo", serde_json::json!({})).await;
-    assert_eq!(status, StatusCode::OK, "{body}");
-    assert_eq!(generated_backup_exported(&state), (true, true, true));
-}
-
 /// A request naming the removed timer operation is refused with the
-/// variant named; the same request on the cron job is applied.
+/// variant named; the same request on the timer's unit row is applied. One
+/// on the row of a cron file under `/etc` is refused as changing nothing.
 #[tokio::test]
 async fn api_op_refuses_the_removed_timer_operation() {
     let op = |item_id: serde_json::Value| {
@@ -1074,10 +951,18 @@ async fn api_op_refuses_the_removed_timer_operation() {
     let (status, json) = post_json(
         &app,
         "/api/op",
-        op(serde_json::json!({"kind": "CronJob", "key": {"path": TIMER_CRON_PATH}})),
+        op(serde_json::json!({"kind": "Unit", "key": {"unit": "backup.timer"}})),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{json}");
+
+    let (status, json) = post_json(
+        &app,
+        "/api/op",
+        op(serde_json::json!({"kind": "CronJob", "key": {"path": TIMER_CRON_PATH}})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{json}");
 
     let (status, json) = post_json(
         &app,
@@ -1235,8 +1120,8 @@ async fn a_declined_generated_unit_is_carried_for_its_row() {
 }
 
 /// Every scheduled row of [`scheduled_identity_state`]'s sections
-/// response, as `(id, generated_timer)`.
-async fn scheduled_rows(state: Arc<AppState>) -> Vec<(String, Option<String>)> {
+/// response, by id.
+async fn scheduled_rows(state: Arc<AppState>) -> Vec<String> {
     let (status, sections) = get_json(&app(state), "/api/snapshot/sections").await;
     assert_eq!(status, StatusCode::OK);
     sections
@@ -1248,34 +1133,19 @@ async fn scheduled_rows(state: Arc<AppState>) -> Vec<(String, Option<String>)> {
         .as_array()
         .expect("scheduled items")
         .iter()
-        .map(|i| {
-            (
-                i["id"].as_str().expect("an id").to_owned(),
-                i["generated_timer"].as_str().map(str::to_owned),
-            )
-        })
+        .map(|i| i["id"].as_str().expect("an id").to_owned())
         .collect()
 }
 
-/// A host whose scheduled section holds every pair of rows that once
-/// shared an id: a shadowed timer's `/etc` and vendor descriptions, a
-/// collected timer named `generated:cron-backup.timer` beside the
-/// generated `cron-backup` row, and two generated rows of one name from
-/// two lines of one cron file.
+/// A host whose scheduled section holds rows of every kind that share a
+/// name: a cron file, an at job, and a shadowed timer's `/etc` and vendor
+/// descriptions.
 fn scheduled_identity_state() -> Arc<AppState> {
-    use inspectah_core::types::scheduled::{AtJob, GeneratedTimerUnit};
+    use inspectah_core::types::scheduled::AtJob;
     let timer = |name: &str, path: &str| SystemdTimer {
         name: name.into(),
         path: path.into(),
         on_calendar: "daily".into(),
-        ..Default::default()
-    };
-    let generated = |command: &str| GeneratedTimerUnit {
-        name: "cron-backup".into(),
-        cron_expr: "0 2 * * *".into(),
-        source_path: "etc/cron.d/backup".into(),
-        command: command.into(),
-        disposition: Disposition::included(),
         ..Default::default()
     };
     let mut snap = InspectionSnapshot::new();
@@ -1287,16 +1157,12 @@ fn scheduled_identity_state() -> Arc<AppState> {
         systemd_timers: vec![
             timer("backup", "/etc/systemd/system/backup.timer"),
             timer("backup", "/usr/lib/systemd/system/backup.timer"),
-            timer(
-                "generated:cron-backup",
-                "/etc/systemd/system/generated:cron-backup.timer",
-            ),
         ],
         at_jobs: vec![AtJob {
-            file: "a00001".into(),
+            file: "backup".into(),
             ..Default::default()
         }],
-        generated_timer_units: vec![generated("/usr/bin/backup"), generated("/usr/bin/prune")],
+        ..Default::default()
     });
     Arc::new(AppState {
         session: Arc::new(Mutex::new(RefineSession::new(snap))),
@@ -1304,56 +1170,27 @@ fn scheduled_identity_state() -> Arc<AppState> {
 }
 
 /// Each scheduled row's id is its kind and its source: the cron file, the
-/// timer file's path, the at job's file, and the generated row's place in
-/// the section. No two rows share an id, and only a generated row names
-/// the generated unit it is, which is what a decline and the row's
-/// control join on.
+/// timer file's path, the at job's file. No two rows share an id.
 #[tokio::test]
 async fn each_scheduled_row_has_its_own_id() {
-    let rows = scheduled_rows(scheduled_identity_state()).await;
-    let none = None::<String>;
-    let generated = Some("cron-backup".to_owned());
     assert_eq!(
-        rows,
+        scheduled_rows(scheduled_identity_state()).await,
         [
-            ("cron:/etc/cron.d/backup".to_owned(), none.clone()),
-            (
-                "timer:/etc/systemd/system/backup.timer".to_owned(),
-                none.clone()
-            ),
-            (
-                "timer:/usr/lib/systemd/system/backup.timer".to_owned(),
-                none.clone()
-            ),
-            (
-                "timer:/etc/systemd/system/generated:cron-backup.timer".to_owned(),
-                none.clone()
-            ),
-            ("at:a00001".to_owned(), none.clone()),
-            ("generated:0:cron-backup".to_owned(), generated.clone()),
-            ("generated:1:cron-backup".to_owned(), generated),
+            "cron:/etc/cron.d/backup",
+            "timer:/etc/systemd/system/backup.timer",
+            "timer:/usr/lib/systemd/system/backup.timer",
+            "at:backup",
         ]
     );
-    let mut ids: Vec<&String> = rows.iter().map(|(id, _)| id).collect();
-    ids.sort();
-    ids.dedup();
-    assert_eq!(ids.len(), rows.len(), "{rows:?}");
 }
 
 /// A timer recorded without its file's path, as an imported snapshot may
 /// be, is identified by its name.
 #[tokio::test]
 async fn a_scheduled_timer_without_a_path_is_identified_by_name() {
-    let rows = scheduled_rows(scheduled_timer_state()).await;
-    let ids: Vec<&str> = rows.iter().map(|(id, _)| id.as_str()).collect();
     assert_eq!(
-        ids,
-        [
-            "cron:/etc/cron.d/backup",
-            "timer:backup",
-            "timer:cleanup",
-            "generated:0:cron-backup"
-        ]
+        scheduled_rows(scheduled_timer_state()).await,
+        ["cron:/etc/cron.d/backup", "timer:backup", "timer:cleanup"]
     );
 }
 
@@ -1411,13 +1248,8 @@ async fn a_timer_template_and_its_instances_have_their_own_ids() {
     let state = Arc::new(AppState {
         session: Arc::new(Mutex::new(unit_hosts::session(&snap))),
     });
-    let ids: Vec<String> = scheduled_rows(state)
-        .await
-        .into_iter()
-        .map(|(id, _)| id)
-        .collect();
     assert_eq!(
-        ids,
+        scheduled_rows(state).await,
         [
             format!("timer:{TEMPLATE_PATH}"),
             format!(r#"timer-instance:["{TEMPLATE_PATH}","worker@a"]"#),
@@ -1442,71 +1274,6 @@ async fn set_include(
         }),
     )
     .await
-}
-
-/// D1 through the production handlers: a generated timer row is decided
-/// on its own row. The view carries its state, excluding it takes its
-/// enable out of the export preview, and including it again brings the
-/// enable back. Excluding its cron job excludes it with the job, and the
-/// view names that job; including the generated row is then refused.
-#[tokio::test]
-async fn a_generated_timer_row_is_decided_on_its_row() {
-    let app = app(scheduled_timer_state());
-    let generated = serde_json::json!({"kind": "GeneratedTimer", "key": {"name": "cron-backup"}});
-    let enable = "cron-backup.timer";
-
-    let (status, view) = get_json(&app, "/api/view").await;
-    assert_eq!(status, StatusCode::OK);
-    assert_eq!(
-        view["generated_timers"],
-        serde_json::json!([{
-            "name": "cron-backup",
-            "disposition": {"kind": "decided", "include": true, "edited": false},
-            "level": "plain",
-            "advisories": []
-        }])
-    );
-    let preview = view["containerfile_preview"].as_str().expect("a preview");
-    assert!(preview.contains(enable), "{preview}");
-
-    let (status, view) = set_include(&app, generated.clone(), false).await;
-    assert_eq!(status, StatusCode::OK, "{view}");
-    assert_eq!(
-        view["generated_timers"][0]["disposition"]["include"], false,
-        "{view}"
-    );
-    let preview = view["containerfile_preview"].as_str().expect("a preview");
-    assert!(!preview.contains(enable), "{preview}");
-
-    let (status, view) = set_include(&app, generated.clone(), true).await;
-    assert_eq!(status, StatusCode::OK, "{view}");
-    assert_eq!(
-        view["generated_timers"][0]["disposition"]["include"], true,
-        "{view}"
-    );
-    let preview = view["containerfile_preview"].as_str().expect("a preview");
-    assert!(preview.contains(enable), "{preview}");
-
-    let cron = serde_json::json!({"kind": "CronJob", "key": {"path": TIMER_CRON_PATH}});
-    let (status, view) = set_include(&app, cron, false).await;
-    assert_eq!(status, StatusCode::OK, "{view}");
-    assert_eq!(
-        view["generated_timers"],
-        serde_json::json!([{
-            "name": "cron-backup",
-            "disposition": {
-                "kind": "decided",
-                "include": false,
-                "reason": {"kind": "cron_job_excluded", "cron_job": TIMER_CRON_PATH},
-                "edited": true
-            },
-            "level": "plain",
-            "advisories": [],
-            "cron_job_excluded": TIMER_CRON_PATH
-        }])
-    );
-    let (status, json) = set_include(&app, generated, true).await;
-    assert_eq!(status, StatusCode::BAD_REQUEST, "{json}");
 }
 
 /// D4 through the production handlers: an included unmanaged file under
@@ -1581,84 +1348,6 @@ async fn an_unmanaged_file_at_a_unit_path_is_withheld_on_its_row() {
         "{}",
         row(EXCLUDED_UNIT_PATH)
     );
-}
-
-/// Two cron sources that generate one name, `/etc/cron.d/crontab` and
-/// `/etc/crontab`, in the given order. Both generated records are
-/// included.
-fn two_source_generated_state(first: &str, second: &str) -> Arc<AppState> {
-    use inspectah_core::types::scheduled::GeneratedTimerUnit;
-    let generated = |source: &str| GeneratedTimerUnit {
-        name: "cron-crontab".into(),
-        cron_expr: "0 2 * * *".into(),
-        source_path: source.trim_start_matches('/').into(),
-        timer_content: "[Timer]\nOnCalendar=*-*-* 02:00:00\n[Install]\nWantedBy=timers.target\n"
-            .into(),
-        service_content: "[Service]\nType=oneshot\nExecStart=/usr/local/bin/job.sh\n".into(),
-        disposition: Disposition::included(),
-        ..Default::default()
-    };
-    let cron = |path: &str| CronJob {
-        path: path.into(),
-        ..Default::default()
-    };
-    let mut snap = InspectionSnapshot::new();
-    snap.scheduled_tasks = Some(ScheduledTaskSection {
-        cron_jobs: vec![cron(first), cron(second)],
-        generated_timer_units: vec![generated(first), generated(second)],
-        ..Default::default()
-    });
-    Arc::new(AppState {
-        session: Arc::new(Mutex::new(RefineSession::new(snap))),
-    })
-}
-
-/// Two cron sources generate `cron-crontab`; only `/etc/cron.d/crontab` is
-/// excluded. The other record still exports the timer's files and enable,
-/// so the row says included and offers exclude, whichever record comes
-/// first. Excluding the name takes the enable out; including it again is
-/// refused while the one source is excluded.
-#[tokio::test]
-async fn a_generated_name_with_one_included_source_shows_included() {
-    const EXCLUDED: &str = "/etc/cron.d/crontab";
-    const INCLUDED: &str = "/etc/crontab";
-    let enable = "cron-crontab.timer";
-    let generated = serde_json::json!({"kind": "GeneratedTimer", "key": {"name": "cron-crontab"}});
-    for (first, second) in [(EXCLUDED, INCLUDED), (INCLUDED, EXCLUDED)] {
-        let app = app(two_source_generated_state(first, second));
-        let cron = serde_json::json!({"kind": "CronJob", "key": {"path": EXCLUDED}});
-        let (status, view) = set_include(&app, cron, false).await;
-        assert_eq!(status, StatusCode::OK, "{view}");
-
-        let row = &view["generated_timers"];
-        assert_eq!(row.as_array().map(Vec::len), Some(1), "{row}");
-        assert_eq!(
-            row[0]["disposition"]["include"], true,
-            "order {first} then {second}: {row}"
-        );
-        assert_eq!(row[0]["cron_job_excluded"], EXCLUDED, "{row}");
-        let preview = view["containerfile_preview"].as_str().expect("a preview");
-        assert!(
-            preview.contains(enable),
-            "the export still enables it: {preview}"
-        );
-        assert!(
-            preview.contains("COPY config/etc/systemd/system/ /etc/systemd/system/"),
-            "the export still copies its files: {preview}"
-        );
-
-        let (status, view) = set_include(&app, generated.clone(), false).await;
-        assert_eq!(status, StatusCode::OK, "{view}");
-        assert_eq!(
-            view["generated_timers"][0]["disposition"]["include"], false,
-            "{view}"
-        );
-        let preview = view["containerfile_preview"].as_str().expect("a preview");
-        assert!(!preview.contains(enable), "{preview}");
-
-        let (status, json) = set_include(&app, generated.clone(), true).await;
-        assert_eq!(status, StatusCode::BAD_REQUEST, "{json}");
-    }
 }
 
 /// Path of the advisory config entry in [`advisory_state`].
@@ -8770,13 +8459,6 @@ async fn exclude_all_on_a_section_leaves_its_sibling_sections_alone() {
             serde_json::json!({"app_id": "org.gimp.GIMP", "remote": "flathub", "branch": "stable"}),
         ),
     ];
-    let scheduled = vec![
-        id("CronJob", serde_json::json!({"path": TIMER_CRON_PATH})),
-        id(
-            "GeneratedTimer",
-            serde_json::json!({"name": GENERATED_TIMER}),
-        ),
-    ];
     let language = vec![
         id(
             "LanguageEnv",
@@ -8808,12 +8490,11 @@ async fn exclude_all_on_a_section_leaves_its_sibling_sections_alone() {
 
     for (slug, state, expected) in [
         ("units", services(), units.clone()),
-        ("scheduled_tasks", services(), scheduled.clone()),
         ("containers", services(), containers.clone()),
         (
             "services-scheduling",
             services(),
-            [units, containers, scheduled].concat(),
+            [units, containers].concat(),
         ),
         ("non_rpm_software", software(), nonrpm.clone()),
         ("language_packages", software(), language.clone()),

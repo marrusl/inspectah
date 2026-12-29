@@ -660,47 +660,6 @@ async fn mounts_host() {
     record("mounts", mounts_session(), ROW_FAMILY_ENDPOINTS).await;
 }
 
-/// The `/api/op` answer to excluding the cron job the generated timer
-/// comes from: the timer row excluded with its `cron_job_excluded` reason.
-#[tokio::test]
-async fn row_families_after_excluding_the_cron_job() {
-    use inspectah_refine::types::{ItemId, RefinementOp, TimelineEntry};
-    let app = app(Arc::new(AppState {
-        session: Arc::new(Mutex::new(row_families_session())),
-    }));
-    let op = TimelineEntry::Op(RefinementOp::SetInclude {
-        item_id: ItemId::CronJob {
-            path: crate::row_families::CRON_PATH.into(),
-        },
-        include: false,
-        acknowledged: false,
-    });
-    let response = app
-        .clone()
-        .oneshot(
-            Request::builder()
-                .method("POST")
-                .uri("/api/op")
-                .header("content-type", "application/json")
-                .body(Body::from(
-                    serde_json::to_vec(&op).expect("the op serializes"),
-                ))
-                .expect("a request"),
-        )
-        .await
-        .expect("the router answers");
-    let status = response.status();
-    let bytes = response.into_body().collect().await.unwrap().to_bytes();
-    assert_eq!(
-        status,
-        StatusCode::OK,
-        "{}",
-        String::from_utf8_lossy(&bytes)
-    );
-    let body: serde_json::Value = serde_json::from_slice(&bytes).expect("the op returns JSON");
-    compare_or_write("row-families-cron-excluded.op.json", "/api/op", &body);
-}
-
 /// `POST` `body` to `path` and return the JSON answer, which must be 200.
 async fn post_json(app: &axum::Router, path: &str, body: serde_json::Value) -> serde_json::Value {
     let response = app

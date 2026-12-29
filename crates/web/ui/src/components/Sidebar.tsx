@@ -1,4 +1,3 @@
-import { isIncluded } from "../api/disposition";
 import { useState, useEffect, useRef, useCallback, type ReactNode } from "react";
 import {
   Nav,
@@ -135,30 +134,13 @@ function decisionCount(
   id: string,
   userDecisionCount?: number,
   viewData?: ViewResponse | null,
-  sections?: ReferenceSection[] | null,
 ): string | null {
   if (id === "users_groups") {
     return userDecisionCount != null ? String(userDecisionCount) : "...";
   }
-  // Every generated-timer toggle the section renders (§ 9.4): a row whose
-  // generated timer the view holds, less one excluded with its cron job,
-  // which shows a reason in place of a toggle.
-  if (id === "scheduled_tasks") {
-    if (!sections || !viewData) return "...";
-    const timers = new Map(viewData.generated_timers.map((t) => [t.name, t]));
-    const sec = sections.find((s) => s.id === id);
-    const items = [
-      ...(sec?.items ?? []),
-      ...(sec?.subsections ?? []).flatMap((sub) => sub.items),
-    ];
-    return String(
-      items.filter((item) => {
-        const timer =
-          item.generated_timer === undefined ? undefined : timers.get(item.generated_timer);
-        return timer !== undefined && !(!isIncluded(timer.disposition) && timer.cron_job_excluded);
-      }).length,
-    );
-  }
+  // The section decides nothing: a cron file under `/etc` is decided in
+  // Configuration Files, and a timer in Systemd units.
+  if (id === "scheduled_tasks") return viewData ? "0" : "...";
   // Tuned and kernel argument rows: the sysctl panel holds no decisions.
   if (id === "system_tuning") {
     if (!viewData) return "...";
@@ -505,8 +487,8 @@ export function Sidebar({
   /** Decision count for a triage section's badge. */
   const badge = useCallback(
     (sectionId: string): string | null =>
-      decisionCount(sectionId, userDecisionCount, viewData, sections),
-    [sections, userDecisionCount, viewData],
+      decisionCount(sectionId, userDecisionCount, viewData),
+    [userDecisionCount, viewData],
   );
 
   /** Track cleared state (count === "0") for triage sections with aria-live announcements. */
@@ -516,7 +498,7 @@ export function Sidebar({
     groups.forEach((group) => {
       group.sections.forEach((sec) => {
         if (sec.is_triage) {
-          const count = decisionCount(sec.id, userDecisionCount, viewData, sections);
+          const count = decisionCount(sec.id, userDecisionCount, viewData);
           const isCleared = count === "0";
           newClearedState[sec.id] = isCleared;
         }

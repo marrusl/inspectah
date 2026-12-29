@@ -606,11 +606,10 @@ fn timer_unit_link(snap: &InspectionSnapshot, name: &str) -> Option<TimerUnitLin
 
 /// Project scheduled tasks from snapshot into generic reference items.
 ///
-/// Maps four task types to `GenericRefItem`:
+/// Maps three task types to `GenericRefItem`:
 /// - **CronJob**: key = file basename, summary = source, tags = `["cron"]`
 /// - **SystemdTimer**: key = timer name, summary = on_calendar, content = description + exec_start, tags = `["timer"]`, and the unit it links to (`unit_link`)
 /// - **AtJob**: key = file name, summary = `user: command`, content = working_dir, tags = `["at"]`
-/// - **GeneratedTimerUnit**: key = unit name, summary = cron_expr, content = source_path + command, tags = `["generated-timer"]`
 fn project_ref_scheduled_tasks(snap: &InspectionSnapshot) -> Vec<GenericRefItem> {
     let sched = match &snap.scheduled_tasks {
         Some(s) => s,
@@ -685,36 +684,6 @@ fn project_ref_scheduled_tasks(snap: &InspectionSnapshot) -> Vec<GenericRefItem>
             unit_link: None,
             scheduled: Some(ScheduledSource::AtJob {
                 file: aj.file.clone(),
-            }),
-        });
-    }
-
-    for (index, gtu) in sched.generated_timer_units.iter().enumerate() {
-        let mut content_parts = Vec::new();
-        if !gtu.source_path.is_empty() {
-            content_parts.push(gtu.source_path.clone());
-        }
-        if !gtu.command.is_empty() {
-            content_parts.push(gtu.command.clone());
-        }
-        items.push(GenericRefItem {
-            id: gtu.name.clone(),
-            key: gtu.name.clone(),
-            summary: if gtu.cron_expr.is_empty() {
-                None
-            } else {
-                Some(gtu.cron_expr.clone())
-            },
-            content: if content_parts.is_empty() {
-                None
-            } else {
-                Some(content_parts.join("\n"))
-            },
-            tags: vec!["generated-timer".into()],
-            unit_link: None,
-            scheduled: Some(ScheduledSource::GeneratedTimer {
-                index,
-                name: gtu.name.clone(),
             }),
         });
     }
@@ -1055,9 +1024,7 @@ mod tests {
     use inspectah_core::types::config::{ConfigFileEntry, ConfigFileKind, ConfigSection};
     use inspectah_core::types::nonrpm::{NonRpmItem, NonRpmSoftwareSection, PipPackage};
     use inspectah_core::types::rpm::{RpmSection, VersionChange};
-    use inspectah_core::types::scheduled::{
-        AtJob, CronJob, GeneratedTimerUnit, ScheduledTaskSection, SystemdTimer,
-    };
+    use inspectah_core::types::scheduled::{AtJob, CronJob, ScheduledTaskSection, SystemdTimer};
     use inspectah_core::types::selinux::{
         FcontextFileType, SelinuxContext, SelinuxPortLabel, SelinuxSection,
     };
@@ -2628,45 +2595,6 @@ mod tests {
     }
 
     #[test]
-    fn test_generated_timer_units_mapped() {
-        let snap = InspectionSnapshot {
-            scheduled_tasks: Some(ScheduledTaskSection {
-                generated_timer_units: vec![GeneratedTimerUnit {
-                    name: "backup.timer".into(),
-                    cron_expr: "0 2 * * *".into(),
-                    source_path: "/etc/cron.d/backup".into(),
-                    command: "/usr/local/bin/backup.sh".into(),
-                    ..Default::default()
-                }],
-                ..Default::default()
-            }),
-            ..Default::default()
-        };
-
-        let result = project_ref_scheduled_tasks(&snap);
-
-        assert_eq!(result.len(), 1);
-        assert_eq!(result[0].id, "backup.timer");
-        assert_eq!(result[0].key, "backup.timer");
-        assert_eq!(result[0].summary, Some("0 2 * * *".into()));
-        assert!(
-            result[0]
-                .content
-                .as_ref()
-                .unwrap()
-                .contains("/etc/cron.d/backup")
-        );
-        assert!(
-            result[0]
-                .content
-                .as_ref()
-                .unwrap()
-                .contains("/usr/local/bin/backup.sh")
-        );
-        assert_eq!(result[0].tags, vec!["generated-timer"]);
-    }
-
-    #[test]
     fn test_mixed_scheduled_tasks() {
         let snap = InspectionSnapshot {
             scheduled_tasks: Some(ScheduledTaskSection {
@@ -2686,21 +2614,16 @@ mod tests {
                     user: "root".into(),
                     ..Default::default()
                 }],
-                generated_timer_units: vec![GeneratedTimerUnit {
-                    name: "gen.timer".into(),
-                    cron_expr: "*/5 * * * *".into(),
-                    ..Default::default()
-                }],
+                ..Default::default()
             }),
             ..Default::default()
         };
 
         let result = project_ref_scheduled_tasks(&snap);
-        assert_eq!(result.len(), 4);
+        assert_eq!(result.len(), 3);
         assert_eq!(result[0].tags, vec!["cron", "/etc/cron.d/backup"]);
         assert_eq!(result[1].tags, vec!["timer"]);
         assert_eq!(result[2].tags, vec!["at"]);
-        assert_eq!(result[3].tags, vec!["generated-timer"]);
     }
 
     // ── project_ref_non_rpm tests ──────────────────────────────────

@@ -22,16 +22,13 @@ import type {
   RefinementOp,
   ReferenceSection,
   NotCarriedRow,
-  ContextItem,
-  DeclinedGeneratedView,
-  DeclinedView,
   Disposition,
   ItemId,
   ItemIdPackage,
   MachineStateRowDto,
 } from "../api/types";
 import { ApiError } from "../api/types";
-import { isIncluded, isLocked, isToggleable } from "../api/disposition";
+import { isIncluded, isToggleable } from "../api/disposition";
 import { applyOp, fetchView, ungroupGroup } from "../api/client";
 import { usePendingGuard } from "../hooks/usePendingGuard";
 import { useItemFailures } from "../hooks/useItemFailures";
@@ -100,20 +97,6 @@ export const HEADING_FOCUS_SECTIONS: ReadonlySet<string> = new Set([
   "storage",
 ]);
 
-/**
- * The declined generated unit a Scheduled Tasks row shows: the one whose
- * request came from the generated timer this row describes.
- */
-function scheduledDeclined(
-  declined: DeclinedGeneratedView[],
-  item: ContextItem,
-): DeclinedView | undefined {
-  if (item.generated_timer === undefined) return undefined;
-  return declined.find(
-    (d) => d.row.row === "scheduled" && d.row.name === item.generated_timer,
-  )?.declined;
-}
-
 export interface MainContentProps {
   activeSection: string;
   loading: boolean;
@@ -139,8 +122,7 @@ export interface MainContentProps {
    * Set to a new object after every successful Undo or Redo, naming the
    * users whose record that step changed, possibly none. Their kept
    * failures were about the record the step replaced, so they are
-   * cleared; other users keep theirs. Every generated-timer failure ends
-   * on any step.
+   * cleared; other users keep theirs.
    */
   historyChange?: HistoryChange;
   /** When set, auto-expands any collapsed summary containing this item ID. */
@@ -516,7 +498,6 @@ export function MainContent({
   const tunedGuard = usePendingGuard();
   const usersGuard = usePendingGuard();
   const serviceGuard = usePendingGuard();
-  const scheduledGuard = usePendingGuard();
   // Failed Users requests, by username. Held here for the same reason as
   // the guards: the card that shows the failure unmounts on a section
   // switch, and a request that fails while the operator is away must
@@ -554,35 +535,6 @@ export function MainContent({
   useEffect(() => {
     if (historyChange) clearDeliveryFailures();
   }, [historyChange, clearDeliveryFailures]);
-  // Failed generated-timer toggles, by generated name, kept here with
-  // `scheduledGuard` so a failure that settles after a section switch is
-  // still on the row when the operator returns. A reset ends every one, a
-  // name that leaves the view ends its own, and an Undo or Redo ends all
-  // of them, since either can replace the row's state.
-  const generatedFailures = useItemFailures<string>();
-  const {
-    begin: beginGeneratedAttempt,
-    clearAll: clearGeneratedFailures,
-    retain: retainGeneratedFailures,
-    end: endGeneratedFailures,
-  } = generatedFailures;
-  useEffect(() => {
-    clearGeneratedFailures();
-  }, [resetCounter, clearGeneratedFailures]);
-  useEffect(() => {
-    if (historyChange) {
-      endGeneratedFailures(
-        (viewData?.generated_timers ?? []).map((g) => g.name),
-      );
-    }
-    // Keyed on the history step alone: a new view must not end them.
-  }, [historyChange, endGeneratedFailures]);
-  useEffect(() => {
-    if (!viewData) return;
-    retainGeneratedFailures(
-      new Set(viewData.generated_timers.map((g) => g.name)),
-    );
-  }, [viewData, retainGeneratedFailures]);
   // The single host's kernel argument rows: their guard, keyed
   // `["kernel-argument", name]` for include, edit and discard, and their
   // failures, kept here for the same reason as the users'. A reset or any
@@ -1490,59 +1442,6 @@ export function MainContent({
           onNavigateToUnit={
             onNavigateToItem &&
             ((unit) => onNavigateToItem("units", unit))
-          }
-          declinedFor={
-            lookupId === "scheduled_tasks"
-              ? (item) =>
-                  scheduledDeclined(viewData?.declined_generated ?? [], item)
-              : undefined
-          }
-          controlFor={
-            lookupId === "scheduled_tasks"
-              ? (item) => {
-                  const name = item.generated_timer;
-                  const row = viewData?.generated_timers.find(
-                    (g) => g.name === name,
-                  );
-                  if (name === undefined || !row) return undefined;
-                  const key = JSON.stringify(["generated-timer", name]);
-                  return {
-                    include: isIncluded(row.disposition),
-                    disabled:
-                      isLocked(row.disposition) || scheduledGuard.pendingKeys.has(key),
-                    // Including is refused while a source cron job is
-                    // excluded. Excluding is not: while any record of the
-                    // name is still included, the toggle stays.
-                    blockedReason:
-                      !isIncluded(row.disposition) && row.cron_job_excluded
-                        ? `Excluded with its cron job ${row.cron_job_excluded}; include the cron job to carry this unit.`
-                        : undefined,
-                    failure: generatedFailures.failures.get(name),
-                    onToggle: () => {
-                      const include = !isIncluded(row.disposition);
-                      const op: RefinementOp = {
-                        op: "SetInclude",
-                        target: {
-                          item_id: { kind: "GeneratedTimer", key: { name } },
-                          include,
-                        },
-                      };
-                      scheduledGuard.runGuarded(key, () => {
-                        const recordFailure = beginGeneratedAttempt(name);
-                        return applyOp(op)
-                          .then((updated) => onViewUpdate(updated))
-                          .catch((err) => {
-                            const error =
-                              err instanceof Error ? err : new Error(String(err));
-                            recordFailure(
-                              `Could not ${include ? "include" : "exclude"} ${name}: ${error.message}`,
-                            );
-                          });
-                      });
-                    },
-                  };
-                }
-              : undefined
           }
         />
       </>

@@ -5504,10 +5504,6 @@ const CRON_ROW: &str = "etc/cron.d/backup";
 /// The scheduled section's copy of the generated units it enables.
 const SCHEDULED_COPY: &str = "COPY config/etc/systemd/system/ /etc/systemd/system/";
 
-fn generated_item(name: &str) -> ItemId {
-    ItemId::GeneratedTimer { name: name.into() }
-}
-
 fn cron_item(path: &str) -> ItemId {
     ItemId::CronJob { path: path.into() }
 }
@@ -5530,13 +5526,6 @@ const PAIR_CARRIED: GeneratedCarriage = GeneratedCarriage {
     enable: true,
 };
 
-const PAIR_NOT_CARRIED: GeneratedCarriage = GeneratedCarriage {
-    timer: 0,
-    service: 0,
-    copy: false,
-    enable: false,
-};
-
 fn generated_carriage(tree: &StagingDir) -> GeneratedCarriage {
     let cf = containerfile_in(tree);
     GeneratedCarriage {
@@ -5547,116 +5536,13 @@ fn generated_carriage(tree: &StagingDir) -> GeneratedCarriage {
     }
 }
 
-/// The include flag refine's decisions give the generated-timer row
-/// `name`, if it has one.
-fn generated_decision(session: &RefineSession, name: &str) -> Option<bool> {
-    session
-        .decisions()
-        .generated_timers
-        .iter()
-        .find(|row| row.name == name)
-        .map(|row| row.disposition.is_included())
-}
-
-/// T35, the generated-timer row: through the refine session and its
-/// export, `SetInclude(false)` removes the generated timer, its service,
-/// the scheduled section's copy and the timer's enable, and `true`
-/// restores all four. Presence first. The excluded unit is not shown as
-/// declined for another reason: no FIXME and no `declined_generated`
-/// entry, and its decision row reads excluded.
+/// T35, the rows whose operation is refused: a cron file under `/etc`,
+/// with an entry or without one, which its Configuration Files row decides,
+/// and an at job, which the export never carries. Each `SetInclude`,
+/// either way, returns an error naming the row, and the export is
+/// unchanged.
 #[test]
-fn t35_the_generated_timer_row_removes_and_restores_its_unit() {
-    let snap = scan(with_cron_backup(UnitHost::new().preset("disable *")));
-    let mut refine = session(&snap);
-    assert_eq!(
-        generated_carriage(&export_session(&refine)),
-        PAIR_CARRIED,
-        "presence"
-    );
-    assert_eq!(generated_decision(&refine, CRON_BACKUP), Some(true));
-
-    refine
-        .apply(set_include(generated_item(CRON_BACKUP), false))
-        .expect("the generated-timer row's exclusion applies");
-    let tree = export_session(&refine);
-    assert_eq!(generated_carriage(&tree), PAIR_NOT_CARRIED);
-    let cf = containerfile_in(&tree);
-    assert!(collision_fixme(&cf, CRON_BACKUP_TIMER).is_none(), "{cf}");
-    assert!(in_no_systemctl_instruction(&cf, CRON_BACKUP_TIMER), "{cf}");
-    assert!(refine.decisions().declined_generated.is_empty());
-    assert_eq!(generated_decision(&refine, CRON_BACKUP), Some(false));
-
-    refine
-        .apply(set_include(generated_item(CRON_BACKUP), true))
-        .expect("the generated-timer row's inclusion applies");
-    assert_eq!(
-        generated_carriage(&export_session(&refine)),
-        PAIR_CARRIED,
-        "re-included"
-    );
-    assert_eq!(generated_decision(&refine, CRON_BACKUP), Some(true));
-}
-
-/// T35, the cron-job row: excluding the cron job removes every unit
-/// generated from it, through the refine export, and including it
-/// restores them. While the cron job is excluded, including one of its
-/// generated units is refused, naming both rows, and the export does not
-/// change, so the two controls cannot contradict each other.
-#[test]
-fn t35_a_cron_job_row_carries_or_drops_the_units_it_generates() {
-    let snap = scan(with_cron_backup(UnitHost::new().preset("disable *")));
-    assert!(
-        snap.scheduled_tasks
-            .as_ref()
-            .is_some_and(|st| st.cron_jobs.iter().any(|c| c.path == CRON_ROW)),
-        "presence: the cron-job row"
-    );
-    let mut refine = session(&snap);
-    assert_eq!(
-        generated_carriage(&export_session(&refine)),
-        PAIR_CARRIED,
-        "presence"
-    );
-
-    refine
-        .apply(set_include(cron_item(CRON_ROW), false))
-        .expect("the cron-job row's exclusion applies");
-    assert_eq!(
-        generated_carriage(&export_session(&refine)),
-        PAIR_NOT_CARRIED
-    );
-    assert_eq!(generated_decision(&refine, CRON_BACKUP), Some(false));
-
-    let refused = refine
-        .apply(set_include(generated_item(CRON_BACKUP), true))
-        .expect_err("a generated unit of an excluded cron job stays excluded");
-    let message = refused.to_string();
-    assert!(
-        message.contains(CRON_BACKUP) && message.contains(CRON_ROW),
-        "{message}"
-    );
-    assert_eq!(
-        generated_carriage(&export_session(&refine)),
-        PAIR_NOT_CARRIED
-    );
-
-    refine
-        .apply(set_include(cron_item(CRON_ROW), true))
-        .expect("the cron-job row's inclusion applies");
-    assert_eq!(
-        generated_carriage(&export_session(&refine)),
-        PAIR_CARRIED,
-        "re-included"
-    );
-}
-
-/// T35, the rows whose operation is refused: a cron job that generates no
-/// unit (its file holds no entry), and an at job, which the export never
-/// carries. Each `SetInclude`, either way, returns an error naming the
-/// row, and the export is unchanged. The positive control is the cron job
-/// above, whose operation applies.
-#[test]
-fn t35_a_cron_job_that_generates_nothing_and_an_at_job_are_refused_by_name() {
+fn t35_an_etc_cron_file_and_an_at_job_are_refused_by_name() {
     const QUIET_CRON: &str = "/etc/cron.d/quiet";
     const QUIET_ROW: &str = "etc/cron.d/quiet";
     const AT_JOB: &str = "/var/spool/at/a0000101b2c3d4";
@@ -5667,16 +5553,12 @@ fn t35_a_cron_job_that_generates_nothing_and_an_at_job_are_refused_by_name() {
             .file(AT_JOB, "#!/bin/sh\n/usr/local/bin/one-off\n"),
     );
     let st = snap.scheduled_tasks.as_ref().expect("a scheduled section");
-    assert!(
-        st.cron_jobs.iter().any(|c| c.path == QUIET_ROW),
-        "presence: the quiet cron-job row"
-    );
-    assert!(
-        !st.generated_timer_units
-            .iter()
-            .any(|u| u.source_path == QUIET_ROW),
-        "presence: it generates nothing"
-    );
+    for row in [CRON_ROW, QUIET_ROW] {
+        assert!(
+            st.cron_jobs.iter().any(|c| c.path == row),
+            "presence: the cron row {row}"
+        );
+    }
     let at_row = st
         .at_jobs
         .iter()
@@ -5687,6 +5569,7 @@ fn t35_a_cron_job_that_generates_nothing_and_an_at_job_are_refused_by_name() {
     let before = containerfile_in(&export_session(&refine));
     for include in [false, true] {
         for (item, row) in [
+            (cron_item(CRON_ROW), CRON_ROW),
             (cron_item(QUIET_ROW), QUIET_ROW),
             (
                 ItemId::AtJob {
@@ -6093,85 +5976,6 @@ fn t38_an_unmanaged_file_under_the_unit_directory_is_withheld() {
 // The generated-name collision across routes, hosts and partial
 // exclusions.
 // ---------------------------------------------------------------------
-
-/// A local `cron-backup.timer`, enabled, on one host and the cron file that
-/// generates `cron-backup` on the other, merged in both hostname orders.
-/// Narrowing excludes each host's own rows. With the timer's unit row, its
-/// config row and the cron job included in refine, the collected timer
-/// wins whichever host is first: its file is staged with the host's
-/// content, neither generated file is, the generated request is declined
-/// with exactly one FIXME naming the timer, and the timer is enabled from
-/// the unit state section. Control, on the same merged fleet and route:
-/// with only the cron job included, the generated pair is staged and
-/// enabled with no FIXME.
-#[test]
-fn a_local_and_a_generated_timer_of_one_name_on_two_hosts_in_both_orders() {
-    let local = || {
-        UnitHost::new()
-            .unit(CRON_BACKUP_TIMER, "enabled")
-            .preset("disable *")
-            .etc_unit(CRON_BACKUP_TIMER, HOST_CRON_BACKUP_TIMER)
-    };
-    let cron = || with_cron_backup(UnitHost::new().preset("disable *"));
-    for (local_name, cron_name) in [("host-a", "host-b"), ("host-b", "host-a")] {
-        let label = format!("local on {local_name}");
-        let fleet = merged(named(local(), local_name), named(cron(), cron_name));
-        assert!(
-            matches!(
-                fragment_of(&fleet, CRON_BACKUP_TIMER),
-                UnitFragment::Local { .. }
-            ),
-            "{label}: presence: the local timer's row"
-        );
-        assert!(
-            fleet.scheduled_tasks.as_ref().is_some_and(|st| st
-                .generated_timer_units
-                .iter()
-                .any(|u| u.name == CRON_BACKUP)),
-            "{label}: presence: the generated unit"
-        );
-
-        let tree = exported_after(
-            &fleet,
-            &[
-                (unit_item(CRON_BACKUP_TIMER), true),
-                (config_item(&etc_path(CRON_BACKUP_TIMER)), true),
-                (cron_item(CRON_ROW), true),
-            ],
-        );
-        let cf = containerfile_in(&tree);
-        let timers = files_named(tree.path(), CRON_BACKUP_TIMER);
-        assert_eq!(timers.len(), 1, "{label}: {timers:?}");
-        assert_eq!(
-            std::fs::read_to_string(&timers[0]).unwrap(),
-            HOST_CRON_BACKUP_TIMER,
-            "{label}: the host's timer is staged"
-        );
-        assert!(
-            files_named(tree.path(), CRON_BACKUP_SERVICE).is_empty(),
-            "{label}: no generated service"
-        );
-        assert_eq!(
-            generated_fixmes(&cf, CRON_BACKUP_TIMER),
-            [row_collision_fixme(CRON_BACKUP_TIMER).as_str()],
-            "{label}:\n{cf}"
-        );
-        assert!(
-            unit_lines(&cf)
-                .iter()
-                .any(|l| l.trim_end_matches(" \\").split_whitespace().last()
-                    == Some("cron-backup.timer")),
-            "{label}:\n{cf}"
-        );
-
-        let control = exported_after(&fleet, &[(cron_item(CRON_ROW), true)]);
-        assert_eq!(generated_carriage(&control), PAIR_CARRIED, "{label}");
-        assert!(
-            generated_fixmes(&containerfile_in(&control), CRON_BACKUP_TIMER).is_empty(),
-            "{label}"
-        );
-    }
-}
 
 /// A shadowed `site.timer` on two hosts with different `/etc` content:
 /// with the shadow row included, the timer's enable is declined with
@@ -7545,110 +7349,6 @@ fn t34_a_mask_follows_its_package_through_the_scan_and_refine() {
         "{cf}"
     );
     assert!(omitted(&cf, PROTECTED).is_none(), "{cf}");
-}
-
-// ---------------------------------------------------------------------
-// A generated name's lock: the view agrees with what the session enforces.
-// ---------------------------------------------------------------------
-
-/// The scan of the [`CRON_FILE`] host with a second record of the
-/// generated name `cron-backup`, as a second cron file of the same name
-/// gives one, and only the record at `locked_at` locked (none for `None`).
-fn two_records_of_one_name(locked_at: Option<usize>) -> InspectionSnapshot {
-    let mut snap = scan(with_cron_backup(UnitHost::new().preset("disable *")));
-    let units = &mut snap
-        .scheduled_tasks
-        .as_mut()
-        .expect("a scheduled section")
-        .generated_timer_units;
-    assert_eq!(units.len(), 1, "presence: one generated record");
-    let mut second = units[0].clone();
-    second.source_path = "/var/spool/cron/backup".into();
-    units.push(second);
-    for (i, unit) in units.iter_mut().enumerate() {
-        if Some(i) == locked_at {
-            unit.disposition = Disposition::Locked {
-                reason: inspectah_core::defaults::reasons::LockReason::IncompatibleService,
-            };
-        }
-    }
-    snap
-}
-
-/// Two records of one generated name with only one of them locked, in
-/// both orders. No lock rule locks a generated timer, so refine refuses to
-/// open such a scan (spec § 9.1). A session built on it anyway shows the
-/// name locked when any record is, and refuses an op on it, so the view
-/// agrees with what the session enforces. Control: with no record locked,
-/// the scan opens, an exclusion applies and an inclusion brings the row
-/// back, and the view reports it unlocked.
-#[test]
-fn a_generated_name_is_shown_locked_when_any_of_its_records_is() {
-    let row = |refine: &RefineSession| {
-        refine
-            .decisions()
-            .generated_timers
-            .iter()
-            .find(|row| row.name == CRON_BACKUP)
-            .cloned()
-            .expect("the generated-timer row")
-    };
-    for locked_at in [Some(1), Some(0)] {
-        let snap = two_records_of_one_name(locked_at);
-        let tree = render_export(&snap);
-        let packed = tempfile::tempdir().expect("tempdir");
-        let tarball = packed.path().join("scan.tar.gz");
-        render::tarball::create_tarball(
-            tree.path(),
-            &tarball,
-            unit_hosts::TARBALL_PREFIX,
-            &inspectah_pipeline::archive::ArchiveLimits::SCAN,
-        )
-        .expect("the scan tarball packs");
-        assert!(
-            matches!(
-                inspectah_refine::tarball::from_tarball(&tarball),
-                Err(RefineError::LocksContradicted(_))
-            ),
-            "{locked_at:?} locked: refine refuses a lock no rule gives"
-        );
-
-        let mut refine = RefineSession::new(snap);
-        assert!(
-            row(&refine).disposition.is_locked(),
-            "{locked_at:?} locked: the view"
-        );
-        for include in [false, true] {
-            assert!(
-                matches!(
-                    refine.apply(set_include(generated_item(CRON_BACKUP), include)),
-                    Err(RefineError::RowLocked(_))
-                ),
-                "{locked_at:?} locked: the session refuses include={include}"
-            );
-        }
-    }
-
-    let mut refine = session(&two_records_of_one_name(None));
-    assert!(!row(&refine).disposition.is_locked(), "control: the view");
-    refine
-        .apply(set_include(generated_item(CRON_BACKUP), false))
-        .unwrap_or_else(|e| panic!("{e:?}"));
-    assert!(
-        !row(&refine).disposition.is_included(),
-        "control: the exclusion applies"
-    );
-    refine
-        .apply(set_include(generated_item(CRON_BACKUP), true))
-        .unwrap_or_else(|e| panic!("{e:?}"));
-    assert!(
-        row(&refine).disposition.is_included(),
-        "control: the inclusion applies"
-    );
-    assert!(
-        !row(&refine).disposition.is_locked(),
-        "control: the view after the ops"
-    );
 }
 
 // ---------------------------------------------------------------------

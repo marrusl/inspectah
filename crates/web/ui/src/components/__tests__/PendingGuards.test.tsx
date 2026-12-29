@@ -12,7 +12,7 @@
  * Set password hashes in the browser before it sends anything, so its
  * guard has to hold from the click, not from the request.
  */
-import { decidedRow, recordedAccount, recordedContextItem, recordedDropIn, recordedFlatpak, recordedGeneratedTimer, recordedLanguageEnv, recordedPackage, recordedQuadlet, recordedTuned, recordedUnit } from "../../test-utils/recordedRows";
+import { decidedRow, recordedAccount, recordedDropIn, recordedFlatpak, recordedLanguageEnv, recordedPackage, recordedQuadlet, recordedTuned, recordedUnit } from "../../test-utils/recordedRows";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import {
   act,
@@ -135,46 +135,6 @@ function renderSection(
       loading={false}
       viewData={{ ...VIEW, ...view }}
       sections={null}
-      onViewUpdate={vi.fn()}
-      onMutationError={onMutationError}
-      sectionSearchOpen={false}
-      onSectionSearchClose={vi.fn()}
-    />,
-  );
-}
-
-/**
- * Scheduled Tasks with one generated timer row, whose toggle MainContent
- * guards by the generated name.
- */
-function renderScheduled(onMutationError: (err: Error) => void) {
-  render(
-    <MainContent
-      activeSection="scheduled_tasks"
-      loading={false}
-      viewData={{
-        ...VIEW,
-        generated_timers: [
-          { ...recordedGeneratedTimer(), name: "cron-backup", ...decidedRow(true) },
-        ],
-      }}
-      sections={[
-        {
-          id: "scheduled_tasks",
-          display_name: "Scheduled Tasks",
-          items: [
-            {
-              ...recordedContextItem("scheduled_tasks", "generated:0:cron-backup"),
-              id: "generated:0:cron-backup",
-              title: "cron-backup",
-              subtitle: "0 2 * * *",
-              detail: null,
-              searchable_text: "cron-backup generated-timer",
-              generated_timer: "cron-backup",
-            },
-          ],
-        },
-      ]}
       onViewUpdate={vi.fn()}
       onMutationError={onMutationError}
       sectionSearchOpen={false}
@@ -327,13 +287,6 @@ const CASES: GuardCase[] = [
     control: () =>
       screen.getByRole("checkbox", { name: `Toggle ${DROPIN.path}` }),
     trigger: pressSpace(`dropin-item-${DROPIN.path}`),
-  },
-  {
-    name: "generated timer toggle",
-    request: "applyOp",
-    renderWith: renderScheduled,
-    control: () => screen.getByRole("checkbox", { name: "Toggle cron-backup" }),
-    failureOnRow: true,
   },
   {
     name: "machine-state include",

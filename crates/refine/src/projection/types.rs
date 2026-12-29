@@ -82,10 +82,6 @@ pub struct DecisionProjection {
     /// Every request for a unit inspectah generates that the plan does not
     /// write, for the scheduled or flatpak row that asked for it (§ 11.1).
     pub declined_generated: Vec<DeclinedGeneratedView>,
-    /// One row per generated-timer name in the scheduled section, with
-    /// the include flag its `SetInclude` sets (§ 8): the one control of the
-    /// units generated under that name.
-    pub generated_timers: Vec<GeneratedTimerView>,
     /// The included unmanaged-file rows whose file the export does not
     /// write, by the row's own `path` (§ 10.2, § 11.1): a file under
     /// `/etc/systemd/system`, withheld as `UnmanagedUnitPath`.
@@ -116,25 +112,6 @@ pub struct QuadletWithheldView {
     /// The quadlet row's `path`, as the row records it.
     pub path: String,
     pub withheld: WithheldView,
-}
-
-/// A generated-timer row's decision (§ 8, § 11.1). Two cron entries of one
-/// file generate units of one name, which are one row: `SetInclude` on the
-/// name decides them together.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct GeneratedTimerView {
-    /// The `generated_timer_units` name, the row's `ItemId::GeneratedTimer`
-    /// key.
-    pub name: String,
-    /// The disposition of the name's records as one row: a locked
-    /// record's while any is locked, else an included record's while any
-    /// is included (the export carries the name while one is), else the
-    /// first excluded record's, a `cron_job_excluded` reason first. An
-    /// excluded cron job excludes its units with that reason.
-    pub disposition: Disposition,
-    /// The cron job a `cron_job_excluded` reason on any record of the name
-    /// names: while set, including the name is refused.
-    pub cron_job_excluded: Option<String>,
 }
 
 /// The row a generated unit's request came from (§ 11.1).
@@ -778,8 +755,7 @@ pub struct GenericRefItem {
 
 /// The record a scheduled row describes (§ 11.1): its kind and what
 /// identifies it among records of that kind. Two rows can share a name
-/// (a shadowed timer's `/etc` and vendor files, a collected timer and a
-/// generated one, two lines of one cron file), never a source.
+/// (a shadowed timer's `/etc` and vendor files), never a source.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ScheduledSource {
     /// A cron file, by its path.
@@ -789,9 +765,6 @@ pub enum ScheduledSource {
     Timer { path: String, name: String },
     /// An at job, by its spool file.
     AtJob { file: String },
-    /// A generated timer, by its place in `generated_timer_units`, and the
-    /// name its decision and any decline are keyed by.
-    GeneratedTimer { index: usize, name: String },
 }
 
 /// The unit a scheduled timer row describes (§ 11.1). The row has no

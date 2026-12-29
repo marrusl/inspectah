@@ -1,7 +1,5 @@
 use std::collections::BTreeMap;
 
-use inspectah_core::defaults::reasons::DefaultReason;
-use inspectah_core::types::Disposition;
 use inspectah_core::types::repo::RepoId;
 use inspectah_core::types::rpm::VersionChange;
 use inspectah_core::types::users::UserGroupDecision;
@@ -33,9 +31,9 @@ use inspectah_pipeline::render::unit_plan::{
 
 use super::types::{
     AlsoView, ConfigWithheldView, DecisionProjection, DeclinedGeneratedView, DeclinedRenders,
-    DeclinedView, DefaultTargetView, DropInView, FragmentView, GeneratedRowView,
-    GeneratedTimerView, ManualLinkView, MountFindingView, NotCarriedRow, QuadletWithheldView,
-    RepoGroup, UndeterminedInstallView, UnitStateView, UnmanagedWithheldView, WithheldView,
+    DeclinedView, DefaultTargetView, DropInView, FragmentView, GeneratedRowView, ManualLinkView,
+    MountFindingView, NotCarriedRow, QuadletWithheldView, RepoGroup, UndeterminedInstallView,
+    UnitStateView, UnmanagedWithheldView, WithheldView,
 };
 use crate::types::{RefinedDropIn, RefinedServiceState};
 
@@ -64,7 +62,6 @@ pub fn project_decisions(session: &RefineSession) -> DecisionProjection {
     let default_target = default_target_view(&snap, &plan);
     let config_withheld = config_withheld_views(&snap, &withheld);
     let declined_generated = declined_generated_views(&plan);
-    let generated_timers = generated_timer_views(&snap);
     let unmanaged_withheld = unmanaged_withheld_views(&snap, &withheld);
 
     // Classify containers → tuple of (quadlets, flatpaks)
@@ -139,7 +136,6 @@ pub fn project_decisions(session: &RefineSession) -> DecisionProjection {
         not_carried_notice,
         tmpfiles_missing_owners,
         declined_generated,
-        generated_timers,
         unmanaged_withheld,
     }
 }
@@ -187,61 +183,6 @@ fn quadlet_withheld_views(
                 })
         })
         .collect()
-}
-
-/// One view per generated-timer name, in the scheduled section's order,
-/// with the include flag of the projected snapshot. Two cron sources can
-/// generate one name, and the export carries the name while any of its
-/// records is included, so the row is included while any record is. The
-/// session ignores an include of a name while any of its records is
-/// locked, so the row is locked while any record is.
-fn generated_timer_views(snap: &InspectionSnapshot) -> Vec<GeneratedTimerView> {
-    let mut views: Vec<GeneratedTimerView> = Vec::new();
-    for unit in snap
-        .scheduled_tasks
-        .iter()
-        .flat_map(|st| &st.generated_timer_units)
-    {
-        let excluded_by = match &unit.disposition {
-            Disposition::Decided {
-                include: false,
-                reason: Some(DefaultReason::CronJobExcluded { cron_job }),
-                ..
-            } => Some(cron_job.clone()),
-            _ => None,
-        };
-        let Some(view) = views.iter_mut().find(|v| v.name == unit.name) else {
-            views.push(GeneratedTimerView {
-                name: unit.name.clone(),
-                disposition: unit.disposition.clone(),
-                cron_job_excluded: excluded_by,
-            });
-            continue;
-        };
-        if generated_timer_rank(&unit.disposition) > generated_timer_rank(&view.disposition) {
-            view.disposition = unit.disposition.clone();
-        }
-        if view.cron_job_excluded.is_none() {
-            view.cron_job_excluded = excluded_by;
-        }
-    }
-    views
-}
-
-/// Which of a generated-timer name's records stands for the row: a locked
-/// one, then an included one, then an excluded one that names its
-/// excluded cron job, then any other. The first record of the highest
-/// rank wins.
-fn generated_timer_rank(disposition: &Disposition) -> u8 {
-    match disposition {
-        Disposition::Locked { .. } => 3,
-        Disposition::Decided { include: true, .. } => 2,
-        Disposition::Decided {
-            reason: Some(DefaultReason::CronJobExcluded { .. }),
-            ..
-        } => 1,
-        Disposition::Decided { .. } | Disposition::Informational { .. } => 0,
-    }
 }
 
 /// One view per generated unit's request the plan declined, with the row

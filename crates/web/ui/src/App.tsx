@@ -369,8 +369,7 @@ function SingleHostApp({
   }, [view.data]);
   // Set to a new object after every successful Undo or Redo, naming the
   // users whose record the step changed (possibly none). MainContent drops
-  // the failures kept for those users, and every generated-timer failure,
-  // since any step can replace a generated row's state.
+  // the failures kept for those users.
   const [historyChange, setHistoryChange] = useState<HistoryChange>();
 
   const onMutationSuccess = useCallback(

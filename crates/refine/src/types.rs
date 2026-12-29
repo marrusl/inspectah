@@ -117,9 +117,6 @@ pub enum ItemId {
     AtJob {
         file: String,
     },
-    GeneratedTimer {
-        name: String,
-    },
 
     // SELinux section
     SelinuxPort {

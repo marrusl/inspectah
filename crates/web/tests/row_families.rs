@@ -34,8 +34,7 @@ fn package(name: &str) -> PackageEntry {
     }
 }
 
-pub const CRON_PATH: &str = "etc/cron.d/backup";
-pub const GENERATED_TIMER: &str = "cron-backup";
+const CRON_PATH: &str = "etc/cron.d/backup";
 
 /// A vendor unit carried as given.
 fn carried_unit(name: &str) -> inspectah_core::types::units::CarriedUnit {
@@ -60,9 +59,7 @@ pub fn row_families_snapshot() -> InspectionSnapshot {
     use inspectah_core::types::nonrpm::{
         NonRpmItem, NonRpmSoftwareSection, PipPackage, UnmanagedFile, UnmanagedFileSection,
     };
-    use inspectah_core::types::scheduled::{
-        CronJob, GeneratedTimerUnit, ScheduledTaskSection, SystemdTimer,
-    };
+    use inspectah_core::types::scheduled::{CronJob, ScheduledTaskSection, SystemdTimer};
     use inspectah_core::types::units::{
         DefaultTarget, PresetDefault, SystemdDropIn, TargetUnit, UnitFragment, UnitSection,
         UnitState, UnitStateChange, UnitSubject,
@@ -238,16 +235,6 @@ pub fn row_families_snapshot() -> InspectionSnapshot {
             exec_start: "/usr/sbin/logrotate /etc/logrotate.conf".into(),
             description: "Daily rotation of log files".into(),
             ..Default::default()
-        }],
-        generated_timer_units: vec![GeneratedTimerUnit {
-            name: GENERATED_TIMER.into(),
-            timer_content: "[Timer]\nOnCalendar=*-*-* 02:00:00\n".into(),
-            service_content: "[Service]\nExecStart=/usr/local/bin/backup.sh\n".into(),
-            cron_expr: "0 2 * * *".into(),
-            source_path: CRON_PATH.into(),
-            command: "/usr/local/bin/backup.sh".into(),
-            disposition: Disposition::included(),
-            aggregate: None,
         }],
         ..Default::default()
     });

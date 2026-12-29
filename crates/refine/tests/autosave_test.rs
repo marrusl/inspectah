@@ -116,8 +116,8 @@ fn stale_detection_different_hash() {
 
 /// A saved session holding a decision on the removed `SystemdTimer` kind
 /// is refused when it is loaded, naming the kind, and the file is left as
-/// it was. The same session with the op under the `GeneratedTimer` kind
-/// loads (the positive control).
+/// it was. The same session with the op under the `AtJob` kind loads
+/// (the positive control).
 #[test]
 fn a_saved_systemd_timer_decision_is_refused_on_load() {
     use inspectah_refine::types::{ItemId, RefinementOp, TimelineEntry};
@@ -129,8 +129,8 @@ fn a_saved_systemd_timer_decision_is_refused_on_load() {
         tarball_path: tarball.clone(),
         tarball_hash: ContentHash::from_content(b"fake tarball"),
         timeline: vec![TimelineEntry::Op(RefinementOp::SetInclude {
-            item_id: ItemId::GeneratedTimer {
-                name: "backup".into(),
+            item_id: ItemId::AtJob {
+                file: "backup".into(),
             },
             include: false,
             acknowledged: false,
@@ -146,8 +146,8 @@ fn a_saved_systemd_timer_decision_is_refused_on_load() {
 
     let path = session_file_path(&tarball);
     let saved = std::fs::read_to_string(&path).unwrap();
-    assert!(saved.contains("\"GeneratedTimer\""), "{saved}");
-    let old = saved.replace("\"GeneratedTimer\"", "\"SystemdTimer\"");
+    assert!(saved.contains("\"AtJob\""), "{saved}");
+    let old = saved.replace("\"AtJob\"", "\"SystemdTimer\"");
     std::fs::write(&path, &old).unwrap();
     let err = load_session(&tarball).expect_err("a SystemdTimer decision must be refused");
     assert!(

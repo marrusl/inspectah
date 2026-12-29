@@ -144,7 +144,6 @@ expression: value
   },
   "declined_generated": [],
   "flatpaks": [],
-  "generated_timers": [],
   "generation": 2,
   "has_unmanaged_scan": false,
   "image_users_without_login": [],

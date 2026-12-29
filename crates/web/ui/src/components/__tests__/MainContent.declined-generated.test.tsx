@@ -1,8 +1,7 @@
 /**
- * A declined generated unit is shown on the row that asked for it (spec
- * § 11.1, T21 refine half): a generated cron timer on its Scheduled Tasks
- * row, the flatpak provisioning service on the flatpak list. The text is
- * the server's, shown as given.
+ * A declined generated unit is shown on the rows that asked for it (spec
+ * § 11.1, T21 refine half): the flatpak provisioning service on the
+ * flatpak list. The text is the server's, shown as given.
  */
 import { decidedRow, recordedContextItem, recordedFlatpak } from "../../test-utils/recordedRows";
 import { describe, it, expect, vi } from "vitest";
@@ -31,16 +30,6 @@ function collisionText(unit: string): string {
   );
 }
 
-const TIMER_DECLINE: DeclinedGeneratedView = {
-  row: { row: "scheduled", name: "cron-backup" },
-  unit: "cron-backup.timer",
-  declined: {
-    renders: "fixme",
-    reason: "GeneratedNameCollision",
-    text: collisionText("cron-backup.timer"),
-  },
-};
-
 const FLATPAK_DECLINE: DeclinedGeneratedView = {
   row: { row: "flatpak" },
   unit: "flatpak-provision.service",
@@ -51,11 +40,7 @@ const FLATPAK_DECLINE: DeclinedGeneratedView = {
   },
 };
 
-/**
- * The Scheduled Tasks section as the server sends it: the collected
- * `cron-backup` timer, the generated `cron-backup` row of the same name
- * (each id is its kind and source), and another generated row.
- */
+/** The Scheduled Tasks section as the server sends it, with one timer. */
 const SCHEDULED: ReferenceSection = {
   id: "scheduled_tasks",
   display_name: "Scheduled Tasks",
@@ -69,24 +54,6 @@ const SCHEDULED: ReferenceSection = {
       searchable_text: "cron-backup daily timer",
       unit: "cron-backup.timer",
       unit_row: true,
-    },
-    {
-      ...recordedContextItem("scheduled_tasks", "generated:0:cron-backup"),
-      id: "generated:0:cron-backup",
-      title: "cron-backup",
-      subtitle: "0 2 * * *",
-      detail: null,
-      searchable_text: "cron-backup 0 2 * * * generated-timer",
-      generated_timer: "cron-backup",
-    },
-    {
-      ...recordedContextItem("scheduled_tasks", "generated:0:cron-backup"),
-      id: "generated:1:cron-cleanup",
-      title: "cron-cleanup",
-      subtitle: "0 3 * * *",
-      detail: null,
-      searchable_text: "cron-cleanup 0 3 * * * generated-timer",
-      generated_timer: "cron-cleanup",
     },
   ],
 };
@@ -123,39 +90,6 @@ function renderSection(
     />,
   );
 }
-
-describe("declined generated unit on its scheduled row", () => {
-  it("shows the server's text on the generated row only", () => {
-    renderSection(
-      "scheduled_tasks",
-      emptyView({ declined_generated: [TIMER_DECLINE] }),
-      vi.fn(),
-    );
-    const generated = screen.getByTestId(
-      "context-item-generated:0:cron-backup",
-    );
-    const collected = screen.getByTestId("context-item-timer:cron-backup");
-    const notes = screen.getAllByText(collisionText("cron-backup.timer"));
-    expect(notes).toHaveLength(1);
-    expect(notes[0]).toHaveClass("inspectah-unit-declined--fixme");
-    // The note is under the generated row, not the collected timer of the
-    // same name.
-    expect(generated).toContainElement(notes[0]);
-    expect(collected).not.toContainElement(notes[0]);
-    // Control: another generated row in the same section has no note.
-    expect(
-      screen.getByTestId("context-item-generated:1:cron-cleanup").textContent,
-    ).not.toContain("inspectah generates this unit");
-  });
-
-  it("shows no note when nothing is declined", () => {
-    renderSection("scheduled_tasks", emptyView(), vi.fn());
-    expect(
-      screen.getByTestId("context-item-generated:0:cron-backup"),
-    ).toBeInTheDocument();
-    expect(screen.queryByText(/inspectah generates this unit/)).toBeNull();
-  });
-});
 
 describe("declined flatpak provisioning service", () => {
   it("shows the server's text on the flatpak list", () => {

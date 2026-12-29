@@ -3497,7 +3497,7 @@ mod operator_writes {
     use inspectah_core::types::machine_state::CarriableMember;
     use inspectah_core::types::nonrpm::{NonRpmItem, NonRpmSoftwareSection};
     use inspectah_core::types::rpm::{InstalledGroup, PackageEntry, PackageState, RpmSection};
-    use inspectah_core::types::scheduled::{CronJob, GeneratedTimerUnit, ScheduledTaskSection};
+    use inspectah_core::types::scheduled::{CronJob, Crontab, ScheduledTaskSection};
     use inspectah_core::types::units::{
         CarriedUnit, DefaultTarget, SystemdDropIn, TargetUnit, UnitFragment, UnitName, UnitSection,
         UnitState, UnitStateChange, UnitSubject,
@@ -3505,13 +3505,13 @@ mod operator_writes {
     use inspectah_core::util::METHOD_PYTHON_VENV;
     use inspectah_refine::aggregate::variant_ops::carry_path_include;
     use inspectah_refine::session::RefineSession;
-    use inspectah_refine::types::{ItemId, RefinementOp};
+    use inspectah_refine::types::{ItemId, RefineError, RefinementOp};
 
     const UNIT: &str = "httpd.service";
     const DROP_IN: &str = "/etc/systemd/system/httpd.service.d/limits.conf";
     const QUADLET: &str = "/etc/containers/systemd/web.container";
-    const CRON: &str = "/etc/cron.d/backup";
-    const TIMER: &str = "cron-backup";
+    /// A personal crontab, the one kind of cron row an op decides.
+    const CRONTAB: &str = "var/spool/cron/alice";
     const VENV: &str = "/opt/app/venv";
     const TUNED: &str = "my-profile";
     const HOSTNAME: &str = "/etc/hostname";
@@ -3621,18 +3621,8 @@ mod operator_writes {
         });
         snap.scheduled_tasks = Some(ScheduledTaskSection {
             cron_jobs: vec![CronJob {
-                path: CRON.into(),
-                source: "cron.d".into(),
                 disposition: Disposition::decided(true, reason()),
-                ..Default::default()
-            }],
-            generated_timer_units: vec![GeneratedTimerUnit {
-                name: TIMER.into(),
-                source_path: CRON.into(),
-                cron_expr: "0 2 * * *".into(),
-                command: "/usr/local/bin/backup".into(),
-                disposition: Disposition::decided(true, reason()),
-                ..Default::default()
+                ..CronJob::personal("alice", Crontab::Text("@daily /usr/bin/true\n".into()))
             }],
             ..Default::default()
         });
@@ -3704,11 +3694,6 @@ mod operator_writes {
     }
     fn cron(s: &InspectionSnapshot) -> Disposition {
         s.scheduled_tasks.as_ref().unwrap().cron_jobs[0]
-            .disposition
-            .clone()
-    }
-    fn timer(s: &InspectionSnapshot) -> Disposition {
-        s.scheduled_tasks.as_ref().unwrap().generated_timer_units[0]
             .disposition
             .clone()
     }
@@ -3820,16 +3805,15 @@ mod operator_writes {
                 vec![package],
             ),
             (
-                "cron job",
+                "personal crontab",
                 snapshot(),
-                set(ItemId::CronJob { path: CRON.into() }, false),
+                set(
+                    ItemId::CronJob {
+                        path: CRONTAB.into(),
+                    },
+                    false,
+                ),
                 vec![cron],
-            ),
-            (
-                "generated timer",
-                snapshot(),
-                set(ItemId::GeneratedTimer { name: TIMER.into() }, false),
-                vec![timer],
             ),
             (
                 "language environment",
@@ -3886,26 +3870,6 @@ mod operator_writes {
                 assert_eq!(row(&projected), edited(&opened), "{label}");
             }
         }
-        // The generated timer of an excluded cron job follows it: the
-        // reconciliation writes `cron_job_excluded`, naming the cron job,
-        // and keeps the timer's `edited`, which the cascade set.
-        let mut session = RefineSession::new(snapshot());
-        session
-            .apply(set(ItemId::CronJob { path: CRON.into() }, false))
-            .expect("the cron job excludes");
-        let Disposition::Decided {
-            reason: Some(DefaultReason::CronJobExcluded { cron_job }),
-            include: false,
-            edited: true,
-        } = timer(&session.snapshot_projected())
-        else {
-            panic!(
-                "the timer follows its cron job: {:?}",
-                timer(&session.snapshot_projected())
-            );
-        };
-        assert!(cron_job.trim_start_matches('/') == CRON.trim_start_matches('/'));
-
         // The rows that load with a reason keep it through the edit.
         let session = RefineSession::new(snapshot());
         for row in [
@@ -3916,7 +3880,6 @@ mod operator_writes {
             flatpak,
             tuned,
             cron,
-            timer,
             venv,
         ] {
             assert!(
@@ -4581,8 +4544,12 @@ mod operator_writes {
             ),
             set(flatpak_id, false),
             set(ItemId::TunedSelection, false),
-            set(ItemId::CronJob { path: CRON.into() }, true),
-            set(ItemId::GeneratedTimer { name: TIMER.into() }, true),
+            set(
+                ItemId::CronJob {
+                    path: CRONTAB.into(),
+                },
+                true,
+            ),
             set(
                 ItemId::LanguageEnv {
                     ecosystem: "pip".into(),
@@ -4615,6 +4582,48 @@ mod operator_writes {
             drop_in(&session.snapshot_projected()),
             Disposition::decided(true, reason()).with_edit(false)
         );
+    }
+
+    /// A cron row's op decides a personal crontab and no other cron file,
+    /// in both directions: a file under `/etc` is a configuration file,
+    /// with its own row. A refused op records nothing.
+    #[test]
+    fn a_cron_row_op_decides_a_personal_crontab_only() {
+        const OTHERS: [&str; 3] = ["etc/cron.d/backup", "etc/crontab", "etc/cron.daily/tidy"];
+        let mut snap = snapshot();
+        let jobs = &mut snap.scheduled_tasks.as_mut().unwrap().cron_jobs;
+        jobs.extend(OTHERS.map(|path| CronJob {
+            path: path.into(),
+            ..Default::default()
+        }));
+        let mut session = RefineSession::new(snap);
+        for path in OTHERS {
+            for include in [false, true] {
+                let op = set(ItemId::CronJob { path: path.into() }, include);
+                match session.apply(op) {
+                    Err(RefineError::NoopTarget(message)) => {
+                        assert!(message.contains(path), "names the file: {message}")
+                    }
+                    other => panic!("{path}, include {include}: {other:?}"),
+                }
+            }
+        }
+        let missing = ItemId::CronJob {
+            path: "var/spool/cron/bob".into(),
+        };
+        assert!(matches!(
+            session.apply(set(missing, false)),
+            Err(RefineError::UnknownTarget(_))
+        ));
+        assert_eq!(session.timeline_len(), 0);
+
+        for include in [false, true] {
+            let crontab = ItemId::CronJob {
+                path: CRONTAB.into(),
+            };
+            session.apply(set(crontab, include)).expect("applies");
+            assert_eq!(cron(&session.snapshot_projected()).is_included(), include);
+        }
     }
 
     /// An op that changes nothing records nothing and sets no `edited`;

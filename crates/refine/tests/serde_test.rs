@@ -100,9 +100,8 @@ fn item_id_unit_refuses_an_invalid_unit_name() {
 
 /// § 11.1: `ItemId::SystemdTimer` is removed. A timer's description row
 /// controls nothing, so a request or a saved op naming that kind is
-/// refused when it is read, and the refusal names the kind. The same key
-/// under the `GeneratedTimer` kind, a timer row that still has a control,
-/// is the positive control.
+/// refused when it is read, and the refusal names the kind. The timer's
+/// unit row, which has a control, is the positive control.
 #[test]
 fn item_id_systemd_timer_kind_is_refused() {
     let err = serde_json::from_value::<RefinementOp>(serde_json::json!({
@@ -121,11 +120,11 @@ fn item_id_systemd_timer_kind_is_refused() {
     serde_json::from_value::<RefinementOp>(serde_json::json!({
         "op": "SetInclude",
         "target": {
-            "item_id": {"kind": "GeneratedTimer", "key": {"name": "backup"}},
+            "item_id": {"kind": "Unit", "key": {"unit": "backup.timer"}},
             "include": false
         }
     }))
-    .expect("the same key under the `GeneratedTimer` kind must be accepted");
+    .expect("the timer's unit row must be accepted");
 }
 
 /// The disposition wire format through refine's loader (§ 3.2 rules 8 and

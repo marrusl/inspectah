@@ -1324,10 +1324,12 @@ async fn aggregate_tuned_selection_is_under_system_tuning() {
 
 /// T20 in the fleet view: the scheduled section lists the cron job and no
 /// timer row, so no include flag on a timer; the timer's unit row in the
-/// units section keeps its own.
+/// units section keeps its own. Of the cron jobs, only a personal crontab
+/// offers a switch: a file under `/etc` is decided on its configuration
+/// row.
 #[tokio::test]
 async fn aggregate_scheduled_section_offers_no_timer_include() {
-    use inspectah_core::types::scheduled::{CronJob, ScheduledTaskSection, SystemdTimer};
+    use inspectah_core::types::scheduled::{CronJob, Crontab, ScheduledTaskSection, SystemdTimer};
     use inspectah_core::types::units::{
         CarriedUnit, PresetDefault, UnitFragment, UnitName, UnitState, UnitStateChange, UnitSubject,
     };
@@ -1357,11 +1359,14 @@ async fn aggregate_scheduled_section_offers_no_timer_include() {
         ..Default::default()
     });
     snap.scheduled_tasks = Some(ScheduledTaskSection {
-        cron_jobs: vec![CronJob {
-            path: "/etc/cron.d/backup".into(),
-            source: "0 2 * * * root /usr/local/bin/backup.sh".into(),
-            ..Default::default()
-        }],
+        cron_jobs: vec![
+            CronJob {
+                path: "/etc/cron.d/backup".into(),
+                source: "0 2 * * * root /usr/local/bin/backup.sh".into(),
+                ..Default::default()
+            },
+            CronJob::personal("alice", Crontab::Text("@daily /usr/bin/true\n".into())),
+        ],
         systemd_timers: vec![SystemdTimer {
             name: "backup".into(),
             on_calendar: "daily".into(),
@@ -1383,11 +1388,26 @@ async fn aggregate_scheduled_section_offers_no_timer_include() {
             .find(|s| s["id"] == id)
             .unwrap_or_else(|| panic!("no {id} section in {:?}", section_ids(&json)))
     };
-    let kinds: Vec<&str> = section_items(section("scheduled_tasks"))
+    let mut rows: Vec<(&str, &str, &str)> = section_items(section("scheduled_tasks"))
         .iter()
-        .map(|i| i["item_id"]["kind"].as_str().expect("an item kind"))
+        .map(|i| {
+            let id = &i["item_id"];
+            (
+                id["kind"].as_str().expect("an item kind"),
+                id["key"]["path"].as_str().expect("a path"),
+                i["disposition"]["kind"].as_str().expect("a disposition"),
+            )
+        })
         .collect();
-    assert_eq!(kinds, ["CronJob"], "the cron job only");
+    rows.sort_unstable();
+    assert_eq!(
+        rows,
+        [
+            ("CronJob", "/etc/cron.d/backup", "informational"),
+            ("CronJob", "var/spool/cron/alice", "decided"),
+        ],
+        "the cron jobs only"
+    );
     assert!(
         !json.to_string().contains("SystemdTimer"),
         "the aggregate view names no timer operation"

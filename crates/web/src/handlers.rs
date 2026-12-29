@@ -1039,8 +1039,6 @@ pub(crate) fn batch_exclude_ops(
             // sidebar sends a section id, and only that section's rows move.
             let include_units = section_only.is_none() || section_only == Some("units");
             let include_containers = section_only.is_none() || section_only == Some("containers");
-            let include_scheduled =
-                section_only.is_none() || section_only == Some("scheduled_tasks");
 
             // Service state changes and drop-ins, both rows of Systemd units
             if include_units && let Some(ref svc) = snap.units {
@@ -1093,41 +1091,6 @@ pub(crate) fn batch_exclude_ops(
                             app_id: flatpak.app_id.clone(),
                             remote: flatpak.remote.clone(),
                             branch: flatpak.branch.clone(),
-                        },
-                        include: false,
-                        acknowledged: false,
-                    });
-                }
-            }
-            // Scheduled tasks
-            if include_scheduled && let Some(ref sched) = snap.scheduled_tasks {
-                // A cron job that generates no unit, and an at job, carry
-                // nothing into the image, so their operations are refused
-                // (§ 8) and the toggle leaves them out.
-                for cron in &sched.cron_jobs {
-                    if !cron.disposition.is_decided()
-                        || !sched
-                            .generated_timer_units
-                            .iter()
-                            .any(|u| u.generated_from(&cron.path))
-                    {
-                        continue;
-                    }
-                    ops.push(inspectah_refine::types::RefinementOp::SetInclude {
-                        item_id: inspectah_refine::types::ItemId::CronJob {
-                            path: cron.path.clone(),
-                        },
-                        include: false,
-                        acknowledged: false,
-                    });
-                }
-                for gen_timer in &sched.generated_timer_units {
-                    if !gen_timer.disposition.is_decided() {
-                        continue;
-                    }
-                    ops.push(inspectah_refine::types::RefinementOp::SetInclude {
-                        item_id: inspectah_refine::types::ItemId::GeneratedTimer {
-                            name: gen_timer.name.clone(),
                         },
                         include: false,
                         acknowledged: false,

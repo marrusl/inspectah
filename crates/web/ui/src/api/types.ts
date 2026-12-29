@@ -592,11 +592,6 @@ export interface ContextItem {
   /** With `unit`: whether `unit_states` holds a row for that unit. */
   unit_row?: boolean;
   /**
-   * On a generated timer row only: the generated-timer name, which the
-   * view's `generated_timers` and `declined_generated` are keyed by.
-   */
-  generated_timer?: string;
-  /**
    * On a firewall zone row only: the scan's host record at the zone's
    * path, or `null` when the scan recorded none. Absent on every other row.
    */
@@ -797,24 +792,6 @@ export interface DeclinedView {
 export type GeneratedRowView =
   | { row: "scheduled"; name: string }
   | { row: "flatpak" };
-
-/** A generated-timer row's decision (Rust: `GeneratedTimerDto`). */
-export interface GeneratedTimerDto {
-  /** The `generated_timer_units` name, the `ItemId::GeneratedTimer` key. */
-  name: string;
-  /** The row's decision. Read it through `api/disposition.ts`. */
-  disposition: Disposition;
-  /** How an include is offered on the row, computed by the server. */
-  level: OverrideLevel;
-  /** The row's carry advisories: wire keys, sentences from the catalog. */
-  advisories: CarryAdvisory[];
-  /**
-   * The excluded cron job this unit is generated from, read from a
-   * `cron_job_excluded` reason. While set, the server refuses including
-   * the row.
-   */
-  cron_job_excluded?: string;
-}
 
 /** Where a kernel argument value comes from when no host holds it: the operator typed it (Rust: `ValueOrigin`). A catalog label. */
 export interface ValueOrigin {
@@ -1318,8 +1295,6 @@ export interface ViewResponse extends RefinedView {
    * write, with the row it is shown on. Always present.
    */
   declined_generated: DeclinedGeneratedView[];
-  /** Each generated-timer row's decision, by its name. Always present. */
-  generated_timers: GeneratedTimerDto[];
   /** The read-only sysctl panel. Always present. */
   sysctl: SysctlViewDto;
   tuned: TunedDecisionDto[];
@@ -1594,11 +1569,6 @@ export interface ItemIdCronJob {
 export interface ItemIdAtJob {
   kind: "AtJob";
   key: { file: string };
-}
-
-export interface ItemIdGeneratedTimer {
-  kind: "GeneratedTimer";
-  key: { name: string };
 }
 
 export interface ItemIdSelinuxPort {
@@ -1948,7 +1918,6 @@ export type ItemId =
   | ItemIdKernelArgument
   | ItemIdCronJob
   | ItemIdAtJob
-  | ItemIdGeneratedTimer
   | ItemIdSelinuxPort
   | ItemIdFcontextRule
   | ItemIdFstab

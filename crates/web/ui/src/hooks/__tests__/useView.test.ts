@@ -32,7 +32,6 @@ const MOCK_VIEW: ViewResponse = {
   quadlets: [],
   flatpaks: [],
   declined_generated: [],
-  generated_timers: [],
   sysctl: { state: "unavailable", reason: "not collected" },
   tuned: [],
   kernel_arguments: [],

@@ -77,14 +77,6 @@
         "title": "logrotate",
         "unit": "logrotate.timer",
         "unit_row": false
-      },
-      {
-        "detail": "etc/cron.d/backup\n/usr/local/bin/backup.sh",
-        "generated_timer": "cron-backup",
-        "id": "generated:0:cron-backup",
-        "searchable_text": "cron-backup 0 2 * * * etc/cron.d/backup\n/usr/local/bin/backup.sh generated-timer",
-        "subtitle": "0 2 * * *",
-        "title": "cron-backup"
       }
     ]
   },

@@ -155,8 +155,6 @@ export function itemDisplayName(itemId: ItemId): string {
       return itemId.key.path;
     case "AtJob":
       return itemId.key.file;
-    case "GeneratedTimer":
-      return itemId.key.name;
     case "SelinuxPort":
       return itemId.key.protocol_port;
     case "FcontextRule":

@@ -1,4 +1,4 @@
-import { decidedRow, recordedDefaultTarget, recordedGeneratedTimer, recordedTuned, recordedUnit, recordedBaselineSummary } from "../../test-utils/recordedRows";
+import { decidedRow, recordedDefaultTarget, recordedTuned, recordedUnit, recordedBaselineSummary } from "../../test-utils/recordedRows";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import {
   act,
@@ -144,7 +144,6 @@ const MOCK_VIEW_DATA: ViewResponse = {
   quadlets: [],
   flatpaks: [],
   declined_generated: [],
-  generated_timers: [],
   sysctl: { state: "unavailable", reason: "not collected" },
   tuned: [],
   kernel_arguments: [],
@@ -466,43 +465,12 @@ describe("Sidebar", () => {
       ),
     }));
 
-    function item(id: string, generatedTimer?: string) {
-      return {
-        id,
-        title: id,
-        subtitle: null,
-        detail: null,
-        searchable_text: id,
-        ...(generatedTimer === undefined ? {} : { generated_timer: generatedTimer }),
-      };
-    }
-
-    /** Three generated-timer rows, one of them in a subsection, and a cron row without one. */
-    const SCHEDULED: ReferenceSection = {
-      id: "scheduled_tasks",
-      display_name: "Scheduled Tasks",
-      items: [item("timer-a", "cron-a"), item("timer-b", "cron-b"), item("cron-plain")],
-      subsections: [
-        { id: "user", display_name: "User", items: [item("timer-c", "cron-c")] },
-      ],
-    };
-    const SECTIONS = MOCK_SECTIONS.map((s) => (s.id === "scheduled_tasks" ? SCHEDULED : s));
-
-    const TIMERS = ["cron-a", "cron-b", "cron-c"].map((name) => ({
-      ...recordedGeneratedTimer(),
-      name,
-      ...decidedRow(true),
-    }));
-
-    function renderScheduled(
-      sections: ReferenceSection[] | null,
-      viewData: ViewResponse | null,
-    ) {
+    function renderScheduled(viewData: ViewResponse | null) {
       render(
         <Sidebar
           activeSection="packages"
           onSelect={vi.fn()}
-          sections={sections}
+          sections={MOCK_SECTIONS}
           health={MOCK_HEALTH}
           viewData={viewData}
           groups={TRIAGE_GROUPS}
@@ -511,43 +479,13 @@ describe("Sidebar", () => {
       return screen.getByRole("link", { name: /^Scheduled Tasks / });
     }
 
-    it("counts each row whose generated timer the view holds", () => {
-      const entry = renderScheduled(SECTIONS, { ...MOCK_VIEW_DATA, generated_timers: TIMERS });
-      expect(within(entry).getByLabelText("3 decisions")).toBeInTheDocument();
-    });
-
-    it("leaves out a row excluded with its cron job, which shows a reason in place of a toggle", () => {
-      const timers = TIMERS.map((t) =>
-        t.name === "cron-b" ? { ...t, ...decidedRow(false), cron_job_excluded: "cron-b-job" } : t,
-      );
-      const entry = renderScheduled(SECTIONS, { ...MOCK_VIEW_DATA, generated_timers: timers });
-      expect(within(entry).getByLabelText("2 decisions")).toBeInTheDocument();
-    });
-
-    it("counts an excluded row with no cron job excluded, which keeps its toggle", () => {
-      const timers = TIMERS.map((t) => (t.name === "cron-b" ? { ...t, ...decidedRow(false) } : t));
-      const entry = renderScheduled(SECTIONS, { ...MOCK_VIEW_DATA, generated_timers: timers });
-      expect(within(entry).getByLabelText("3 decisions")).toBeInTheDocument();
-    });
-
-    it("does not count a row whose generated timer the view does not hold", () => {
-      const entry = renderScheduled(SECTIONS, {
-        ...MOCK_VIEW_DATA,
-        generated_timers: TIMERS.filter((t) => t.name !== "cron-c"),
-      });
-      expect(within(entry).getByLabelText("2 decisions")).toBeInTheDocument();
-    });
-
-    it.each<[string, ReferenceSection[] | null, ViewResponse | null]>([
-      ["the sections", null, { ...MOCK_VIEW_DATA, generated_timers: TIMERS }],
-      ["the view", SECTIONS, null],
-    ])("reads ... before %s load", (_name, sections, viewData) => {
-      const entry = renderScheduled(sections, viewData);
+    it("reads ... before the view loads", () => {
+      const entry = renderScheduled(null);
       expect(within(entry).getByLabelText("... decisions")).toBeInTheDocument();
     });
 
-    it("reads 0 with no generated-timer row", () => {
-      const entry = renderScheduled(MOCK_SECTIONS, { ...MOCK_VIEW_DATA, generated_timers: TIMERS });
+    it("reads 0: a cron file and a timer are decided in other sections", () => {
+      const entry = renderScheduled(MOCK_VIEW_DATA);
       expect(within(entry).getByLabelText("0 decisions")).toBeInTheDocument();
     });
   });
@@ -1155,7 +1093,6 @@ describe("Sidebar", () => {
         quadlets: [],
         flatpaks: [],
         declined_generated: [],
-        generated_timers: [],
       };
 
       render(

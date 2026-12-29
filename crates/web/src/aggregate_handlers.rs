@@ -1946,13 +1946,20 @@ fn build_reference_sections(
             .iter()
             .map(|cron| {
                 let fp = cron.aggregate.as_ref();
+                // The row decides a personal crontab only. A cron file
+                // under `/etc` is decided on its configuration row, so
+                // here it offers no switch.
+                let disposition = match cron.personal_user() {
+                    Some(_) => cron.disposition.clone(),
+                    None => Disposition::informational(),
+                };
                 AggregateItem {
                     variant_payload: payloads(fp),
                     ..AggregateItem::new(
                         ItemId::CronJob {
                             path: cron.path.clone(),
                         },
-                        &cron.disposition,
+                        &disposition,
                         advisories.row(Vec::new(), RowKind::CronJob, cron, Some(&cron.path)),
                         default_context_triage(fp, ctx),
                         aggregate_prevalence_dto(fp, ctx),

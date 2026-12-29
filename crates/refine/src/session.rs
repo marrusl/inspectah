@@ -877,11 +877,6 @@ fn is_item_locked(snapshot: &InspectionSnapshot, item_id: &ItemId) -> bool {
             .and_then(|st| st.cron_jobs.iter().find(|c| c.path == *path))
             .map(|c| c.disposition.is_locked())
             .unwrap_or(false),
-        ItemId::GeneratedTimer { name } => snapshot.scheduled_tasks.as_ref().is_some_and(|st| {
-            st.generated_timer_units
-                .iter()
-                .any(|u| u.name == *name && u.disposition.is_locked())
-        }),
         ItemId::LanguageEnv { ecosystem, path } => {
             snapshot.non_rpm_software.as_ref().is_some_and(|nrs| {
                 nrs.items
@@ -2945,63 +2940,21 @@ impl RefineSession {
 
     // --- Private helpers ---
 
-    /// `SetInclude` on a generated-timer row (§ 8): the name must be a
-    /// generated unit's, and an inclusion is refused while a cron job the
-    /// unit was generated from is excluded, since that row excludes it.
-    fn validate_generated_timer(&self, name: &str, include: bool) -> Result<(), RefineError> {
-        let found = self
+    /// `SetInclude` on a cron-job row: the path must be a cron job's, and a
+    /// personal crontab's. That row alone decides what the export carries;
+    /// a cron file under `/etc` is a configuration file, decided on its own
+    /// row there, so any other path is refused by name.
+    fn validate_cron_job(&self, path: &str) -> Result<(), RefineError> {
+        let job = self
             .original
             .scheduled_tasks
             .as_ref()
-            .is_some_and(|st| st.generated_timer_units.iter().any(|u| u.name == name));
-        if !found {
-            return Err(RefineError::UnknownTarget(name.to_owned()));
-        }
-        if !include {
-            return Ok(());
-        }
-        let projected = self.project_snapshot();
-        let Some(sched) = projected.scheduled_tasks.as_ref() else {
-            return Ok(());
-        };
-        let excluded_source = sched
-            .generated_timer_units
-            .iter()
-            .filter(|u| u.name == name)
-            .find_map(|u| {
-                sched
-                    .cron_jobs
-                    .iter()
-                    .find(|c| !c.disposition.is_included() && u.generated_from(&c.path))
-            });
-        match excluded_source {
-            Some(cron) => Err(RefineError::BadRequest(format!(
-                "cannot include generated timer '{name}': the cron job '{}' it is generated \
-                 from is excluded; include the cron job",
-                cron.path
-            ))),
-            None => Ok(()),
-        }
-    }
-
-    /// `SetInclude` on a cron-job row (§ 8): the path must be a cron job's,
-    /// and the cron job must generate a unit, which is what its operation
-    /// carries or drops. One that generates none is refused by name.
-    fn validate_cron_job(&self, path: &str) -> Result<(), RefineError> {
-        let Some(sched) = self.original.scheduled_tasks.as_ref() else {
-            return Err(RefineError::UnknownTarget(path.to_owned()));
-        };
-        if !sched.cron_jobs.iter().any(|c| c.path == path) {
-            return Err(RefineError::UnknownTarget(path.to_owned()));
-        }
-        if !sched
-            .generated_timer_units
-            .iter()
-            .any(|u| u.generated_from(path))
-        {
+            .and_then(|sched| sched.cron_jobs.iter().find(|c| c.path == path))
+            .ok_or_else(|| RefineError::UnknownTarget(path.to_owned()))?;
+        if job.personal_user().is_none() {
             return Err(RefineError::NoopTarget(format!(
-                "cron job '{path}' generates no unit, so the export carries nothing from it \
-                 to include or exclude"
+                "cron job '{path}' is not a personal crontab, so this row includes and excludes \
+                 nothing; a cron file under /etc is decided in Configuration Files"
             )));
         }
         Ok(())
@@ -3252,9 +3205,6 @@ impl RefineSession {
                             "{:?}",
                             item_id
                         )));
-                    }
-                    ItemId::GeneratedTimer { name } => {
-                        self.validate_generated_timer(name, *include)?
                     }
                     ItemId::CronJob { path } => self.validate_cron_job(path)?,
                     ItemId::AtJob { file } => {
@@ -3702,7 +3652,7 @@ impl RefineSession {
                 // bug (include-all-on-partial reads as already satisfied).
                 //
                 // Every other kind an op writes, with its cascade (a unit's
-                // drop-ins, a cron job's generated units, a language
+                // drop-ins, a language
                 // environment's variants): the op is replayed, as
                 // `check_repo_noop` replays a repo op, and is a no-op when
                 // the projection it leaves equals the current one. So an
@@ -3717,7 +3667,6 @@ impl RefineSession {
                 | ItemId::KernelArgument { .. }
                 | ItemId::FcontextRule { .. }
                 | ItemId::CronJob { .. }
-                | ItemId::GeneratedTimer { .. }
                 | ItemId::LanguageEnv { .. }
                 | ItemId::NonRpm(_)
                 | ItemId::Compose { .. }
@@ -4268,33 +4217,14 @@ impl RefineSession {
                                     }
                                 }
                             }
-                            // § 8: the cron job's units go and come back with
-                            // it. A locked unit stays excluded.
+                            // A personal crontab: `validate_cron_job`
+                            // refuses every other path.
                             ItemId::CronJob { path } => {
-                                if let Some(ref mut sched) = snap.scheduled_tasks {
-                                    if let Some(cron) =
+                                if let Some(ref mut sched) = snap.scheduled_tasks
+                                    && let Some(cron) =
                                         sched.cron_jobs.iter_mut().find(|c| c.path == *path)
-                                    {
-                                        edit_include(&mut cron.disposition, *include);
-                                    }
-                                    for unit in sched
-                                        .generated_timer_units
-                                        .iter_mut()
-                                        .filter(|u| u.generated_from(path))
-                                    {
-                                        edit_include(&mut unit.disposition, *include);
-                                    }
-                                }
-                            }
-                            ItemId::GeneratedTimer { name } => {
-                                if let Some(ref mut sched) = snap.scheduled_tasks {
-                                    for unit in sched
-                                        .generated_timer_units
-                                        .iter_mut()
-                                        .filter(|u| u.name == *name)
-                                    {
-                                        edit_include(&mut unit.disposition, *include);
-                                    }
+                                {
+                                    edit_include(&mut cron.disposition, *include);
                                 }
                             }
                             // Every variant here; on a fleet aggregate
@@ -4611,8 +4541,6 @@ impl RefineSession {
                 }
             }
         }
-
-        inspectah_pipeline::defaults::exclude_timers_of_excluded_cron_jobs(&mut snap);
 
         // § 3.3: a repo-enabling package whose serving repo definition
         // this export no longer carries is demoted to the repo-less

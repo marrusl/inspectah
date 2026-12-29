@@ -385,38 +385,6 @@ expression: value
         "searchable_text": "var/spool/at/spool :  at",
         "subtitle": ": ",
         "title": "var/spool/at/spool"
-      },
-      {
-        "detail": "etc/cron.d/backup-daily\n/usr/local/bin/backup.sh >> /var/log/myapp/backup.log 2>&1",
-        "generated_timer": "cron-backup-daily",
-        "id": "generated:0:cron-backup-daily",
-        "searchable_text": "cron-backup-daily 0 2 * * * etc/cron.d/backup-daily\n/usr/local/bin/backup.sh >> /var/log/myapp/backup.log 2>&1 generated-timer",
-        "subtitle": "0 2 * * *",
-        "title": "cron-backup-daily"
-      },
-      {
-        "detail": "etc/cron.d/complex-job\n/opt/myapp/scripts/weekday-report.sh",
-        "generated_timer": "cron-complex-job",
-        "id": "generated:1:cron-complex-job",
-        "searchable_text": "cron-complex-job 30 6 * * 1-5 etc/cron.d/complex-job\n/opt/myapp/scripts/weekday-report.sh generated-timer",
-        "subtitle": "30 6 * * 1-5",
-        "title": "cron-complex-job"
-      },
-      {
-        "detail": "etc/crontab\n/usr/bin/logrotate /etc/logrotate.conf",
-        "generated_timer": "cron-crontab",
-        "id": "generated:2:cron-crontab",
-        "searchable_text": "cron-crontab 30 2 * * * etc/crontab\n/usr/bin/logrotate /etc/logrotate.conf generated-timer",
-        "subtitle": "30 2 * * *",
-        "title": "cron-crontab"
-      },
-      {
-        "detail": "etc/cron.daily/cleanup.sh\n/etc/cron.daily/cleanup.sh",
-        "generated_timer": "cron-daily-cleanup-sh",
-        "id": "generated:3:cron-daily-cleanup-sh",
-        "searchable_text": "cron-daily-cleanup-sh @daily etc/cron.daily/cleanup.sh\n/etc/cron.daily/cleanup.sh generated-timer",
-        "subtitle": "@daily",
-        "title": "cron-daily-cleanup-sh"
       }
     ]
   }

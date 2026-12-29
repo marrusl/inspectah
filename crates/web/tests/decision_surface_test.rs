@@ -1004,7 +1004,7 @@ async fn a_resumed_session_serves_the_surfaces_of_its_replayed_timeline() {
 const DECISION_FIELDS: [&str; 3] = ["disposition", "level", "advisories"];
 /// The fields no single-host row DTO sends any more.
 const RETIRED_FIELDS: [&str; 4] = ["include", "locked", "attention_reason", "shadow_rationale"];
-use crate::row_families::{CRON_PATH, GENERATED_TIMER, row_families_snapshot};
+use crate::row_families::row_families_snapshot;
 
 fn families_app() -> axum::Router {
     app(Arc::new(AppState {
@@ -1152,9 +1152,6 @@ async fn every_row_family_sends_disposition_level_advisories() {
     );
     let unmanaged = &only(&view, "unmanaged_files")["items"][0];
     assert_decision("unmanaged file", unmanaged, included.clone(), "plain");
-    let timer = only(&view, "generated_timers");
-    assert_decision("generated timer", timer, included.clone(), "plain");
-    assert!(timer.get("cron_job_excluded").is_none(), "{timer}");
     assert_decision(
         "account",
         only(&view, "users_groups_decisions"),
@@ -1170,64 +1167,6 @@ async fn every_row_family_sends_disposition_level_advisories() {
     assert!(
         decision.get("include").is_none() && decision.get("locked").is_none(),
         "{decision}"
-    );
-}
-
-/// A generated timer whose cron job is excluded sends its
-/// `cron_job_excluded` reason and the field read from it, and an include
-/// is still refused.
-#[tokio::test]
-async fn generated_timer_keeps_cron_job_excluded_and_refuses_include() {
-    let app = families_app();
-    post_ok(
-        &app,
-        "/api/op",
-        set_include(
-            ItemId::CronJob {
-                path: CRON_PATH.into(),
-            },
-            false,
-        ),
-    )
-    .await;
-    let view = get_json(&app, "/api/view").await;
-    let timer = only(&view, "generated_timers");
-    assert_eq!(timer["name"], GENERATED_TIMER);
-    assert_eq!(timer["disposition"]["kind"], "decided", "{timer}");
-    assert_eq!(timer["disposition"]["include"], false, "{timer}");
-    assert_eq!(
-        timer["disposition"]["reason"],
-        json!({"kind": "cron_job_excluded", "cron_job": CRON_PATH}),
-        "{timer}"
-    );
-    assert_eq!(timer["cron_job_excluded"], CRON_PATH, "{timer}");
-    assert_eq!(timer["level"], "plain");
-    assert!(timer.get("include").is_none() && timer.get("locked").is_none());
-
-    let response = app
-        .clone()
-        .oneshot(
-            Request::builder()
-                .method("POST")
-                .uri("/api/op")
-                .header("content-type", "application/json")
-                .body(Body::from(
-                    serde_json::to_vec(&set_include(
-                        ItemId::GeneratedTimer {
-                            name: GENERATED_TIMER.into(),
-                        },
-                        true,
-                    ))
-                    .unwrap(),
-                ))
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-    assert_eq!(
-        response.status(),
-        StatusCode::BAD_REQUEST,
-        "including a timer whose cron job is excluded is refused"
     );
 }
 

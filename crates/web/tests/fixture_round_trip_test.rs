@@ -337,7 +337,6 @@ fn a_fixture_with_a_retired_field_is_refused() {
         ("flatpaks", "locked"),
         ("unit_states", "attention_reason"),
         ("unit_dropins", "shadow_rationale"),
-        ("generated_timers", "include"),
     ] {
         let mut fixture = body.clone();
         let row = fixture[list][0]

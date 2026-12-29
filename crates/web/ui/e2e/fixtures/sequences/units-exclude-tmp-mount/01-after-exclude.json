@@ -238,7 +238,6 @@
     "target": "graphical.target"
   },
   "flatpaks": [],
-  "generated_timers": [],
   "generation": 1,
   "has_unmanaged_scan": false,
   "image_users_without_login": [],

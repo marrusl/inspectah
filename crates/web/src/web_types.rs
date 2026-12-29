@@ -171,10 +171,6 @@ pub struct ContextItem {
     /// other row.
     #[serde(flatten, skip_serializing_if = "Option::is_none")]
     pub unit_link: Option<ContextUnitLink>,
-    /// On a generated timer row only: the generated-timer name, which the
-    /// view's `generated_timers` and `declined_generated` are keyed by.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub generated_timer: Option<String>,
     /// On a firewall zone row only: the scan's host ownership record at
     /// the zone's path (owner, group, mode and the clamp), read-only.
     /// `Some(None)` serializes as `null`, so a zone row the scan recorded
@@ -732,25 +728,6 @@ pub struct PackageProvenance {
     pub group_name: String,
 }
 
-/// A generated-timer row's decision as the view shows it.
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
-pub struct GeneratedTimerDto {
-    /// The `generated_timer_units` name, the row's
-    /// `ItemId::GeneratedTimer` key.
-    pub name: String,
-    /// The row's decision (convergence spec § 9.2).
-    pub disposition: Disposition,
-    /// How an include is offered: `Disposition::level(false)`.
-    pub level: OverrideLevel,
-    /// The row's carry advisories, as wire keys and typed fields.
-    pub advisories: Vec<CarryAdvisory>,
-    /// The excluded cron job this unit is generated from, read from the
-    /// row's `cron_job_excluded` reason. While set, including the row is
-    /// refused: the cron job has to be included first.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub cron_job_excluded: Option<String>,
-}
-
 /// Where a kernel argument value comes from, when no host holds it: a
 /// catalog label (kernel argument rows spec § 6.2, § 6.3).
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
@@ -841,9 +818,6 @@ pub struct ViewResponse {
     /// not write, with the scheduled or flatpak row it is shown on
     /// (§ 11.1). Always present; empty when nothing is declined.
     pub declined_generated: Vec<DeclinedGeneratedView>,
-    /// Each generated-timer row's decision, by its name (§ 8, § 11.1).
-    /// Always present; empty when the host has no generated timer.
-    pub generated_timers: Vec<GeneratedTimerDto>,
     /// The read-only sysctl panel. Always present.
     pub sysctl: SysctlViewDto,
     pub tuned: Vec<TunedDecisionDto>,

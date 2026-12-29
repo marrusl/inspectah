@@ -28,7 +28,6 @@ export function emptyView(overrides: Partial<ViewResponse> = {}): ViewResponse {
     quadlets: [],
     flatpaks: [],
     declined_generated: [],
-    generated_timers: [],
     sysctl: { state: "unavailable", reason: "not collected" },
     tuned: [],
     kernel_arguments: [],

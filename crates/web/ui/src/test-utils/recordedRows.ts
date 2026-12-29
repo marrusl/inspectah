@@ -13,7 +13,6 @@ import type {
   Disposition,
   DropInDecisionDto,
   FlatpakDecisionDto,
-  GeneratedTimerDto,
   LanguagePackageEnv,
   MachineStateRowDto,
   OverrideLevel,
@@ -152,11 +151,6 @@ export function recordedLanguageEnv(): LanguagePackageEnv {
 /** The recorded unmanaged file row. */
 export function recordedUnmanagedFile(): UnmanagedFileItem {
   return found(VIEW.unmanaged_files?.[0]?.items[0], "unmanaged file");
-}
-
-/** The recorded generated timer row, included. */
-export function recordedGeneratedTimer(): GeneratedTimerDto {
-  return found(VIEW.generated_timers[0], "generated timer");
 }
 
 /** The recorded account row. */

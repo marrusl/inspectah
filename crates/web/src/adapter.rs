@@ -31,9 +31,8 @@ use inspectah_pipeline::render::unit_plan::AdvisoryReason;
 use inspectah_refine::aggregate::variant_ops::value_option_hash;
 use inspectah_refine::group_state;
 use inspectah_refine::projection::{
-    GeneratedTimerView, GenericRefItem, RefContainers, RefKernelBoot, RefLocale, RefNetwork,
-    RefServices, RefStorage, RefTimezone, RefVersionChanges, ReferenceProjection, ScheduledSource,
-    config_ref_summary,
+    GenericRefItem, RefContainers, RefKernelBoot, RefLocale, RefNetwork, RefServices, RefStorage,
+    RefTimezone, RefVersionChanges, ReferenceProjection, ScheduledSource, config_ref_summary,
 };
 use inspectah_refine::session::RefineSession;
 use inspectah_refine::types::{ItemId, RefinedView};
@@ -45,12 +44,12 @@ use crate::sysctl_view::project_sysctl;
 const SINGLE_HOST: bool = false;
 use crate::web_types::{
     ArgumentValueDto, ConfigFileDto, ContextDecision, ContextItem, ContextSubsection,
-    DefaultTargetDto, DropInDecisionDto, FlatpakDecisionDto, GeneratedTimerDto, GroupInfo,
-    GroupMemberInfo, KernelArgumentDto, LanguagePackageDto, LanguagePackageEnvDto,
-    MachineStateRowDto, PackageProvenance, PackageRowDto, ProvenanceSignalsDto,
-    ProvisioningStepDto, QuadletDecisionDto, ReferenceSection, RepoGroupInfo, ServiceDecisionDto,
-    TunedDecisionDto, UnmanagedFileGroupDto, UnmanagedFileItemDto, UserGroupDecisionDto,
-    ValueOrigin, ValueUnavailable, VersionChangeEntry, ViewResponse,
+    DefaultTargetDto, DropInDecisionDto, FlatpakDecisionDto, GroupInfo, GroupMemberInfo,
+    KernelArgumentDto, LanguagePackageDto, LanguagePackageEnvDto, MachineStateRowDto,
+    PackageProvenance, PackageRowDto, ProvenanceSignalsDto, ProvisioningStepDto,
+    QuadletDecisionDto, ReferenceSection, RepoGroupInfo, ServiceDecisionDto, TunedDecisionDto,
+    UnmanagedFileGroupDto, UnmanagedFileItemDto, UserGroupDecisionDto, ValueOrigin,
+    ValueUnavailable, VersionChangeEntry, ViewResponse,
 };
 
 /// Build a complete [`ViewResponse`] from session state.
@@ -665,7 +664,6 @@ pub fn build_web_view(session: &RefineSession) -> ViewResponse {
         quadlets,
         flatpaks,
         declined_generated: decisions.declined_generated.clone(),
-        generated_timers: generated_timer_dtos(&decisions.generated_timers),
         sysctl: project_sysctl(&projected),
         tuned,
         kernel_arguments: kernel_argument_dtos(&projected),
@@ -792,24 +790,6 @@ pub fn machine_state_steps(snap: &InspectionSnapshot) -> Vec<ProvisioningStepDto
             step,
             command: step.command().to_string(),
             paths: paths.into_iter().map(str::to_string).collect(),
-        })
-        .collect()
-}
-
-/// Each generated-timer row's decision, with the excluded cron job that
-/// excludes a record of its name, read from that record's
-/// `cron_job_excluded` reason: the projection writes it on every record
-/// whose cron job is excluded, the test the session applies before it
-/// refuses to include the row.
-fn generated_timer_dtos(views: &[GeneratedTimerView]) -> Vec<GeneratedTimerDto> {
-    views
-        .iter()
-        .map(|view| GeneratedTimerDto {
-            name: view.name.clone(),
-            disposition: view.disposition.clone(),
-            level: view.disposition.level(SINGLE_HOST),
-            advisories: Vec::new(),
-            cron_job_excluded: view.cron_job_excluded.clone(),
         })
         .collect()
 }
@@ -1891,7 +1871,7 @@ impl MountRowIds {
 
 /// A row's id in the web response. A scheduled row's id is its kind and
 /// its source (`cron:<path>`, `timer:<path>`, `timer-instance:<pair>`,
-/// `at:<file>`, `generated:<index>:<name>`): the kind ends at the first
+/// `at:<file>`): the kind ends at the first
 /// `:` and holds none itself, so rows of two kinds never share an id, and
 /// within a kind the source is unique. A timer recorded without a path is
 /// identified by its name. An instance timer described from its template's
@@ -1912,9 +1892,6 @@ fn generic_row_id(item: &GenericRefItem) -> String {
             format!("timer-instance:{}", serde_json::json!([path, name]))
         }
         Some(ScheduledSource::AtJob { file }) => format!("at:{file}"),
-        Some(ScheduledSource::GeneratedTimer { index, name }) => {
-            format!("generated:{index}:{name}")
-        }
     }
 }
 
@@ -1924,15 +1901,6 @@ fn generic_row_id(item: &GenericRefItem) -> String {
 fn describes_own_file(path: &str, name: &str) -> bool {
     let file = path.rsplit('/').next().unwrap_or(path);
     file == name || file.strip_suffix(".timer") == Some(name)
-}
-
-/// The generated-timer name a scheduled row describes, which its decision
-/// and any declined request are keyed by. `None` on every other row.
-fn generated_timer_name(item: &GenericRefItem) -> Option<String> {
-    match &item.scheduled {
-        Some(ScheduledSource::GeneratedTimer { name, .. }) => Some(name.clone()),
-        _ => None,
-    }
 }
 
 pub fn web_generic_section(
@@ -1970,7 +1938,6 @@ pub fn web_generic_section(
                     unit: link.unit.clone(),
                     unit_row: link.unit_row,
                 }),
-            generated_timer: generated_timer_name(item),
             ..Default::default()
         })
         .collect();
