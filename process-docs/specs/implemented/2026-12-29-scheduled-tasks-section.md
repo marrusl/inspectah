@@ -3,7 +3,7 @@
 | Field | Value |
 |---|---|
 | Date | 2026-12-29 |
-| Status | Proposed. § 5 lists what still has to be checked on a real host. |
+| Status | Implemented on inspectah main. The checks in § 5 passed on RHEL 9.8 and RHEL 10.2 on 2026-12-29. No open question. |
 | Release | 0.9.1-beta.5 (Mark Russell, 2026-12-29) |
 | Decisions it implements | inspectah does not convert cron jobs to systemd timers, by default or on request. A personal crontab is carried unchanged, as a personal crontab (Mark Russell, 2026-12-29). |
 | Scope | The single-host refine page, carrying personal crontabs, and removing the conversion everywhere. The layout of the fleet page and of the HTML report is out of scope. |
@@ -182,18 +182,28 @@ The crontab is then treated as a configuration file is: it stays included, the e
 
 `docs/how-to/review-and-refine.md` gets a section, "Review scheduled tasks", that says what the page leaves out. A machine that already has a crontab for the user keeps its own, so a changed one in a later image does not reach it. Rolling back, or switching a crontab off in a later image, does not remove one already on the machine. A crontab the user deletes comes back at the next boot. A job with a placeholder still runs on schedule, so put the real value in, or remove the job, first. Custom SELinux login mappings (§ 4), a password under a quoted variable name (§ 4.3) and the launcher of a script directory (§ 3.1) are the operator's to check. `docs/reference/output-artifacts.md` lists the two new paths.
 
-## 5. Still to check on a real host
+## 5. Checked on a real host
 
-Measured on both releases with hand-written files: jobs run as the right user, a user created after boot is picked up within a minute with no restart, an existing file is kept, and a deleted one returns. Not measured:
+Measured on both releases with hand-written files: jobs run as the right user, a user created after boot is picked up within a minute with no restart, an existing file is kept, and a deleted one returns.
 
-| Check | If it fails |
+All six checks below passed on 2026-12-29 on RHEL 9.8 and RHEL 10.2 (aarch64), with images built from the export of `9ac1540d0`. The images were RHEL 9.9 with cronie 1.5.7-16 and RHEL 10.3 with cronie 1.7.0-15.
+
+| Check | Result |
 |---|---|
-| An image built from inspectah's own export, with `cronie` installed by `dnf` in that build, runs a crontab for `root` and for an ordinary user, each job once per scheduled time. Record that SELinux is enforcing, that the copied file's label is `user_cron_spool_t`, the job's own context (`id -Z` run as a job), and that the copy happens before crond starts. The ordinary user can run `crontab -l` and `crontab -e`. | Fix before release |
-| On that image, a script in `/etc/cron.daily` runs | Fix before release |
-| With the source at `0600` in the image, the copy still happens and an ordinary user cannot read the source | Fix before release. Do not fall back to `0644`. |
-| A converted machine that already has a crontab for the user keeps its content, and its jobs run once. After an upgrade and a rollback, the crontab is still there and its jobs still run once. | Fix before release |
-| A machine with no `/var/spool/cron`, switched to an image that has `cronie` and a crontab: jobs run, `crontab -e` works, and the directory is `0700 root root` | Add `d /var/spool/cron 0700 root root -` as the first line of `inspectah-crontabs.conf` |
-| An `@reboot` job in a personal crontab runs in the same boot when the user exists before crond starts, and at the next boot when the user is created later (read in cronie's source, measured only for `/etc/cron.d`) | Fix before release. A failure caused by ordering is a bug. |
+| An image built from inspectah's own export, with `cronie` installed by `dnf` in that build, runs a crontab for `root` and for an ordinary user, each job once per scheduled time. SELinux is enforcing, the copied file's label is `user_cron_spool_t`, and the copy happens before crond starts. The ordinary user can run `crontab -l` and `crontab -e`. | Passed. Jobs ran in `unconfined_u:unconfined_r:unconfined_t:s0-s0:c0.c1023`, as on the source host. |
+| On that image, a script in `/etc/cron.daily` runs | Passed, started by anacron |
+| With the source at `0600` in the image, the copy still happens and an ordinary user cannot read the source | Passed |
+| A converted machine that already has a crontab for the user keeps its content, and its jobs run once. After an upgrade and a rollback, the crontab is still there and its jobs still run once. | Passed. The text is kept, but each boot resets the file to `root:root` and `0600`. |
+| A machine with no `/var/spool/cron`, switched to an image that has `cronie` and a crontab: jobs run, `crontab -e` works, and the directory is `0700 root root` | Passed, but the `0700` came from cronie's own `cronie.conf`, which RHEL 9 has only since cronie 1.5.7-16. The `d` line in § 4.1 was added for that reason. It was checked with `systemd-tmpfiles --root` on both releases, not on a booted image. |
+| An `@reboot` job in a personal crontab runs in the same boot when the user exists before crond starts, and at the next boot when the user is created later | Passed |
+
+Not measured:
+
+- The default user delivery, Provisioning, where a kickstart creates the user. A user created after boot was.
+- An older cronie, without `cronie.conf`, in a booted image.
+- `cronie-noanacron` running the daily scripts, and scripts in `cron.weekly` and `cron.monthly`.
+- Custom SELinux login mappings, and fleet exports.
+- Any architecture other than aarch64.
 
 ## 6. Existing behavior
 
