@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- **Breaking: vendor tokens have finding names of their own**: a GitHub token's finding `pattern` is `github_token`, where it was `genericcredential`, and its placeholder `REDACTED_GITHUB_TOKEN_<N>`. A vendor token under a known key, such as `token=ghp_...`, is named for its vendor too, where it was `password`. Scripts that match the old names must change. Re-scan to get the new ones.
+
 ### Fixed
 - **The first Ctrl-C always starts stopping `inspectah refine`**: while the server was busy with a change, such as saving it for a large tarball, the first Ctrl-C could do nothing and print nothing, and only a second one quit. The first now always prints "Shutting down" and refine stops within its usual limits.
 

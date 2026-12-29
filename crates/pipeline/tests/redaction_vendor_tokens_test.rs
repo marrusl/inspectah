@@ -602,3 +602,54 @@ fn the_review_names_the_credential() {
         assert!(review.contains(want), "{want}: {review}");
     }
 }
+
+/// A keyed value is named for the vendor only when what surrounds the
+/// credential is syntax. The bytes replaced are the same either way.
+#[test]
+fn a_larger_password_is_not_named_for_the_token_in_it() {
+    let gitlab = format!("{}-{}", "glpat", body("NAME", 20));
+    for (before, after, vendor) in [
+        ("~", "", false),
+        ("", "~", false),
+        ("", "!x", false),
+        ("\"~", "\"", false),
+        ("\"", "\"", true),
+        ("'", "'", true),
+        ("", ",", true),
+        ("\"", "\"}", true),
+        ("\"", "\"}},", true),
+        ("\\\"", "\\\"", true),
+    ] {
+        let input = format!("password={before}{gitlab}{after}");
+        let (kind, name) = if vendor {
+            ("GITLAB_TOKEN", "gitlab_token")
+        } else {
+            ("PASSWORD", "password")
+        };
+        let (text, names) = redacted("/etc/myapp/settings", &input);
+        assert_eq!(text, format!("password=REDACTED_{kind}_1"), "{input}");
+        assert_eq!(names, [name], "{input}");
+    }
+}
+
+/// Each keyed value is named for its own credential, whatever order the
+/// kinds come in: the lookup is by position, not by pattern.
+#[test]
+fn keyed_credentials_of_mixed_kinds_each_get_their_own_name() {
+    let kinds = [FORMS[13].kind, FORMS[0].kind, FORMS[7].kind, FORMS[4].kind];
+    let mut input = String::new();
+    let mut want = Vec::new();
+    for round in 0..3 {
+        for (form, kind) in [13, 0, 7, 4].map(|n| &FORMS[n]).iter().zip(kinds) {
+            let (token, _) = (form.fake)(&format!("ROUND{round}"));
+            input.push_str(&format!("token = \"{token}\"\n"));
+            want.push(kind);
+        }
+    }
+    let (text, names) = redacted("/etc/myapp/settings", &input);
+    assert_eq!(names, want);
+    for (line, kind) in text.lines().zip(want) {
+        let token = format!("token = REDACTED_{}_", kind.to_uppercase());
+        assert!(line.starts_with(&token), "{line}");
+    }
+}

@@ -1017,12 +1017,13 @@ fn eligible_match(
 ///
 /// A kept span that is one vendor credential takes that credential's name
 /// ([`name_vendor_credentials`]); its bytes stay as merged.
-fn dedup_overlapping_matches(matches: &mut Vec<(usize, EligibleMatch)>) {
-    let vendor: Vec<(usize, Range<usize>)> = matches
+fn dedup_overlapping_matches(matches: &mut Vec<(usize, EligibleMatch)>, content: &str) {
+    let mut vendor: Vec<(usize, Range<usize>)> = matches
         .iter()
         .filter(|(pat_idx, _)| PATTERNS[*pat_idx].reads_any_host_text())
         .map(|(pat_idx, em)| (*pat_idx, em.start..em.end))
         .collect();
+    vendor.sort_by_key(|(pat_idx, credential)| (credential.start, *pat_idx));
     let mut by_priority: Vec<(usize, EligibleMatch)> = std::mem::take(matches);
     // Stable sort: equal keys keep input (pattern) order.
     by_priority.sort_by(|a, b| {
@@ -1065,28 +1066,42 @@ fn dedup_overlapping_matches(matches: &mut Vec<(usize, EligibleMatch)>) {
         kept.end = end;
         kept.claim = claim;
     }
-    name_vendor_credentials(matches, &vendor);
+    name_vendor_credentials(matches, &vendor, content);
     matches.sort_by_key(|(_, em)| em.start);
 }
 
-/// How far a keyed pattern's secret can run past a credential that is its
-/// whole value: an opening quote before it, and a closing quote and a
-/// separator (`",`) after it.
-const VALUE_SYNTAX_BEFORE: usize = 1;
-const VALUE_SYNTAX_AFTER: usize = 2;
+/// The bytes that can stand between a value and the credential that is all
+/// of it: quotes, escaped or not, before it, and those, separators and
+/// closing brackets after it (`\"glpat-...\"},`).
+const VALUE_OPENING: &[u8] = b"\"'\\";
+const VALUE_CLOSING: &[u8] = b"\"'\\,;)]}";
 
 /// Gives each kept span that is one vendor credential, but for the syntax
 /// around a value, the pattern that knows the credential. A keyed pattern
 /// claims more text, so it wins the span: `token = "glpat-..."` read as a
 /// password, and the review could not say which kind of credential to
-/// revoke. `vendor` holds every vendor match before the merge. A span that
-/// holds more than the credential keeps its winner's name.
-fn name_vendor_credentials(kept: &mut [(usize, EligibleMatch)], vendor: &[(usize, Range<usize>)]) {
+/// revoke. A span that holds more than the credential (`~glpat-...`) keeps
+/// its winner's name. `vendor` holds every vendor match before the merge,
+/// in order of start and then of pattern, so each span's are found by
+/// binary search and a file of many tokens costs no pass per token.
+fn name_vendor_credentials(
+    kept: &mut [(usize, EligibleMatch)],
+    vendor: &[(usize, Range<usize>)],
+    content: &str,
+) {
+    let all_in =
+        |span: Range<usize>, set: &[u8]| content.as_bytes()[span].iter().all(|b| set.contains(b));
     for (pat_idx, em) in kept {
-        if let Some((vendor_idx, _)) = vendor.iter().find(|(_, credential)| {
-            (em.start..=em.start + VALUE_SYNTAX_BEFORE).contains(&credential.start)
-                && (credential.end..=credential.end + VALUE_SYNTAX_AFTER).contains(&em.end)
-        }) {
+        let first = vendor.partition_point(|(_, credential)| credential.start < em.start);
+        let whole_value = vendor[first..]
+            .iter()
+            .take_while(|(_, credential)| {
+                credential.start < em.end && all_in(em.start..credential.start, VALUE_OPENING)
+            })
+            .find(|(_, credential)| {
+                credential.end <= em.end && all_in(credential.end..em.end, VALUE_CLOSING)
+            });
+        if let Some((vendor_idx, _)) = whole_value {
             *pat_idx = *vendor_idx;
         }
     }
@@ -1130,7 +1145,7 @@ pub fn redact_string(content: &str) -> Cow<'_, str> {
             all_matches.push((idx, em));
         }
     }
-    dedup_overlapping_matches(&mut all_matches);
+    dedup_overlapping_matches(&mut all_matches, &result);
     if all_matches.is_empty() {
         // Regex matched but all hits were filtered (comment lines, false
         // positives, etc.) — no actual redaction needed.
@@ -1563,7 +1578,7 @@ fn kernel_cmdline_matches(cmdline: &str) -> Vec<(usize, EligibleMatch)> {
             },
         ));
     }
-    dedup_overlapping_matches(&mut matches);
+    dedup_overlapping_matches(&mut matches, cmdline);
     matches
 }
 
@@ -2032,7 +2047,7 @@ pub fn scan_content(content: &str, path: &str) -> Vec<RedactionFinding> {
             }
         }
         all_matches.extend(dracut_credential_matches(content));
-        dedup_overlapping_matches(&mut all_matches);
+        dedup_overlapping_matches(&mut all_matches, content);
         all_matches
     };
     for (pat_idx, em) in all_matches {
@@ -2257,7 +2272,7 @@ fn pattern_edits_of(
     if select(&PATTERNS[*GENERIC_CREDENTIAL_PATTERN]) {
         all_matches.extend(dracut_credential_matches(content));
     }
-    dedup_overlapping_matches(&mut all_matches);
+    dedup_overlapping_matches(&mut all_matches, content);
     all_matches.retain(|(_, em)| !within_user_name(em, user_names));
     all_matches.sort_by_key(|item| std::cmp::Reverse(item.1.start));
     all_matches
@@ -2590,7 +2605,7 @@ fn payload_matches(content: &str, path: &str) -> Vec<(usize, EligibleMatch)> {
             .map(|em| (*PRIVATE_KEY_PATTERN, em)),
     );
     all.extend(dracut_credential_matches(content));
-    dedup_overlapping_matches(&mut all);
+    dedup_overlapping_matches(&mut all, content);
     all
 }
 
@@ -3642,7 +3657,7 @@ pub fn redact(snapshot: &mut InspectionSnapshot, _opts: &RedactOptions) {
                             all_matches.push((idx, em));
                         }
                     }
-                    dedup_overlapping_matches(&mut all_matches);
+                    dedup_overlapping_matches(&mut all_matches, &content);
                     all_matches.sort_by_key(|item| std::cmp::Reverse(item.1.start));
                     let registry = registry.begin_text();
                     for (pat_idx, em) in all_matches {
@@ -4594,7 +4609,7 @@ baseurl = https://cdn.redhat.com
             (2, em(6..12, 7..11)),
             (3, em(18..20, 19..20)),
         ];
-        dedup_overlapping_matches(&mut matches);
+        dedup_overlapping_matches(&mut matches, content);
         let got: Vec<(usize, Range<usize>, &str)> = matches
             .iter()
             .map(|(p, em)| (*p, em.start..em.end, em.secret(content)))
@@ -4663,7 +4678,7 @@ baseurl = https://cdn.redhat.com
             ),
         ];
         for (name, mut matches, want) in cases {
-            dedup_overlapping_matches(&mut matches);
+            dedup_overlapping_matches(&mut matches, &"x".repeat(40));
             let got: Vec<(usize, Range<usize>)> = matches
                 .iter()
                 .map(|(p, em)| (*p, em.start..em.end))
@@ -4767,7 +4782,7 @@ baseurl = https://cdn.redhat.com
             }
             let secrets: Vec<Range<usize>> =
                 matches.iter().map(|(_, em)| em.start..em.end).collect();
-            dedup_overlapping_matches(&mut matches);
+            dedup_overlapping_matches(&mut matches, &input);
             for pair in matches.windows(2) {
                 proptest::prop_assert!(pair[0].1.end <= pair[1].1.start, "{input:?}");
             }
