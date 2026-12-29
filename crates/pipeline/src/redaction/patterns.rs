@@ -931,8 +931,8 @@ fn flag_in_list(quote: &str, character: &str) -> String {
 /// shell (`\"\$TOKEN\"`), which is accepted: a missed credential ships,
 /// while a false match costs a placeholder.
 ///
-/// Nor is a quote that closed the string the flag ends
-/// ([`is_empty_or_closing`]), or a string before a `:`, which is the next
+/// Nor is what follows a quote that closed the string the flag ends
+/// ([`closes_a_string`]), or a string before a `:`, which is the next
 /// member's name and no list item. Nor is what follows a flag that takes no
 /// credential ([`takes_no_credential`]), text that stands for a value
 /// ([`stands_for_a_value`]), the name of a podman secret
@@ -955,8 +955,9 @@ fn is_flag_value(content: &str, caps: &Captures<'_>) -> bool {
             .trim_start_matches(['\\', '"', '\''])
             .trim_start()
             .starts_with(':');
+    let is_blank = text.trim_matches(['\\', '"', '\'']).trim().is_empty();
     !expands
-        && (listed || !is_empty_or_closing(text))
+        && (listed || !(is_blank || closes_a_string(content, flag.start(), value.start())))
         && !names_a_member
         && !text.starts_with('-')
         && !takes_no_credential(content, flag.range(), text)
@@ -965,17 +966,46 @@ fn is_flag_value(content: &str, caps: &Captures<'_>) -> bool {
         && !is_left_to_a_hash_pattern(content, value.range())
 }
 
-/// Whether a flag's argument is quotes with nothing in them, or starts at
-/// the quote that closed the string the flag ends, with separators up to
-/// the next string (`"ask": "read --password ", "test": "jest"`).
-fn is_empty_or_closing(text: &str) -> bool {
-    const QUOTES: [char; 2] = ['"', '\''];
-    let bare = text.trim_start_matches(['\\', '"', '\'']);
-    let next = bare.trim_start_matches([' ', '\t', ',', ':', ')', ']', '}']);
-    next.is_empty()
-        || (next.len() < bare.len()
-            && next.starts_with(QUOTES)
-            && text.trim_start_matches('\\').starts_with(QUOTES))
+/// Whether the argument at `argument`, after the flag at `flag`, is a quote
+/// that closes the string the flag is in (`"agent --password " + pw`), so
+/// the flag has no argument there: that kind of quote, at that level of
+/// escaping, is open at the flag, and what follows it starts no word.
+///
+/// Known limits:
+/// - A quote without its pair earlier on the line reads as an open one, so
+///   a quoted password after it that starts with a space or one of the
+///   characters below stays. An apostrophe between two letters (`don't`)
+///   is not counted.
+/// - With more than [`COMMAND_MAX`] bytes of the line before the flag, the
+///   quote reads as one that opens an argument.
+/// - A password in the next string (`"--password " + "RIVER9"`) stays.
+fn closes_a_string(content: &str, flag: usize, argument: usize) -> bool {
+    const AFTER_CLOSING: &str = " \t\r\n,:;)]}+.%&|";
+    let text = &content[argument..];
+    let bare = text.trim_start_matches('\\');
+    let escapes = text.len() - bare.len();
+    let mut chars = bare.chars();
+    let Some(quote @ ('"' | '\'')) = chars.next() else {
+        return false;
+    };
+    if chars.next().is_some_and(|c| !AFTER_CLOSING.contains(c)) {
+        return false;
+    }
+    let from = content.ceil_char_boundary(flag.saturating_sub(COMMAND_MAX));
+    let before = &content[from..flag];
+    let line = match before.rfind('\n') {
+        Some(newline) => &before[newline + 1..],
+        None if from == 0 => before,
+        None => return false,
+    };
+    let quotes = line.match_indices(quote).filter(|(at, _)| {
+        let (head, tail) = (&line[..*at], &line[at + 1..]);
+        let is_apostrophe = quote == '\''
+            && head.ends_with(char::is_alphabetic)
+            && tail.starts_with(char::is_alphabetic);
+        !is_apostrophe && head.len() - head.trim_end_matches('\\').len() == escapes
+    });
+    quotes.count() % 2 == 1
 }
 
 /// The flag that names a stored secret in a podman command, and takes the
@@ -994,8 +1024,8 @@ const PODMAN_PROGRAMS: &[&str] = &["podman", "docker", "buildah"];
 /// The quadlet key whose value is options for podman.
 const QUADLET_PODMAN_ARGS: &str = "PodmanArgs=";
 
-/// How far back from a `--secret` its command is looked for, so a long
-/// line of them is read in bounded time.
+/// How far back from a flag its command or line is read, so a long line of
+/// flags is read in bounded time.
 const COMMAND_MAX: usize = 4096;
 
 /// Whether `value`, the argument of a [`SECRET_FLAG`] at `flag` in

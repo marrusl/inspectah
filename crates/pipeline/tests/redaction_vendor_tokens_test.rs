@@ -1194,7 +1194,6 @@ fn what_is_no_credential_after_a_flag_is_left_alone() {
         // Neighbors that are no list of arguments.
         "{\"ask\":\"read --password\",\"test\":\"jest\"}",
         "{\"flag\":\"--password\",\"name\":\"web\"}",
-        "{\"ask\":\"read --password \",\"test\":\"jest\"}",
         // The credential word is no flag's end, or no flag.
         "${prompt:-Password for the disk}",
     ] {
@@ -1203,6 +1202,62 @@ fn what_is_no_credential_after_a_flag_is_left_alone() {
         if after != text || !names.is_empty() {
             failures.push(format!("{text}  gave {after}  with {names:?}"));
         }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// A string that ends right after a flag, in a script and in a manifest:
+/// the flag has no argument there, so both stay byte for byte. On a line
+/// too long to read back, the quote opens an argument.
+#[test]
+fn a_string_that_ends_at_a_flag_has_no_argument() {
+    let mut failures = Vec::new();
+    for line in [
+        r#"cmd = "agent --password " + pw + " -v""#,
+        r#"cmd="agent --password "+pw+" -v""#,
+        r#"cmd = "agent --password " + pw"#,
+        r#"$cmd = "agent --password " . $pw"#,
+        r#"$cmd = "agent --password ".$pw." -v";"#,
+        r#"cmd = "agent --user '%s' --password " % user + pw"#,
+        "cmd = 'agent --password ' + pw + ' -v'",
+        r#"cmd = "it's agent --password " + pw + " -v""#,
+        r#"args = ["agent --password ", pw, " -v"]"#,
+        r#"p "agent --password "; p "x""#,
+        r#"{"ask":"read --password ","test":"jest"}"#,
+        r#"{"ask": "read --password ", "test": "jest"}"#,
+        // A string in a string: its own kind of quote, or its own escaping.
+        r#"python -c "cmd = 'agent --password ' + pw + ' -v'""#,
+        r#"{"a":"cmd = \"agent --password \" + pw + \" -v\"","b":"c"}"#,
+        r#"{"a":"cmd = 'agent --password ' + pw + ' -v'","b":"c"}"#,
+    ] {
+        let text = format!("{line}\n");
+        let (after, names) = redacted("/etc/myapp/start.sh", &text);
+        if after != text || !names.is_empty() {
+            failures.push(format!("{text}  gave {after}  with {names:?}"));
+        }
+        let mut snapshot = InspectionSnapshot::new();
+        snapshot.non_rpm_software = Some(NonRpmSoftwareSection {
+            items: vec![NonRpmItem {
+                path: "opt/ruby".into(),
+                name: "ruby".into(),
+                method: "gem lockfile".into(),
+                confidence: "high".into(),
+                disposition: Disposition::included(),
+                manifest_files: [("Gemfile".to_string(), text.clone())].into(),
+                ..Default::default()
+            }],
+            env_files: Vec::new(),
+        });
+        redact(&mut snapshot, &RedactOptions::default());
+        let after = &snapshot.non_rpm_software.unwrap().items[0].manifest_files["Gemfile"];
+        if *after != text {
+            failures.push(format!("{text}  in a Gemfile gave {after}"));
+        }
+    }
+    let long = format!("\"{}agent --password \" CEDAR9\"", "x ".repeat(3000));
+    let (after, _) = redacted("/etc/myapp/start.sh", &long);
+    if after.contains("CEDAR9") {
+        failures.push("a long line kept its password".into());
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
@@ -1326,6 +1381,7 @@ fn a_flag_placeholder_covers_the_argument_alone() {
             "['agent', '--password', '@', '-v']",
         ),
         ("['--password', '$CEDAR']", "['--password', '@']"),
+        (r#"['--password', "', CEDAR9"]"#, r#"['--password', "@"]"#),
         (
             r#"{"cmd": "[\"--password\", \"CEDAR9 MAPLE\", \"-v\"]"}"#,
             r#"{"cmd": "[\"--password\", \"@\", \"-v\"]"}"#,
@@ -1397,6 +1453,35 @@ fn a_flag_placeholder_covers_the_argument_alone() {
         (
             r#"{"a":"agent --password \"CEDAR\\\"9\"MAPLE","b":"c"}"#,
             r#"{"a":"agent --password @","b":"c"}"#,
+        ),
+        // A quoted argument that starts as the text after a string does.
+        (
+            r#"ipa-client-install --password ',"CEDAR9'"#,
+            "ipa-client-install --password @",
+        ),
+        (
+            r#"ipa-client-install --password ",'CEDAR9""#,
+            "ipa-client-install --password @",
+        ),
+        (
+            r#"echo "a" && agent --password "+CEDAR9""#,
+            r#"echo "a" && agent --password @"#,
+        ),
+        (
+            "echo don't; agent --password 'CEDAR MAPLE'",
+            "echo don't; agent --password @",
+        ),
+        (
+            "echo don't; agent --password ' CEDAR'",
+            "echo don't; agent --password @",
+        ),
+        (
+            r#"sh -c "agent --password ' CEDAR' -v""#,
+            r#"sh -c "agent --password @ -v""#,
+        ),
+        (
+            r#"{"a":"agent --user \"x\" --password \" CEDAR\" -v","b":"c"}"#,
+            r#"{"a":"agent --user \"x\" --password @ -v","b":"c"}"#,
         ),
         // Braces and angles around what is no plain name.
         ("agent --password {CEDAR9!Oak} -v", "agent --password @ -v"),
