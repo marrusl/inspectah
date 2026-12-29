@@ -1221,6 +1221,13 @@ fn a_string_that_ends_at_a_flag_has_no_argument() {
         r#"cmd = "agent --user '%s' --password " % user + pw"#,
         "cmd = 'agent --password ' + pw + ' -v'",
         r#"cmd = "it's agent --password " + pw + " -v""#,
+        // A Python string prefix before the quote.
+        "cmd = f'agent --user {user} --password ' + pw + ' -v'",
+        "cmd=r'agent --password '+pw+' -v'",
+        "run(b'agent --password ' + pw)",
+        "run(user,u'agent --password ' + pw)",
+        "cmd = Rb'agent --password ' + pw + b' -v'",
+        "cmd = F'agent --password ' + pw + ' -v'",
         r#"args = ["agent --password ", pw, " -v"]"#,
         r#"p "agent --password "; p "x""#,
         r#"{"ask":"read --password ","test":"jest"}"#,
@@ -1505,6 +1512,19 @@ fn a_flag_placeholder_covers_the_argument_alone() {
         (
             "echo don't; agent --password ' CEDAR'",
             "echo don't; agent --password @",
+        ),
+        (
+            "echo don't; agent --password ',CEDAR'",
+            "echo don't; agent --password @",
+        ),
+        // Words that end as a Python string prefix does.
+        (
+            "echo user's; agent --password ' CEDAR'",
+            "echo user's; agent --password @",
+        ),
+        (
+            "echo surf's; agent --password '+CEDAR'",
+            "echo surf's; agent --password @",
         ),
         (
             r#"sh -c "agent --password ' CEDAR' -v""#,

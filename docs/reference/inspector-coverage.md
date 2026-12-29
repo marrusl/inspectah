@@ -682,7 +682,8 @@ Compose files get two passes. The compose scrubber rewrites credentials by its o
   - A quoted password that starts with a space or with one of `,` `:` `;`
     `)` `]` `}` `+` `.` `%` `&` `|` stays when a quote of the same kind
     earlier on the line has no pair. An apostrophe between two letters does
-    not count.
+    not count, unless the word before it is a Python string prefix such as
+    `f` or `rb`.
   - A password in a string added to the one with the flag
     (`"--password " + "Birch9"`) stays.
 

@@ -987,7 +987,8 @@ fn is_flag_value(content: &str, caps: &Captures<'_>) -> bool {
 /// - A quote without its pair earlier on the line reads as an open one, so
 ///   a quoted password after it that starts with a space or one of the
 ///   characters below stays. An apostrophe between two letters (`don't`)
-///   is not counted.
+///   is not counted, unless a Python string prefix is the whole word before
+///   it (`f'agent`).
 /// - With more than [`COMMAND_MAX`] bytes of the line before the flag, the
 ///   quote reads as one that opens an argument.
 /// - A password in the next string (`"--password " + "RIVER9"`) stays.
@@ -1014,10 +1015,27 @@ fn closes_a_string(content: &str, flag: usize, argument: usize) -> bool {
         let (head, tail) = (&line[..*at], &line[at + 1..]);
         let is_apostrophe = quote == '\''
             && head.ends_with(char::is_alphabetic)
-            && tail.starts_with(char::is_alphabetic);
+            && tail.starts_with(char::is_alphabetic)
+            && !ends_with_a_string_prefix(head);
         !is_apostrophe && head.len() - head.trim_end_matches('\\').len() == escapes
     });
     quotes.count() % 2 == 1
+}
+
+/// The letters Python takes before a string's opening quote, in either case.
+const PYTHON_STRING_PREFIXES: &[&str] = &["f", "r", "b", "u", "rb", "br", "fr", "rf"];
+
+/// Whether the last word of `head` is a Python string prefix, so a quote
+/// after it opens a string. The prefix is the whole word: the `r` of
+/// `user's` is none.
+fn ends_with_a_string_prefix(head: &str) -> bool {
+    let word = head
+        .rsplit(|c: char| !(c.is_alphanumeric() || c == '_'))
+        .next()
+        .unwrap_or(head);
+    PYTHON_STRING_PREFIXES
+        .iter()
+        .any(|prefix| word.eq_ignore_ascii_case(prefix))
 }
 
 /// The flag that names a stored secret in a podman command, and takes the
