@@ -76,9 +76,6 @@ fn every_default_reason() -> Vec<DefaultReason> {
         DefaultReason::RepoOwnership {
             cause: RepoOwnershipCause::BaseImageKey,
         },
-        DefaultReason::CronJobExcluded {
-            cron_job: "logrotate".into(),
-        },
     ]
 }
 

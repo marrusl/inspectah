@@ -163,12 +163,6 @@ fn test_scheduled_inspector_happy_path() {
         at_job.command.contains("run-migration.sh"),
         "at job command should contain the actual command"
     );
-
-    // Generated timer units (from non-RPM-owned cron entries)
-    assert!(
-        !section.generated_timer_units.is_empty(),
-        "inspector must generate timer units from non-RPM cron entries"
-    );
 }
 
 /// No cron directories exist -- inspector still succeeds.
@@ -256,79 +250,6 @@ fn test_scheduled_inspector_degraded_permissions() {
             }
         }
         Err(other) => panic!("unexpected error: {other}"),
-    }
-}
-
-/// Regression: @reboot cron entries must NOT produce a GeneratedTimerUnit
-/// with a fake OnCalendar value. They must produce an advisory oneshot
-/// service with WantedBy=multi-user.target.
-#[test]
-fn test_reboot_entry_no_fake_timer() {
-    let exec = full_mock();
-    let source = pkg_source();
-    let rpm_state = mock_rpm_state();
-    let ctx = InspectionContext {
-        source_system: &source,
-        executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
-        rpm_state: Some(&rpm_state),
-        baseline_data: &inspectah_core::test_support::test_base(),
-        accounts: &inspectah_core::accounts::HostAccounts::empty(),
-        ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
-    };
-
-    let output = ScheduledTasksInspector::new()
-        .inspect(&ctx, &NullProgress)
-        .expect("inspector should succeed");
-
-    let section = match &output.section {
-        SectionData::ScheduledTasks(s) => s,
-        other => panic!("expected SectionData::ScheduledTasks, got {:?}", other),
-    };
-
-    let reboot_units: Vec<_> = section
-        .generated_timer_units
-        .iter()
-        .filter(|g| g.cron_expr == "@reboot")
-        .collect();
-
-    assert!(
-        !reboot_units.is_empty(),
-        "user-crontab fixture has @reboot; inspector must produce a generated unit for it"
-    );
-
-    for unit in &reboot_units {
-        assert!(
-            unit.timer_content.is_empty(),
-            "@reboot must NOT generate a timer unit (got non-empty timer_content: {})",
-            unit.timer_content
-        );
-        assert!(
-            !unit.timer_content.contains("OnCalendar"),
-            "@reboot must never contain OnCalendar in timer_content"
-        );
-        assert!(
-            unit.service_content.contains("WantedBy=multi-user.target"),
-            "@reboot service must use WantedBy=multi-user.target for boot activation"
-        );
-        assert!(
-            !unit.service_content.is_empty(),
-            "@reboot must still produce a service unit"
-        );
-    }
-
-    // All non-@reboot generated timers must have real OnCalendar values
-    let calendar_units: Vec<_> = section
-        .generated_timer_units
-        .iter()
-        .filter(|g| g.cron_expr != "@reboot")
-        .collect();
-    for unit in &calendar_units {
-        assert!(
-            unit.timer_content.contains("OnCalendar"),
-            "non-@reboot timer '{}' (cron: {}) must have OnCalendar in timer_content",
-            unit.name,
-            unit.cron_expr
-        );
     }
 }
 

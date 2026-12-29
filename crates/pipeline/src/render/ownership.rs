@@ -50,8 +50,8 @@ use crate::collect::resolve_link_target;
 use crate::export_warning::ExportWarning;
 
 /// The staged-write kinds whose bytes come from a host file, so whose
-/// ownership the scan recorded. Generated content (cron units, the
-/// flatpak service, the kargs file) keeps `0644 root:root` and gets no
+/// ownership the scan recorded. Generated content (the flatpak service,
+/// the kargs file) keeps `0644 root:root` and gets no
 /// plan entry.
 const HOST_BYTE_KINDS: [StagedFileKind; 5] = [
     StagedFileKind::ConfigFile,

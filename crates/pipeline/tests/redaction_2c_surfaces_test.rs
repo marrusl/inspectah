@@ -11,7 +11,7 @@ use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::types::config::{ConfigCategory, ConfigFileEntry, ConfigSection};
 use inspectah_core::types::nonrpm::{NonRpmItem, NonRpmSoftwareSection};
 use inspectah_core::types::scheduled::{
-    AtJob, GeneratedTimerUnit, ScheduledTaskSection, SystemdTimer,
+    AtJob, CronJob, Crontab, ScheduledTaskSection, SystemdTimer,
 };
 use inspectah_pipeline::redaction::engine::{RedactOptions, redact};
 
@@ -125,25 +125,22 @@ fn test_redaction_env_file_database_url() {
 fn test_redaction_cron_command_password() {
     let mut snapshot = InspectionSnapshot::new();
     snapshot.scheduled_tasks = Some(ScheduledTaskSection {
-        generated_timer_units: vec![GeneratedTimerUnit {
-            name: "backup.timer".into(),
-            command: "/usr/bin/backup --host=db.local --password=cron_secret_88".into(),
-            source_path: "/etc/cron.d/backup".into(),
-            disposition: Disposition::included(),
-            ..Default::default()
-        }],
+        cron_jobs: vec![CronJob::personal(
+            "alice",
+            Crontab::Text(
+                "0 2 * * * /usr/bin/backup --host=db.local --password=cron_secret_88\n".into(),
+            ),
+        )],
         ..Default::default()
     });
 
     redact(&mut snapshot, &RedactOptions::default());
 
     let sched = snapshot.scheduled_tasks.as_ref().unwrap();
+    let crontab = &sched.cron_jobs[0].crontab;
     assert!(
-        !sched.generated_timer_units[0]
-            .command
-            .contains("cron_secret_88"),
-        "password in cron command must be redacted, got: {}",
-        sched.generated_timer_units[0].command
+        matches!(crontab, Some(Crontab::Text(text)) if !text.contains("cron_secret_88")),
+        "password in cron command must be redacted, got: {crontab:?}"
     );
     assert!(
         !snapshot.redactions.is_empty(),
@@ -219,104 +216,8 @@ fn test_redaction_git_url_credentials() {
 }
 
 // ===================================================================
-// Leak regression tests — service_content blobs and username-only tokens
+// Leak regression tests — username-only tokens
 // ===================================================================
-
-// ---------------------------------------------------------------------------
-// Test: service_content blob in GeneratedTimerUnit leaks secrets into snapshot
-// ---------------------------------------------------------------------------
-
-#[test]
-fn test_redaction_service_content_leak() {
-    let mut snapshot = InspectionSnapshot::new();
-    snapshot.scheduled_tasks = Some(ScheduledTaskSection {
-        generated_timer_units: vec![GeneratedTimerUnit {
-            name: "cron-backup".into(),
-            service_content: "[Unit]\nDescription=Backup job\n\n[Service]\nType=oneshot\nExecStart=/usr/bin/app --token=svc_secret_42\n".into(),
-            command: "/usr/bin/app --token=svc_secret_42".into(),
-            source_path: "/etc/cron.d/backup".into(),
-            disposition: Disposition::included(),
-            ..Default::default()
-        }],
-        ..Default::default()
-    });
-
-    redact(&mut snapshot, &RedactOptions::default());
-
-    // The raw service_content must not contain the secret
-    let sched = snapshot.scheduled_tasks.as_ref().unwrap();
-    assert!(
-        !sched.generated_timer_units[0]
-            .service_content
-            .contains("svc_secret_42"),
-        "secret in service_content must be redacted, got: {}",
-        sched.generated_timer_units[0].service_content
-    );
-    assert!(
-        sched.generated_timer_units[0]
-            .service_content
-            .contains("REDACTED_"),
-        "service_content must contain redaction token"
-    );
-
-    // Secret must not survive in snapshot JSON
-    let json = serde_json::to_string(&snapshot).unwrap();
-    assert!(
-        !json.contains("svc_secret_42"),
-        "secret must not appear anywhere in snapshot JSON"
-    );
-}
-
-// ---------------------------------------------------------------------------
-// Test: service_content blob leaks secrets into materialized .service files
-// ---------------------------------------------------------------------------
-
-#[test]
-fn test_redaction_service_content_materialized() {
-    use inspectah_pipeline::render::configtree::write_config_tree;
-    use std::fs;
-
-    let mut snapshot = InspectionSnapshot::new();
-    snapshot.scheduled_tasks = Some(ScheduledTaskSection {
-        generated_timer_units: vec![GeneratedTimerUnit {
-            name: "cron-deploy".into(),
-            service_content: "[Unit]\nDescription=Deploy\n\n[Service]\nType=oneshot\nExecStart=/usr/bin/deploy --password=mat_secret_73\n".into(),
-            timer_content: "[Unit]\nDescription=Deploy timer\n\n[Timer]\nOnCalendar=daily\n".into(),
-            command: "/usr/bin/deploy --password=mat_secret_73".into(),
-            source_path: "/etc/cron.d/deploy".into(),
-            disposition: Disposition::included(),
-            ..Default::default()
-        }],
-        ..Default::default()
-    });
-
-    redact(&mut snapshot, &RedactOptions::default());
-
-    let dir = tempfile::TempDir::new().unwrap();
-    write_config_tree(&snapshot, dir.path(), &VerifiedUploads::new()).unwrap();
-
-    // Walk ALL files and assert the secret doesn't survive
-    fn check_dir_recursive(path: &std::path::Path, secret: &str) {
-        if let Ok(entries) = fs::read_dir(path) {
-            for entry in entries.flatten() {
-                let p = entry.path();
-                if p.is_dir() {
-                    check_dir_recursive(&p, secret);
-                } else if p.is_file() {
-                    let content = fs::read_to_string(&p).unwrap_or_default();
-                    assert!(
-                        !content.contains(secret),
-                        "secret '{}' must not appear in materialized file {:?}",
-                        secret,
-                        p
-                    );
-                }
-            }
-        }
-    }
-
-    check_dir_recursive(dir.path(), "mat_secret_73");
-}
 
 // ---------------------------------------------------------------------------
 // Test: username-only GitHub token in git remote URL
@@ -481,16 +382,12 @@ fn snapshot_with_all_planted_secrets() -> InspectionSnapshot {
         ],
     });
 
-    // Scheduled tasks: cron, at, timer — including service_content blobs
+    // Scheduled tasks: cron, at, timer
     snap.scheduled_tasks = Some(ScheduledTaskSection {
-        generated_timer_units: vec![GeneratedTimerUnit {
-            name: "backup.timer".into(),
-            command: "/usr/bin/backup --password=cron_secret_88".into(),
-            service_content: "[Service]\nType=oneshot\nExecStart=/usr/bin/backup --password=svc_content_secret_44\n".into(),
-            source_path: "/etc/cron.d/backup".into(),
-            disposition: Disposition::included(),
-            ..Default::default()
-        }],
+        cron_jobs: vec![CronJob::personal(
+            "alice",
+            Crontab::Text("0 2 * * * /usr/bin/backup --password=cron_secret_88\n".into()),
+        )],
         at_jobs: vec![AtJob {
             file: "/var/spool/at/a00001".into(),
             command: "/usr/bin/sync --secret=atjob_secret_55".into(),
@@ -504,7 +401,6 @@ fn snapshot_with_all_planted_secrets() -> InspectionSnapshot {
             path: "/etc/systemd/system/deploy.timer".into(),
             ..Default::default()
         }],
-        ..Default::default()
     });
 
     snap
@@ -520,7 +416,6 @@ const PLANTED_SECRETS: &[&str] = &[
     "audit_secret_33",
     "pam_secret_11",
     "git_secret_66",
-    "svc_content_secret_44",
     "ghp_tokenOnlySecret990123456789012345678901",
 ];
 

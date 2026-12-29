@@ -152,7 +152,7 @@ fn wireguard_key_redacted() -> RedactionFinding {
 /// reads for the unit the timer starts.
 fn myapp_report_timer() -> ScheduledTaskSection {
     serde_json::from_value(json!({
-        "cron_jobs": [], "at_jobs": [], "generated_timer_units": [],
+        "cron_jobs": [], "at_jobs": [],
         "systemd_timers": [{
             "name": "myapp-report", "on_calendar": "daily",
             "exec_start": "/usr/local/bin/generate-report.sh",

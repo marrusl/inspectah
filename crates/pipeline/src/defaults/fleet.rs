@@ -36,7 +36,6 @@ use inspectah_core::types::selinux::FcontextRule;
 use inspectah_core::types::units::{CarriedUnit, UnitFragment};
 
 use super::host::package_facts;
-use super::reconcile::exclude_timers_of_excluded_cron_jobs;
 use crate::render::configtree::kargs_plan;
 use crate::render::configtree::{is_staged, staged_writes};
 use crate::render::repoless::InstallRepos;
@@ -789,11 +788,10 @@ fn package_file<'a>(owner: Option<&'a str>, added: &BTreeMap<String, bool>) -> P
 /// Step 9: reconciliation on the decided snapshot. Repo ownership does
 /// not survive the merge on its own: repo files and keys pick their
 /// representatives independently, and the config merge clones one host's
-/// entry per content variant without reconciling its shadow. Then a
-/// generated timer follows its cron job. Neither changes a locked row.
+/// entry per content variant without reconciling its shadow. No locked row
+/// changes.
 fn reconciliation(snapshot: &mut InspectionSnapshot) {
     settle_repo_ownership(snapshot);
-    exclude_timers_of_excluded_cron_jobs(snapshot);
 }
 /// The aggregate snapshot's fields, moved from the merged rows. Built here
 /// and nowhere else, then decided before it is returned. The struct

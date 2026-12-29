@@ -979,19 +979,14 @@ async fn api_op_refuses_the_removed_timer_operation() {
     );
 }
 
-/// The generated cron timer in [`generated_collision_state`].
-const GENERATED_TIMER: &str = "cron-backup";
 /// The flatpak provisioning service inspectah generates.
 const FLATPAK_PROVISION: &str = "flatpak-provision.service";
 
-/// A host with a generated cron timer `cron-backup` and an included
-/// flatpak application. With `collected`, the host also has a collected
-/// unit of each generated unit's name, `cron-backup.timer` and
-/// `flatpak-provision.service`, both enabled against a `disable` preset,
-/// so both generated requests are declined for the name collision, and a
-/// collected `cron-backup` timer row in the scheduled section.
+/// A host with an included flatpak application, so inspectah generates its
+/// provisioning service. With `collected`, the host also has a collected
+/// unit of that name, enabled against a `disable` preset, so the generated
+/// request is declined for the name collision.
 fn generated_collision_state(collected: bool) -> Arc<AppState> {
-    use inspectah_core::types::scheduled::GeneratedTimerUnit;
     let mut snap = InspectionSnapshot::new();
     if collected {
         let change = |unit: &str| {
@@ -1003,10 +998,7 @@ fn generated_collision_state(collected: bool) -> Arc<AppState> {
             .unwrap()
         };
         snap.units = Some(UnitSection {
-            state_changes: vec![
-                change(&format!("{GENERATED_TIMER}.timer")),
-                change(FLATPAK_PROVISION),
-            ],
+            state_changes: vec![change(FLATPAK_PROVISION)],
             drop_ins: vec![],
             inventory: vec![],
             mount_findings: Vec::new(),
@@ -1016,30 +1008,6 @@ fn generated_collision_state(collected: bool) -> Arc<AppState> {
             enabled_on_any_host: Vec::new(),
         });
     }
-    // With `collected`, the host's own timer of the generated name is a
-    // collected timer row in the scheduled section too.
-    let systemd_timers = if collected {
-        vec![SystemdTimer {
-            name: GENERATED_TIMER.into(),
-            on_calendar: "daily".into(),
-            exec_start: "/usr/bin/vendor-backup".into(),
-            ..Default::default()
-        }]
-    } else {
-        vec![]
-    };
-    snap.scheduled_tasks = Some(ScheduledTaskSection {
-        systemd_timers,
-        generated_timer_units: vec![GeneratedTimerUnit {
-            name: GENERATED_TIMER.into(),
-            cron_expr: "0 2 * * *".into(),
-            timer_content: "[Timer]\nOnCalendar=daily\n".into(),
-            service_content: "[Service]\nExecStart=/usr/bin/backup\n".into(),
-            disposition: Disposition::included(),
-            ..Default::default()
-        }],
-        ..Default::default()
-    });
     snap.containers = Some(ContainerSection {
         flatpak_apps: vec![FlatpakApp {
             app_id: "org.gimp.GIMP".into(),
@@ -1076,24 +1044,17 @@ fn collision_declined(unit: &str) -> serde_json::Value {
     })
 }
 
-/// § 11.1 and T21's refine half through the production handlers: a
-/// generated cron timer and the flatpak provisioning service, each named
-/// for a collected unit, are declined on the scheduled row and on the
-/// flatpak row that asked for them, with the plan's reason and text.
-/// Control: without the collected units nothing is declined.
+/// § 11.1 and T21's refine half through the production handlers: the
+/// flatpak provisioning service, named for a collected unit, is declined
+/// on the flatpak row that asked for it, with the plan's reason and text.
+/// Control: without the collected unit nothing is declined.
 #[tokio::test]
 async fn a_declined_generated_unit_is_carried_for_its_row() {
     let (status, view) = get_json(&app(generated_collision_state(true)), "/api/view").await;
     assert_eq!(status, StatusCode::OK);
-    let timer = format!("{GENERATED_TIMER}.timer");
     assert_eq!(
         view["declined_generated"],
         serde_json::json!([
-            {
-                "row": {"row": "scheduled", "name": GENERATED_TIMER},
-                "unit": timer,
-                "declined": collision_declined(&timer),
-            },
             {
                 "row": {"row": "flatpak"},
                 "unit": FLATPAK_PROVISION,
@@ -1106,7 +1067,7 @@ async fn a_declined_generated_unit_is_carried_for_its_row() {
         .as_str()
         .expect("a text");
     assert!(
-        text.starts_with("cron-backup.timer (inspectah generates this unit"),
+        text.starts_with("flatpak-provision.service (inspectah generates this unit"),
         "{text}"
     );
 
@@ -1162,7 +1123,6 @@ fn scheduled_identity_state() -> Arc<AppState> {
             file: "backup".into(),
             ..Default::default()
         }],
-        ..Default::default()
     });
     Arc::new(AppState {
         session: Arc::new(Mutex::new(RefineSession::new(snap))),

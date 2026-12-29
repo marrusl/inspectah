@@ -36,10 +36,10 @@ pub enum PipelineError {
 /// The scan's last snapshot changes, run after redaction (or after
 /// `--no-redaction` marks the snapshot raw) and before anything
 /// serializes or renders it: the repo-less cache annotation, the scan's
-/// defaults (`decide_host`), then the reconciliation passes,
-/// `settle_repo_ownership` and the generated-timer pass. No later step
-/// writes a disposition. The scan command and [`run_pipeline`] both call
-/// it, so the two paths cannot drift.
+/// defaults (`decide_host`), then the reconciliation pass,
+/// `settle_repo_ownership`. No later step writes a disposition. The scan
+/// command and [`run_pipeline`] both call it, so the two paths cannot
+/// drift.
 ///
 /// - The dnf cache pass writes `repoless_annotation`, which the defaults
 ///   read: without it a repo-less package routes by name and is not given
@@ -52,7 +52,6 @@ pub enum PipelineError {
 ///   `gpgkey=` reference that matched a credential pattern no longer names
 ///   its key. Settling repo ownership again excludes such a key, which no
 ///   stored repo file names any more, and keeps every config twin shadowed.
-/// - A generated timer follows its cron job's decision.
 /// - Last, once every decision is written: a warning for each
 ///   Containerfile instruction that holds hidden characters, so the
 ///   operator learns of them outside the file.
@@ -64,7 +63,6 @@ pub fn finish_scan(snapshot: &mut InspectionSnapshot, executor: &dyn Executor) {
     }
     crate::defaults::decide_host(snapshot);
     inspectah_core::repo_ownership::settle_repo_ownership(snapshot);
-    crate::defaults::exclude_timers_of_excluded_cron_jobs(snapshot);
     let hidden = render::containerfile::hidden_character_warnings(snapshot);
     snapshot.warnings.extend(hidden);
 }

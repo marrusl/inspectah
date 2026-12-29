@@ -185,7 +185,6 @@ fn default_reason_variant(r: &DefaultReason) -> (&'static str, &'static [&'stati
             ValueDiffersAcrossHosts,
             EntryKindsDiffer,
             RepoOwnership,
-            CronJobExcluded,
             UnwritableKernelArgument,
         }
     )
@@ -327,9 +326,6 @@ fn default_reason_examples() -> Vec<DefaultReason> {
             .into_iter()
             .map(|cause| DefaultReason::RepoOwnership { cause }),
     );
-    out.push(DefaultReason::CronJobExcluded {
-        cron_job: "logrotate".into(),
-    });
     out.push(DefaultReason::UnwritableKernelArgument);
     out
 }

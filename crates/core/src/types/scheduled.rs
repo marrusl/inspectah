@@ -193,35 +193,6 @@ pub struct AtJob {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-pub struct GeneratedTimerUnit {
-    #[serde(default)]
-    pub name: String,
-    #[serde(default)]
-    pub timer_content: String,
-    #[serde(default)]
-    pub service_content: String,
-    #[serde(default)]
-    pub cron_expr: String,
-    #[serde(default)]
-    pub source_path: String,
-    #[serde(default)]
-    pub command: String,
-    #[serde(default)]
-    pub disposition: Disposition,
-    pub aggregate: Option<AggregatePrevalence>,
-}
-
-impl GeneratedTimerUnit {
-    /// Whether this unit was generated from the cron job recorded at
-    /// `cron_path`. Both paths are recorded without their leading `/` by
-    /// the scheduled inspector; an imported snapshot may spell either with
-    /// one, so the comparison ignores it.
-    pub fn generated_from(&self, cron_path: &str) -> bool {
-        self.source_path.trim_start_matches('/') == cron_path.trim_start_matches('/')
-    }
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct ScheduledTaskSection {
     #[serde(default)]
     pub cron_jobs: Vec<CronJob>,
@@ -229,8 +200,6 @@ pub struct ScheduledTaskSection {
     pub systemd_timers: Vec<SystemdTimer>,
     #[serde(default)]
     pub at_jobs: Vec<AtJob>,
-    #[serde(default)]
-    pub generated_timer_units: Vec<GeneratedTimerUnit>,
 }
 
 #[cfg(test)]
@@ -244,12 +213,6 @@ mod tests {
             cron_jobs: vec![CronJob {
                 path: "/etc/cron.d/backup".into(),
                 source: "file".into(),
-                disposition: Disposition::included(),
-                ..Default::default()
-            }],
-            generated_timer_units: vec![GeneratedTimerUnit {
-                name: "backup.timer".into(),
-                cron_expr: "0 2 * * *".into(),
                 disposition: Disposition::included(),
                 ..Default::default()
             }],

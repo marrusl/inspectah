@@ -28,7 +28,6 @@ use inspectah_core::types::rpm::{
     EnabledModuleStream, InstalledGroup, PackageEntry, PackageState, RepoFile, RpmSection,
     VersionLockEntry,
 };
-use inspectah_core::types::scheduled::{GeneratedTimerUnit, ScheduledTaskSection};
 use inspectah_core::types::selinux::{SelinuxPortLabel, SelinuxSection};
 use inspectah_core::types::units::{
     SystemdDropIn, UnitName, UnitNameError, UnitSection, UnitState, UnitStateChange,
@@ -741,12 +740,6 @@ fn service(unit: &str, state: UnitState) -> String {
     render_containerfile(&snap, None, None)
 }
 
-fn scheduled(st: ScheduledTaskSection) -> String {
-    let mut snap = InspectionSnapshot::new();
-    snap.scheduled_tasks = Some(st);
-    render_containerfile(&snap, None, None)
-}
-
 const OPERAND_ROWS: &[OperandRow] = &[
     OperandRow {
         field: "dnf install package name",
@@ -829,36 +822,6 @@ const OPERAND_ROWS: &[OperandRow] = &[
             )
         },
         fixme: "# FIXME: port label",
-    },
-    OperandRow {
-        field: "cron-converted timer unit",
-        render: |v| {
-            scheduled(ScheduledTaskSection {
-                generated_timer_units: vec![GeneratedTimerUnit {
-                    name: v.into(),
-                    cron_expr: "0 * * * *".into(),
-                    disposition: Disposition::included(),
-                    ..Default::default()
-                }],
-                ..Default::default()
-            })
-        },
-        fixme: "# FIXME: Timer unit name",
-    },
-    OperandRow {
-        field: "@reboot service unit",
-        render: |v| {
-            scheduled(ScheduledTaskSection {
-                generated_timer_units: vec![GeneratedTimerUnit {
-                    name: v.into(),
-                    cron_expr: "@reboot".into(),
-                    disposition: Disposition::included(),
-                    ..Default::default()
-                }],
-                ..Default::default()
-            })
-        },
-        fixme: "# FIXME: Timer unit name",
     },
 ];
 
@@ -1469,72 +1432,38 @@ fn test_carried_unit(
 
 /// § 15: every `systemctl` site writes `--` and then its operands, each
 /// bare only when every byte is shell-inert and single-quoted otherwise,
-/// the timer, `@reboot` and flatpak requests included, which the plan
-/// writes in their own sections. Each benign value renders exactly that
-/// line, and no `systemctl` instruction anywhere in the output names an
-/// operand that needs quotes without them. The hostile values of the timer
-/// rows are refused by `OPERAND_ROWS` as before.
+/// the flatpak request included, which the plan writes in its own section.
+/// It renders exactly that line, and no `systemctl` instruction anywhere
+/// in the output names an operand that needs quotes without them.
 #[test]
 fn every_systemctl_site_quotes_its_operands_when_needed_after_the_end_of_options() {
-    // Each scheduled unit has a body, so the stager writes the file its
-    // enable names: an `@reboot` entry has a service and no timer.
-    let timer = |cron: &str| {
-        scheduled(ScheduledTaskSection {
-            generated_timer_units: vec![GeneratedTimerUnit {
-                name: "backup".into(),
-                cron_expr: cron.into(),
-                timer_content: if cron == "@reboot" { "" } else { "[Timer]\n" }.into(),
-                service_content: "[Service]\n".into(),
-                disposition: Disposition::included(),
-                ..Default::default()
-            }],
-            ..Default::default()
-        })
-    };
     let mut flatpak = InspectionSnapshot::new();
     flatpak.containers = Some(ContainerSection {
         flatpak_apps: vec![flatpak_app()],
         ..Default::default()
     });
-    let cases = [
-        (
-            "cron timer",
-            timer("0 3 * * *"),
-            "RUN systemctl enable -- backup.timer",
-        ),
-        (
-            "@reboot service",
-            timer("@reboot"),
-            "RUN systemctl enable -- backup.service",
-        ),
-        (
-            "flatpak",
-            render_containerfile(&flatpak, None, None),
-            "RUN systemctl enable -- flatpak-provision.service",
-        ),
-    ];
-    for (label, output, line) in cases {
-        let joined = joined_instructions(&output);
+    let output = render_containerfile(&flatpak, None, None);
+    let line = "RUN systemctl enable -- flatpak-provision.service";
+    let joined = joined_instructions(&output);
+    assert!(
+        joined.iter().any(|l| l == line),
+        "missing {line:?}\n{output}"
+    );
+    for l in joined
+        .iter()
+        .filter(|l| !l.starts_with('#') && l.contains("systemctl "))
+    {
+        let (_, operands) = l
+            .split_once(" -- ")
+            .unwrap_or_else(|| panic!("no `--` in {l:?}"));
         assert!(
-            joined.iter().any(|l| l == line),
-            "{label}: missing {line:?}\n{output}"
+            operands
+                .split_whitespace()
+                .filter(|w| *w != "\\")
+                .all(|w| (w.starts_with('\'') && w.ends_with('\''))
+                    || w.bytes().all(is_bare_shell_byte)),
+            "an operand that needs quotes is bare in {l:?}"
         );
-        for l in joined
-            .iter()
-            .filter(|l| !l.starts_with('#') && l.contains("systemctl "))
-        {
-            let (_, operands) = l
-                .split_once(" -- ")
-                .unwrap_or_else(|| panic!("{label}: no `--` in {l:?}"));
-            assert!(
-                operands
-                    .split_whitespace()
-                    .filter(|w| *w != "\\")
-                    .all(|w| (w.starts_with('\'') && w.ends_with('\''))
-                        || w.bytes().all(is_bare_shell_byte)),
-                "{label}: an operand that needs quotes is bare in {l:?}"
-            );
-        }
     }
 }
 
@@ -1563,61 +1492,4 @@ fn joined_instructions(output: &str) -> Vec<String> {
         open = continues;
     }
     joined
-}
-
-/// The timer and `@reboot` sites enable only names that parse as a
-/// `UnitName`: a name with a control character or a space gets no
-/// instruction and the sites' refusal FIXME, at the cron timer and
-/// `@reboot` sites alike; a legal escaped name (`\x2d`) is
-/// enabled as a quoted operand. Each name has a file body, so whether the
-/// stager writes the file is not what decides.
-#[test]
-fn scheduled_sites_enable_only_proved_unit_names() {
-    const ESCAPED: &str = r"backup\x2djob";
-    type Section = fn(&str) -> ScheduledTaskSection;
-    let sites: [(&str, &str, Section); 2] = [
-        ("cron timer", "timer", |name| ScheduledTaskSection {
-            generated_timer_units: vec![GeneratedTimerUnit {
-                name: name.into(),
-                cron_expr: "0 3 * * *".into(),
-                timer_content: "[Timer]\n".into(),
-                service_content: "[Service]\n".into(),
-                disposition: Disposition::included(),
-                ..Default::default()
-            }],
-            ..Default::default()
-        }),
-        ("@reboot service", "service", |name| ScheduledTaskSection {
-            generated_timer_units: vec![GeneratedTimerUnit {
-                name: name.into(),
-                cron_expr: "@reboot".into(),
-                service_content: "[Service]\n".into(),
-                disposition: Disposition::included(),
-                ..Default::default()
-            }],
-            ..Default::default()
-        }),
-    ];
-    for (site, suffix, section) in sites {
-        for refused in ["report\u{1b}", "report job"] {
-            let output = scheduled(section(refused));
-            let active: Vec<&str> = output.lines().filter(|l| !l.starts_with('#')).collect();
-            assert!(
-                !active.iter().any(|l| l.contains("systemctl")),
-                "{site}, {refused:?}: {active:#?}"
-            );
-            assert!(
-                output.lines().any(|l| l
-                    .starts_with("# FIXME: Timer unit name contains unsafe characters")
-                    && l.contains("report")),
-                "{site}, {refused:?}: the site names the refusal:\n{output}"
-            );
-        }
-        let output = scheduled(section(ESCAPED));
-        let line = format!("RUN systemctl enable -- '{ESCAPED}.{suffix}'");
-        assert!(
-            joined_instructions(&output).contains(&line),
-            "{site}: missing {line:?}\n{output}"
-        );
-    }
 }

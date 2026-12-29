@@ -15,7 +15,7 @@ use inspectah_core::types::nonrpm::{
 };
 use inspectah_core::types::os::OsRelease;
 use inspectah_core::types::rpm::{PackageEntry, PackageState, RepoFile, RpmSection};
-use inspectah_core::types::scheduled::{CronJob, GeneratedTimerUnit, ScheduledTaskSection};
+use inspectah_core::types::scheduled::{CronJob, ScheduledTaskSection};
 use inspectah_core::types::selinux::{
     FcontextFileType, FcontextRule, SelinuxContext, SelinuxSection,
 };
@@ -1835,40 +1835,6 @@ fn reason_table() {
         tuned_fleet(&["balanced", "balanced"]),
         excluded_with(DefaultReason::StockTunedProfile),
         "stock_tuned_profile"
-    );
-
-    // Step 9: a generated timer whose cron job every host excluded.
-    let sched = |cron: Disposition| ScheduledTaskSection {
-        cron_jobs: vec![CronJob {
-            path: "etc/cron.d/backup".into(),
-            source: "cron.d".into(),
-            disposition: cron,
-            ..Default::default()
-        }],
-        generated_timer_units: vec![GeneratedTimerUnit {
-            name: "cron-backup".into(),
-            source_path: "etc/cron.d/backup".into(),
-            disposition: inc(),
-            ..Default::default()
-        }],
-        ..Default::default()
-    };
-    let excluded_by_edit = inc().with_edit(false);
-    let fleet = rows_fleet(
-        &[
-            ("a", sched(excluded_by_edit.clone())),
-            ("b", sched(excluded_by_edit.clone())),
-        ],
-        |s, t| s.scheduled_tasks = Some(t),
-    );
-    let sched = fleet.scheduled_tasks.unwrap();
-    assert!(!sched.cron_jobs[0].disposition.is_included());
-    assert_eq!(
-        sched.generated_timer_units[0].disposition,
-        excluded_with(DefaultReason::CronJobExcluded {
-            cron_job: "etc/cron.d/backup".into()
-        }),
-        "cron_job_excluded"
     );
 
     // Step 3, the locks, judged on the fleet's rows.

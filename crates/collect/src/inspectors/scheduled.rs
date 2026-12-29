@@ -11,12 +11,10 @@ use inspectah_core::types::Disposition;
 use inspectah_core::types::completeness::{InspectorId, SectionData, SourceSystemKind};
 use inspectah_core::types::redaction::{Confidence, RedactionHint};
 use inspectah_core::types::scheduled::{
-    AtJob, CronJob, Crontab, CrontabProblem, GeneratedTimerUnit, ScheduledTaskSection,
-    SystemdTimer, TimerTrigger,
+    AtJob, CronJob, Crontab, CrontabProblem, ScheduledTaskSection, SystemdTimer, TimerTrigger,
 };
 use inspectah_core::types::units::{UnitName, systemd_reads_drop_in};
 use inspectah_core::types::warnings::Warning;
-use std::collections::HashMap;
 use std::path::Path;
 
 /// Secret-like patterns in cron/at commands that trigger redaction hints.
@@ -27,7 +25,7 @@ const SECRET_PATTERNS: &[&str] = &["password", "secret", "token", "key", "creden
 const PASSWD_PATH: &str = "/etc/passwd";
 
 /// Inspects scheduled tasks: cron directories, system/user crontabs,
-/// existing systemd timers, at jobs, and generates timer units from cron entries.
+/// existing systemd timers and at jobs.
 pub struct ScheduledTasksInspector;
 
 impl ScheduledTasksInspector {
@@ -74,7 +72,6 @@ impl Inspector for ScheduledTasksInspector {
             cron_jobs: Vec::new(),
             systemd_timers: Vec::new(),
             at_jobs: Vec::new(),
-            generated_timer_units: Vec::new(),
         };
 
         // --- Cron ---
@@ -239,7 +236,6 @@ fn scan_cron_dir(
                 ..Default::default()
             }
         };
-        let cron_source = job.source.clone();
         // A personal crontab's text is the one just read: a second read
         // would open a file the checks refused, and a FIFO blocks the scan.
         let content = match &job.crontab {
@@ -254,14 +250,7 @@ fn scan_cron_dir(
             continue;
         };
 
-        parse_cron_entries(
-            section,
-            &content,
-            &file_path,
-            &cron_source,
-            entry_name,
-            hints,
-        );
+        check_cron_commands(&content, &file_path, !personal, hints);
     }
 }
 
@@ -361,125 +350,44 @@ fn scan_cron_file(
         Err(_) => return,
     };
 
-    let name = file_path.rsplit('/').next().unwrap_or("crontab");
-
-    parse_cron_entries(section, &content, file_path, source, name, hints);
+    check_cron_commands(&content, file_path, true, hints);
 }
 
-/// Returns true if a line looks like a cron entry (starts with digit or *).
+/// Returns true if a line looks like a cron entry (starts with a digit, `*` or `@`).
 fn is_cron_line(line: &str) -> bool {
     line.starts_with(|c: char| c.is_ascii_digit() || c == '*' || c == '@')
 }
 
-/// Extracts cron expressions from file content and generates timer units.
-fn parse_cron_entries(
-    section: &mut ScheduledTaskSection,
+/// Emits a redaction hint for each job command in a cron file's `content`
+/// that may hold a credential. `has_user_field` is true for a system
+/// crontab, whose entries name a user between the schedule and the command.
+fn check_cron_commands(
     content: &str,
     file_path: &str,
-    source: &str,
-    file_name: &str,
+    has_user_field: bool,
     hints: &mut Vec<RedactionHint>,
 ) {
-    for line in content.lines() {
-        let line = line.trim();
-        if line.is_empty() || line.starts_with('#') {
-            continue;
-        }
+    /// The fields of a schedule: a shortcut such as `@daily`, or minute to
+    /// day of week.
+    const SHORTCUT_FIELDS: usize = 1;
+    const SCHEDULE_FIELDS: usize = 5;
 
-        // Handle @shortcuts in user crontabs
-        if line.starts_with('@') {
-            let parts: Vec<&str> = line.split_whitespace().collect();
-            if parts.len() >= 2 {
-                let shortcut = parts[0];
-                let command = if source == "cron.d" || source == "crontab" {
-                    // System crontabs have a user field after the shortcut
-                    if parts.len() > 2 {
-                        parts[2..].join(" ")
-                    } else {
-                        String::new()
-                    }
-                } else {
-                    parts[1..].join(" ")
-                };
-
-                let safe_name = format!("cron-{}", file_name.replace('.', "-"));
-                let rel_path = strip_leading_slash(file_path);
-
-                check_command_redaction(&command, file_path, hints);
-
-                // @reboot has no calendar equivalent — generate an advisory
-                // oneshot service for manual follow-up, not a fake timer.
-                if shortcut.eq_ignore_ascii_case("@reboot") {
-                    let (service_content, timer_content) =
-                        make_reboot_advisory(&safe_name, &rel_path, &command);
-                    section.generated_timer_units.push(GeneratedTimerUnit {
-                        name: safe_name,
-                        timer_content,
-                        service_content,
-                        cron_expr: "@reboot".into(),
-                        source_path: rel_path,
-                        command,
-                        disposition: Disposition::included(),
-                        ..Default::default()
-                    });
-                } else {
-                    let (timer_content, service_content) =
-                        make_timer_service(&safe_name, shortcut, &rel_path, &command);
-                    section.generated_timer_units.push(GeneratedTimerUnit {
-                        name: safe_name,
-                        timer_content,
-                        service_content,
-                        cron_expr: shortcut.into(),
-                        source_path: rel_path,
-                        command,
-                        disposition: Disposition::included(),
-                        ..Default::default()
-                    });
-                }
-            }
-            continue;
-        }
-
+    for line in content.lines().map(str::trim) {
         if !is_cron_line(line) {
             continue;
         }
-
-        let parts: Vec<&str> = line.split_whitespace().collect();
-        if parts.len() < 6 {
-            continue;
-        }
-
-        let cron_expr = parts[..5].join(" ");
-
-        // System crontabs (cron.d, crontab) have a user field at position 5
-        let command = if source == "cron.d" || source == "crontab" {
-            if parts.len() > 6 {
-                parts[6..].join(" ")
-            } else {
-                String::new()
-            }
+        let schedule = if line.starts_with('@') {
+            SHORTCUT_FIELDS
         } else {
-            parts[5..].join(" ")
+            SCHEDULE_FIELDS
         };
-
-        let safe_name = format!("cron-{}", file_name.replace('.', "-"));
-        let rel_path = strip_leading_slash(file_path);
-
-        let (timer_content, service_content) =
-            make_timer_service(&safe_name, &cron_expr, &rel_path, &command);
-
+        let command_at = schedule + usize::from(has_user_field);
+        let command = line
+            .split_whitespace()
+            .skip(command_at)
+            .collect::<Vec<_>>()
+            .join(" ");
         check_command_redaction(&command, file_path, hints);
-
-        section.generated_timer_units.push(GeneratedTimerUnit {
-            name: safe_name,
-            timer_content,
-            service_content,
-            cron_expr,
-            source_path: rel_path,
-            command,
-            disposition: Disposition::included(),
-            ..Default::default()
-        });
     }
 }
 
@@ -487,18 +395,7 @@ fn parse_cron_entries(
 // Cron period directories (hourly, daily, weekly, monthly)
 // ---------------------------------------------------------------------------
 
-/// Maps cron period names to systemd OnCalendar values.
-fn period_schedule(period: &str) -> &str {
-    match period {
-        "hourly" => "*-*-* *:01:00",
-        "daily" => "*-*-* 03:00:00",
-        "weekly" => "Mon *-*-* 03:00:00",
-        "monthly" => "*-*-01 03:00:00",
-        _ => "*-*-* 03:00:00",
-    }
-}
-
-/// Scans a cron.{period} directory and generates timer units.
+/// Scans a cron.{period} directory.
 fn scan_cron_period_dir(
     exec: &dyn Executor,
     section: &mut ScheduledTaskSection,
@@ -517,336 +414,24 @@ fn scan_cron_period_dir(
         Err(_) => return,
     };
 
-    let on_calendar = period_schedule(period);
-
     for entry_name in &entries {
         if entry_name.starts_with('.') {
             continue;
         }
 
         let file_path = format!("{dir_path}/{entry_name}");
-        let rel_path = strip_leading_slash(&file_path);
         let is_rpm_owned = rpm_state
             .map(|s| s.is_rpm_owned(Path::new(&file_path)))
             .unwrap_or(false);
 
         section.cron_jobs.push(CronJob {
-            path: rel_path.clone(),
+            path: strip_leading_slash(&file_path),
             source: format!("cron.{period}"),
             rpm_owned: is_rpm_owned,
             disposition: Disposition::included(),
             ..Default::default()
         });
-
-        if is_rpm_owned {
-            continue;
-        }
-
-        let safe_name = format!("cron-{period}-{}", entry_name.replace('.', "-"));
-        let command = format!("/{rel_path}");
-
-        let timer_content = format!(
-            "[Unit]\nDescription=Generated from cron.{period}: {rel_path}\n\
-             # Original: cron.{period} script\n\n\
-             [Timer]\nOnCalendar={on_calendar}\nPersistent=true\n\n\
-             [Install]\nWantedBy=timers.target\n"
-        );
-
-        let service_content = format!(
-            "[Unit]\nDescription=Timer from cron.{period} {rel_path}\n\n\
-             [Service]\nType=oneshot\nExecStart={command}\n"
-        );
-
-        section.generated_timer_units.push(GeneratedTimerUnit {
-            name: safe_name,
-            timer_content,
-            service_content,
-            cron_expr: format!("@{period}"),
-            source_path: rel_path,
-            command,
-            disposition: Disposition::included(),
-            ..Default::default()
-        });
     }
-}
-
-// ---------------------------------------------------------------------------
-// Cron -> systemd OnCalendar conversion
-// ---------------------------------------------------------------------------
-
-/// Maps cron month abbreviations to numeric values.
-fn month_names() -> HashMap<&'static str, &'static str> {
-    [
-        ("jan", "1"),
-        ("feb", "2"),
-        ("mar", "3"),
-        ("apr", "4"),
-        ("may", "5"),
-        ("jun", "6"),
-        ("jul", "7"),
-        ("aug", "8"),
-        ("sep", "9"),
-        ("oct", "10"),
-        ("nov", "11"),
-        ("dec", "12"),
-    ]
-    .into_iter()
-    .collect()
-}
-
-/// Maps cron day-of-week abbreviations to systemd names.
-fn dow_names_to_systemd() -> HashMap<&'static str, &'static str> {
-    [
-        ("sun", "Sun"),
-        ("mon", "Mon"),
-        ("tue", "Tue"),
-        ("wed", "Wed"),
-        ("thu", "Thu"),
-        ("fri", "Fri"),
-        ("sat", "Sat"),
-    ]
-    .into_iter()
-    .collect()
-}
-
-/// Maps numeric day-of-week values to systemd names.
-fn dow_numeric() -> HashMap<&'static str, &'static str> {
-    [
-        ("0", "Sun"),
-        ("1", "Mon"),
-        ("2", "Tue"),
-        ("3", "Wed"),
-        ("4", "Thu"),
-        ("5", "Fri"),
-        ("6", "Sat"),
-        ("7", "Sun"),
-    ]
-    .into_iter()
-    .collect()
-}
-
-/// Normalises a single cron name/number to its canonical form.
-fn normalise_cron_token(token: &str, kind: &str) -> String {
-    let low = token.to_lowercase();
-    if kind == "month"
-        && let Some(v) = month_names().get(low.as_str())
-    {
-        return v.to_string();
-    }
-    if kind == "dow" {
-        if let Some(v) = dow_names_to_systemd().get(low.as_str()) {
-            return v.to_string();
-        }
-        if let Some(v) = dow_numeric().get(token) {
-            return v.to_string();
-        }
-    }
-    token.to_string()
-}
-
-/// Returns true if the string consists only of ASCII digits.
-fn is_digits(s: &str) -> bool {
-    !s.is_empty() && s.chars().all(|c| c.is_ascii_digit())
-}
-
-/// Converts a single cron field to its systemd OnCalendar equivalent.
-fn cron_field_to_calendar(field: &str, kind: &str) -> String {
-    if field == "*" {
-        return "*".to_string();
-    }
-
-    // Step values: */5
-    if let Some(step) = field.strip_prefix("*/") {
-        if is_digits(step) {
-            return match kind {
-                "minute" => format!("*/{step}"),
-                "hour" => format!("00/{step}"),
-                _ => field.to_string(),
-            };
-        }
-        return field.to_string();
-    }
-
-    // Range+step: 1-10/2 -> 1..10/2
-    if field.contains('-')
-        && field.contains('/')
-        && let Some((range_part, step)) = field.split_once('/')
-        && let Some((lo_raw, hi_raw)) = range_part.split_once('-')
-    {
-        let lo = normalise_cron_token(lo_raw.trim(), kind);
-        let hi = normalise_cron_token(hi_raw.trim(), kind);
-        return format!("{lo}..{hi}/{step}");
-    }
-
-    // Ranges: 1-5 -> 1..5
-    if field.contains('-')
-        && let Some((lo_raw, hi_raw)) = field.split_once('-')
-    {
-        let lo = normalise_cron_token(lo_raw.trim(), kind);
-        let hi = normalise_cron_token(hi_raw.trim(), kind);
-        return format!("{lo}..{hi}");
-    }
-
-    // Lists: 1,3,5
-    if field.contains(',') {
-        let elems: Vec<String> = field
-            .split(',')
-            .map(|e| normalise_cron_token(e.trim(), kind))
-            .collect();
-        return elems.join(",");
-    }
-
-    // Named or numeric tokens
-    let normalised = normalise_cron_token(field, kind);
-    if normalised != field {
-        return normalised;
-    }
-
-    // Plain digit: zero-pad for minute/hour
-    if is_digits(field)
-        && (kind == "minute" || kind == "hour")
-        && let Ok(n) = field.parse::<u32>()
-    {
-        return format!("{n:02}");
-    }
-
-    field.to_string()
-}
-
-/// Converts a cron expression to systemd OnCalendar format.
-/// Returns (calendar_spec, converted). When converted is false, the expression
-/// could not be fully translated.
-pub fn cron_to_on_calendar(cron_expr: &str) -> (String, bool) {
-    let expr = cron_expr.trim();
-
-    // Named shortcuts
-    let shortcuts: HashMap<&str, (&str, bool)> = [
-        ("@yearly", ("*-01-01 00:00:00", true)),
-        ("@annually", ("*-01-01 00:00:00", true)),
-        ("@monthly", ("*-*-01 00:00:00", true)),
-        ("@weekly", ("Mon *-*-* 00:00:00", true)),
-        ("@daily", ("*-*-* 00:00:00", true)),
-        ("@midnight", ("*-*-* 00:00:00", true)),
-        ("@hourly", ("*-*-* *:00:00", true)),
-    ]
-    .into_iter()
-    .collect();
-
-    let lower = expr.to_lowercase();
-    if let Some(&(cal, conv)) = shortcuts.get(lower.as_str()) {
-        return (cal.to_string(), conv);
-    }
-
-    // @reboot has no calendar equivalent
-    if lower == "@reboot" {
-        return ("@reboot".to_string(), false);
-    }
-
-    let parts: Vec<&str> = expr.split_whitespace().collect();
-    if parts.len() < 5 {
-        return ("*-*-* 02:00:00".to_string(), false);
-    }
-
-    let (minute, hour, dom, month, dow) = (parts[0], parts[1], parts[2], parts[3], parts[4]);
-
-    let cal_min = cron_field_to_calendar(minute, "minute");
-    let cal_hour = cron_field_to_calendar(hour, "hour");
-    let cal_dom = cron_field_to_calendar(dom, "dom");
-    let cal_month = cron_field_to_calendar(month, "month");
-    let cal_dow = cron_field_to_calendar(dow, "dow");
-
-    let date_part = format!("*-{cal_month}-{cal_dom}");
-    let time_part = format!("{cal_hour}:{cal_min}:00");
-
-    if cal_dow != "*" {
-        (format!("{cal_dow} {date_part} {time_part}"), true)
-    } else {
-        (format!("{date_part} {time_part}"), true)
-    }
-}
-
-// ---------------------------------------------------------------------------
-// Timer unit generation
-// ---------------------------------------------------------------------------
-
-/// Generates systemd .timer and .service unit content from a cron expression.
-fn make_timer_service(_name: &str, cron_expr: &str, path: &str, command: &str) -> (String, String) {
-    let (on_calendar, converted) = cron_to_on_calendar(cron_expr);
-
-    let (fixme_lines, final_calendar) = if !converted {
-        if on_calendar == "@reboot" {
-            (
-                "# FIXME: @reboot has no OnCalendar equivalent.\n\
-                 # Use a oneshot service with WantedBy=multi-user.target instead.\n"
-                    .to_string(),
-                "*-*-* 02:00:00".to_string(),
-            )
-        } else {
-            (
-                format!(
-                    "# FIXME: cron expression '{}' could not be fully converted.\n\
-                     # Review and correct the OnCalendar value below.\n",
-                    cron_expr
-                ),
-                on_calendar,
-            )
-        }
-    } else {
-        (String::new(), on_calendar)
-    };
-
-    let timer_content = format!(
-        "[Unit]\nDescription=Generated from cron: {path}\n\
-         # Original cron: {cron_expr}\n\
-         {fixme_lines}\n\
-         [Timer]\nOnCalendar={final_calendar}\nPersistent=true\n\n\
-         [Install]\nWantedBy=timers.target\n"
-    );
-
-    let exec_line = if command.is_empty() {
-        "ExecStart=/bin/true\n# FIXME: could not extract command from cron entry".to_string()
-    } else {
-        format!("ExecStart={command}")
-    };
-
-    let service_content = format!(
-        "[Unit]\nDescription=Timer from cron {path}\n\n\
-         [Service]\nType=oneshot\n{exec_line}\n"
-    );
-
-    (timer_content, service_content)
-}
-
-/// Generates advisory content for `@reboot` cron entries.
-///
-/// Unlike `make_timer_service`, this does NOT produce a timer unit with a
-/// fake OnCalendar value. Instead it produces a oneshot service activated
-/// by `WantedBy=multi-user.target` and an empty timer_content, flagging
-/// the entry as requiring manual operator follow-up.
-///
-/// Returns `(service_content, timer_content)` — note: timer_content is empty.
-fn make_reboot_advisory(_name: &str, path: &str, command: &str) -> (String, String) {
-    let exec_line = if command.is_empty() {
-        "ExecStart=/bin/true\n# FIXME: could not extract command from cron entry".to_string()
-    } else {
-        format!("ExecStart={command}")
-    };
-
-    let service_content = format!(
-        "[Unit]\n\
-         Description=Boot-triggered task from cron: {path}\n\
-         # Original: @reboot {command}\n\
-         # FIXME: @reboot has no OnCalendar equivalent.\n\
-         # This service runs once at boot via WantedBy=multi-user.target.\n\
-         # Review whether this behavior is still needed in image mode.\n\n\
-         [Service]\nType=oneshot\n{exec_line}\n\n\
-         [Install]\nWantedBy=multi-user.target\n"
-    );
-
-    // No timer unit — @reboot is not a calendar schedule
-    let timer_content = String::new();
-
-    (service_content, timer_content)
 }
 
 // ---------------------------------------------------------------------------
@@ -1507,13 +1092,6 @@ mod tests {
             assert_eq!(cron_d_jobs.len(), 2);
             assert_eq!(cron_d_jobs[0].path, "etc/cron.d/custom-backup");
             assert_eq!(cron_d_jobs[1].path, "etc/cron.d/logrotate");
-
-            // Two generated timer units from the cron entries
-            assert!(
-                section.generated_timer_units.len() >= 2,
-                "expected at least 2 generated timer units, got {}",
-                section.generated_timer_units.len()
-            );
         } else {
             panic!("expected ScheduledTasks section");
         }
@@ -1555,12 +1133,6 @@ mod tests {
                 .collect();
             assert_eq!(crontab_jobs.len(), 1);
             assert_eq!(crontab_jobs[0].path, "etc/crontab");
-
-            // One generated timer for the maintenance job
-            let generated = &section.generated_timer_units;
-            assert_eq!(generated.len(), 1);
-            assert_eq!(generated[0].cron_expr, "0 4 * * *");
-            assert!(generated[0].command.contains("daily-maintenance.sh"));
         } else {
             panic!("expected ScheduledTasks section");
         }
@@ -1602,38 +1174,6 @@ mod tests {
                 .collect();
             assert_eq!(user_jobs.len(), 1);
             assert!(user_jobs[0].source.contains("appuser"));
-
-            // Two generated units: one timer for */15 and one advisory for @reboot
-            assert_eq!(section.generated_timer_units.len(), 2);
-            assert_eq!(section.generated_timer_units[0].cron_expr, "*/15 * * * *");
-            assert_eq!(section.generated_timer_units[1].cron_expr, "@reboot");
-            assert!(
-                section.generated_timer_units[0]
-                    .command
-                    .contains("check-health.sh")
-            );
-
-            // @reboot entry must NOT have a timer with a fake OnCalendar
-            let reboot_unit = &section.generated_timer_units[1];
-            assert!(
-                reboot_unit.timer_content.is_empty(),
-                "@reboot must not generate a timer unit, got: {}",
-                reboot_unit.timer_content
-            );
-            assert!(
-                reboot_unit
-                    .service_content
-                    .contains("WantedBy=multi-user.target"),
-                "@reboot service must use WantedBy=multi-user.target"
-            );
-            assert!(
-                !reboot_unit.service_content.contains("OnCalendar="),
-                "@reboot service must not contain an OnCalendar= directive"
-            );
-            assert!(
-                reboot_unit.command.contains("startup.sh"),
-                "@reboot must preserve the original command"
-            );
         } else {
             panic!("expected ScheduledTasks section");
         }
@@ -1681,138 +1221,9 @@ mod tests {
                 .find(|j| j.path.contains("logrotate"))
                 .expect("should find logrotate job");
             assert!(!log_job.rpm_owned);
-
-            // Only logrotate should generate a timer (rpm-owned skipped)
-            let daily_timers: Vec<_> = section
-                .generated_timer_units
-                .iter()
-                .filter(|t| t.cron_expr == "@daily")
-                .collect();
-            assert_eq!(daily_timers.len(), 1);
-            assert!(daily_timers[0].source_path.contains("logrotate"));
         } else {
             panic!("expected ScheduledTasks section");
         }
-    }
-
-    // ---- Test 5: test_cron_to_on_calendar_basic ----
-
-    #[test]
-    fn test_cron_to_on_calendar_basic() {
-        // 0 3 * * * -> *-*-* 03:00:00
-        let (cal, converted) = cron_to_on_calendar("0 3 * * *");
-        assert!(converted);
-        assert_eq!(cal, "*-*-* 03:00:00");
-
-        // 30 2 * * * -> *-*-* 02:30:00
-        let (cal, converted) = cron_to_on_calendar("30 2 * * *");
-        assert!(converted);
-        assert_eq!(cal, "*-*-* 02:30:00");
-    }
-
-    // ---- Test 6: test_cron_to_on_calendar_complex ----
-
-    #[test]
-    fn test_cron_to_on_calendar_complex() {
-        // */15 1-5 * * 1-5 -> Mon..Fri *-*-* 1..5:*/15:00
-        let (cal, converted) = cron_to_on_calendar("*/15 1-5 * * 1-5");
-        assert!(converted);
-        assert!(cal.contains("*/15"), "expected */15 in minute, got: {cal}");
-        assert!(
-            cal.contains("Mon..Fri"),
-            "expected Mon..Fri dow, got: {cal}"
-        );
-        assert!(cal.contains("1..5"), "expected 1..5 hour range, got: {cal}");
-    }
-
-    // ---- Test 7: test_cron_to_on_calendar_shortcuts ----
-
-    #[test]
-    fn test_cron_to_on_calendar_shortcuts() {
-        let (cal, converted) = cron_to_on_calendar("@daily");
-        assert!(converted);
-        assert_eq!(cal, "*-*-* 00:00:00");
-
-        let (cal, converted) = cron_to_on_calendar("@hourly");
-        assert!(converted);
-        assert_eq!(cal, "*-*-* *:00:00");
-
-        let (cal, converted) = cron_to_on_calendar("@weekly");
-        assert!(converted);
-        assert_eq!(cal, "Mon *-*-* 00:00:00");
-
-        let (cal, converted) = cron_to_on_calendar("@yearly");
-        assert!(converted);
-        assert_eq!(cal, "*-01-01 00:00:00");
-
-        let (cal, converted) = cron_to_on_calendar("@monthly");
-        assert!(converted);
-        assert_eq!(cal, "*-*-01 00:00:00");
-    }
-
-    // ---- Test 8: test_cron_to_on_calendar_reboot ----
-
-    #[test]
-    fn test_cron_to_on_calendar_reboot() {
-        let (cal, converted) = cron_to_on_calendar("@reboot");
-        assert!(!converted);
-        assert_eq!(cal, "@reboot");
-    }
-
-    // ---- Test 9: test_make_timer_service ----
-
-    #[test]
-    fn test_make_timer_service() {
-        let (timer, service) = make_timer_service(
-            "cron-backup",
-            "0 2 * * *",
-            "etc/cron.d/backup",
-            "/opt/backup.sh",
-        );
-
-        assert!(timer.contains("[Unit]"));
-        assert!(timer.contains("[Timer]"));
-        assert!(timer.contains("OnCalendar="));
-        assert!(timer.contains("[Install]"));
-        assert!(timer.contains("WantedBy=timers.target"));
-        assert!(timer.contains("Persistent=true"));
-
-        assert!(service.contains("[Unit]"));
-        assert!(service.contains("[Service]"));
-        assert!(service.contains("Type=oneshot"));
-        assert!(service.contains("ExecStart=/opt/backup.sh"));
-    }
-
-    // ---- Test 9b: @reboot never produces a timer with OnCalendar ----
-
-    #[test]
-    fn test_reboot_advisory_no_fake_timer() {
-        let (service, timer) =
-            make_reboot_advisory("cron-startup", "var/spool/cron/appuser", "/opt/init.sh");
-
-        // Timer content must be empty — @reboot is not a calendar schedule
-        assert!(
-            timer.is_empty(),
-            "@reboot must produce empty timer_content, got: {timer}"
-        );
-
-        // Service must use WantedBy=multi-user.target for boot activation
-        assert!(
-            service.contains("WantedBy=multi-user.target"),
-            "service must use WantedBy=multi-user.target, got: {service}"
-        );
-        assert!(
-            service.contains("ExecStart=/opt/init.sh"),
-            "service must contain the original command"
-        );
-        assert!(
-            !service.contains("OnCalendar="),
-            "service must not contain an OnCalendar= directive"
-        );
-        assert!(
-            service.contains("@reboot"),
-            "service must reference @reboot origin for traceability"
-        );
     }
 
     /// T37, the collector half: every `Unit=` is read from `[Timer]` by
@@ -2571,19 +1982,6 @@ mod tests {
                 .find(|j| j.path.contains("custom-job"))
                 .expect("should find custom job");
             assert!(!custom_job.rpm_owned, "custom-job should not be rpm_owned");
-
-            // Only custom-job should generate a timer (rpm-owned skipped)
-            let gen_timers: Vec<_> = section
-                .generated_timer_units
-                .iter()
-                .filter(|t| t.source_path.starts_with("etc/cron.d/"))
-                .collect();
-            assert_eq!(
-                gen_timers.len(),
-                1,
-                "only custom-job should generate a timer"
-            );
-            assert!(gen_timers[0].source_path.contains("custom-job"));
         } else {
             panic!("expected ScheduledTasks section");
         }
@@ -2614,7 +2012,6 @@ mod tests {
             assert!(section.cron_jobs.is_empty());
             assert!(section.systemd_timers.is_empty());
             assert!(section.at_jobs.is_empty());
-            assert!(section.generated_timer_units.is_empty());
         } else {
             panic!("expected ScheduledTasks section");
         }
@@ -2715,13 +2112,6 @@ mod tests {
                     job.disposition.is_included(),
                     "collected CronJob '{}' should have include: true",
                     job.path
-                );
-            }
-            for timer in &section.generated_timer_units {
-                assert!(
-                    timer.disposition.is_included(),
-                    "generated timer '{}' should have include: true",
-                    timer.name
                 );
             }
         } else {

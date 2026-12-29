@@ -6,7 +6,7 @@
 //!    sysusers.d declarations
 //! 2. Services (enable/disable)
 //! 3. Firewall zones
-//! 4. Scheduled tasks (timer COPYs)
+//! 4. Scheduled tasks (personal crontabs, timer and at job comments)
 //! 5. Config files (COPY per top-level dir)
 //! 6. Non-RPM software
 //! 7. Containers (quadlet COPYs)
@@ -62,8 +62,8 @@ use super::safety::{
 };
 use super::sysusers::{SYSUSERS_DIR, StagedSysusersFile, sysusers_files};
 use super::unit_plan::{
-    GeneratedSource, OmissionReason, declined_line, generated_unit_name, is_package_installable,
-    manual_follow_up_line, plan_units_with_parses, systemctl_lines, unit_state_lines,
+    OmissionReason, declined_line, is_package_installable, manual_follow_up_line,
+    plan_units_with_parses, systemctl_lines, unit_state_lines,
 };
 use super::users::{ContainerfileUserPlan, CreationStep};
 use super::verify_base::{VERIFY_BASE_CALL, VERIFY_BASE_COPY};
@@ -373,7 +373,7 @@ fn containerfile_parts(
             "# FIXME: scheduled_tasks data may be incomplete (inspector returned degraded)".into(),
         );
     }
-    lines.extend(scheduled_tasks_section_lines(snap, uploads, parses));
+    lines.extend(scheduled_tasks_section_lines(snap));
 
     // 5. Config files
     if is_degraded(&snap.completeness, InspectorId::Config) {
@@ -2116,11 +2116,7 @@ fn timer_file_stem(timer: &inspectah_core::types::scheduled::SystemdTimer) -> St
         .unwrap_or_else(|| timer.name.clone())
 }
 
-fn scheduled_tasks_section_lines(
-    snap: &InspectionSnapshot,
-    uploads: &VerifiedUploads,
-    parses: &RepoParses,
-) -> Vec<String> {
+fn scheduled_tasks_section_lines(snap: &InspectionSnapshot) -> Vec<String> {
     let st = match &snap.scheduled_tasks {
         Some(s) => s,
         None => return Vec::new(),
@@ -2134,30 +2130,14 @@ fn scheduled_tasks_section_lines(
         .filter(|t| t.source == "local")
         .collect();
 
-    let included_timers: Vec<_> = st
-        .generated_timer_units
-        .iter()
-        .filter(|u| u.disposition.is_included())
-        .collect();
-
     let mut body = CrontabPlan::of(snap).containerfile_lines();
 
-    let has_content = !body.is_empty()
-        || !local_timers.is_empty()
-        || !included_timers.is_empty()
-        || !st.at_jobs.is_empty();
+    let has_content = !body.is_empty() || !local_timers.is_empty() || !st.at_jobs.is_empty();
     if !has_content {
         return Vec::new();
     }
 
     let staged = staged_writes(snap);
-    let plan = plan_units_with_parses(snap, &staged, uploads, parses);
-
-    // The generated units the plan enables are copied here, before their
-    // enable (§ 10.7).
-    if !plan.scheduled.is_empty() {
-        body.push("COPY config/etc/systemd/system/ /etc/systemd/system/".into());
-    }
 
     // A local timer's file is carried by its config or drop-in row (§ 8):
     // the comment says which timers that row put in the export and which
@@ -2216,53 +2196,6 @@ fn scheduled_tasks_section_lines(
         ));
     }
 
-    if !included_timers.is_empty() {
-        let names: Vec<String> = included_timers
-            .iter()
-            .filter(|u| !u.name.is_empty())
-            .map(|u| language_packages::sanitize_for_comment(&u.name))
-            .collect();
-        body.push(format!(
-            "# Converted from cron: {} timer(s): {}",
-            included_timers.len(),
-            names.join(", ")
-        ));
-    }
-
-    // A name the stager refuses, or that is no unit name, is named in a
-    // FIXME here: it is no plan request. Every other request is the
-    // plan's, enabled with the shared helper or declined with its line.
-    for u in included_timers.iter().filter(|u| !u.name.is_empty()) {
-        let suffix = if u.cron_expr == "@reboot" {
-            "service"
-        } else {
-            "timer"
-        };
-        refused_generated_name_fixme(&u.name, suffix, &mut body);
-    }
-    for decline in plan
-        .generated_declined
-        .iter()
-        .filter(|d| matches!(d.source, GeneratedSource::Cron { .. }))
-    {
-        body.push(escape_comment_text(
-            &declined_line(&decline.unit, UnitAction::Enable, &decline.reason).comment(),
-        ));
-    }
-    let reboot_services: Vec<&str> = plan
-        .scheduled
-        .iter()
-        .map(|p| p.name().as_str())
-        .filter(|name| name.ends_with(".service"))
-        .collect();
-    if !reboot_services.is_empty() {
-        body.push(format!(
-            "# @reboot cron job(s), boot-triggered oneshot service(s): {}",
-            reboot_services.join(", ")
-        ));
-    }
-    body.extend(systemctl_lines(None, &plan.scheduled));
-
     if !st.at_jobs.is_empty() {
         body.push(format!(
             "# FIXME: {} at job(s) found. Add to cron or write a systemd timer",
@@ -2286,23 +2219,6 @@ fn scheduled_tasks_section_lines(
     }
 
     section("Scheduled Tasks", body)
-}
-
-/// Push a FIXME when the generated unit `name.suffix` is no plan request
-/// ([`generated_unit_name`]): the config tree would not stage it under that
-/// name ([`staged_unit_file`]), or it is no [`UnitName`], or it starts like
-/// an option. The name is escaped as comment text.
-fn refused_generated_name_fixme(name: &str, suffix: &str, body: &mut Vec<String>) {
-    let shown = language_packages::sanitize_for_comment(name);
-    if staged_unit_file(name, suffix).is_none() {
-        body.push(format!(
-            "# FIXME: timer {shown} not staged: the name is not a single path component"
-        ));
-    } else if generated_unit_name(name, suffix).is_none() {
-        body.push(format!(
-            "# FIXME: Timer unit name contains unsafe characters: {shown}"
-        ));
-    }
 }
 
 // --- Config section ---
@@ -2644,11 +2560,7 @@ fn containers_section_lines(
         if !plan.workloads.is_empty() {
             body.push("# Flatpak applications: installed on first boot via oneshot service".into());
         }
-        for decline in plan
-            .generated_declined
-            .iter()
-            .filter(|d| d.source == GeneratedSource::FlatpakProvisioning)
-        {
+        for decline in &plan.generated_declined {
             body.push(escape_comment_text(
                 &declined_line(&decline.unit, UnitAction::Enable, &decline.reason).comment(),
             ));
@@ -6588,41 +6500,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn test_containerfile_unsafe_timer_fixme() {
-        use inspectah_core::types::scheduled::{GeneratedTimerUnit, ScheduledTaskSection};
-        let mut snap = InspectionSnapshot::new();
-        snap.scheduled_tasks = Some(ScheduledTaskSection {
-            generated_timer_units: vec![GeneratedTimerUnit {
-                name: "evil$(whoami)".into(),
-                cron_expr: "0 2 * * *".into(),
-                timer_content: "[Timer]".into(),
-                service_content: "[Service]".into(),
-                disposition: Disposition::included(),
-                ..Default::default()
-            }],
-            ..Default::default()
-        });
-        let output = render_containerfile(&snap, None, None);
-        assert!(
-            output.contains("FIXME: Timer unit name contains unsafe characters"),
-            "unsafe timer must produce FIXME comment, got:\n{output}"
-        );
-        assert!(
-            output.contains("evil$(whoami)"),
-            "FIXME must include original unsafe name"
-        );
-        // Must NOT appear in any RUN line
-        for line in output.lines() {
-            if line.starts_with("RUN ") {
-                assert!(
-                    !line.contains("$(whoami)"),
-                    "RUN line must not contain unsafe timer name: {line}"
-                );
-            }
-        }
-    }
-
     /// A key is placed, copied and imported by its destination, never by
     /// the spelling a `gpgkey=` value gave it: a doubled slash or a `./`
     /// in the standard directory is still the directory `COPY` with no
@@ -8801,28 +8678,15 @@ mod tests {
             .collect()
     }
 
-    /// Timer names reach the Containerfile in inventory comments, FIXMEs
-    /// and `systemctl enable`. A newline in one closes its comment, and a
-    /// name the config-tree writer refuses names a unit that was never
-    /// staged. Neither may add an active line; the ordinary timers beside
-    /// them are still enabled.
+    /// Timer names reach the Containerfile in inventory comments. A newline
+    /// in one closes its comment, and may not add an active line.
     #[test]
     fn refused_timer_names_add_no_active_instruction() {
-        use inspectah_core::types::scheduled::{
-            AtJob, GeneratedTimerUnit, ScheduledTaskSection, SystemdTimer,
-        };
+        use inspectah_core::types::scheduled::{AtJob, ScheduledTaskSection, SystemdTimer};
         // A local timer is a description: its name reaches only a comment.
         let local = |name: &str| SystemdTimer {
             name: name.into(),
             source: "local".into(),
-            ..Default::default()
-        };
-        let generated = |name: &str, cron_expr: &str| GeneratedTimerUnit {
-            name: name.into(),
-            cron_expr: cron_expr.into(),
-            timer_content: "[Timer]".into(),
-            service_content: "[Service]".into(),
-            disposition: Disposition::included(),
             ..Default::default()
         };
         let mut snap = InspectionSnapshot::new();
@@ -8833,15 +8697,6 @@ mod tests {
                 local("/etc/abs"),
                 local("good"),
             ],
-            generated_timer_units: vec![
-                generated(
-                    "../../victim/planted\nRUN touch /pwned-cron\n#",
-                    "0 2 * * *",
-                ),
-                generated("../../../../../victim/planted", "0 2 * * *"),
-                generated("../../victim/boot", "@reboot"),
-                generated("backup", "0 3 * * *"),
-            ],
             at_jobs: vec![AtJob {
                 command: "echo hi\nRUN touch /pwned-at".into(),
                 ..Default::default()
@@ -8850,7 +8705,7 @@ mod tests {
         });
         let output = render_containerfile(&snap, None, None);
         let active = active_lines(&output);
-        for bad in ["pwned", "victim", "/etc/abs"] {
+        for bad in ["pwned", "/etc/abs"] {
             assert!(
                 !active.iter().any(|l| l.contains(bad)),
                 "{bad} reached an active line: {active:#?}"
@@ -8863,19 +8718,9 @@ mod tests {
             "a carriage return reached the output: {output}"
         );
         assert!(
-            active.contains(&"RUN systemctl enable -- backup.timer"),
-            "the generated timer is not enabled: {active:#?}"
-        );
-        assert!(
             !active.iter().any(|l| l.contains("good.timer")),
             "a local timer's enable is its unit row's: {active:#?}"
         );
-        for refused in ["../../../../../victim/planted", "../../victim/boot"] {
-            assert!(
-                output.contains(&format!("# FIXME: timer {refused} not staged")),
-                "no FIXME for {refused}: {output}"
-            );
-        }
     }
 
     /// An at job whose command the scan could not read is named by its

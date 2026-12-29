@@ -27,7 +27,6 @@ use super::comment::escape_comment_text;
 pub use super::configtree::Reservation;
 use super::configtree::{
     Destination, ETC_UNIT_DIR, FLATPAK_SERVICE, PathError, StagedWrites, WithheldWhy, is_staged,
-    staged_unit_file,
 };
 use super::mount_rename::{KeptWhy, MountDecision, MountRename};
 use super::not_carried::{
@@ -36,7 +35,7 @@ use super::not_carried::{
 };
 use super::repo_enabling::{RepoEnablingExport, repo_enabling_export};
 use super::repoless::{InstallRepos, PackageRoute, route_for};
-use super::safety::{operand_refusal, shell_word};
+use super::safety::shell_word;
 use super::selinux::{
     BASE_IMAGE_DIRECTORIES, BASE_VAR_SYMLINKS, BOOTC_OWNED_MOUNT_POINTS, IMAGE_USR,
 };
@@ -627,10 +626,9 @@ pub enum OmissionReason {
     MaskPathOccupied { path: String },
     /// A unit inspectah generates has a collected unit's name, so the
     /// stager withholds its files (§ 10.2, "What the plan takes" item 3).
-    /// `name` is the collected unit's, the name of whichever generated file
-    /// collides (the paired service of a generated timer, say), and
-    /// `reserved_by` where that reservation came from, which decides the
-    /// advice. Rendered as a FIXME, not an `# Omitted:` line.
+    /// `name` is the collected unit's, and `reserved_by` where that
+    /// reservation came from, which decides the advice. Rendered as a
+    /// FIXME, not an `# Omitted:` line.
     GeneratedNameCollision {
         name: UnitName,
         reserved_by: Reservation,
@@ -809,9 +807,8 @@ impl OmissionReason {
             } => format!(
                 "inspectah generates this unit, and {name}, a unit the host already has, has the \
                  name of one of its files, so the generated files are not written and the unit \
-                 is not enabled here; {name} has no row to exclude, so to carry the job, write \
-                 its timer and its service by hand under other names, keeping the timer's Unit= \
-                 or their shared name consistent",
+                 is not enabled here; {name} has no row to exclude, so to carry the generated \
+                 unit, write it by hand under another name",
                 name = name.as_str()
             ),
             Self::AlsoMember {
@@ -981,10 +978,6 @@ pub struct UnitPlan {
     /// ([`unit_row_advisories`]); the data one is also an `# Advisory:`
     /// line before the `RUN` lines ([`unit_state_lines`]).
     pub instance_advisories: Vec<(UnitName, CarryAdvisory)>,
-    /// The enables of the units the scheduled section generates from cron
-    /// entries, which that section copies and enables (§ 10.2 item 3,
-    /// § 10.7).
-    pub scheduled: Vec<PlannedUnit>,
     /// The enable of `flatpak-provision.service`, which the container
     /// workloads section copies and enables.
     pub workloads: Vec<PlannedUnit>,
@@ -1022,9 +1015,6 @@ pub struct FindingAdvisory {
 /// What asked for a generated unit's enable: the row it shows on (§ 11.1).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum GeneratedSource {
-    /// A unit the scheduled section generates from a cron entry; `name` is
-    /// its `generated_timer_units` row's name.
-    Cron { name: String },
     /// The flatpak provisioning service, for the included flatpak apps.
     FlatpakProvisioning,
 }
@@ -1037,41 +1027,27 @@ pub struct GeneratedDecline {
     pub reason: OmissionReason,
 }
 
-/// The unit `name.suffix` a generated request enables, when that name is
-/// one the stager writes ([`staged_unit_file`]), a [`UnitName`], and an
-/// operand inspectah writes. `None` otherwise: the scheduled section names
-/// the refusal in a FIXME.
-pub(crate) fn generated_unit_name(name: &str, suffix: &str) -> Option<UnitName> {
-    let file = staged_unit_file(name, suffix)?;
-    UnitName::try_from(file)
-        .ok()
-        .filter(|unit| operand_refusal(unit.as_str()).is_none())
-}
-
-/// Whether a generated unit whose files are `files` may be enabled: every
-/// file is staged. [`OmissionReason::GeneratedNameCollision`], naming the
-/// collected unit the stager gave, when it withheld one for a collision,
-/// and [`OmissionReason::UnitFileNotStaged`] when one is not staged for
-/// any other reason.
-fn generated_request(files: &[String], staged: &StagedWrites<'_>) -> Result<(), OmissionReason> {
-    let collision = files
-        .iter()
-        .filter_map(|path| Destination::new(path).ok())
-        .find_map(|dest| {
-            staged.withheld.iter().find_map(|(at, _, why)| match why {
-                WithheldWhy::GeneratedNameCollision { unit, reserved_by } if *at == dest => {
-                    Some(OmissionReason::GeneratedNameCollision {
-                        name: unit.clone(),
-                        reserved_by: *reserved_by,
-                    })
-                }
-                _ => None,
+/// Whether the generated `unit` may be enabled: its file is staged.
+/// [`OmissionReason::GeneratedNameCollision`], naming the collected unit
+/// the stager gave, when it withheld the file for a collision, and
+/// [`OmissionReason::UnitFileNotStaged`] when it is not staged for any
+/// other reason. The collision is read first: the collected unit's own
+/// file may be staged at the same path.
+fn generated_request(unit: &UnitName, staged: &StagedWrites<'_>) -> Result<(), OmissionReason> {
+    let path = etc_unit_path(unit);
+    let collision = staged.withheld.iter().find_map(|(at, _, why)| match why {
+        WithheldWhy::GeneratedNameCollision { unit, reserved_by } if at.as_str() == path => {
+            Some(OmissionReason::GeneratedNameCollision {
+                name: unit.clone(),
+                reserved_by: *reserved_by,
             })
-        });
+        }
+        _ => None,
+    });
     if let Some(reason) = collision {
         return Err(reason);
     }
-    if !files.iter().all(|path| is_staged(staged, path)) {
+    if !is_staged(staged, &path) {
         return Err(OmissionReason::UnitFileNotStaged);
     }
     Ok(())
@@ -1080,49 +1056,13 @@ fn generated_request(files: &[String], staged: &StagedWrites<'_>) -> Result<(), 
 /// [`FLATPAK_SERVICE`] as a [`UnitName`]. The constant is a literal that
 /// parses, which `the_flatpak_service_constant_is_a_unit_name` checks, so
 /// the parse cannot fail at run time.
-fn flatpak_service_unit() -> UnitName {
+pub(crate) fn flatpak_service_unit() -> UnitName {
     UnitName::try_from(FLATPAK_SERVICE.to_owned()).expect("FLATPAK_SERVICE is a unit name literal")
 }
 
-/// § 10.2 "What the plan takes" item 3: the enables of the units
-/// inspectah generates. A cron unit enables its timer, whose paired
-/// service must be staged too, or for `@reboot` its service. Two cron
-/// units of one name are one request.
+/// § 10.2 "What the plan takes" item 3: the enable of the flatpak
+/// provisioning service, the one unit inspectah generates.
 fn plan_generated(snap: &InspectionSnapshot, staged: &StagedWrites<'_>, plan: &mut UnitPlan) {
-    if let Some(st) = &snap.scheduled_tasks {
-        let mut seen = std::collections::BTreeSet::new();
-        for u in st
-            .generated_timer_units
-            .iter()
-            .filter(|u| u.disposition.is_included() && !u.name.is_empty())
-        {
-            let reboot = u.cron_expr == "@reboot";
-            let suffix = if reboot { "service" } else { "timer" };
-            let Some(unit) = generated_unit_name(&u.name, suffix) else {
-                continue;
-            };
-            if !seen.insert(unit.clone()) {
-                continue;
-            }
-            let mut files = vec![etc_unit_path(&unit)];
-            if !reboot && !u.service_content.is_empty() {
-                files.push(format!("{ETC_UNIT_DIR}/{}.service", u.name));
-            }
-            match generated_request(&files, staged) {
-                Ok(()) => plan.scheduled.push(PlannedUnit {
-                    name: unit,
-                    action: UnitAction::Enable,
-                }),
-                Err(reason) => plan.generated_declined.push(GeneratedDecline {
-                    source: GeneratedSource::Cron {
-                        name: u.name.clone(),
-                    },
-                    unit,
-                    reason,
-                }),
-            }
-        }
-    }
     let flatpak_included = snap.containers.as_ref().is_some_and(|c| {
         c.flatpak_apps
             .iter()
@@ -1130,8 +1070,7 @@ fn plan_generated(snap: &InspectionSnapshot, staged: &StagedWrites<'_>, plan: &m
     });
     if flatpak_included {
         let unit = flatpak_service_unit();
-        let files = [etc_unit_path(&unit)];
-        match generated_request(&files, staged) {
+        match generated_request(&unit, staged) {
             Ok(()) => plan.workloads.push(PlannedUnit {
                 name: unit,
                 action: UnitAction::Enable,
@@ -3364,12 +3303,11 @@ pub fn unit_row_advisories(
 /// to rule 5 ([`plan_default_target`]). Each mount finding gets its § 10.6
 /// advisory lines against `staged`, in `mount_advisories`, and an enabled
 /// one whose unit file the stager renamed for a base link into `/var` is
-/// enabled under its new name ([`renamed_enable`]). The enables of
-/// the units inspectah generates are planned first ([`plan_generated`]),
-/// in `scheduled` and `workloads`, or declined in `generated_declined`:
-/// a generated unit whose name a collected unit shares was withheld by the
-/// stager, so the collected unit is planned against the files that
-/// remain.
+/// enabled under its new name ([`renamed_enable`]). The enable of the
+/// unit inspectah generates is planned first ([`plan_generated`]), in
+/// `workloads`, or declined in `generated_declined`: a generated
+/// unit whose name a collected unit shares was withheld by the stager, so
+/// the collected unit is planned against the files that remain.
 ///
 /// `uploads` are the uploads this export proved, which decide whether a
 /// package installs from one ([`InstallRepos::of`]); the scan and a fleet

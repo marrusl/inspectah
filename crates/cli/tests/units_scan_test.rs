@@ -4774,14 +4774,9 @@ fn a_scheduled_timer_row_links_to_its_unit_row() {
 // (T21, generated and flatpak cases).
 // ---------------------------------------------------------------------
 
-/// The cron file the scheduled inspector converts to `cron-backup.timer`
-/// and `cron-backup.service`.
-const CRON_FILE: &str = "/etc/cron.d/backup";
-const CRON_LINE: &str = "0 2 * * * root /usr/local/bin/backup\n";
-const CRON_BACKUP_TIMER: &str = "cron-backup.timer";
-/// The host's own `cron-backup.timer` body, a local or vendor file.
-const HOST_CRON_BACKUP_TIMER: &str =
-    "[Timer]\nOnCalendar=weekly\n[Install]\nWantedBy=timers.target\n";
+/// The host's own `flatpak-provision.service` body, a local or vendor file.
+const HOST_FLATPAK_PROVISION: &str =
+    "[Service]\nExecStart=/usr/bin/true\n[Install]\nWantedBy=multi-user.target\n";
 
 /// The FIXME the export writes for a generated request declined because a
 /// collected unit with a row has its name, by its prefix and unit.
@@ -4792,156 +4787,12 @@ fn collision_fixme<'a>(containerfile: &'a str, unit: &str) -> Option<&'a str> {
         .find(|l| l.starts_with(&prefix) && l.contains("a unit collected from the host, "))
 }
 
-/// A host with the cron file and, from `host`, whatever else.
-fn with_cron_backup(host: UnitHost) -> UnitHost {
-    host.file(CRON_FILE, CRON_LINE)
-}
-
 /// The scan export and the refine export of `snap`, each with its label.
 fn both_exports(snap: &InspectionSnapshot) -> [(&'static str, StagingDir); 2] {
     [
         ("scan", render_export(snap)),
         ("refine", export_session(&session(snap))),
     ]
-}
-
-/// T21: a generated cron timer and service named for a collected, enabled
-/// vendor timer. Through the scan export and the refine export the
-/// generated request is declined with a FIXME, neither generated file is
-/// in the staged tree, and the vendor timer's enable is carried in the
-/// unit state section against the package's unit. Control: the same cron
-/// file on a host with no unit of that name stages the generated pair and
-/// enables the timer from the scheduled section.
-#[test]
-fn t21_a_generated_timer_named_for_a_vendor_timer_is_declined() {
-    let host = with_cron_backup(
-        UnitHost::new()
-            .base_package("glibc")
-            .package("backuppkg")
-            .unit(CRON_BACKUP_TIMER, "enabled")
-            .preset("disable *")
-            .vendor_unit(CRON_BACKUP_TIMER, HOST_CRON_BACKUP_TIMER, Some("backuppkg")),
-    );
-    let snap = scan(host);
-    assert!(
-        matches!(
-            fragment_of(&snap, CRON_BACKUP_TIMER),
-            UnitFragment::Vendor { .. }
-        ),
-        "presence: the vendor timer's state change"
-    );
-    assert!(
-        snap.scheduled_tasks.as_ref().is_some_and(|st| st
-            .generated_timer_units
-            .iter()
-            .any(|u| u.name == "cron-backup")),
-        "presence: the generated unit"
-    );
-    for (route, tree) in both_exports(&snap) {
-        let cf = containerfile_in(&tree);
-        assert!(
-            collision_fixme(&cf, CRON_BACKUP_TIMER).is_some(),
-            "{route}:\n{cf}"
-        );
-        for name in [CRON_BACKUP_TIMER, "cron-backup.service"] {
-            assert!(
-                files_named(tree.path(), name).is_empty(),
-                "{route}: a generated {name} is staged"
-            );
-        }
-        assert!(acts(&cf, "enable", CRON_BACKUP_TIMER), "{route}:\n{cf}");
-        assert!(
-            unit_lines(&cf)
-                .iter()
-                .any(|l| l.trim_end_matches(" \\").split_whitespace().last()
-                    == Some("cron-backup.timer")),
-            "{route}: the enable is the unit state section's:\n{cf}"
-        );
-        assert!(
-            scheduled_lines(&cf)
-                .iter()
-                .all(|l| !l.contains("systemctl")),
-            "{route}:\n{cf}"
-        );
-    }
-
-    let control = scan(with_cron_backup(UnitHost::new().preset("disable *")));
-    for (route, tree) in both_exports(&control) {
-        let cf = containerfile_in(&tree);
-        assert!(
-            collision_fixme(&cf, CRON_BACKUP_TIMER).is_none(),
-            "{route}:\n{cf}"
-        );
-        for name in [CRON_BACKUP_TIMER, "cron-backup.service"] {
-            assert_eq!(files_named(tree.path(), name).len(), 1, "{route}: {name}");
-        }
-        assert!(
-            scheduled_lines(&cf).iter().any(|l| l
-                .trim_end_matches(" \\")
-                .split_whitespace()
-                .last()
-                == Some("cron-backup.timer")),
-            "{route}: the scheduled section enables the generated timer:\n{cf}"
-        );
-        assert!(acts(&cf, "enable", CRON_BACKUP_TIMER), "{route}:\n{cf}");
-    }
-}
-
-/// A local `cron-backup.timer`, `disabled` on the host, beside a generated
-/// `cron-backup`: the local timer's own row decides. Through both routes no
-/// instruction names it, the generated request is declined with the
-/// collision FIXME, and the timer file staged is the host's. Control: the
-/// same local timer `enabled` is enabled from the unit state section, with
-/// the generated request declined all the same.
-#[test]
-fn a_disabled_local_timer_named_like_a_generated_one_stays_disabled() {
-    let host = |state: &str| {
-        with_cron_backup(
-            UnitHost::new()
-                .unit(CRON_BACKUP_TIMER, state)
-                .preset("disable *")
-                .etc_unit(CRON_BACKUP_TIMER, HOST_CRON_BACKUP_TIMER),
-        )
-    };
-    let disabled = scan(host("disabled"));
-    for (route, tree) in both_exports(&disabled) {
-        let cf = containerfile_in(&tree);
-        assert!(
-            in_no_systemctl_instruction(&cf, CRON_BACKUP_TIMER),
-            "{route}:\n{cf}"
-        );
-        assert!(
-            collision_fixme(&cf, CRON_BACKUP_TIMER).is_some(),
-            "{route}:\n{cf}"
-        );
-        let timers = files_named(tree.path(), CRON_BACKUP_TIMER);
-        assert_eq!(timers.len(), 1, "{route}: {timers:?}");
-        assert_eq!(
-            std::fs::read_to_string(&timers[0]).unwrap(),
-            HOST_CRON_BACKUP_TIMER,
-            "{route}: the host's timer is staged"
-        );
-        assert!(
-            files_named(tree.path(), "cron-backup.service").is_empty(),
-            "{route}: no generated service"
-        );
-    }
-
-    let enabled = scan(host("enabled"));
-    for (route, tree) in both_exports(&enabled) {
-        let cf = containerfile_in(&tree);
-        assert!(
-            unit_lines(&cf)
-                .iter()
-                .any(|l| l.trim_end_matches(" \\").split_whitespace().last()
-                    == Some("cron-backup.timer")),
-            "{route}:\n{cf}"
-        );
-        assert!(
-            collision_fixme(&cf, CRON_BACKUP_TIMER).is_some(),
-            "{route}:\n{cf}"
-        );
-    }
 }
 
 const FLATPAK_PROVISION: &str = "flatpak-provision.service";
@@ -4970,12 +4821,26 @@ fn line_index(containerfile: &str, line: &str) -> Option<usize> {
     containerfile.lines().position(|l| l == line)
 }
 
-/// T21, flatpak: the provisioning service's enable is quoted, after `--`,
-/// and follows its own `COPY`, through both routes.
+/// T21, flatpak: on a host with no cron job, the provisioning service is
+/// staged, and its enable is quoted, after `--`, and follows its own
+/// `COPY`, through both routes.
 #[test]
 fn t21_the_flatpak_enable_is_quoted_and_follows_its_copy() {
     let snap = with_flatpak_app(scan(UnitHost::new()));
+    assert!(
+        snap.scheduled_tasks
+            .as_ref()
+            .is_none_or(|st| st.cron_jobs.is_empty()),
+        "no cron job"
+    );
     for (route, tree) in both_exports(&snap) {
+        assert!(
+            tree.path()
+                .join("flatpak")
+                .join(FLATPAK_PROVISION)
+                .is_file(),
+            "{route}: staged"
+        );
         let cf = containerfile_in(&tree);
         let copy = line_index(&cf, FLATPAK_PROVISION_COPY)
             .unwrap_or_else(|| panic!("{route}: no COPY:\n{cf}"));
@@ -4983,6 +4848,84 @@ fn t21_the_flatpak_enable_is_quoted_and_follows_its_copy() {
             .unwrap_or_else(|| panic!("{route}: no quoted enable:\n{cf}"));
         assert!(enable > copy, "{route}: the enable follows its COPY:\n{cf}");
         assert!(acts(&cf, "enable", FLATPAK_PROVISION), "{route}:\n{cf}");
+    }
+}
+
+/// T21: the generated provisioning service named for a collected, enabled
+/// vendor service. Through the scan export and the refine export the
+/// generated request is declined with a FIXME, the generated file is not
+/// in the staged tree, and the vendor service's enable is carried in the
+/// unit state section against the package's unit. The control is
+/// `t21_the_flatpak_enable_is_quoted_and_follows_its_copy`.
+#[test]
+fn t21_a_generated_service_named_for_a_vendor_service_is_declined() {
+    let snap = with_flatpak_app(scan(
+        UnitHost::new()
+            .base_package("glibc")
+            .package("vendorpkg")
+            .unit(FLATPAK_PROVISION, "enabled")
+            .preset("disable *")
+            .vendor_unit(FLATPAK_PROVISION, HOST_FLATPAK_PROVISION, Some("vendorpkg")),
+    ));
+    assert!(
+        matches!(
+            fragment_of(&snap, FLATPAK_PROVISION),
+            UnitFragment::Vendor { .. }
+        ),
+        "presence: the vendor service's state change"
+    );
+    for (route, tree) in both_exports(&snap) {
+        let cf = containerfile_in(&tree);
+        assert!(
+            collision_fixme(&cf, FLATPAK_PROVISION).is_some(),
+            "{route}:\n{cf}"
+        );
+        assert!(
+            files_named(tree.path(), FLATPAK_PROVISION).is_empty(),
+            "{route}: the generated service is staged"
+        );
+        assert!(acts(&cf, "enable", FLATPAK_PROVISION), "{route}:\n{cf}");
+        assert!(
+            unit_lines(&cf)
+                .iter()
+                .any(|l| l.trim_end_matches(" \\").split_whitespace().last()
+                    == Some(FLATPAK_PROVISION)),
+            "{route}: the enable is the unit state section's:\n{cf}"
+        );
+    }
+}
+
+/// A local `flatpak-provision.service`, `disabled` on the host, beside the
+/// generated one: the local service's own row decides. Through both routes
+/// no instruction enables it, the generated request is declined with the
+/// collision FIXME, and the service file staged is the host's. The
+/// `enabled` control is
+/// `a_rescanned_flatpak_provisioning_service_keeps_the_collected_copy`.
+#[test]
+fn a_disabled_local_service_named_like_the_generated_one_stays_disabled() {
+    let snap = with_flatpak_app(scan(
+        UnitHost::new()
+            .unit(FLATPAK_PROVISION, "disabled")
+            .preset("disable *")
+            .etc_unit(FLATPAK_PROVISION, HOST_FLATPAK_PROVISION),
+    ));
+    for (route, tree) in both_exports(&snap) {
+        let cf = containerfile_in(&tree);
+        assert!(
+            in_no_systemctl_instruction(&cf, FLATPAK_PROVISION),
+            "{route}:\n{cf}"
+        );
+        assert!(
+            collision_fixme(&cf, FLATPAK_PROVISION).is_some(),
+            "{route}:\n{cf}"
+        );
+        let services = files_named(tree.path(), FLATPAK_PROVISION);
+        assert_eq!(services.len(), 1, "{route}: {services:?}");
+        assert_eq!(
+            std::fs::read_to_string(&services[0]).unwrap(),
+            HOST_FLATPAK_PROVISION,
+            "{route}: the host's service is staged"
+        );
     }
 }
 
@@ -5055,37 +4998,32 @@ fn a_rescanned_flatpak_provisioning_service_keeps_the_collected_copy() {
 }
 
 /// § 11.1: a declined generated request shows on the row that asked for
-/// it. Through the refine session, the declined `cron-backup.timer`
-/// request names its scheduled row with the plan's FIXME; with no unit of
+/// it. Through the refine session, the declined `flatpak-provision.service`
+/// request names the flatpak row with the plan's FIXME; with no unit of
 /// that name, nothing is declined (the control).
 #[test]
-fn a_declined_generated_request_shows_on_its_scheduled_row() {
+fn a_declined_generated_request_shows_on_the_flatpak_row() {
     use inspectah_refine::projection::{DeclinedRenders, GeneratedRowView};
-    let snap = scan(with_cron_backup(
+    let snap = with_flatpak_app(scan(
         UnitHost::new()
-            .unit(CRON_BACKUP_TIMER, "disabled")
+            .unit(FLATPAK_PROVISION, "disabled")
             .preset("disable *")
-            .etc_unit(CRON_BACKUP_TIMER, HOST_CRON_BACKUP_TIMER),
+            .etc_unit(FLATPAK_PROVISION, HOST_FLATPAK_PROVISION),
     ));
     let refine = session(&snap);
     let views = &refine.decisions().declined_generated;
     assert_eq!(views.len(), 1, "{views:?}");
-    assert_eq!(
-        views[0].row,
-        GeneratedRowView::Scheduled {
-            name: "cron-backup".into()
-        }
-    );
-    assert_eq!(views[0].unit.as_str(), CRON_BACKUP_TIMER);
+    assert_eq!(views[0].row, GeneratedRowView::Flatpak);
+    assert_eq!(views[0].unit.as_str(), FLATPAK_PROVISION);
     assert_eq!(views[0].declined.renders, DeclinedRenders::Fixme);
     assert_eq!(views[0].declined.reason, "GeneratedNameCollision");
     let cf = containerfile_in(&export_session(&refine));
     assert_eq!(
-        collision_fixme(&cf, CRON_BACKUP_TIMER),
+        collision_fixme(&cf, FLATPAK_PROVISION),
         Some(format!("# FIXME: {}", views[0].declined.text).as_str())
     );
 
-    let control = session(&scan(with_cron_backup(UnitHost::new().preset("disable *"))));
+    let control = session(&with_flatpak_app(scan(UnitHost::new())));
     assert!(control.decisions().declined_generated.is_empty());
 }
 
@@ -5274,49 +5212,41 @@ fn systemctl_commands(containerfile: &str) -> Vec<(String, String)> {
 }
 
 /// T21, the full scan: a snapshot with flatpak applications, tuned
-/// activation, a generated timer and collected state changes. Every
+/// activation and collected state changes. Every
 /// `systemctl` command in the rendered Containerfile, read from its text,
 /// is a `PlannedUnit` of the export's plan, and every planned unit is
-/// rendered, through the scan export and the refine export. Presence first: the plan holds a collected command, the
-/// generated timer's enable, the flatpak service's enable and tuned's.
+/// rendered, through the scan export and the refine export. Presence
+/// first: the plan holds a collected command, the flatpak service's enable
+/// and tuned's.
 #[test]
 fn t21_every_systemctl_command_in_the_containerfile_is_planned() {
     use inspectah_pipeline::render::configtree::staged_writes;
     use inspectah_pipeline::render::unit_plan::plan_units;
-    let host = with_cron_backup(
-        tuned_host("enabled")
-            .package("cockpit-ws")
-            .unit("cockpit.socket", "enabled")
-            .preset("disable cockpit.socket")
-            .vendor_unit(
-                "cockpit.socket",
-                "[Socket]\nListenStream=9090\n[Install]\nWantedBy=sockets.target\n",
-                Some("cockpit-ws"),
-            )
-            .unit("app.service", "enabled")
-            .etc_unit(
-                "app.service",
-                "[Service]\nExecStart=/usr/local/bin/app\n[Install]\nWantedBy=multi-user.target\n",
-            ),
-    );
+    let host = tuned_host("enabled")
+        .package("cockpit-ws")
+        .unit("cockpit.socket", "enabled")
+        .preset("disable cockpit.socket")
+        .vendor_unit(
+            "cockpit.socket",
+            "[Socket]\nListenStream=9090\n[Install]\nWantedBy=sockets.target\n",
+            Some("cockpit-ws"),
+        )
+        .unit("app.service", "enabled")
+        .etc_unit(
+            "app.service",
+            "[Service]\nExecStart=/usr/local/bin/app\n[Install]\nWantedBy=multi-user.target\n",
+        );
     let snap = with_flatpak_app(with_tuned_activation(scan(host)));
 
     let plan = plan_units(&snap, &staged_writes(&snap), &Default::default());
     let mut planned: Vec<(String, String)> = plan
         .planned
         .iter()
-        .chain(&plan.scheduled)
         .chain(&plan.workloads)
         .map(|p| (p.action().to_string(), p.name().as_str().to_owned()))
         .collect();
     planned.sort();
-    for unit in [
-        "cockpit.socket",
-        "app.service",
-        TUNED,
-        CRON_BACKUP_TIMER,
-        FLATPAK_PROVISION,
-    ] {
+    for unit in ["cockpit.socket", "app.service", TUNED, FLATPAK_PROVISION] {
         assert!(
             planned
                 .iter()
@@ -5493,47 +5423,14 @@ fn a_local_timer_with_its_unit_row_excluded_is_not_called_carried() {
 // (T35).
 // ---------------------------------------------------------------------
 
-/// The service the scheduled inspector generates beside
-/// [`CRON_BACKUP_TIMER`].
-const CRON_BACKUP_SERVICE: &str = "cron-backup.service";
-/// The generated-timer row of the [`CRON_FILE`] entry.
-const CRON_BACKUP: &str = "cron-backup";
+/// A cron file with an entry.
+const CRON_FILE: &str = "/etc/cron.d/backup";
+const CRON_LINE: &str = "0 2 * * * root /usr/local/bin/backup\n";
 /// The cron-job row of [`CRON_FILE`], as the scheduled inspector records
 /// its path.
 const CRON_ROW: &str = "etc/cron.d/backup";
-/// The scheduled section's copy of the generated units it enables.
-const SCHEDULED_COPY: &str = "COPY config/etc/systemd/system/ /etc/systemd/system/";
-
 fn cron_item(path: &str) -> ItemId {
     ItemId::CronJob { path: path.into() }
-}
-
-/// What an export carries of the generated `cron-backup` pair: how many
-/// files of each name are in its tree, whether the scheduled section
-/// copies the generated units, and whether the timer is enabled.
-#[derive(Debug, PartialEq, Eq)]
-struct GeneratedCarriage {
-    timer: usize,
-    service: usize,
-    copy: bool,
-    enable: bool,
-}
-
-const PAIR_CARRIED: GeneratedCarriage = GeneratedCarriage {
-    timer: 1,
-    service: 1,
-    copy: true,
-    enable: true,
-};
-
-fn generated_carriage(tree: &StagingDir) -> GeneratedCarriage {
-    let cf = containerfile_in(tree);
-    GeneratedCarriage {
-        timer: files_named(tree.path(), CRON_BACKUP_TIMER).len(),
-        service: files_named(tree.path(), CRON_BACKUP_SERVICE).len(),
-        copy: scheduled_lines(&cf).iter().any(|l| l == SCHEDULED_COPY),
-        enable: acts(&cf, "enable", CRON_BACKUP_TIMER),
-    }
 }
 
 /// T35, the rows whose operation is refused: a cron file under `/etc`,
@@ -5548,7 +5445,9 @@ fn t35_an_etc_cron_file_and_an_at_job_are_refused_by_name() {
     const AT_JOB: &str = "/var/spool/at/a0000101b2c3d4";
     const AT_ROW: &str = "var/spool/at/a0000101b2c3d4";
     let snap = scan(
-        with_cron_backup(UnitHost::new().preset("disable *"))
+        UnitHost::new()
+            .preset("disable *")
+            .file(CRON_FILE, CRON_LINE)
             .file(QUIET_CRON, "# no entries\n")
             .file(AT_JOB, "#!/bin/sh\n/usr/local/bin/one-off\n"),
     );
@@ -5588,8 +5487,8 @@ fn t35_an_etc_cron_file_and_an_at_job_are_refused_by_name() {
 }
 
 // ---------------------------------------------------------------------
-// § 10.2 "What the plan takes" item 3: an inventory name blocks a
-// generated pair (T36), and the decline names the unit that collided.
+// § 10.2 "What the plan takes" item 3: an inventory name blocks the
+// generated service (T36), and the decline names the unit that collided.
 // ---------------------------------------------------------------------
 
 /// The declined lines the export writes for generated `unit`, by prefix.
@@ -5601,192 +5500,96 @@ fn generated_fixmes<'a>(containerfile: &'a str, unit: &str) -> Vec<&'a str> {
         .collect()
 }
 
-/// The FIXME for a generated `cron-backup.timer` request declined because
-/// `collided`, a unit the host has with no row, has a file's name.
-fn inventory_collision_fixme(collided: &str) -> String {
-    format!(
-        "# FIXME: {CRON_BACKUP_TIMER} (inspectah generates this unit, and {collided}, a unit the \
-         host already has, has the name of one of its files, so the generated files are not \
-         written and the unit is not enabled here; {collided} has no row to exclude, so to \
-         carry the job, write its timer and its service by hand under other names, keeping the \
-         timer's Unit= or their shared name consistent)"
-    )
-}
+/// The FIXME for the generated request declined because of a unit the host
+/// has with no row.
+const INVENTORY_COLLISION_FIXME: &str = "# FIXME: flatpak-provision.service (inspectah generates \
+     this unit, and flatpak-provision.service, a unit the host already has, has the name of one of \
+     its files, so the generated files are not written and the unit is not enabled here; \
+     flatpak-provision.service has no row to exclude, so to carry the generated unit, write it by \
+     hand under another name)";
 
-/// The FIXME for a generated `cron-backup.timer` request declined because
-/// `collided`, a unit with a row, has a file's name.
-fn row_collision_fixme(collided: &str) -> String {
-    format!(
-        "# FIXME: {CRON_BACKUP_TIMER} (inspectah generates this unit, and a unit collected from \
-         the host, {collided}, has the name of one of its files, so the generated files are not \
-         written and the unit is not enabled here; to carry the generated unit, exclude the \
-         collected unit and its file)"
-    )
-}
+/// The FIXME for the generated request declined because of a unit with a
+/// row.
+const ROW_COLLISION_FIXME: &str = "# FIXME: flatpak-provision.service (inspectah generates this \
+     unit, and a unit collected from the host, flatpak-provision.service, has the name of one of \
+     its files, so the generated files are not written and the unit is not enabled here; to carry \
+     the generated unit, exclude the collected unit and its file)";
 
-/// A package's `vendor` unit in `state`, at a preset that says the same,
-/// beside the cron file that generates `cron-backup`.
-fn inventory_collision_host(vendor: &str, state: &str) -> UnitHost {
-    let preset = if state == "enabled" {
-        "enable"
-    } else {
-        "disable"
-    };
-    let body = if vendor.ends_with(".timer") {
-        HOST_CRON_BACKUP_TIMER
-    } else {
-        "[Service]\nExecStart=/usr/bin/vendor-backup\n[Install]\nWantedBy=multi-user.target\n"
-    };
-    with_cron_backup(
-        UnitHost::new()
-            .package("backuppkg")
-            .unit(vendor, state)
-            .preset(&format!("{preset} {vendor}"))
-            .preset("disable *")
-            .vendor_unit(vendor, body, Some("backuppkg")),
-    )
-}
-
-/// T36: a package's unit named like one of the generated `cron-backup`
-/// files, at its preset, enabled or disabled, so it is in the inventory
-/// with no state change. Through the scan export and the refine export,
-/// neither generated file is in the tree, no instruction names the
-/// generated timer, and the request is declined with exactly one FIXME,
-/// the inventory text naming the unit that collided: the timer's own name,
-/// or the service's when only the service collides. Refine shows the same
-/// decline on the scheduled row. Control: with no unit of either name the
-/// pair is staged and enabled.
+/// T36: a package's unit named like the generated service, at its preset,
+/// enabled or disabled, so it is in the inventory with no state change.
+/// Through the scan export and the refine export, the generated file is
+/// not in the tree, no instruction names the service, and the request is
+/// declined with exactly one FIXME, the inventory text. Refine shows the
+/// same decline on the flatpak row. Control: with no unit of the name the
+/// service is staged and enabled.
 #[test]
-fn t36_an_inventory_name_blocks_a_generated_pair() {
+fn t36_an_inventory_name_blocks_the_generated_service() {
     use inspectah_refine::projection::{DeclinedRenders, GeneratedRowView};
-    for vendor in [CRON_BACKUP_TIMER, CRON_BACKUP_SERVICE] {
-        for state in ["enabled", "disabled"] {
-            let label = format!("{vendor} {state}");
-            let snap = scan(inventory_collision_host(vendor, state));
-            let units = snap.units.as_ref().expect("a units section");
-            assert!(
-                units.inventory.iter().any(|e| e.unit.as_str() == vendor),
-                "{label}: presence: the inventory entry"
-            );
-            assert!(
-                !units
-                    .state_changes
-                    .iter()
-                    .any(|sc| sc.unit().name().as_str() == vendor),
-                "{label}: no state change"
-            );
-            assert!(
-                snap.scheduled_tasks.as_ref().is_some_and(|st| st
-                    .generated_timer_units
-                    .iter()
-                    .any(|u| u.name == CRON_BACKUP)),
-                "{label}: presence: the generated unit"
-            );
-            let fixme = inventory_collision_fixme(vendor);
-            for (route, tree) in both_exports(&snap) {
-                let cf = containerfile_in(&tree);
-                assert_eq!(
-                    generated_fixmes(&cf, CRON_BACKUP_TIMER),
-                    [fixme.as_str()],
-                    "{label} {route}:\n{cf}"
-                );
-                for name in [CRON_BACKUP_TIMER, CRON_BACKUP_SERVICE] {
-                    assert!(
-                        files_named(tree.path(), name).is_empty(),
-                        "{label} {route}: {name} is staged"
-                    );
-                }
-                assert!(
-                    in_no_systemctl_instruction(&cf, CRON_BACKUP_TIMER),
-                    "{label} {route}:\n{cf}"
-                );
-            }
-            let refine = session(&snap);
-            let views = &refine.decisions().declined_generated;
-            assert_eq!(views.len(), 1, "{label}: {views:?}");
+    for (state, preset) in [("enabled", "enable"), ("disabled", "disable")] {
+        let snap = with_flatpak_app(scan(
+            UnitHost::new()
+                .package("vendorpkg")
+                .unit(FLATPAK_PROVISION, state)
+                .preset(&format!("{preset} {FLATPAK_PROVISION}"))
+                .preset("disable *")
+                .vendor_unit(FLATPAK_PROVISION, HOST_FLATPAK_PROVISION, Some("vendorpkg")),
+        ));
+        let units = snap.units.as_ref().expect("a units section");
+        assert!(
+            units
+                .inventory
+                .iter()
+                .any(|e| e.unit.as_str() == FLATPAK_PROVISION),
+            "{state}: presence: the inventory entry"
+        );
+        assert!(
+            !units
+                .state_changes
+                .iter()
+                .any(|sc| sc.unit().name().as_str() == FLATPAK_PROVISION),
+            "{state}: no state change"
+        );
+        for (route, tree) in both_exports(&snap) {
+            let cf = containerfile_in(&tree);
             assert_eq!(
-                views[0].row,
-                GeneratedRowView::Scheduled {
-                    name: CRON_BACKUP.into()
-                }
+                generated_fixmes(&cf, FLATPAK_PROVISION),
+                [INVENTORY_COLLISION_FIXME],
+                "{state} {route}:\n{cf}"
             );
-            assert_eq!(views[0].declined.renders, DeclinedRenders::Fixme);
-            assert_eq!(views[0].declined.reason, "GeneratedNameCollision");
-            assert_eq!(format!("# FIXME: {}", views[0].declined.text), fixme);
+            assert!(
+                files_named(tree.path(), FLATPAK_PROVISION).is_empty(),
+                "{state} {route}: the generated service is staged"
+            );
+            assert!(
+                in_no_systemctl_instruction(&cf, FLATPAK_PROVISION),
+                "{state} {route}:\n{cf}"
+            );
         }
+        let refine = session(&snap);
+        let views = &refine.decisions().declined_generated;
+        assert_eq!(views.len(), 1, "{state}: {views:?}");
+        assert_eq!(views[0].row, GeneratedRowView::Flatpak);
+        assert_eq!(views[0].declined.renders, DeclinedRenders::Fixme);
+        assert_eq!(views[0].declined.reason, "GeneratedNameCollision");
+        assert_eq!(
+            format!("# FIXME: {}", views[0].declined.text),
+            INVENTORY_COLLISION_FIXME
+        );
     }
 
-    let control = scan(with_cron_backup(UnitHost::new().preset("disable *")));
-    for (route, tree) in both_exports(&control) {
-        assert_eq!(generated_carriage(&tree), PAIR_CARRIED, "{route}");
+    for (route, tree) in both_exports(&with_flatpak_app(scan(UnitHost::new()))) {
+        let cf = containerfile_in(&tree);
+        assert_eq!(
+            files_named(tree.path(), FLATPAK_PROVISION).len(),
+            1,
+            "{route}"
+        );
+        assert!(acts(&cf, "enable", FLATPAK_PROVISION), "{route}:\n{cf}");
         assert!(
-            generated_fixmes(&containerfile_in(&tree), CRON_BACKUP_TIMER).is_empty(),
+            generated_fixmes(&cf, FLATPAK_PROVISION).is_empty(),
             "{route}"
         );
     }
-}
-
-/// The decline names the unit that collided. A package's
-/// `cron-backup.service`, enabled against a `disable` preset, is a state
-/// change row with the name of the generated pair's service only. Through
-/// both exports the timer's request is declined with exactly one FIXME,
-/// which names the service, not the timer, and gives the row advice; the
-/// service's own enable is carried. Refine's decline says the same.
-/// Control: the timer-name collision names the timer.
-#[test]
-fn a_generated_timer_declined_for_its_service_names_the_service() {
-    let snap = scan(with_cron_backup(
-        UnitHost::new()
-            .base_package("glibc")
-            .package("backuppkg")
-            .unit(CRON_BACKUP_SERVICE, "enabled")
-            .preset("disable *")
-            .vendor_unit(
-                CRON_BACKUP_SERVICE,
-                "[Service]\nExecStart=/usr/bin/vendor-backup\n[Install]\nWantedBy=multi-user.target\n",
-                Some("backuppkg"),
-            ),
-    ));
-    assert!(
-        matches!(
-            fragment_of(&snap, CRON_BACKUP_SERVICE),
-            UnitFragment::Vendor { .. }
-        ),
-        "presence: the service's state change"
-    );
-    let fixme = row_collision_fixme(CRON_BACKUP_SERVICE);
-    for (route, tree) in both_exports(&snap) {
-        let cf = containerfile_in(&tree);
-        assert_eq!(
-            generated_fixmes(&cf, CRON_BACKUP_TIMER),
-            [fixme.as_str()],
-            "{route}:\n{cf}"
-        );
-        assert!(acts(&cf, "enable", CRON_BACKUP_SERVICE), "{route}:\n{cf}");
-        assert!(
-            in_no_systemctl_instruction(&cf, CRON_BACKUP_TIMER),
-            "{route}:\n{cf}"
-        );
-    }
-    let refine = session(&snap);
-    let views = &refine.decisions().declined_generated;
-    assert_eq!(views.len(), 1, "{views:?}");
-    assert_eq!(format!("# FIXME: {}", views[0].declined.text), fixme);
-
-    let control = scan(with_cron_backup(
-        UnitHost::new()
-            .base_package("glibc")
-            .package("backuppkg")
-            .unit(CRON_BACKUP_TIMER, "enabled")
-            .preset("disable *")
-            .vendor_unit(CRON_BACKUP_TIMER, HOST_CRON_BACKUP_TIMER, Some("backuppkg")),
-    ));
-    let cf = containerfile_in(&render_export(&control));
-    assert_eq!(
-        generated_fixmes(&cf, CRON_BACKUP_TIMER),
-        [row_collision_fixme(CRON_BACKUP_TIMER).as_str()],
-        "{cf}"
-    );
 }
 
 // ---------------------------------------------------------------------
@@ -6026,34 +5829,34 @@ fn a_timer_shadow_with_two_variants_declines_the_enable() {
     assert!(omitted(&control, "site.timer").is_none(), "{control}");
 }
 
-/// An imported snapshot whose shadow of a vendor `cron-backup.timer` is
-/// zero-length, beside the generated `cron-backup`. Through the scan
-/// export, the refine export and the view: nothing lands at either
-/// generated path (the zero-length shadow is withheld as a mask and the
-/// generated pair for the collision), the generated request is declined
-/// with exactly one FIXME naming the timer, and the timer's enable is
-/// omitted as `InstallEvidenceChanged`, which its unit row shows. Control:
-/// the shadow with content is staged and the enable carried, with the
-/// generated request declined all the same.
+/// An imported snapshot whose shadow of a vendor
+/// `flatpak-provision.service` is zero-length, beside the generated one.
+/// Through the scan export, the refine export and the view: nothing lands
+/// at the path (the zero-length shadow is withheld as a mask and the
+/// generated service for the collision), the generated request is declined
+/// with exactly one FIXME, and the vendor service's enable is omitted as
+/// `InstallEvidenceChanged`, which its unit row shows. Control: the shadow
+/// with content is staged and the enable carried, with the generated
+/// request declined all the same.
 #[test]
-fn an_imported_zero_length_timer_shadow_beside_a_generated_timer() {
-    let path = etc_path(CRON_BACKUP_TIMER);
-    let scanned = scan(with_cron_backup(
+fn an_imported_zero_length_shadow_beside_the_generated_service() {
+    let path = etc_path(FLATPAK_PROVISION);
+    let scanned = with_flatpak_app(scan(
         UnitHost::new()
             .base_package("glibc")
-            .package("backuppkg")
-            .unit(CRON_BACKUP_TIMER, "enabled")
+            .package("vendorpkg")
+            .unit(FLATPAK_PROVISION, "enabled")
             .preset("disable *")
             .vendor_unit(
-                CRON_BACKUP_TIMER,
-                "[Timer]\nOnCalendar=daily\n[Install]\nWantedBy=timers.target\n",
-                Some("backuppkg"),
+                FLATPAK_PROVISION,
+                "[Service]\nExecStart=/usr/bin/vendor\n[Install]\nWantedBy=multi-user.target\n",
+                Some("vendorpkg"),
             )
-            .etc_unit(CRON_BACKUP_TIMER, HOST_CRON_BACKUP_TIMER),
+            .etc_unit(FLATPAK_PROVISION, HOST_FLATPAK_PROVISION),
     ));
     assert!(
         matches!(
-            fragment_of(&scanned, CRON_BACKUP_TIMER),
+            fragment_of(&scanned, FLATPAK_PROVISION),
             UnitFragment::Shadowed { .. }
         ),
         "presence: the shadowed row"
@@ -6071,29 +5874,27 @@ fn an_imported_zero_length_timer_shadow_beside_a_generated_timer() {
 
     for (route, tree) in both_exports(&imported) {
         let cf = containerfile_in(&tree);
-        for name in [CRON_BACKUP_TIMER, CRON_BACKUP_SERVICE] {
-            assert!(
-                files_named(tree.path(), name).is_empty(),
-                "{route}: {name} lands"
-            );
-        }
+        assert!(
+            files_named(tree.path(), FLATPAK_PROVISION).is_empty(),
+            "{route}: a service lands"
+        );
         assert_eq!(
-            generated_fixmes(&cf, CRON_BACKUP_TIMER),
-            [row_collision_fixme(CRON_BACKUP_TIMER).as_str()],
+            generated_fixmes(&cf, FLATPAK_PROVISION),
+            [ROW_COLLISION_FIXME],
             "{route}:\n{cf}"
         );
         assert!(
-            in_no_systemctl_instruction(&cf, CRON_BACKUP_TIMER),
+            in_no_systemctl_instruction(&cf, FLATPAK_PROVISION),
             "{route}:\n{cf}"
         );
         assert!(
-            omitted(&cf, CRON_BACKUP_TIMER).is_some_and(|l| l.ends_with(&evidence_changed(&path))),
+            omitted(&cf, FLATPAK_PROVISION).is_some_and(|l| l.ends_with(&evidence_changed(&path))),
             "{route}:\n{cf}"
         );
     }
     assert_eq!(
-        declined_in(&session(&imported), CRON_BACKUP_TIMER),
-        Some(evidence_declined(CRON_BACKUP_TIMER, &path))
+        declined_in(&session(&imported), FLATPAK_PROVISION),
+        Some(evidence_declined(FLATPAK_PROVISION, &path))
     );
 
     for (route, tree) in both_exports(&scanned) {
@@ -6102,10 +5903,10 @@ fn an_imported_zero_length_timer_shadow_beside_a_generated_timer() {
             staged_at_drop_ins(&tree, &path),
             "{route}: the shadow is staged"
         );
-        assert!(acts(&cf, "enable", CRON_BACKUP_TIMER), "{route}:\n{cf}");
+        assert!(acts(&cf, "enable", FLATPAK_PROVISION), "{route}:\n{cf}");
         assert_eq!(
-            generated_fixmes(&cf, CRON_BACKUP_TIMER),
-            [row_collision_fixme(CRON_BACKUP_TIMER).as_str()],
+            generated_fixmes(&cf, FLATPAK_PROVISION),
+            [ROW_COLLISION_FIXME],
             "{route}:\n{cf}"
         );
     }
@@ -6541,9 +6342,9 @@ fn t37_timers_whose_trigger_is_provided_are_carried() {
     ));
     assert!(acts(&cf, "enable", "report.timer"), "shadowed:\n{cf}");
 
-    let generated = scan(with_cron_backup(t37_host("Unit=cron-backup.service\n")));
+    let generated = with_flatpak_app(scan(t37_host("Unit=flatpak-provision.service\n")));
     let cf = containerfile_in(&exported_after(&generated, &[]));
-    assert!(acts(&cf, "enable", CRON_BACKUP_TIMER), "generated:\n{cf}");
+    assert!(acts(&cf, "enable", FLATPAK_PROVISION), "generated:\n{cf}");
     assert!(acts(&cf, "enable", "report.timer"), "generated:\n{cf}");
 
     // A local timer has no `disable` (a local unit is a state change only

@@ -308,12 +308,10 @@ pub fn render_report(snap: &InspectionSnapshot, _context: &RenderContext) -> Str
                     .kernel_boot
                     .as_ref()
                     .map(|_| resolved_sysctl_count(&sysctl_report(snap))),
-                InspectorId::ScheduledTasks => snap.scheduled_tasks.as_ref().map(|s| {
-                    s.cron_jobs.len()
-                        + s.systemd_timers.len()
-                        + s.generated_timer_units.len()
-                        + s.at_jobs.len()
-                }),
+                InspectorId::ScheduledTasks => snap
+                    .scheduled_tasks
+                    .as_ref()
+                    .map(|s| s.cron_jobs.len() + s.systemd_timers.len() + s.at_jobs.len()),
                 InspectorId::NonRpmSoftware => {
                     snap.non_rpm_software.as_ref().map(|n| n.items.len())
                 }
@@ -1033,23 +1031,6 @@ pub fn render_report(snap: &InspectionSnapshot, _context: &RenderContext) -> Str
                 .collect()
         })
         .unwrap_or_default();
-    let generated_timers: Vec<Value> = snap
-        .scheduled_tasks
-        .as_ref()
-        .map(|st| {
-            st.generated_timer_units
-                .iter()
-                .map(|g| {
-                    Value::from_serialize(serde_json::json!({
-                        "name": g.name,
-                        "cron_expr": g.cron_expr,
-                        "decision": decision_word(&g.disposition),
-                        "reason": reason_sentence(&g.disposition, &no_escape),
-                    }))
-                })
-                .collect()
-        })
-        .unwrap_or_default();
     let at_jobs: Vec<Value> = snap
         .scheduled_tasks
         .as_ref()
@@ -1068,14 +1049,12 @@ pub fn render_report(snap: &InspectionSnapshot, _context: &RenderContext) -> Str
                 .collect()
         })
         .unwrap_or_default();
-    let sched_count =
-        cron_jobs.len() + systemd_timers.len() + generated_timers.len() + at_jobs.len();
+    let sched_count = cron_jobs.len() + systemd_timers.len() + at_jobs.len();
     let has_sched_reasons = snap.scheduled_tasks.as_ref().is_some_and(|st| {
         let dispositions = st
             .cron_jobs
             .iter()
             .map(|j| &j.disposition)
-            .chain(st.generated_timer_units.iter().map(|g| &g.disposition))
             .chain(st.at_jobs.iter().map(|a| &a.disposition));
         dispositions
             .into_iter()
@@ -1330,7 +1309,6 @@ pub fn render_report(snap: &InspectionSnapshot, _context: &RenderContext) -> Str
     let selinux_fcontexts_val = Value::from(selinux_fcontexts);
     let cron_jobs_val = Value::from(cron_jobs);
     let systemd_timers_val = Value::from(systemd_timers);
-    let generated_timers_val = Value::from(generated_timers);
     let at_jobs_val = Value::from(at_jobs);
     let network_connections_val = Value::from(network_connections);
     let firewall_zones_val = Value::from(firewall_zones);
@@ -1437,7 +1415,6 @@ pub fn render_report(snap: &InspectionSnapshot, _context: &RenderContext) -> Str
         has_scheduled,
         cron_jobs => cron_jobs_val,
         systemd_timers => systemd_timers_val,
-        generated_timers => generated_timers_val,
         at_jobs => at_jobs_val,
         sched_count,
         sched_state => sched_state_str,

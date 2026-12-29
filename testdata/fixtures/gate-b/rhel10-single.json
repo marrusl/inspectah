@@ -3028,48 +3028,6 @@
   "at_jobs": [
    {"file": "var/spool/at/spool", "command": "", "user": "", "working_dir": "", "disposition": {"kind": "decided", "include": true, "edited": false}},
    {"file": "var/spool/at/a0000101c8d8c1", "command": "${SHELL:-/bin/sh} << 'marcinDELIMITER0c863098'; touch /tmp/driftify-at-probe; marcinDELIMITER0c863098", "user": "opsadmin", "working_dir": "/home/opsadmin", "disposition": {"kind": "decided", "include": true, "edited": false}}
-  ],
-  "generated_timer_units": [
-   {
-    "name": "cron-backup-daily",
-    "timer_content": "[Unit]\nDescription=Generated from cron: etc/cron.d/backup-daily\n# Original cron: 0 2 * * *\n\n[Timer]\nOnCalendar=*-*-* 02:00:00\nPersistent=true\n\n[Install]\nWantedBy=timers.target\n",
-    "service_content": "[Unit]\nDescription=Timer from cron etc/cron.d/backup-daily\n\n[Service]\nType=oneshot\nExecStart=/usr/local/bin/backup.sh >> /var/log/myapp/backup.log 2>&1\n",
-    "cron_expr": "0 2 * * *",
-    "source_path": "etc/cron.d/backup-daily",
-    "command": "/usr/local/bin/backup.sh >> /var/log/myapp/backup.log 2>&1",
-    "disposition": {"kind": "decided", "include": true, "edited": false},
-    "aggregate": null
-   },
-   {
-    "name": "cron-crontab",
-    "timer_content": "[Unit]\nDescription=Generated from cron: etc/crontab\n# Original cron: 30 2 * * *\n\n[Timer]\nOnCalendar=*-*-* 02:30:00\nPersistent=true\n\n[Install]\nWantedBy=timers.target\n",
-    "service_content": "[Unit]\nDescription=Timer from cron etc/crontab\n\n[Service]\nType=oneshot\nExecStart=/usr/bin/logrotate /etc/logrotate.conf\n",
-    "cron_expr": "30 2 * * *",
-    "source_path": "etc/crontab",
-    "command": "/usr/bin/logrotate /etc/logrotate.conf",
-    "disposition": {"kind": "decided", "include": true, "edited": false},
-    "aggregate": null
-   },
-   {
-    "name": "cron-daily-cleanup-sh",
-    "timer_content": "[Unit]\nDescription=Generated from cron.daily: etc/cron.daily/cleanup.sh\n# Original: cron.daily script\n\n[Timer]\nOnCalendar=*-*-* 03:00:00\nPersistent=true\n\n[Install]\nWantedBy=timers.target\n",
-    "service_content": "[Unit]\nDescription=Timer from cron.daily etc/cron.daily/cleanup.sh\n\n[Service]\nType=oneshot\nExecStart=/etc/cron.daily/cleanup.sh\n",
-    "cron_expr": "@daily",
-    "source_path": "etc/cron.daily/cleanup.sh",
-    "command": "/etc/cron.daily/cleanup.sh",
-    "disposition": {"kind": "decided", "include": true, "edited": false},
-    "aggregate": null
-   },
-   {
-    "name": "cron-appuser",
-    "timer_content": "[Unit]\nDescription=Generated from cron: var/spool/cron/appuser\n# Original cron: */15 * * * *\n\n[Timer]\nOnCalendar=*-*-* *:*/15:00\nPersistent=true\n\n[Install]\nWantedBy=timers.target\n",
-    "service_content": "[Unit]\nDescription=Timer from cron var/spool/cron/appuser\n\n[Service]\nType=oneshot\nExecStart=/opt/myapp/scripts/health-check.sh >> /var/log/myapp/health.log 2>&1\n",
-    "cron_expr": "*/15 * * * *",
-    "source_path": "var/spool/cron/appuser",
-    "command": "/opt/myapp/scripts/health-check.sh >> /var/log/myapp/health.log 2>&1",
-    "disposition": {"kind": "decided", "include": true, "edited": false},
-    "aggregate": null
-   }
   ]
  },
  "containers": {

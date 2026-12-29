@@ -68,8 +68,8 @@ fn precedes(a: &DefaultReason, b: &DefaultReason) -> bool {
 /// A reason's place in § 4.5's table of default reasons, which is the
 /// order `decide_host` breaks ties in. The fleet-only reasons follow in
 /// their declaration order; `decide_fleet` orders its rules by § 4.6, not
-/// by this. The two reconciliation reasons come last: no default rule
-/// writes them.
+/// by this. No default rule writes `RepoOwnership`, which the repo
+/// ownership reconciliation gives.
 pub fn table_rank(reason: &DefaultReason) -> u8 {
     match reason {
         DefaultReason::MachineState { .. } => 0,
@@ -91,8 +91,7 @@ pub fn table_rank(reason: &DefaultReason) -> u8 {
         DefaultReason::StockTunedProfile => 16,
         DefaultReason::EntryKindsDiffer => 17,
         DefaultReason::RepoOwnership { .. } => 18,
-        DefaultReason::CronJobExcluded { .. } => 19,
-        DefaultReason::UnwritableKernelArgument => 20,
+        DefaultReason::UnwritableKernelArgument => 19,
     }
 }
 

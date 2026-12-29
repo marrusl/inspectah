@@ -56,6 +56,50 @@ fn gate_b_containerfile() {
     insta::assert_snapshot!(read(&export(), "Containerfile"));
 }
 
+/// Every file under `dir`.
+fn files_under(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
+    let mut files = Vec::new();
+    for entry in std::fs::read_dir(dir).expect("a directory").flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            files.extend(files_under(&path));
+        } else {
+            files.push(path);
+        }
+    }
+    files
+}
+
+/// A cron job stays in cron: the export holds no unit made from one, and
+/// each `/etc` cron file its Configuration Files row includes is staged as
+/// the host had it.
+#[test]
+fn gate_b_cron_jobs_stay_in_cron() {
+    let dir = export();
+    assert!(!read(&dir, "Containerfile").contains("Converted from cron"));
+    let units: Vec<_> = files_under(dir.path())
+        .into_iter()
+        .filter(|path| {
+            path.file_name()
+                .is_some_and(|name| name.to_string_lossy().starts_with("cron-"))
+        })
+        .collect();
+    assert!(units.is_empty(), "{units:?}");
+
+    let snap = InspectionSnapshot::load(&crate::own_base::own_base_json(GATE_B))
+        .expect("the gate B fixture loads");
+    let cron_files: Vec<_> = snap
+        .config
+        .iter()
+        .flat_map(|config| &config.files)
+        .filter(|f| f.path.starts_with("/etc/cron") && f.disposition.is_included())
+        .collect();
+    assert!(!cron_files.is_empty(), "presence: a cron file");
+    for file in cron_files {
+        assert_eq!(read(&dir, &format!("config{}", file.path)), file.content);
+    }
+}
+
 #[test]
 fn gate_b_verify_base() {
     insta::assert_snapshot!(read(&export(), VERIFY_BASE));

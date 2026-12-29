@@ -18,7 +18,7 @@ use inspectah_core::types::rpm::{
     EnabledModuleStream, PackageEntry, RepoFile, RpmSection, VersionChange, VersionLockEntry,
 };
 use inspectah_core::types::scheduled::{
-    AtJob, CronJob, Crontab, CrontabProblem, GeneratedTimerUnit, ScheduledTaskSection, SystemdTimer,
+    AtJob, CronJob, Crontab, CrontabProblem, ScheduledTaskSection, SystemdTimer,
 };
 use inspectah_core::types::selinux::{
     FcontextFileType, FcontextRule, FcontextSource, HostSelinuxMode, SelinuxContext, SelinuxMode,
@@ -884,15 +884,6 @@ fn test_at_job_identity_is_file() {
         ..Default::default()
     };
     assert_eq!(a.identity_key().as_ref(), "/var/spool/at/a00001");
-}
-
-#[test]
-fn test_generated_timer_unit_identity_is_name() {
-    let g = GeneratedTimerUnit {
-        name: "cron-daily-backup.timer".into(),
-        ..Default::default()
-    };
-    assert_eq!(g.identity_key().as_ref(), "cron-daily-backup.timer");
 }
 
 #[test]
@@ -1918,7 +1909,6 @@ fn test_merge_scheduled_sections_cron_and_timers() {
             ..Default::default()
         }],
         at_jobs: vec![],
-        generated_timer_units: vec![],
     };
     let s2 = ScheduledTaskSection {
         cron_jobs: vec![CronJob {
@@ -1939,10 +1929,6 @@ fn test_merge_scheduled_sections_cron_and_timers() {
             file: "/var/spool/at/a00001".into(),
             ..Default::default()
         }],
-        generated_timer_units: vec![GeneratedTimerUnit {
-            name: "cron-daily-backup.timer".into(),
-            ..Default::default()
-        }],
     };
     let hostnames: Vec<String> = vec!["h1".into(), "h2".into()];
     let result = merge_scheduled_sections(
@@ -1957,7 +1943,6 @@ fn test_merge_scheduled_sections_cron_and_timers() {
     assert_eq!(result.cron_jobs[0].aggregate.as_ref().unwrap().count, 2);
     assert_eq!(result.systemd_timers.len(), 2);
     assert_eq!(result.at_jobs.len(), 1);
-    assert_eq!(result.generated_timer_units.len(), 1);
 }
 
 // ===========================================================================

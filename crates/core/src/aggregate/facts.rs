@@ -276,7 +276,6 @@ pub enum RowKind {
     CronJob,
     SystemdTimer,
     AtJob,
-    GeneratedTimer,
     PortLabel,
     KernelModule,
     NonRpmItem,
@@ -422,7 +421,6 @@ impl RowKind {
             | Self::FirewallZone
             | Self::Fstab
             | Self::AtJob
-            | Self::GeneratedTimer
             | Self::KernelModule => false,
         }
     }
@@ -533,7 +531,6 @@ macro_rules! visit_lists {
             $visitor.rows(RowKind::CronJob, s.cron_jobs.$slice());
             $visitor.rows(RowKind::SystemdTimer, s.systemd_timers.$slice());
             $visitor.rows(RowKind::AtJob, s.at_jobs.$slice());
-            $visitor.rows(RowKind::GeneratedTimer, s.generated_timer_units.$slice());
         }
         if let Some(s) = $snapshot.selinux.$section() {
             $visitor.rows(RowKind::PortLabel, s.port_labels.$slice());

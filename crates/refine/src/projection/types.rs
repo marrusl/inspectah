@@ -118,9 +118,6 @@ pub struct QuadletWithheldView {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "row", rename_all = "snake_case")]
 pub enum GeneratedRowView {
-    /// A scheduled `generated_timer_units` row; `name` is its name, the
-    /// row's id in the scheduled section.
-    Scheduled { name: String },
     /// The flatpak applications, which share one provisioning service.
     Flatpak,
 }

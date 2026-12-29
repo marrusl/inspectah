@@ -485,20 +485,12 @@ const SYSTEMD_UNIT_SUFFIXES: &[&str] = &[
 const DROP_IN_DIR_SUFFIX: &str = ".d";
 /// Suffix of a drop-in file and of a systemd daemon's own configuration.
 const CONF_SUFFIX: &str = ".conf";
-/// Pseudo-path prefix redaction uses for unit content inspectah generates
-/// itself (cron jobs converted to timers), which is staged as a unit.
-const GENERATED_UNIT_PREFIX: &str = "generated:";
-
 /// Returns true if systemd reads the file at `path` with the syntax of
 /// `systemd.syntax(7)`, where a line starting with `#` or `;` is a
 /// comment: a unit under a systemd tree, a `.conf` drop-in in a `*.d/`
-/// directory under one, a daemon configuration such as
-/// `/etc/systemd/journald.conf`, or a generated unit. A `.conf` anywhere
-/// else is not assumed to share that syntax.
+/// directory under one, or a daemon configuration such as
+/// `/etc/systemd/journald.conf`. A `.conf` anywhere else is not assumed to share that syntax.
 fn is_systemd_syntax(path: &str) -> bool {
-    if let Some(name) = path.strip_prefix(GENERATED_UNIT_PREFIX) {
-        return SYSTEMD_UNIT_SUFFIXES.iter().any(|s| name.ends_with(s));
-    }
     let components: Vec<&str> = path.split('/').filter(|c| !c.is_empty()).collect();
     let Some((file_name, dirs)) = components.split_last() else {
         return false;
@@ -3453,42 +3445,6 @@ pub fn redact(snapshot: &mut InspectionSnapshot, _opts: &RedactOptions) {
             }
         }
 
-        // GeneratedTimerUnit.command fields (cron commands converted to timers)
-        for unit in &mut sched.generated_timer_units {
-            all_findings.extend(scan_and_redact_field(
-                &mut unit.command,
-                &unit.source_path,
-                &mut registry,
-            ));
-
-            // GeneratedTimerUnit.service_content — raw unit file text that
-            // may contain secrets in ExecStart= or Environment= lines.
-            if !unit.service_content.is_empty() {
-                let svc_path = format!("generated:{}.service", unit.name);
-                all_findings.extend(scan_and_redact_field(
-                    &mut unit.service_content,
-                    &svc_path,
-                    &mut registry,
-                ));
-            }
-
-            // GeneratedTimerUnit.timer_content — the sibling field of
-            // service_content above, and written to the same place:
-            // `configtree` stages it as
-            // `config/etc/systemd/system/<name>.timer`, which the config
-            // tree COPYs into the image. A `.timer` carries schedule
-            // rather than ExecStart, so the secret density is lower than
-            // a `.service`, but the destination is identical.
-            if !unit.timer_content.is_empty() {
-                let timer_path = format!("generated:{}.timer", unit.name);
-                all_findings.extend(scan_and_redact_field(
-                    &mut unit.timer_content,
-                    &timer_path,
-                    &mut registry,
-                ));
-            }
-        }
-
         // AtJob.command fields
         for at_job in &mut sched.at_jobs {
             all_findings.extend(scan_and_redact_field(
@@ -3879,13 +3835,6 @@ pub fn redact(snapshot: &mut InspectionSnapshot, _opts: &RedactOptions) {
         for job in &sched.cron_jobs {
             if let Some(Crontab::Text(text)) = &job.crontab {
                 post_redaction_content.insert(job.host_path(), text.clone());
-            }
-        }
-        for unit in &sched.generated_timer_units {
-            post_redaction_content.insert(unit.source_path.clone(), unit.command.clone());
-            if !unit.service_content.is_empty() {
-                let svc_path = format!("generated:{}.service", unit.name);
-                post_redaction_content.insert(svc_path, unit.service_content.clone());
             }
         }
         for at_job in &sched.at_jobs {
@@ -7781,7 +7730,6 @@ baseurl = https://cdn.redhat.com
                 "; password=example",
                 0,
             ),
-            ("generated:cron-backup.service", "; password=example", 0),
             (
                 "/etc/systemd/nspawn/example.nspawn",
                 "; password=example",

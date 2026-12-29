@@ -1061,30 +1061,23 @@ mod tests {
             }
         }
 
-        /// A generated file (a cron unit) has no plan entry and keeps
+        /// A generated file (the flatpak service) has no plan entry and keeps
         /// `0644`, and the tarball's directories stay `0755`.
         #[test]
         fn generated_files_and_directories_keep_their_defaults() {
-            use inspectah_core::types::scheduled::{GeneratedTimerUnit, ScheduledTaskSection};
+            use inspectah_core::types::containers::{ContainerSection, FlatpakApp};
             let mut host = Host::new().config("/etc/named.conf", &account("named", 25), 0o640);
-            host.snap.scheduled_tasks = Some(ScheduledTaskSection {
-                generated_timer_units: vec![GeneratedTimerUnit {
-                    name: "backup".into(),
-                    timer_content: "[Timer]\nOnCalendar=daily\n".into(),
-                    service_content: "[Service]\nExecStart=/usr/bin/true\n".into(),
+            host.snap.containers = Some(ContainerSection {
+                flatpak_apps: vec![FlatpakApp {
+                    app_id: "org.example.App".into(),
                     disposition: Disposition::included(),
                     ..Default::default()
                 }],
                 ..Default::default()
             });
             let members = export(&host.snap, &[]);
-            for rel in [
-                "config/etc/systemd/system/backup.timer",
-                "config/etc/systemd/system/backup.service",
-            ] {
-                let (member, _, on_disk) = members[rel];
-                assert_eq!((member, on_disk), (0o644, 0o644), "{rel}");
-            }
+            let (member, _, on_disk) = members["flatpak/flatpak-provision.service"];
+            assert_eq!((member, on_disk), (0o644, 0o644));
 
             let dir = TempDir::new().unwrap();
             let out = dir.path().join("out");

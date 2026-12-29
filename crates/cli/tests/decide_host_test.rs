@@ -432,64 +432,6 @@ fn runtime_updater_excluded_by_decide_host_not_collector() {
     );
 }
 
-/// A generated timer whose cron job the scan excludes is excluded with
-/// the cron job named, at scan.
-#[test]
-fn generated_timer_of_excluded_cron_excluded_at_scan() {
-    use inspectah_core::types::scheduled::{CronJob, GeneratedTimerUnit, ScheduledTaskSection};
-    let mut snap = InspectionSnapshot {
-        scheduled_tasks: Some(ScheduledTaskSection {
-            cron_jobs: vec![
-                CronJob {
-                    path: "etc/cron.d/backup".into(),
-                    disposition: Disposition::excluded(),
-                    ..Default::default()
-                },
-                CronJob {
-                    path: "etc/cron.d/report".into(),
-                    disposition: Disposition::included(),
-                    ..Default::default()
-                },
-            ],
-            generated_timer_units: vec![
-                GeneratedTimerUnit {
-                    name: "cron-backup".into(),
-                    source_path: "etc/cron.d/backup".into(),
-                    disposition: Disposition::Decided {
-                        include: true,
-                        reason: None,
-                        edited: true,
-                    },
-                    ..Default::default()
-                },
-                GeneratedTimerUnit {
-                    name: "cron-report".into(),
-                    source_path: "etc/cron.d/report".into(),
-                    disposition: Disposition::included(),
-                    ..Default::default()
-                },
-            ],
-            ..Default::default()
-        }),
-        ..Default::default()
-    };
-    let exec = inspectah_collect::executor::mock::MockExecutor::new();
-    inspectah_pipeline::orchestrate::finish_scan(&mut snap, &exec);
-    let timers = &snap.scheduled_tasks.as_ref().unwrap().generated_timer_units;
-    assert_eq!(
-        timers[0].disposition,
-        Disposition::Decided {
-            include: false,
-            reason: Some(DefaultReason::CronJobExcluded {
-                cron_job: "etc/cron.d/backup".into()
-            }),
-            edited: true,
-        },
-        "excluded with the cron job named, `edited` kept"
-    );
-    assert_eq!(timers[1].disposition, Disposition::included());
-}
-
 /// `rpm.base_image_only` holds packages the host does not have: no
 /// decision is offered on them.
 #[test]

@@ -924,9 +924,7 @@ enum UnmanagedObservation<'a> {
 // Scheduled task types
 // ---------------------------------------------------------------------------
 
-use crate::types::scheduled::{
-    AtJob, CronJob, Crontab, CrontabProblem, GeneratedTimerUnit, SystemdTimer,
-};
+use crate::types::scheduled::{AtJob, CronJob, Crontab, CrontabProblem, SystemdTimer};
 
 impl AggregateMergeable for CronJob {
     /// The host path this row stages at.
@@ -985,29 +983,6 @@ impl AggregateMergeable for AtJob {
 
     fn identity_key(&self) -> Cow<'_, str> {
         Cow::Borrowed(&self.file)
-    }
-
-    fn aggregate_mut(&mut self) -> &mut Option<AggregatePrevalence> {
-        &mut self.aggregate
-    }
-
-    fn disposition(&self) -> Option<&Disposition> {
-        Some(&self.disposition)
-    }
-
-    fn disposition_mut(&mut self) -> Option<&mut Disposition> {
-        Some(&mut self.disposition)
-    }
-}
-
-impl AggregateMergeable for GeneratedTimerUnit {
-    /// Stages no file.
-    fn destination(&self) -> Option<&str> {
-        None
-    }
-
-    fn identity_key(&self) -> Cow<'_, str> {
-        Cow::Borrowed(&self.name)
     }
 
     fn aggregate_mut(&mut self) -> &mut Option<AggregatePrevalence> {
@@ -3163,18 +3138,11 @@ pub fn merge_scheduled_sections(
         hostnames,
         class,
     );
-    let generated_timer_units = merge_items(
-        collect_items(&sections, |s| &s.generated_timer_units),
-        total_hosts,
-        hostnames,
-        class,
-    );
 
     Some(ScheduledTaskSection {
         cron_jobs,
         systemd_timers,
         at_jobs,
-        generated_timer_units,
     })
 }
 

@@ -1085,7 +1085,7 @@ fn scan_collected(host: UnitHost) -> (InspectionSnapshot, MockExecutor) {
 /// `finish_scan` runs after redaction that a snapshot needs to load: the
 /// defaults (`decide_host`, which writes the machine-state class's) and
 /// the repo ownership pass. The rest of `finish_scan`, the dnf cache pass
-/// and the generated-timer pass, is [`scan_finished`]'s.
+/// and the hidden-character warnings, is [`scan_finished`]'s.
 pub fn scan(host: UnitHost) -> InspectionSnapshot {
     let mut snapshot = scan_unredacted(host);
     redact(&mut snapshot, &RedactOptions::default());

@@ -16,7 +16,6 @@ use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::types::Disposition;
 use inspectah_core::types::config::{ConfigCategory, ConfigFileEntry, ConfigSection};
 use inspectah_core::types::containers::{ContainerSection, FlatpakApp};
-use inspectah_core::types::scheduled::{GeneratedTimerUnit, ScheduledTaskSection};
 use inspectah_core::types::units::{SystemdDropIn, UnitSection};
 use inspectah_pipeline::staging::StagingDir;
 
@@ -52,17 +51,6 @@ fn snapshot() -> InspectionSnapshot {
             unit: "sshd.service".into(),
             path: DROP_IN.into(),
             content: "[Service]\nNice=5\n".into(),
-            disposition: Disposition::included(),
-            ..Default::default()
-        }],
-        ..Default::default()
-    });
-    snap.scheduled_tasks = Some(ScheduledTaskSection {
-        generated_timer_units: vec![GeneratedTimerUnit {
-            name: "cron-backup".into(),
-            timer_content: "[Timer]\nOnCalendar=*-*-* 01:00:00\n".into(),
-            service_content: "[Service]\nExecStart=/bin/true\n".into(),
-            cron_expr: "0 1 * * *".into(),
             disposition: Disposition::included(),
             ..Default::default()
         }],
@@ -119,8 +107,6 @@ fn the_scan_export_and_the_refine_export_stage_the_same_files() {
     let staged = staged_files(scan_tree.path());
     let expected: BTreeSet<String> = [
         "config/etc/app/app.conf",
-        "config/etc/systemd/system/cron-backup.service",
-        "config/etc/systemd/system/cron-backup.timer",
         "drop-ins/etc/systemd/system/sshd.service.d/override.conf",
         "flatpak/flatpak-install.json",
         "flatpak/flatpak-provision.service",
@@ -141,7 +127,6 @@ fn the_scan_export_and_the_refine_export_stage_the_same_files() {
     }
     for line in [
         "COPY drop-ins/etc/systemd/system/ /etc/systemd/system/",
-        "COPY config/etc/systemd/system/ /etc/systemd/system/",
         "COPY flatpak/flatpak-provision.service /etc/systemd/system/flatpak-provision.service",
     ] {
         assert!(scan_cf.contains(line), "{line}:\n{scan_cf}");
@@ -161,9 +146,6 @@ const FLATPAK_UNIT: &str = "/etc/systemd/system/flatpak-provision.service";
 const FLATPAK_STAGED: &str = "flatpak/flatpak-provision.service";
 const FLATPAK_COPY: &str =
     "COPY flatpak/flatpak-provision.service /etc/systemd/system/flatpak-provision.service";
-const CRON_TIMER: &str = "/etc/systemd/system/cron-backup.timer";
-const CRON_SERVICE: &str = "/etc/systemd/system/cron-backup.service";
-
 /// A file under `path` as a directory, which conflicts with a file at it.
 fn child_of(path: &str) -> String {
     format!("{path}/extra.conf")
@@ -188,27 +170,6 @@ fn with_flatpak(snap: &mut InspectionSnapshot) {
             remote: "flathub".into(),
             remote_url: "https://dl.flathub.org/repo/".into(),
             branch: "stable".into(),
-            disposition: Disposition::included(),
-            ..Default::default()
-        }],
-        ..Default::default()
-    });
-}
-
-/// A generated `cron-backup` unit from a cron entry with `cron_expr`: a
-/// timer and its service, or the service alone for `@reboot`.
-fn with_cron(snap: &mut InspectionSnapshot, cron_expr: &str) {
-    let timer = if cron_expr == "@reboot" {
-        ""
-    } else {
-        "[Timer]\nOnCalendar=*-*-* 01:00:00\n"
-    };
-    snap.scheduled_tasks = Some(ScheduledTaskSection {
-        generated_timer_units: vec![GeneratedTimerUnit {
-            name: "cron-backup".into(),
-            timer_content: timer.into(),
-            service_content: "[Service]\nExecStart=/bin/true\n".into(),
-            cron_expr: cron_expr.into(),
             disposition: Disposition::included(),
             ..Default::default()
         }],
@@ -264,55 +225,5 @@ fn a_withheld_flatpak_service_is_neither_copied_nor_enabled() {
             unit_hosts::acts(&cf, "enable", "flatpak-provision.service"),
             "{route}:\n{cf}"
         );
-    }
-}
-
-/// What a case adds to the snapshot.
-type AddUnits = fn(&mut InspectionSnapshot);
-
-/// A scheduled unit whose file the stager withholds is not enabled: a
-/// generated timer withheld itself, a generated timer whose paired service
-/// is withheld, and an `@reboot` service. Each on both routes, with the
-/// withheld file named. Reversed control: with the conflict removed, the
-/// same unit is enabled.
-#[test]
-fn a_withheld_scheduled_unit_is_not_enabled() {
-    let cases: [(&str, &str, &str, AddUnits); 3] = [
-        ("generated timer", CRON_TIMER, "cron-backup.timer", |s| {
-            with_cron(s, "0 1 * * *")
-        }),
-        (
-            "the generated timer's service",
-            CRON_SERVICE,
-            "cron-backup.timer",
-            |s| with_cron(s, "0 1 * * *"),
-        ),
-        (
-            "@reboot service",
-            CRON_SERVICE,
-            "cron-backup.service",
-            |s| with_cron(s, "@reboot"),
-        ),
-    ];
-    for (label, withheld, unit, with) in cases {
-        let conflict = child_of(withheld);
-        let snap = units_snapshot(&[&conflict], with);
-        for (route, tree) in both_exports(&snap) {
-            let cf = containerfile(tree.path());
-            assert!(fixme_names(&cf, withheld), "{label}, {route}:\n{cf}");
-            assert!(
-                unit_hosts::in_no_systemctl_instruction(&cf, unit),
-                "{label}, {route}: {unit} is enabled:\n{cf}"
-            );
-        }
-
-        let snap = units_snapshot(&[], with);
-        for (route, tree) in both_exports(&snap) {
-            let cf = containerfile(tree.path());
-            assert!(
-                unit_hosts::acts(&cf, "enable", unit),
-                "{label}, {route}: control:\n{cf}"
-            );
-        }
     }
 }

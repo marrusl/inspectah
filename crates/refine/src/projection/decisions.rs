@@ -192,9 +192,6 @@ fn declined_generated_views(plan: &UnitPlan) -> Vec<DeclinedGeneratedView> {
         .iter()
         .map(|decline| DeclinedGeneratedView {
             row: match &decline.source {
-                GeneratedSource::Cron { name } => {
-                    GeneratedRowView::Scheduled { name: name.clone() }
-                }
                 GeneratedSource::FlatpakProvisioning => GeneratedRowView::Flatpak,
             },
             unit: decline.unit.clone(),

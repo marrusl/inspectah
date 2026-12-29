@@ -315,13 +315,6 @@
     },
     {
       "message": {
-        "kind": "cron_job_excluded",
-        "cron_job": "logrotate"
-      },
-      "sentence": "This timer was generated from the cron job logrotate, which is excluded."
-    },
-    {
-      "message": {
         "kind": "unwritable_kernel_argument"
       },
       "sentence": "A value of this argument holds an unclosed double quote, so written beside other arguments it would take them into its value."

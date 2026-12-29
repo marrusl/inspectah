@@ -60,34 +60,6 @@
 </table>
 {% endif %}
 
-{% if generated_timers | length > 0 %}
-<h4>Generated Timer Units ({{ generated_timers | length }})</h4>
-<table class="report-table" data-filterable="scheduled-tasks">
-  <thead>
-    <tr>
-      <th>Name</th>
-      <th>Cron Expression</th>
-      <th>Decision</th>
-      {% if has_sched_reasons %}
-      <th>Reason</th>
-      {% endif %}
-    </tr>
-  </thead>
-  <tbody>
-    {% for gt in generated_timers %}
-    <tr>
-      <td>{{ gt.name }}</td>
-      <td><code>{{ gt.cron_expr }}</code></td>
-      <td>{{ gt.decision }}</td>
-      {% if has_sched_reasons %}
-      <td>{{ gt.reason or "" }}</td>
-      {% endif %}
-    </tr>
-    {% endfor %}
-  </tbody>
-</table>
-{% endif %}
-
 {% if at_jobs | length > 0 %}
 <h4>At Jobs ({{ at_jobs | length }})</h4>
 <table class="report-table" data-filterable="scheduled-tasks">

@@ -2656,53 +2656,47 @@ fn the_first_failing_rule_decides() {
     );
 }
 
-/// The generated `cron-backup` pair of one cron entry.
-fn with_generated_cron_backup(mut snap: InspectionSnapshot) -> InspectionSnapshot {
-    use inspectah_core::types::scheduled::GeneratedTimerUnit;
-    snap.scheduled_tasks
+/// `snap` with one included flatpak application, so the provisioning
+/// service is generated.
+fn with_flatpak(mut snap: InspectionSnapshot) -> InspectionSnapshot {
+    use inspectah_core::types::containers::FlatpakApp;
+    snap.containers
         .get_or_insert_default()
-        .generated_timer_units
-        .push(GeneratedTimerUnit {
-            name: "cron-backup".into(),
-            cron_expr: "0 2 * * *".into(),
-            timer_content: "[Timer]\nOnCalendar=daily\n".into(),
-            service_content: "[Service]\nExecStart=/usr/bin/backup\n".into(),
+        .flatpak_apps
+        .push(FlatpakApp {
+            app_id: "org.example.App".into(),
             disposition: Disposition::included(),
             ..Default::default()
         });
     snap
 }
 
-/// What lands at each path of the generated `cron-backup` pair, and why
-/// each file there is withheld.
-fn cron_backup_paths(
+/// The provisioning service inspectah generates, and its path.
+const PROVISION: &str = "flatpak-provision.service";
+const PROVISION_PATH: &str = "/etc/systemd/system/flatpak-provision.service";
+
+/// What lands at the generated service's path, and why each file there is
+/// withheld.
+fn at_provision_path(
     snap: &InspectionSnapshot,
-) -> Vec<(
+) -> (
     Option<inspectah_pipeline::render::configtree::StagedFileKind>,
-    Vec<String>,
-)> {
+    Vec<&'static str>,
+) {
     use inspectah_pipeline::render::configtree::Destination;
     let staged = staged_writes(snap);
-    [
-        "/etc/systemd/system/cron-backup.timer",
-        "/etc/systemd/system/cron-backup.service",
-    ]
-    .into_iter()
-    .map(|path| {
-        let dest = Destination::new(path).expect("a destination");
-        let why = staged
-            .withheld
-            .iter()
-            .filter(|(at, _, _)| *at == dest)
-            .map(|(_, _, why)| why.name().to_owned())
-            .collect();
-        (staged.writes.get(&dest).map(|w| w.source), why)
-    })
-    .collect()
+    let dest = Destination::new(PROVISION_PATH).expect("a destination");
+    let why = staged
+        .withheld
+        .iter()
+        .filter(|(at, _, _)| *at == dest)
+        .map(|(_, _, why)| why.name())
+        .collect();
+    (staged.writes.get(&dest).map(|w| w.source), why)
 }
 
-/// The reason a generated request is declined for when a collected unit
-/// with a row, `name`, has one of its files' names.
+/// The reason the generated request is declined for when a collected unit
+/// with a row, `name`, has its name.
 fn row_collision(name: &str) -> OmissionReason {
     OmissionReason::GeneratedNameCollision {
         name: name.to_owned().try_into().expect("a unit name"),
@@ -2720,59 +2714,49 @@ fn generated_declined_of(snap: &InspectionSnapshot) -> Vec<(String, OmissionReas
 }
 
 /// § 10.2 rules 1 and 4 with a generated unit of the masked unit's name: a
-/// zero-length masked `cron-backup.timer` is withheld (rule 1), and the
-/// generated pair of that name is withheld for the collision, so nothing
-/// lands at the path, the mask is planned, and the generated request is
-/// declined with `GeneratedNameCollision`. Control: the same mask with no
-/// generated timer is planned the same way and nothing is declined.
+/// zero-length masked `flatpak-provision.service` is withheld (rule 1), and
+/// the generated service is withheld for the collision, so nothing lands at
+/// the path, the mask is planned, and the generated request is declined
+/// with `GeneratedNameCollision`. Control: the same mask with no flatpak is
+/// planned the same way and nothing is declined.
 #[test]
 fn a_masked_unit_withholds_a_generated_unit_of_its_name() {
     use inspectah_pipeline::render::configtree::StagedFileKind;
-    const UNIT: &str = "cron-backup.timer";
-    const PATH: &str = "/etc/systemd/system/cron-backup.timer";
     let masked = || {
         units_snapshot(
-            vec![change_with(UNIT, UnitFragment::Absent, UnitState::Masked)],
-            vec![(PATH, "")],
+            vec![change_with(
+                PROVISION,
+                UnitFragment::Absent,
+                UnitState::Masked,
+            )],
+            vec![(PROVISION_PATH, "")],
         )
     };
-    let mask_lines = [format!("RUN systemctl mask -- {UNIT}")];
+    let mask_lines = [format!("RUN systemctl mask -- {PROVISION}")];
 
-    let with_generated = with_generated_cron_backup(masked());
+    let with_generated = with_flatpak(masked());
     assert_eq!(
-        cron_backup_paths(&with_generated),
-        [
-            (
-                None,
-                vec![
-                    "GeneratedNameCollision".to_owned(),
-                    "ZeroLengthUnitFile".to_owned()
-                ]
-            ),
-            (None, vec!["GeneratedNameCollision".to_owned()]),
-        ]
+        at_provision_path(&with_generated),
+        (None, vec!["GeneratedNameCollision", "ZeroLengthUnitFile"])
     );
     assert_eq!(render(&with_generated).lines, mask_lines);
     assert_eq!(
         generated_declined_of(&with_generated),
-        [(UNIT.to_owned(), row_collision(UNIT))]
+        [(PROVISION.to_owned(), row_collision(PROVISION))]
     );
 
     let control = masked();
     assert_eq!(
-        cron_backup_paths(&control),
-        [
-            (None, vec!["ZeroLengthUnitFile".to_owned()]),
-            (None, vec![])
-        ]
+        at_provision_path(&control),
+        (None, vec!["ZeroLengthUnitFile"])
     );
     assert_eq!(render(&control).lines, mask_lines);
     assert!(generated_declined_of(&control).is_empty());
 
-    // The same generated timer with the collision removed, the mask row and
-    // its file excluded: the generated pair is staged and its request
+    // The same flatpak with the collision removed, the mask row and its
+    // file excluded: the generated service is staged and its request
     // planned, so the collision, not the request, made the difference.
-    let mut released = with_generated_cron_backup(masked());
+    let mut released = with_flatpak(masked());
     for sc in &mut released.units.as_mut().expect("units").state_changes {
         sc.disposition = Disposition::excluded();
     }
@@ -2780,73 +2764,68 @@ fn a_masked_unit_withholds_a_generated_unit_of_its_name() {
         f.disposition = Disposition::excluded();
     }
     assert_eq!(
-        cron_backup_paths(&released),
-        [
-            (Some(StagedFileKind::GeneratedUnit), vec![]),
-            (Some(StagedFileKind::GeneratedUnit), vec![])
-        ]
+        at_provision_path(&released),
+        (Some(StagedFileKind::FlatpakService), vec![])
     );
     assert!(generated_declined_of(&released).is_empty());
     assert!(
         plan_units(&released, &staged_writes(&released), &Default::default())
-            .scheduled
+            .workloads
             .iter()
-            .any(|p| p.name().as_str() == UNIT),
+            .any(|p| p.name().as_str() == PROVISION),
         "the generated request is planned"
     );
 }
 
 /// An imported `Local` row, a zero-length config entry at its path, and a
 /// generated unit of its name: rule 1 withholds the zero-length file, the
-/// generated pair is withheld for the collision and its request declined,
-/// and the row's enable is omitted as `UnitFileNotStaged`, so no enable
-/// acts on a file nobody recorded. Control: the row's file with content is
-/// staged and the enable is planned, with the generated request declined
-/// all the same.
+/// generated service is withheld for the collision and its request
+/// declined, and the row's enable is omitted as `UnitFileNotStaged`, so no
+/// enable acts on a file nobody recorded. Control: the row's file with
+/// content is staged and the enable is planned, with the generated request
+/// declined all the same.
 #[test]
 fn an_imported_local_row_over_a_mask_file_is_not_enabled_against_a_generated_file() {
-    const UNIT: &str = "cron-backup.timer";
-    const PATH: &str = "/etc/systemd/system/cron-backup.timer";
     let snap = |content: &str| {
-        with_generated_cron_backup(units_snapshot(
-            vec![change_with(UNIT, local(UNIT), UnitState::Enabled)],
-            vec![(PATH, content)],
+        with_flatpak(units_snapshot(
+            vec![change_with(PROVISION, local(PROVISION), UnitState::Enabled)],
+            vec![(PROVISION_PATH, content)],
         ))
     };
 
     let empty = snap("");
-    assert_eq!(cron_backup_paths(&empty)[0].0, None, "nothing lands");
+    assert_eq!(at_provision_path(&empty).0, None, "nothing lands");
     assert_eq!(
         declined_of(&empty),
         [(
-            UNIT.to_owned(),
+            PROVISION.to_owned(),
             UnitAction::Enable,
             OmissionReason::UnitFileNotStaged
         )]
     );
     assert!(
-        in_no_systemctl_instruction(&render(&empty).lines, UNIT),
+        in_no_systemctl_instruction(&render(&empty).lines, PROVISION),
         "{:?}",
         render(&empty).lines
     );
     assert_eq!(
         generated_declined_of(&empty),
-        [(UNIT.to_owned(), row_collision(UNIT))]
+        [(PROVISION.to_owned(), row_collision(PROVISION))]
     );
 
-    let control = snap("[Timer]\nOnCalendar=weekly\n");
+    let control = snap("[Service]\nExecStart=/usr/bin/true\n");
     assert_eq!(
-        cron_backup_paths(&control)[0].0,
+        at_provision_path(&control).0,
         Some(inspectah_pipeline::render::configtree::StagedFileKind::ConfigFile)
     );
     assert!(declined_of(&control).is_empty());
     assert_eq!(
         render(&control).lines,
-        [format!("RUN systemctl enable -- {UNIT}")]
+        [format!("RUN systemctl enable -- {PROVISION}")]
     );
     assert_eq!(
         generated_declined_of(&control),
-        [(UNIT.to_owned(), row_collision(UNIT))]
+        [(PROVISION.to_owned(), row_collision(PROVISION))]
     );
 }
 

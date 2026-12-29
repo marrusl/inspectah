@@ -1679,7 +1679,7 @@ fn render_services_sections(
     // Scheduled Tasks
     if let Some(st) = &snap.scheduled_tasks {
         let cron_count = st.cron_jobs.len();
-        let timer_count = st.systemd_timers.len() + st.generated_timer_units.len();
+        let timer_count = st.systemd_timers.len();
         let at_count = st.at_jobs.len();
 
         if cron_count > 0 || timer_count > 0 || at_count > 0 {
@@ -1688,21 +1688,6 @@ fn render_services_sections(
             lines.push(format!("- **Cron jobs:** {cron_count}"));
             lines.push(format!("- **Systemd timers:** {timer_count}"));
             lines.push(format!("- **At jobs:** {at_count}"));
-
-            let reboot_count = st
-                .generated_timer_units
-                .iter()
-                .filter(|g| g.cron_expr == "@reboot")
-                .count();
-            if reboot_count > 0 {
-                lines.push(String::new());
-                lines.push(format!(
-                    "**Warning:** {} `@reboot` cron job(s) detected. These cannot be converted \
-                     to systemd timers and require manual handling \
-                     (boot-triggered oneshot service).",
-                    reboot_count
-                ));
-            }
             lines.push(String::new());
         }
     }

@@ -205,12 +205,6 @@ pub fn build_filter_data(snap: &InspectionSnapshot) -> ReportFilterData {
                     kind: "systemd_timer".to_string(),
                 });
             }
-            for t in &sched.generated_timer_units {
-                items.push(FilterableScheduled {
-                    name: t.name.clone(),
-                    kind: "generated_timer".to_string(),
-                });
-            }
             for a in &sched.at_jobs {
                 items.push(FilterableScheduled {
                     name: a.command.clone(),

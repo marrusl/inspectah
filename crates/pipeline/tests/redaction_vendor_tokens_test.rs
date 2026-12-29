@@ -14,7 +14,7 @@ use inspectah_core::types::containers::{ComposeFile, ContainerSection, QuadletUn
 use inspectah_core::types::kernelboot::KernelBootSection;
 use inspectah_core::types::network::NetworkSection;
 use inspectah_core::types::nonrpm::{NonRpmItem, NonRpmSoftwareSection};
-use inspectah_core::types::scheduled::{GeneratedTimerUnit, ScheduledTaskSection};
+use inspectah_core::types::scheduled::{CronJob, Crontab, ScheduledTaskSection};
 use inspectah_core::types::users::UserGroupSection;
 use inspectah_pipeline::redaction::engine::{RedactOptions, redact};
 use inspectah_pipeline::render::render_all;
@@ -233,15 +233,9 @@ fn no_vendor_token_survives_in_any_field() {
                 ),
             ],
         });
-        let cron = format!("/usr/bin/fetch -H \"{}\"", plant("CRON"));
+        let cron = format!("@daily /usr/bin/fetch -H \"{}\"\n", plant("CRON"));
         snapshot.scheduled_tasks = Some(ScheduledTaskSection {
-            generated_timer_units: vec![GeneratedTimerUnit {
-                name: "cron-fetch".into(),
-                service_content: format!("[Service]\nExecStart={cron}\n"),
-                command: cron,
-                source_path: "etc/cron.d/fetch".into(),
-                ..Default::default()
-            }],
+            cron_jobs: vec![CronJob::personal("alice", Crontab::Text(cron))],
             ..Default::default()
         });
         snapshot.containers = Some(ContainerSection {
@@ -308,8 +302,7 @@ fn no_vendor_token_survives_in_any_field() {
             "/etc/myapp/app.conf",
             "/etc/myapp/old.conf",
             "/etc/systemd/system/agent.service",
-            "etc/cron.d/fetch",
-            "generated:cron-fetch.service",
+            "/var/spool/cron/alice",
             "/etc/containers/systemd/web.container",
             "/opt/stack/compose.yaml",
             "/opt/app/.env",
@@ -1009,15 +1002,9 @@ fn no_value_after_a_credential_flag_survives() {
                 ),
             ],
         });
-        let cron = format!("/usr/bin/agent {}", plant("CRON"));
+        let cron = format!("@daily /usr/bin/agent {}\n", plant("CRON"));
         snapshot.scheduled_tasks = Some(ScheduledTaskSection {
-            generated_timer_units: vec![GeneratedTimerUnit {
-                name: "cron-agent".into(),
-                service_content: format!("[Service]\nExecStart={cron}\n"),
-                command: cron,
-                source_path: "etc/cron.d/agent".into(),
-                ..Default::default()
-            }],
+            cron_jobs: vec![CronJob::personal("alice", Crontab::Text(cron))],
             ..Default::default()
         });
         snapshot.containers = Some(ContainerSection {

@@ -68,8 +68,6 @@ pub enum DefaultReason {
     EntryKindsDiffer,
     /// A repo file or key the repo ownership reconciliation excludes.
     RepoOwnership { cause: RepoOwnershipCause },
-    /// A generated timer whose cron job is excluded.
-    CronJobExcluded { cron_job: String },
     /// A fleet kernel argument whose winning value no spelling can write
     /// beside other arguments: an occurrence holds an odd number of `"`,
     /// which reads to the end of any line (spec § 6.6).
@@ -100,7 +98,6 @@ impl DefaultReason {
             | Self::StockTunedProfile
             | Self::EntryKindsDiffer
             | Self::RepoOwnership { .. }
-            | Self::CronJobExcluded { .. }
             | Self::UnwritableKernelArgument => OverrideLevel::Plain,
         }
     }

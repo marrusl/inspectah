@@ -16,8 +16,8 @@ use inspectah_core::types::redaction::{DetectionMethod, RedactionFinding, Redact
 use inspectah_core::types::nonrpm::{FileType, PayloadRedaction, UncheckedPayload};
 
 use super::configtree::{
-    Destination, ETC_UNIT_DIR, KARGS_PATH, owed_kernel_arguments, staged_quadlets,
-    staged_unit_file, staged_writes, unmanaged_file_withheld,
+    Destination, KARGS_PATH, owed_kernel_arguments, staged_quadlets, staged_writes,
+    unmanaged_file_withheld,
 };
 use super::crontabs::{CrontabPlan, crontab_user};
 use super::machine_state::class_rows;
@@ -35,10 +35,6 @@ const FSTAB_PATH: &str = "/etc/fstab";
 const YUM_REPOS_DIR: &str = "/etc/yum.repos.d/";
 /// The prefix redaction gives a running container's environment.
 const CONTAINER_PREFIX: &str = "container:";
-/// The prefix redaction gives a unit the scheduled section generates from
-/// a cron entry: `generated:<name>.service` or `generated:<name>.timer`.
-const GENERATED_UNIT_PREFIX: &str = "generated:";
-
 /// How to supply the real value of one file's redactions at deploy time:
 /// the one line under each file heading.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -329,16 +325,8 @@ impl Carriage {
         }
     }
 
-    /// Whether the export stages the file at `key`. A unit generated from
-    /// a cron entry is recorded under its `generated:` label, and is
-    /// looked up at the destination the stager gives it.
+    /// Whether the export stages the file at `key`.
     fn is_carried(&self, key: &str) -> bool {
-        if let Some(file) = key.strip_prefix(GENERATED_UNIT_PREFIX) {
-            return file
-                .rsplit_once('.')
-                .and_then(|(name, suffix)| staged_unit_file(name, suffix))
-                .is_some_and(|file| self.carried.contains(&format!("{ETC_UNIT_DIR}/{file}")));
-        }
         self.carried.contains(key)
             || self
                 .unmanaged
@@ -911,58 +899,6 @@ mod tests {
         usr.carried.insert("/usr/lib/app/app.conf".into());
         let f = finding("/usr/lib/app/app.conf", "pattern", RedactionKind::Inline);
         assert_eq!(usr.advice(&f.path, &[&f]), SupplyAdvice::CarriedInUsr);
-    }
-
-    /// A unit generated from a cron entry is recorded under its
-    /// `generated:` label and staged under `/etc/systemd/system`: when
-    /// the unit is included the label resolves to that destination and
-    /// reads as carried; when it is excluded nothing stages it, and the
-    /// line says so without claiming where the value is.
-    #[test]
-    fn test_supply_advice_for_a_generated_unit() {
-        use inspectah_core::types::Disposition;
-        use inspectah_core::types::scheduled::{GeneratedTimerUnit, ScheduledTaskSection};
-        let with_unit = |disposition: Disposition| {
-            let mut snap = InspectionSnapshot::new();
-            snap.scheduled_tasks = Some(ScheduledTaskSection {
-                generated_timer_units: vec![GeneratedTimerUnit {
-                    name: "cron-backup".into(),
-                    timer_content: "[Timer]\nOnCalendar=daily\n".into(),
-                    service_content: "[Service]\nExecStart=/usr/bin/backup \
-                                      --password=REDACTED_PASSWORD_1\n"
-                        .into(),
-                    disposition,
-                    ..Default::default()
-                }],
-                ..Default::default()
-            });
-            Carriage::of(&snap)
-        };
-        let svc = finding(
-            "generated:cron-backup.service",
-            "pattern",
-            RedactionKind::Inline,
-        );
-        let flagged = finding(
-            "generated:cron-backup.timer",
-            "pattern",
-            RedactionKind::Flagged,
-        );
-        let included = with_unit(Disposition::included());
-        assert_eq!(
-            included.advice(&group_key(&svc.path), &[&svc]),
-            SupplyAdvice::Carried
-        );
-        assert_eq!(
-            included.advice(&group_key(&flagged.path), &[&flagged]),
-            SupplyAdvice::ReviewOnly { carried: true }
-        );
-        let excluded = with_unit(Disposition::excluded());
-        assert_eq!(
-            excluded.advice(&group_key(&svc.path), &[&svc]),
-            SupplyAdvice::Unmatched
-        );
-        assert!(!SupplyAdvice::Unmatched.line("").contains("Not copied"));
     }
 
     /// A file with only flagged findings says it ships as the host had it

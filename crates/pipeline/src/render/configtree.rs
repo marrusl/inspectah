@@ -10,7 +10,6 @@
 //!   included, are `snap.config.files` entries, written on their own
 //!   decision)
 //! - Systemd drop-ins (both config/ and drop-ins/)
-//! - Generated timer units
 //! - Quadlet units
 //! - Flatpak manifests + provisioning service
 //! - Non-RPM env files
@@ -36,6 +35,7 @@ use super::mount_rename::{MountDecision, mount_renames};
 use super::ownership::{OwnershipPlan, withheld_file_mode};
 use super::safety::{BareWord, canonical_spelling, has_line_break_or_control};
 use super::selinux::SELINUX_CONFIG;
+use super::unit_plan::flatpak_service_unit;
 use super::users::toml_string;
 use crate::archive::is_single_normal_component;
 
@@ -109,9 +109,7 @@ pub enum WithheldWhy {
     Conflict { other: Destination },
     /// A unit inspectah generates has the name of a collected unit,
     /// `unit`, the file of the generated unit that collides; `reserved_by`
-    /// says where the reservation of that name came from (§ 10.2 item 3). Every file of the
-    /// generated unit is withheld, the paired service of a generated timer
-    /// included.
+    /// says where the reservation of that name came from (§ 10.2 item 3).
     GeneratedNameCollision {
         unit: UnitName,
         reserved_by: Reservation,
@@ -512,8 +510,8 @@ fn write_staged(path: &Path, content: &str) -> Result<(), RenderError> {
 }
 
 /// The mode of a staged file the ownership plan has no entry for:
-/// content inspectah generates (cron units, the kargs file, the flatpak
-/// provisioning service), which no host mode governs.
+/// content inspectah generates (the kargs file, the flatpak provisioning
+/// service), which no host mode governs.
 const GENERATED_FILE_MODE: u32 = 0o644;
 
 /// Writes the stager's decision under the export, and never over or
@@ -714,12 +712,9 @@ pub fn quadlet_destination(unit: &QuadletUnit) -> Option<Destination> {
     Destination::new(&format!("{QUADLET_DIR}/{}", unit.name)).ok()
 }
 
-/// The file name a scheduled-task unit is staged under in
-/// `config/etc/systemd/system/`, or `None` when the name is refused: an
-/// absolute name or one with `..` would leave that directory.
-///
-/// [`staged_writes`] and the Containerfile renderer both ask this, so the
-/// renderer never enables a unit under a name the stager refused.
+/// The file name of the unit `name.suffix` in `/etc/systemd/system`, or
+/// `None` when the name is refused: an absolute name or one with `..`
+/// would leave that directory.
 pub(crate) fn staged_unit_file(name: &str, suffix: &str) -> Option<String> {
     let file = format!("{name}.{suffix}");
     is_single_normal_component(&file).then_some(file)
@@ -736,9 +731,6 @@ pub enum StagedFileKind {
     GpgKey,
     FirewallZone,
     DropIn,
-    /// A `.timer` or `.service` the scheduled section generates from a
-    /// cron entry.
-    GeneratedUnit,
     /// The flatpak provisioning service inspectah generates.
     FlatpakService,
     /// The kernel arguments file inspectah generates from the host's
@@ -764,7 +756,6 @@ impl StagedFileKind {
             Self::GpgKey => "GPG key",
             Self::FirewallZone => "firewall zone",
             Self::DropIn => "unit drop-in",
-            Self::GeneratedUnit => "generated unit",
             Self::FlatpakService => "flatpak provisioning service",
             Self::KargsFile => "kernel arguments file",
             Self::UnmanagedFile => "unmanaged file",
@@ -780,14 +771,6 @@ impl StagedFileKind {
     /// included config twin cannot outvote it.
     fn is_inventory_record(self) -> bool {
         matches!(self, Self::FirewallZone)
-    }
-
-    /// Whether inspectah generates the file from its own template: a
-    /// unit the scheduled section converts from cron, or the flatpak
-    /// provisioning service. The generated kargs file is not one: it is
-    /// decided like a collected offer.
-    fn is_generated_unit(self) -> bool {
-        matches!(self, Self::GeneratedUnit | Self::FlatpakService)
     }
 
     /// Whether a file of this kind is staged under `config/` at its
@@ -825,34 +808,12 @@ impl<'a> Offer<'a> {
             content: Cow::Borrowed(content),
         }
     }
-
-    /// A scheduled-section unit `name.suffix` under `/etc/systemd/system`,
-    /// unless its body is empty (an `@reboot` entry has no timer) or
-    /// [`staged_unit_file`] refuses its name. The Containerfile names a
-    /// refused name in a FIXME where it would have enabled the unit.
-    fn scheduled_unit(
-        kind: StagedFileKind,
-        name: &str,
-        suffix: &str,
-        content: &'a str,
-    ) -> Option<Self> {
-        if content.is_empty() {
-            return None;
-        }
-        let file = staged_unit_file(name, suffix)?;
-        Some(Self {
-            kind,
-            path: Cow::Owned(format!("{ETC_UNIT_DIR}/{file}")),
-            content: Cow::Borrowed(content),
-        })
-    }
 }
 
 /// Every file a section offers the export, in section order: the
 /// included config files, repo files, GPG keys, firewall zones and
-/// drop-ins at their own paths; the units the scheduled section generates
-/// from cron entries, under `/etc/systemd/system`; the kargs file at
-/// [`KARGS_PATH`]; and the flatpak provisioning service.
+/// drop-ins at their own paths; the kargs file at [`KARGS_PATH`]; and the
+/// flatpak provisioning service.
 ///
 /// A local timer's files are not offered here: each is a config entry, or
 /// a drop-in row when it shadows a vendor timer, and its row is its one
@@ -901,27 +862,6 @@ fn offers(snap: &InspectionSnapshot) -> Vec<Offer<'_>> {
                 .map(|d| Offer::borrowed(StagedFileKind::DropIn, &d.path, &d.content)),
         );
     }
-    if let Some(st) = &snap.scheduled_tasks {
-        use StagedFileKind::GeneratedUnit;
-        for u in st
-            .generated_timer_units
-            .iter()
-            .filter(|u| u.disposition.is_included())
-        {
-            out.extend(Offer::scheduled_unit(
-                GeneratedUnit,
-                &u.name,
-                "timer",
-                &u.timer_content,
-            ));
-            out.extend(Offer::scheduled_unit(
-                GeneratedUnit,
-                &u.name,
-                "service",
-                &u.service_content,
-            ));
-        }
-    }
     if let Some(content) = snap.kernel_boot.as_ref().and_then(kargs_toml) {
         out.push(Offer {
             kind: StagedFileKind::KargsFile,
@@ -944,50 +884,6 @@ fn offers(snap: &InspectionSnapshot) -> Vec<Offer<'_>> {
         }
     }
     out
-}
-
-/// The files of each unit inspectah generates, by unit: for each included
-/// cron unit its timer and paired service (or an `@reboot` service alone),
-/// and the flatpak provisioning service. Two cron units of one name share
-/// their destinations, and so their group. A file whose name is refused
-/// is in no group: it is never offered.
-fn generated_unit_groups(snap: &InspectionSnapshot) -> Vec<Vec<Destination>> {
-    let mut groups: Vec<Vec<Destination>> = Vec::new();
-    if let Some(st) = &snap.scheduled_tasks {
-        for u in st
-            .generated_timer_units
-            .iter()
-            .filter(|u| u.disposition.is_included())
-        {
-            let files: Vec<Destination> =
-                [("timer", &u.timer_content), ("service", &u.service_content)]
-                    .into_iter()
-                    .filter_map(|(suffix, content)| {
-                        Offer::scheduled_unit(
-                            StagedFileKind::GeneratedUnit,
-                            &u.name,
-                            suffix,
-                            content,
-                        )
-                    })
-                    .filter_map(|offer| Destination::new(&offer.path).ok())
-                    .collect();
-            if !files.is_empty() && !groups.contains(&files) {
-                groups.push(files);
-            }
-        }
-    }
-    let flatpak_included = snap.containers.as_ref().is_some_and(|c| {
-        c.flatpak_apps
-            .iter()
-            .any(|app| app.disposition.is_included())
-    });
-    if flatpak_included
-        && let Ok(dest) = Destination::new(&format!("{ETC_UNIT_DIR}/{FLATPAK_SERVICE}"))
-    {
-        groups.push(vec![dest]);
-    }
-    groups
 }
 
 /// The image paths of the units collected from the host, as § 10.2's
@@ -1049,34 +945,6 @@ fn collected_unit_paths(
     paths
 }
 
-/// Every file of a generated unit whose name a collected unit shares, and
-/// why it is withheld (§ 10.2): [`WithheldWhy::GeneratedNameCollision`]
-/// naming the collected unit, or a [`WithheldWhy::Conflict`] with the
-/// collected path when its file name is not a unit name.
-fn generated_name_collisions(
-    groups: &[Vec<Destination>],
-    collected: &BTreeMap<Destination, Reservation>,
-) -> BTreeMap<Destination, WithheldWhy> {
-    let mut out = BTreeMap::new();
-    for files in groups {
-        let Some((hit, reserved_by)) = files
-            .iter()
-            .find_map(|dest| collected.get(dest).map(|by| (dest, *by)))
-        else {
-            continue;
-        };
-        let file_name = hit.as_str().rsplit('/').next().unwrap_or_default();
-        let why = match UnitName::try_from(file_name.to_owned()) {
-            Ok(unit) => WithheldWhy::GeneratedNameCollision { unit, reserved_by },
-            Err(_) => WithheldWhy::Conflict { other: hit.clone() },
-        };
-        for dest in files {
-            out.entry(dest.clone()).or_insert_with(|| why.clone());
-        }
-    }
-    out
-}
-
 /// The stager's decision: every file the export writes, keyed by where it
 /// lands in the image, and every offered file it withholds or refuses.
 ///
@@ -1086,29 +954,25 @@ fn generated_name_collisions(
 /// 2. A config entry at a destination another section carries
 ///    ([`owned_elsewhere`]) is left to that section. Where a file lives is
 ///    never proof that another section carries it.
-/// 3. A unit inspectah generates whose name is also a collected unit's
+/// 3. The flatpak provisioning service, when a collected unit has its name
 ///    (an included state change, an included config entry or drop-in row
 ///    at its path, or an inventory entry or mount finding with no state
-///    change, [`collected_unit_paths`]) has every file withheld as
-///    `GeneratedNameCollision`, the paired service of a generated timer
-///    included (§ 10.2). So a generated file never replaces the host's
-///    own, and none lands beside it. The plan declines the generated
-///    unit's request for the same reason.
+///    change, [`collected_unit_paths`]), is withheld as
+///    `GeneratedNameCollision` (§ 10.2). So a generated file never
+///    replaces the host's own. The plan declines the generated unit's
+///    request for the same reason.
 /// 4. A file two sections record: the config walk and the repo, GPG key
 ///    or firewall inventory record one host file twice. Where a config
 ///    entry is offered at the destination, the repo file, GPG key or
 ///    firewall zone offer yields to it: the included config entry's
 ///    content is the write. On a fleet aggregate that is the variant whose
 ///    entry is included, which refine keeps to the selected one.
-/// 5. Two cron units of one name (one cron file with two entries) offer
-///    one destination twice: the last one is the write, as the stager has
-///    always written them.
-/// 6. Offers at one destination with the same content are one write.
+/// 5. Offers at one destination with the same content are one write.
 ///    Offers with different contents at one destination, and a
 ///    destination another offer needs as a directory, are a `Conflict`:
 ///    every file there is withheld, so neither silently replaces or
 ///    blocks the other.
-/// 7. A zero-length file directly in `/etc/systemd/system` named as a
+/// 6. A zero-length file directly in `/etc/systemd/system` named as a
 ///    unit is a mask, and is withheld as `ZeroLengthUnitFile` whichever
 ///    section offered it (§ 10.2 rule 1).
 ///
@@ -1192,7 +1056,6 @@ pub fn staged_writes(snap: &InspectionSnapshot) -> StagedWrites<'_> {
     }
 
     let collected = collected_unit_paths(snap, &resolved);
-    let collisions = generated_name_collisions(&generated_unit_groups(snap), &collected);
 
     // An unmanaged file under the unit directory, or at the machine-id, is
     // withheld by name, and one the bundler could not check by its record;
@@ -1221,10 +1084,14 @@ pub fn staged_writes(snap: &InspectionSnapshot) -> StagedWrites<'_> {
 
     let mut by_dest: BTreeMap<Destination, Vec<(StagedFileKind, Cow<'_, str>)>> = BTreeMap::new();
     for (dest, kind, content) in resolved {
-        if kind.is_generated_unit()
-            && let Some(why) = collisions.get(&dest)
+        if kind == StagedFileKind::FlatpakService
+            && let Some(reserved_by) = collected.get(&dest)
         {
-            out.withheld.push((dest, kind, why.clone()));
+            let why = WithheldWhy::GeneratedNameCollision {
+                unit: flatpak_service_unit(),
+                reserved_by: *reserved_by,
+            };
+            out.withheld.push((dest, kind, why));
             continue;
         }
         by_dest.entry(dest).or_default().push((kind, content));
@@ -1244,15 +1111,6 @@ pub fn staged_writes(snap: &InspectionSnapshot) -> StagedWrites<'_> {
             .any(|(kind, _)| *kind == StagedFileKind::ConfigFile)
         {
             offered.retain(|(kind, _)| !kind.is_inventory_record());
-        }
-        // Two cron units of one name: the last one is the write.
-        if offered.len() > 1
-            && offered
-                .iter()
-                .all(|(kind, _)| *kind == StagedFileKind::GeneratedUnit)
-            && let Some(last) = offered.pop()
-        {
-            *offered = vec![last];
         }
         // Offers with one content are one write.
         if let Some((_, first)) = offered.first().cloned()
@@ -1685,9 +1543,8 @@ pub fn write_config_tree(
     std::fs::create_dir_all(&config_dir)?;
 
     // Every file `staged_writes` lists, and nothing else: config files,
-    // repo files, GPG keys, firewall zones, the scheduled section's units,
-    // the kargs file and the flatpak provisioning service under their
-    // kind's directory, drop-ins under `drop-ins/`. A file it withholds or
+    // repo files, GPG keys, firewall zones, the kargs file and the flatpak
+    // provisioning service under their kind's directory, drop-ins under `drop-ins/`. A file it withholds or
     // refuses is not written, and the Containerfile names it from
     // `unstaged_files`. A write that fails fails the export, and so does
     // a write the staging filesystem would put over another ([`Stager`]).
@@ -2093,9 +1950,7 @@ mod tests {
     use inspectah_core::types::network::{FirewallZone, NetworkSection};
     use inspectah_core::types::nonrpm::NonRpmSoftwareSection;
     use inspectah_core::types::rpm::{RepoFile, RpmSection};
-    use inspectah_core::types::scheduled::{
-        GeneratedTimerUnit, ScheduledTaskSection, SystemdTimer,
-    };
+    use inspectah_core::types::scheduled::{ScheduledTaskSection, SystemdTimer};
     use inspectah_core::types::units::{SystemdDropIn, UnitSection};
     use tempfile::TempDir;
 
@@ -2485,7 +2340,7 @@ mod tests {
         assert_eq!(content, "[Service]\nLimitNOFILE=65535");
     }
 
-    /// Timer and quadlet unit names are joined onto a fixed directory: an
+    /// Quadlet unit names are joined onto a fixed directory: an
     /// absolute name replaces it and `..` leaves it. Each must be one
     /// ordinary component, and a unit beside a refused one still writes.
     #[test]
@@ -2494,29 +2349,7 @@ mod tests {
 
         let s = VictimSandbox::new();
         let victim = s.victim().to_string_lossy().into_owned();
-        // `config/etc/systemd/system/` is four levels below the export
-        // root, so five `..` reach the sandbox.
-        let up_from_systemd = "../../../../../victim/planted";
         let mut snap = InspectionSnapshot::new();
-        snap.scheduled_tasks = Some(ScheduledTaskSection {
-            generated_timer_units: vec![
-                GeneratedTimerUnit {
-                    name: up_from_systemd.into(),
-                    timer_content: "PWNED".into(),
-                    service_content: "PWNED".into(),
-                    disposition: Disposition::included(),
-                    ..Default::default()
-                },
-                GeneratedTimerUnit {
-                    name: "backup".into(),
-                    timer_content: "[Timer]".into(),
-                    service_content: "[Service]".into(),
-                    disposition: Disposition::included(),
-                    ..Default::default()
-                },
-            ],
-            ..Default::default()
-        });
         snap.containers = Some(ContainerSection {
             quadlet_units: vec![
                 QuadletUnit {
@@ -2545,40 +2378,8 @@ mod tests {
         let result = write_config_tree(&snap, &s.out(), &VerifiedUploads::new());
         s.assert_contained(&before, "unit names");
         result.expect("a refused name is skipped, not an error");
-        for kept in [
-            "config/etc/systemd/system/backup.timer",
-            "config/etc/systemd/system/backup.service",
-            "quadlet/app.container",
-        ] {
-            assert!(s.out().join(kept).exists(), "{kept} was not written");
-        }
-    }
-
-    #[test]
-    fn test_config_tree_generated_timer_units() {
-        let mut snap = InspectionSnapshot::new();
-        snap.scheduled_tasks = Some(ScheduledTaskSection {
-            generated_timer_units: vec![GeneratedTimerUnit {
-                name: "backup".to_string(),
-                timer_content: "[Timer]\nOnCalendar=*-*-* 02:00:00".to_string(),
-                service_content: "[Service]\nExecStart=/usr/bin/backup".to_string(),
-                disposition: Disposition::included(),
-                ..Default::default()
-            }],
-            ..Default::default()
-        });
-        let dir = TempDir::new().unwrap();
-        write_config_tree(&snap, dir.path(), &VerifiedUploads::new()).unwrap();
-        assert!(
-            dir.path()
-                .join("config/etc/systemd/system/backup.timer")
-                .exists()
-        );
-        assert!(
-            dir.path()
-                .join("config/etc/systemd/system/backup.service")
-                .exists()
-        );
+        let kept = "quadlet/app.container";
+        assert!(s.out().join(kept).exists(), "{kept} was not written");
     }
 
     /// A timer's description writes nothing, local or vendor: a local

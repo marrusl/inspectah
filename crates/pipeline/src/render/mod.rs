@@ -392,7 +392,7 @@ mod tests {
         use inspectah_core::types::ownership::OwnershipSection;
         use inspectah_core::types::rpm::{RepoFile, RpmSection};
         use inspectah_core::types::scheduled::ScheduledTaskSection;
-        use inspectah_core::types::scheduled::{AtJob, CronJob, GeneratedTimerUnit, SystemdTimer};
+        use inspectah_core::types::scheduled::{AtJob, CronJob, SystemdTimer};
         use inspectah_core::types::selinux::{
             FcontextRule, LocalModule, SelinuxPortLabel, SelinuxSection,
         };
@@ -529,18 +529,6 @@ mod tests {
                 values: _,      // exempt: each host's target, as `target`, and host names
             } = target;
         }
-
-        // `scheduled_tasks.generated_timer_units[]`.
-        let GeneratedTimerUnit {
-            command: _,         // scrubbed
-            service_content: _, // scrubbed
-            timer_content: _,   // scrubbed (Finding 9)
-            name: _,
-            cron_expr: _, // schedule expression, no value field
-            source_path: _,
-            disposition: _,
-            aggregate: _,
-        } = GeneratedTimerUnit::default();
 
         // `scheduled_tasks.systemd_timers[]`.
         // A description only (§ 8): the files are config entries, which
@@ -913,10 +901,9 @@ mod tests {
             credential_refs: _, // mount points and credential file paths
         } = StorageSection::default();
         let ScheduledTaskSection {
-            cron_jobs: _,             // classified below
-            systemd_timers: _,        // classified above
-            at_jobs: _,               // classified above
-            generated_timer_units: _, // classified above
+            cron_jobs: _,      // classified below
+            systemd_timers: _, // classified above
+            at_jobs: _,        // classified above
         } = ScheduledTaskSection::default();
         let CronJob {
             // scrubbed: a personal crontab's text, under its host path; a
@@ -1053,7 +1040,7 @@ mod tests {
         use inspectah_core::types::containers::{ComposeFile, ContainerSection, QuadletUnit};
         use inspectah_core::types::kernelboot::KernelBootSection;
         use inspectah_core::types::scheduled::{
-            AtJob, CronJob, Crontab, GeneratedTimerUnit, ScheduledTaskSection, SystemdTimer,
+            AtJob, CronJob, Crontab, ScheduledTaskSection, SystemdTimer,
         };
         use inspectah_core::types::sysctl::{
             SysctlDir, SysctlFile, SysctlFileBody, SysctlKey, SysctlSection,
@@ -1072,9 +1059,6 @@ mod tests {
             "SENTINEL-GPGKEY",
             "SENTINEL-DROPIN",
             "SENTINEL-ENVFILE",
-            "SENTINEL-GENTIMER-SERVICE",
-            "SENTINEL-GENTIMER-TIMER",
-            "SENTINEL-GENTIMER-COMMAND",
             "SENTINEL-SYSTIMER-EXEC",
             "SENTINEL-SYSTIMER-DESC",
             "SENTINEL-ATJOB",
@@ -1097,9 +1081,6 @@ mod tests {
             "SENTINEL-URL-DROPIN",
             "SENTINEL-URL-CONTAINERENV",
             "SENTINEL-URL-QUADLET",
-            "SENTINEL-URL-GENTIMER-SERVICE",
-            "SENTINEL-URL-GENTIMER-TIMER",
-            "SENTINEL-URL-GENTIMER-COMMAND",
             "SENTINEL-URL-SYSTIMER-EXEC",
             "SENTINEL-URL-SYSTIMER-DESC",
             "SENTINEL-URL-ATJOB",
@@ -1239,26 +1220,6 @@ mod tests {
                         .into(),
                 ),
             )],
-            generated_timer_units: vec![GeneratedTimerUnit {
-                name: "backup".into(),
-                source_path: "/etc/cron.d/backup".into(),
-                command: "/usr/bin/backup --password=SENTINEL-GENTIMER-COMMAND \
-                          --mirror https://u:SENTINEL-URL-GENTIMER-COMMAND@m.example"
-                    .into(),
-                service_content: "[Service]\nEnvironment=DB_PASSWORD=SENTINEL-GENTIMER-SERVICE\n\
-                                  Environment=HTTPS_PROXY=https://u:SENTINEL-URL-GENTIMER-SERVICE@p\n"
-                    .into(),
-                // A `.timer` has no ExecStart= or Environment=, so a
-                // secret in one realistically rides on Description=.
-                // Not a comment line: the keyed patterns skip comment
-                // lines on every field, by design.
-                timer_content:
-                    "[Timer]\nOnCalendar=daily\nDescription=sync api_key=SENTINEL-GENTIMER-TIMER \
-                     from https://u:SENTINEL-URL-GENTIMER-TIMER@m.example\n"
-                        .into(),
-                disposition: Disposition::included(),
-                ..Default::default()
-            }],
             systemd_timers: vec![SystemdTimer {
                 name: "report".into(),
                 description: "report job api_key=SENTINEL-SYSTIMER-DESC \

@@ -786,12 +786,10 @@ export interface DeclinedView {
 
 /**
  * The row a generated unit's request came from (Rust: `GeneratedRowView`,
- * tagged on `row`): a scheduled generated-timer row by its name, or the
- * flatpak applications, which share one provisioning service.
+ * tagged on `row`): the flatpak applications, which share one
+ * provisioning service.
  */
-export type GeneratedRowView =
-  | { row: "scheduled"; name: string }
-  | { row: "flatpak" };
+export type GeneratedRowView = { row: "flatpak" };
 
 /** Where a kernel argument value comes from when no host holds it: the operator typed it (Rust: `ValueOrigin`). A catalog label. */
 export interface ValueOrigin {

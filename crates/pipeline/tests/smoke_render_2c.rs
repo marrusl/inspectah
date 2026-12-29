@@ -22,9 +22,7 @@ use inspectah_core::types::config::{
     ConfigCategory, ConfigFileEntry, ConfigFileKind, ConfigSection,
 };
 use inspectah_core::types::nonrpm::{NonRpmItem, NonRpmSoftwareSection};
-use inspectah_core::types::scheduled::{
-    AtJob, CronJob, GeneratedTimerUnit, ScheduledTaskSection, SystemdTimer,
-};
+use inspectah_core::types::scheduled::{AtJob, CronJob, ScheduledTaskSection, SystemdTimer};
 use inspectah_core::types::selinux::{
     FcontextFileType, FcontextRule, SelinuxContext, SelinuxPortLabel, SelinuxSection,
 };
@@ -46,9 +44,6 @@ fn snapshot_with_scheduled_tasks() -> InspectionSnapshot {
                 ..Default::default()
             },
             CronJob {
-                // CronJob.source holds the collector source label (e.g. "cron.d"),
-                // NOT the cron expression. The @reboot expression lives on
-                // GeneratedTimerUnit.cron_expr.
                 path: "etc/cron.d/reboot-task".into(),
                 source: "cron.d".into(),
                 disposition: Disposition::included(),
@@ -62,30 +57,6 @@ fn snapshot_with_scheduled_tasks() -> InspectionSnapshot {
             exec_start: "/usr/sbin/logrotate".into(),
             ..Default::default()
         }],
-        generated_timer_units: vec![
-            GeneratedTimerUnit {
-                name: "backup-cron".into(),
-                timer_content: "[Timer]\nOnCalendar=*-*-* 02:00:00".into(),
-                service_content: "[Service]\nExecStart=/usr/bin/backup".into(),
-                cron_expr: "0 2 * * *".into(),
-                disposition: Disposition::included(),
-                ..Default::default()
-            },
-            // @reboot advisory: empty timer_content, boot-triggered service
-            GeneratedTimerUnit {
-                name: "cron-reboot-task".into(),
-                timer_content: String::new(),
-                service_content: "[Unit]\nDescription=Boot-triggered task\n\n\
-                    [Service]\nType=oneshot\nExecStart=/usr/local/bin/startup.sh\n\n\
-                    [Install]\nWantedBy=multi-user.target\n"
-                    .into(),
-                cron_expr: "@reboot".into(),
-                source_path: "etc/cron.d/reboot-task".into(),
-                command: "/usr/local/bin/startup.sh".into(),
-                disposition: Disposition::included(),
-                ..Default::default()
-            },
-        ],
         at_jobs: vec![AtJob {
             file: "a00001".into(),
             command: "/tmp/scheduled-task.sh".into(),
@@ -248,16 +219,8 @@ fn local_module(name: &str) -> inspectah_core::types::selinux::LocalModule {
 fn smoke_containerfile_scheduled() {
     let snap = snapshot_with_scheduled_tasks();
     let output = containerfile::render_containerfile(&snap, None, None);
-    // Timer enable lines for included timers
-    assert!(
-        output.contains("systemctl enable") || output.contains("COPY config/etc/systemd/system/"),
-        "must contain timer enable or COPY for timers"
-    );
-    // Cron-to-timer FIXME for generated timer units
-    assert!(
-        output.contains("backup-cron"),
-        "must reference generated timer unit name"
-    );
+    // A local timer is named; its row in another section carries it.
+    assert!(output.contains("logrotate.timer"), "must name the timer");
 }
 
 #[test]
@@ -392,39 +355,6 @@ fn smoke_configtree_config_files() {
     );
 }
 
-#[test]
-fn smoke_configtree_timers() {
-    let snap = snapshot_with_scheduled_tasks();
-    let dir = TempDir::new().unwrap();
-    configtree::write_config_tree(&snap, dir.path(), &VerifiedUploads::new()).unwrap();
-    // Normal timer units under config/etc/systemd/system/
-    assert!(
-        dir.path()
-            .join("config/etc/systemd/system/backup-cron.timer")
-            .exists(),
-        "must materialize generated timer unit"
-    );
-    assert!(
-        dir.path()
-            .join("config/etc/systemd/system/backup-cron.service")
-            .exists(),
-        "must materialize generated service unit"
-    );
-    // @reboot advisory: service materialized, NO timer file
-    assert!(
-        dir.path()
-            .join("config/etc/systemd/system/cron-reboot-task.service")
-            .exists(),
-        "@reboot must materialize boot-triggered service unit"
-    );
-    assert!(
-        !dir.path()
-            .join("config/etc/systemd/system/cron-reboot-task.timer")
-            .exists(),
-        "@reboot must NOT materialize a timer file (empty timer_content)"
-    );
-}
-
 // ---------------------------------------------------------------------------
 // Tests 8–11: Env-files renderer (NEW output path)
 // ---------------------------------------------------------------------------
@@ -540,8 +470,6 @@ fn audit_scheduled_section() {
     assert!(md.contains("Cron jobs:"), "must show cron job count");
     assert!(md.contains("Systemd timers:"), "must show timer count");
     assert!(md.contains("At jobs:"), "must show at job count");
-    // @reboot warning
-    assert!(md.contains("@reboot"), "must warn about @reboot cron jobs");
 }
 
 #[test]
@@ -600,8 +528,8 @@ fn report_scheduled_section() {
         html.contains("Scheduled Tasks"),
         "must contain Scheduled Tasks summary card"
     );
-    // Total: 2 cron + 1 timer + 2 generated + 1 at = 6
-    assert!(html.contains(">6<"), "scheduled count must be 6");
+    // Total: 2 cron + 1 timer + 1 at = 4
+    assert!(html.contains(">4<"), "scheduled count must be 4");
 }
 
 #[test]
@@ -625,77 +553,6 @@ fn report_selinux_section() {
         "must contain Security summary card"
     );
     assert!(html.contains("enforcing"), "security card must show mode");
-}
-
-// ---------------------------------------------------------------------------
-// Test: @reboot audit detection from GeneratedTimerUnit.cron_expr
-// ---------------------------------------------------------------------------
-
-/// Regression: @reboot detection comes from GeneratedTimerUnit.cron_expr,
-/// NOT from CronJob.source. CronJob.source holds collector labels like
-/// "cron.d" or "crontab" — never the cron expression.
-#[test]
-fn audit_reboot_detected_from_generated_units() {
-    // Build a snapshot with collector-shaped CronJob (source="cron.d")
-    // and a GeneratedTimerUnit with cron_expr="@reboot"
-    let mut snap = InspectionSnapshot::new();
-    snap.scheduled_tasks = Some(ScheduledTaskSection {
-        cron_jobs: vec![CronJob {
-            path: "etc/cron.d/startup".into(),
-            source: "cron.d".into(), // collector-shaped, never contains @reboot
-            disposition: Disposition::included(),
-            ..Default::default()
-        }],
-        generated_timer_units: vec![GeneratedTimerUnit {
-            name: "cron-startup".into(),
-            timer_content: String::new(), // no fake timer
-            service_content: "[Service]\nType=oneshot\nExecStart=/opt/init.sh".into(),
-            cron_expr: "@reboot".into(),
-            disposition: Disposition::included(),
-            ..Default::default()
-        }],
-        ..Default::default()
-    });
-
-    let md = audit::render_audit(&snap, &Default::default());
-    assert!(
-        md.contains("@reboot"),
-        "audit must detect @reboot from GeneratedTimerUnit.cron_expr"
-    );
-    assert!(
-        md.contains("manual handling"),
-        "audit must warn about manual handling for @reboot"
-    );
-}
-
-/// Negative regression: CronJob.source="cron.d" must NOT trigger
-/// the @reboot warning on its own.
-#[test]
-fn audit_no_false_reboot_from_cronjob_source() {
-    let mut snap = InspectionSnapshot::new();
-    snap.scheduled_tasks = Some(ScheduledTaskSection {
-        cron_jobs: vec![CronJob {
-            path: "etc/cron.d/backup".into(),
-            source: "cron.d".into(),
-            disposition: Disposition::included(),
-            ..Default::default()
-        }],
-        generated_timer_units: vec![GeneratedTimerUnit {
-            name: "backup-cron".into(),
-            timer_content: "[Timer]\nOnCalendar=*-*-* 02:00:00".into(),
-            service_content: "[Service]\nExecStart=/usr/bin/backup".into(),
-            cron_expr: "0 2 * * *".into(),
-            disposition: Disposition::included(),
-            ..Default::default()
-        }],
-        ..Default::default()
-    });
-
-    let md = audit::render_audit(&snap, &Default::default());
-    assert!(
-        !md.contains("@reboot"),
-        "audit must NOT warn about @reboot when no generated unit has cron_expr=@reboot"
-    );
 }
 
 // ---------------------------------------------------------------------------
