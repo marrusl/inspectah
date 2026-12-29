@@ -241,9 +241,9 @@ describe("U24: section search in the units section (§ 6.12, § 9.2)", () => {
     expect(keys.filter((k) => k.startsWith('["manual_link","wants"'))).toEqual([]);
   });
 
-  it("finds an undetermined install by its reason words as the row shows them", async () => {
+  it("finds an undetermined install by its reason as its line words it", async () => {
     await openUnits(planted);
-    await search("foreign name");
+    await search("does not admit");
     expect(rowKeys()).toContain(FOREIGN_INSTALL_KEY);
   });
 
@@ -260,16 +260,16 @@ describe("U24: section search in the units section (§ 6.12, § 9.2)", () => {
     expect(rows().map((r) => r.getAttribute("data-unit-key"))).toEqual([SSHD_ORPHAN_KEY]);
     expect(groupTitles()).toEqual(["Services"]);
     expect(headerCount("Services")).toBeNull();
-    expect(header("Services")).toHaveAccessibleName("Services, 5 need follow-up");
+    expect(header("Services")).toHaveAccessibleName("Services, 5 not carried");
 
     await userEvent.clear(box);
     expect(headerCount("Services")).toBe("11");
-    expect(header("Services")).toHaveAccessibleName("Services 11, 5 need follow-up");
+    expect(header("Services")).toHaveAccessibleName("Services 11, 5 not carried");
   });
 
   it("shows the search empty state, not string 14, when a query matches nothing under a filter", async () => {
     await openUnits(kitchenSink);
-    await selectFilter("Needs follow-up");
+    await selectFilter("Not carried");
     const box = await search("zzz-matches-nothing");
     expect(screen.getByText(NO_MATCH_TITLE)).toBeInTheDocument();
     expect(screen.queryByText(STRING_14)).not.toBeInTheDocument();
@@ -292,7 +292,7 @@ describe("U24: section search in the units section (§ 6.12, § 9.2)", () => {
   it("Clear filter leaves focus where it is when it did not have it", async () => {
     await openUnits(kitchenSink);
     const box = await search("zzz-matches-nothing");
-    const followUp = within(bar()).getByRole("button", { name: /^Needs follow-up \d+$/ });
+    const followUp = within(bar()).getByRole("button", { name: /^Not carried \d+$/ });
     act(() => followUp.focus());
     // A pointer that does not move focus, as Safari's click on a button.
     fireEvent.click(screen.getByRole("button", { name: "Clear filter" }));
@@ -323,9 +323,9 @@ describe("U24: section search in the units section (§ 6.12, § 9.2)", () => {
     }
   });
 
-  it("combines with the filter: a carried row's query under Needs follow-up shows only the empty state", async () => {
+  it("combines with the filter: a carried row's query under Not carried shows only the empty state", async () => {
     await openUnits(kitchenSink);
-    await selectFilter("Needs follow-up");
+    await selectFilter("Not carried");
     await search("cockpit");
     expect(rows()).toHaveLength(0);
     expect(screen.getByText(NO_MATCH_TITLE)).toBeInTheDocument();

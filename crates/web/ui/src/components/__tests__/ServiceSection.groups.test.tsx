@@ -16,7 +16,7 @@ import { keyFields, rowKey, type UnitFields } from "../unitOutcome";
 import { loadUnitFields } from "../../__tests__/fixtures/systemd-units/load";
 
 const STRING_6 =
-  "inspectah reports these and does not carry them. No toggle: the lines under each row are the Containerfile's comments for it.";
+  "These rows have no box. The lines under each row are the comments the Containerfile has for it.";
 const STRING_11 = "The target the source host boots to. Included, the image boots to it too.";
 const STRING_12 = "No other unit differs from its preset, and no drop-in was found.";
 const STRING_13 = "No unit differs from its preset, and no drop-in was found.";
@@ -95,14 +95,14 @@ describe("ServiceSection groups (U3)", () => {
       "Sockets",
       "Timers",
       "Other units",
-      "Reported, not carried",
+      "Other links and mounts",
     ]);
     expect(headerCount("Default target")).toBeNull();
     expect(headerCount("Services")).toBe("11");
     expect(headerCount("Sockets")).toBe("6");
     expect(headerCount("Timers")).toBe("1");
     expect(headerCount("Other units")).toBe("1");
-    expect(headerCount("Reported, not carried")).toBe("3");
+    expect(headerCount("Other links and mounts")).toBe("3");
   });
 
   it("draws planted's Paths group and its slice under Other units", () => {
@@ -171,10 +171,10 @@ describe("ServiceSection sort and templates (U4)", () => {
 describe("ServiceSection follow-up flag under All (U5)", () => {
   it("flags Services and Other units only", () => {
     renderUnits(loadUnitFields("kitchen-sink"));
-    expect(within(header("Services")).getByText("5 need follow-up")).toBeInTheDocument();
-    expect(within(header("Other units")).getByText("1 needs follow-up")).toBeInTheDocument();
-    for (const title of ["Sockets", "Timers", "Default target", "Reported, not carried"]) {
-      expect(header(title).textContent).not.toMatch(/follow-up/);
+    expect(within(header("Services")).getByText("5 not carried")).toBeInTheDocument();
+    expect(within(header("Other units")).getByText("1 not carried")).toBeInTheDocument();
+    for (const title of ["Sockets", "Timers", "Default target", "Other links and mounts"]) {
+      expect(header(title).textContent).not.toMatch(/not carried/);
     }
   });
 });
@@ -220,8 +220,8 @@ describe("ServiceSection orphan drop-ins (U21)", () => {
     const last = unitRows[unitRows.length - 1];
     expect(last.compareDocumentPosition(block) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     const orphans = block.closest('[data-testid="dropin-orphans"]') as HTMLElement;
-    expect(orphans).toHaveTextContent("Other drop-in overrides");
-    expect(orphans).toHaveTextContent("These overrides have no unit-state decision row.");
+    expect(orphans).toHaveTextContent("Other drop-ins");
+    expect(orphans).toHaveTextContent("The units these belong to have no row in this group.");
   });
 
   it.each(["kitchen-sink", "planted"] as const)(
@@ -266,17 +266,17 @@ describe("ServiceSection orphan drop-ins (U21)", () => {
   });
 });
 
-describe("ServiceSection Reported, not carried (§ 6.7)", () => {
+describe("ServiceSection Other links and mounts (§ 6.7)", () => {
   it("shows string 6 under its header and every reported row's test id", () => {
     const ks = loadUnitFields("kitchen-sink");
     renderUnits(ks);
     const description = screen.getByText(STRING_6);
     expect(description.closest('[role="grid"]')).toBeNull();
     expect(
-      header("Reported, not carried").compareDocumentPosition(description) &
+      header("Other links and mounts").compareDocumentPosition(description) &
         Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
-    const grid = groupGrid("Reported, not carried");
+    const grid = groupGrid("Other links and mounts");
     for (const link of ks.manual_links) {
       expect(
         within(grid).getByTestId(
@@ -376,8 +376,8 @@ describe("ServiceSection true duplicates (U35 a)", () => {
 
   it("counts the Reported header as its shown rows", () => {
     renderUnits(loadUnitFields("planted"));
-    expect(headerCount("Reported, not carried")).toBe(
-      String(rows(groupGrid("Reported, not carried")).length),
+    expect(headerCount("Other links and mounts")).toBe(
+      String(rows(groupGrid("Other links and mounts")).length),
     );
   });
 });
@@ -434,7 +434,7 @@ describe("ServiceSection true duplicates under search and filter (U35 b, c)", ()
       rerender(section(planted, query, onResultCount));
       const shown = rows(screen.getByTestId("service-section"));
       expect(shown).toHaveLength(n);
-      expect(headerCount("Reported, not carried")).toBe(String(n));
+      expect(headerCount("Other links and mounts")).toBe(String(n));
       expect(onResultCount).toHaveBeenLastCalledWith(n);
     }
     rerender(section(planted, "", onResultCount));

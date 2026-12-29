@@ -467,8 +467,12 @@ describe("ServiceSection: mount findings", () => {
     const lines = within(row)
       .getAllByTestId("mount-finding-advisory")
       .map((l) => l.textContent);
-    expect(lines).toEqual(ADVISORY_LINES);
-    expect(describedBy(row)).toEqual([ADVISORY_LINES.join("")]);
+    const shown = [
+      ADVISORY_LINES[0].replace("# Advisory: ", ""),
+      ...ADVISORY_LINES.slice(1).map((l) => l.replace("#   ", "")),
+    ];
+    expect(lines).toEqual(shown);
+    expect(describedBy(row)).toEqual([shown.join("")]);
   });
 
   it("does not toggle a finding from the keyboard", async () => {

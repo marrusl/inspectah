@@ -10,7 +10,7 @@ import { render, screen, within } from "@testing-library/react";
 import { ServiceSection } from "../ServiceSection";
 import type { PendingGuard } from "../../hooks/usePendingGuard";
 import type { LinkRelation, ManualLinkCause, ManualLinkView } from "../../api/types";
-import { causeLabel, type UnitFields } from "../unitOutcome";
+import { linkLabel, type UnitFields } from "../unitOutcome";
 import { loadUnitFields } from "../../__tests__/fixtures/systemd-units/load";
 
 const stubGuard: PendingGuard = {
@@ -126,22 +126,19 @@ describe("U11: state against preset (§ 6.6 item 1, string 16)", () => {
 });
 
 describe("U12: the outcome label (§ 6.6 item 2, § 6.5, string 15)", () => {
-  it.each<[string, string, string]>([
-    ["tmp.mount", "FIXME", "orange"],
-    ["cups.service", "Advisory", "blue"],
-    ["wg-quick@wg0.service", "Omitted", "grey"],
-  ])("labels %s %s, a compact %s outline label in the badge cell", (unit, text, colour) => {
+  // One per comment the Containerfile can write: FIXME, Advisory, Omitted.
+  it.each(["tmp.mount", "cups.service", "wg-quick@wg0.service"])("labels %s Not carried, in the badge cell", (unit) => {
     renderUnits(planted);
     const row = unitRow(unit);
-    const label = within(row).getByText(text).closest(".pf-v6-c-label") as HTMLElement;
-    expectOutlineLabel(label, colour);
+    const label = within(row).getByText("Not carried").closest(".pf-v6-c-label") as HTMLElement;
+    expectOutlineLabel(label, "grey");
     expect(badgeCells(row).some((cell) => cell.contains(label))).toBe(true);
   });
 
   it("labels planted's declined default target", () => {
     renderUnits(planted);
     const row = screen.getByTestId("default-target");
-    const label = within(row).getByText("Omitted").closest(".pf-v6-c-label") as HTMLElement;
+    const label = within(row).getByText("Not carried").closest(".pf-v6-c-label") as HTMLElement;
     expectOutlineLabel(label, "grey");
     expect(badgeCells(row).some((cell) => cell.contains(label))).toBe(true);
   });
@@ -149,8 +146,8 @@ describe("U12: the outcome label (§ 6.6 item 2, § 6.5, string 15)", () => {
   it("puts the outcome label after the triage badge on driftify-also-main.service", () => {
     renderUnits(kitchenSink);
     const cells = badgeCells(unitRow("driftify-also-main.service"));
-    const triage = cells.findIndex((cell) => cell.textContent === "Unknown Origin");
-    const outcome = cells.findIndex((cell) => cell.textContent === "Advisory");
+    const triage = cells.findIndex((cell) => cell.textContent === "No package");
+    const outcome = cells.findIndex((cell) => cell.textContent === "Not carried");
     expect(triage).toBeGreaterThanOrEqual(0);
     expect(outcome).toBeGreaterThan(triage);
   });
@@ -158,28 +155,23 @@ describe("U12: the outcome label (§ 6.6 item 2, § 6.5, string 15)", () => {
   it("gives an undeclined row no outcome label", () => {
     renderUnits(planted);
     const row = unitRow("httpd.service");
-    for (const word of ["FIXME", "Advisory", "Omitted"]) {
-      expect(within(row).queryByText(word)).toBeNull();
-    }
+    expect(within(row).queryByText("Not carried")).toBeNull();
   });
 });
 
 describe("U13: no Non-Default State badge (§ 6.6 item 3)", () => {
-  it("drops Non-Default State, keeps Unknown Origin and the drop-in badges", () => {
+  it("drops Non-Default State, keeps No package and the drop-in badges", () => {
     renderUnits(kitchenSink);
     const section = screen.getByTestId("service-section");
     expect(section.textContent).not.toContain("Non-Default State");
-    expect(within(unitRow("driftify-also-main.service")).getByText("Unknown Origin")).toBeInTheDocument();
+    expect(within(unitRow("driftify-also-main.service")).getByText("No package")).toBeInTheDocument();
     expect(
       within(
         screen.getByTestId("dropin-item-/etc/systemd/system/httpd.service.d/override.conf"),
-      ).getByText("Drop-in Override"),
+      ).getByText("Drop-in"),
     ).toBeInTheDocument();
-    expect(
-      within(screen.getByTestId("dropin-item-/etc/systemd/system/sshd.service")).getByText(
-        "Shadow override",
-      ),
-    ).toBeInTheDocument();
+    const shadow = screen.getByTestId("dropin-item-/etc/systemd/system/sshd.service");
+    expect(badgeCells(shadow).map((cell) => cell.textContent)).toEqual(["Replaces package unit"]);
   });
 });
 
@@ -285,7 +277,7 @@ describe("U20: reported rows rendered (§ 6.6 items 11, 12, strings 17, 18)", ()
     const parent = within(row).getByTestId("manual-link-parent");
     expect(parent.textContent).toBe("multi-user.target");
     expect(relation.compareDocumentPosition(parent) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    const cause = within(row).getByText("Link its [Install] does not make");
+    const cause = within(row).getByText("Not carried");
     expect(badgeCells(row).some((cell) => cell.contains(cause))).toBe(true);
     expectOutlineLabel(cause.closest(".pf-v6-c-label"), "grey");
   });
@@ -294,17 +286,17 @@ describe("U20: reported rows rendered (§ 6.6 items 11, 12, strings 17, 18)", ()
     wants: "wanted by",
     requires: "required by",
     upholds: "upheld by",
-    alias: "has alias",
-    also: "named in Also= by",
+    alias: "also named",
+    also: "switched together with",
   };
   const CAUSE_WORDS: Record<string, string> = {
-    static_unit: "Link its [Install] does not make",
-    not_in_install: "Link made by hand",
-    partial_install: "Only some of its links",
-    host_device: "Tied to a host device",
-    host_install_only: "Only the /etc files name it",
-    vendor_install_only: "Only the package unit names it",
-    undetermined: "[Install] cannot be relied on",
+    static_unit: "Not carried",
+    not_in_install: "Not carried",
+    partial_install: "Not carried",
+    host_device: "Not carried",
+    host_install_only: "Not carried",
+    vendor_install_only: "Extra link",
+    undetermined: "Not carried",
   };
 
   it("names every planted relation and cause with strings 17 and 18", () => {
@@ -340,19 +332,22 @@ describe("U20: reported rows rendered (§ 6.6 items 11, 12, strings 17, 18)", ()
       renderUnits({ ...planted, manual_links: [...planted.manual_links, link] });
       const [row] = linkRows(link);
       const label = within(row).getByText(CAUSE_WORDS[cause]);
-      expect(label.textContent).toBe(causeLabel(cause));
+      expect(label.textContent).toBe(linkLabel(link));
       expect(badgeCells(row).some((cell) => cell.contains(label))).toBe(true);
       expectOutlineLabel(label.closest(".pf-v6-c-label"), "grey");
     },
   );
 
-  it("gives an undetermined-install row the undetermined label and today's reason words", () => {
+  it("gives an undetermined-install row the label Not carried, and never upheld by its own file", () => {
     renderUnits(kitchenSink);
     const row = screen.getByTestId("undetermined-install-driftify-upheld.service");
-    const label = within(row).getByText("[Install] cannot be relied on");
+    const label = within(row).getByText("Not carried");
     expect(badgeCells(row).some((cell) => cell.contains(label))).toBe(true);
     expectOutlineLabel(label.closest(".pf-v6-c-label"), "grey");
-    expect(within(row).getByTestId("undetermined-install-reason").textContent).toBe("upheld by");
+    expect(nameCell(row).textContent).toBe(
+      "driftify-upheld.serviceinstall settings in/etc/systemd/system/driftify-upheld.service",
+    );
+    expect(row.textContent).not.toContain("upheld by");
   });
 });
 

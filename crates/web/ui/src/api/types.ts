@@ -879,7 +879,7 @@ export interface MountFindingDto {
   fragment: UnitFragment;
   /** The config row that holds the unit file and its toggle. */
   unit_file_path: string | null;
-  /** The Containerfile's advisory lines, shown as given, one per line. */
+  /** The Containerfile's advisory lines, one per line, `#` included. */
   advisories: string[];
 }
 
@@ -926,7 +926,7 @@ export interface ManualLinkView {
   parent: string;
   unit: string;
   cause: ManualLinkCause;
-  /** The Containerfile's lines, shown as given, one per line. */
+  /** The Containerfile's lines, one per line, `#` included. */
   advisories: string[];
   /**
    * The unit's install files the export does not stage. While present,
@@ -944,7 +944,7 @@ export interface UndeterminedInstallView {
   reason: InstallUnknown;
   /** The unit's install files under `/etc/systemd/system`. */
   install_files: string[];
-  /** The Containerfile's block, shown as given, one per line. */
+  /** The Containerfile's block, one per line, `#` included. */
   advisories: string[];
   /** As on `ManualLinkView`. */
   not_applied?: string[];

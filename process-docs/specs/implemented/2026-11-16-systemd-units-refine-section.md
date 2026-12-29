@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Date | 2026-11-16 |
-| Status | Implemented. Landed on main on 2026-11-17 from `feat/systemd-units-refine-section`, at `bef94948`; this file states what `main` does. Approved (Mark Russell, 2026-11-16). Amended 2026-11-16 after the mid-way implementation gate (§ 2 items 9 to 13). Scope and fourteen design choices are decided (§ 2). The rest is the spec author's design; each such call is listed in § 14. No question is open (§ 13). |
+| Status | Implemented. Landed on main on 2026-11-17 from `feat/systemd-units-refine-section`, at `bef94948`; this file states what `main` does. Approved (Mark Russell, 2026-11-16). Amended 2026-11-16 after the mid-way implementation gate (§ 2 items 9 to 13). Labels in §§ 6 and 7 corrected 2026-12-29; the other sections keep the labels first built. Scope and fourteen design choices are decided (§ 2). The rest is the spec author's design; each such call is listed in § 14. No question is open (§ 13). |
 | Plan | `process-docs/plans/2026-11-16-systemd-units-refine-section-plan.md` |
 | Scope | Single-host refine only: the "Systemd units" section (today "Services"), and five defects in the refine UI around it. Grouping and presentation. No field added to the view response, no snapshot or schema change, no change to what the Containerfile renders. |
 | Parent | Phase 6 of `process-docs/specs/implemented/2026-11-13-unified-systemd-units.md`, which recommends a section design in § 11.2 and leaves it to a frontend design pass. This spec is that pass's result. |
@@ -281,12 +281,12 @@ already carries, in this order:
 
 | Outcome | Rule |
 |---|---|
-| Needs follow-up | `declined` is present |
+| Not carried | `declined` is present |
 | Excluded | `include` is false |
 | Carried | otherwise |
 
 Every reported row (each `mount_findings`, `manual_links` and
-`undetermined_installs` entry) has the outcome **Needs follow-up**: it
+`undetermined_installs` entry) has the outcome **Not carried**: it
 has no toggle and the Containerfile writes comments for it and no
 command.
 
@@ -307,7 +307,7 @@ list never depends on it.
 | 4 | Timers | `kind` `timer` | as above |
 | 5 | Paths | `kind` `path` | as above |
 | 6 | Other units | Every other `kind`: targets, slices, and package-owned mount, automount and swap units | as above |
-| 7 | Reported, not carried | Every `mount_findings`, `manual_links` and `undetermined_installs` entry | it has a row to show |
+| 7 | Other links and mounts | Every `mount_findings`, `manual_links` and `undetermined_installs` entry | it has a row to show |
 
 - A group with no row to show, under the current filter and search, is
   not drawn: no header, no "(0)".
@@ -343,24 +343,24 @@ naming the group's grid. It shows, in order:
 2. The group title (§ 7).
 3. A count badge (PatternFly `Badge`, read): the number of rows the group
    shows under the current filter and search. Drop-ins are not counted,
-   orphan drop-ins included; in "Reported, not carried" each reported
+   orphan drop-ins included; in "Other links and mounts" each reported
    row counts once. The badge is drawn when that number is above 0. A
    group is drawn with the number at 0 only when it is a kind group
    whose shown rows are all orphan drop-ins (§ 6.8), and such a group
    has no badge (§ 2 item 9). The Default target group has no count.
 4. **The follow-up flag**, in kind groups 2 to 6 only, and only while the
    filter is "All": when N of the group's unit rows have the outcome
-   Needs follow-up and N > 0, a compact orange outline `Label` reading
-   `N needs follow-up` (N = 1) or `N need follow-up` (N > 1). N counts
+   Not carried and N > 0, a compact orange outline `Label` reading
+   `N not carried`. N counts
    every such row in the group, whether or not search hides it. The
    Default target group shows the outcome on the row itself (§ 6.5), and
-   "Reported, not carried" is all follow-up, so neither has a flag.
+   "Other links and mounts" is all not carried, so neither has a flag.
 
 The button's accessible name is the title, then the count after a space
 when the badge is drawn, then a comma and the flag's text when the flag
-is drawn: a screen reader hears "Services 11, 5 need follow-up". A group
+is drawn: a screen reader hears "Services 11, 5 not carried". A group
 with no badge is named by its title alone ("Services"), or by its title,
-a comma and the flag ("Services, 5 need follow-up", when a section query
+a comma and the flag ("Services, 5 not carried", when a section query
 leaves only an orphan drop-in shown under "All").
 
 ### 6.4 The outcome filter
@@ -370,25 +370,25 @@ group, built on PatternFly `ToggleGroup` (already in
 `@patternfly/react-core`; no new dependency):
 
 ```
-Show  [All 23] [Needs follow-up 9] [Carried 14] [Excluded 0]
-Needs follow-up: the Containerfile writes a comment for the row and no command.
+Show  [All 23] [Not carried 9] [Carried 14] [Excluded 0]
+Not carried: the image may not match the source host here. The exported Containerfile has a comment for each of these rows.
 ```
 
 - **Values and counts.** `All` counts every row with an outcome: unit
-  rows, the default target and reported rows. `Needs follow-up` counts
+  rows, the default target and reported rows. `Not carried` counts
   declined unit rows, a declined default target and every reported row.
   `Carried` and `Excluded` count unit rows and the default target with
   that outcome. Drop-ins are not counted. Counts are recomputed from each
   view response and are not affected by section search.
-- **When it is drawn.** Only while Needs follow-up + Excluded > 0. On a
+- **When it is drawn.** Only while Not carried + Excluded > 0. On a
   host where everything is carried, the bar is absent (both stock hosts).
 - **A value with count 0 is disabled** (`isDisabled`), except the
   selected one.
-- **The hint line** under the bar is shown while Needs follow-up > 0.
+- **The hint line** under the bar is shown while Not carried > 0.
 - **What a value does.** "All" shows every row. Any other value shows the
   rows with that outcome. A unit row shown under a filter brings its
-  drop-ins with it. Orphan drop-ins are shown only under "All". "Reported,
-  not carried" is shown under "All" and "Needs follow-up" only. A pinned
+  drop-ins with it. Orphan drop-ins are shown only under "All". "Other
+  links and mounts" is shown under "All" and "Not carried" only. A pinned
   branch is shown under every value (below). A group left with no row is
   not drawn (§ 6.2).
 - **A toggle never hides what the operator acted on (pinning).** A
@@ -416,7 +416,7 @@ Needs follow-up: the Containerfile writes a comment for the row and no command.
   restoring an excluded `[Install]` drop-in clears its parent's
   `declined` (`rule_5_drop_ins` in
   `crates/pipeline/src/render/unit_plan.rs`): the parent's branch is
-  pinned, so neither the parent nor the drop-in leaves "Needs follow-up"
+  pinned, so neither the parent nor the drop-in leaves "Not carried"
   on that keystroke.
 - **Persistence.** The filter is "All" each time the section mounts; it
   survives toggles, Undo, Redo and view refreshes while the operator stays
@@ -465,23 +465,25 @@ default target, drop-ins or reported rows.
    (`--pf-t--global--text--color--subtle`), no italic, no opacity. No
    parentheses. When `default_state` is null, the state alone.
 2. **The outcome label.** A row with `declined` shows a compact outline
-   `Label` in the badge cell chosen by `declined.renders`: `fixme` →
-   `FIXME` (orange), `advisory` → `Advisory` (blue), `omitted` →
-   `Omitted` (grey). These are the Containerfile's own comment prefixes,
-   so the row and the file use one word. Also on the default target.
+   grey `Label` in the badge cell reading `Not carried`, whatever
+   `declined.renders` is. Also on the default target.
 3. **No "Non-Default State" badge** (§ 2, item 5). A unit row whose
    `triage.primary_reason` is `service_non_default_state` shows no triage
    badge. Any other reason renders as today (`badgeTextForTriage`, same
-   colour), so "Unknown Origin" stays. Drop-in badges ("Drop-in
-   Override", "[Install]", "Shadow override") are unchanged.
+   colour), so "No package" stays. Drop-in badges read "Drop-in",
+   "Changes what starts it" and "Replaces package unit"; a full shadow
+   shows the last without "Drop-in" beside it.
 4. **One reason per row.** When a row has `declined`, `declined.text` is
    shown and `attention_reason` is not. Without `declined`, an unlocked
    row's `attention_reason` is shown as today.
-5. **`Also=` members link to their own row.** On the `Also=` line, a
+5. **`Also=` members link to their own row.** On the "Switched together
+   with:" line, a
    member whose name matches a `unit_states` row's `unit` is a link (an
    `<a>` with `href="#units:<member>"`) that reveals that row (§ 6.11); a
    member with no row stays `<code>`. The `links` word beside it is
-   unchanged. No new field: the match is against `unit_states`.
+   shown as "enabled on the host" (`installed`), "not enabled on the
+   host" (`unlinked`), "nothing to enable" (`inert`) or "check on the
+   host" (`other`). No new field: the match is against `unit_states`.
 6. **Drop-ins and full shadows under their parent**, as today. Their
    "Service excluded" badge, shown while the parent is excluded, reads
    **"Unit excluded"**, since the parent is no longer always a service.
@@ -498,7 +500,7 @@ default target, drop-ins or reported rows.
    be. A row with a package shows `(<package>)` as today.
 10. **Kind chip.** Shown only in "Other units", where the group mixes
     kinds. Rows in a kind-named group drop it.
-11. **Reported rows kept together per unit.** In "Reported, not carried",
+11. **Reported rows kept together per unit.** In "Other links and mounts",
     rows are grouped by `unit`, units sorted by name; within a unit, its
     mount finding first, then its links, then its undetermined install,
     each kind in server order (a true duplicate, § 6.12, is two rows of
@@ -506,12 +508,13 @@ default target, drop-ins or reported rows.
     undetermined-install row sit side by side.
 12. **A link's relation and cause get words** (§ 7). The relation is
     shown as a phrase before the parent: `wants` → "wanted by",
-    `requires` → "required by", `upholds` → "upheld by", `alias` → "has
-    alias", `also` → "named in Also= by". The cause is a compact grey
-    outline label in the badge cell. An undetermined-install row shows the
-    `undetermined` cause label too; its reason keeps today's words
-    (`upheld by`, the wire word with `_` as a space). Advisory lines and
-    `Not in the export:` are unchanged.
+    `requires` → "required by", `upholds` → "upheld by", `alias` → "also
+    named", `also` → "switched together with". A compact grey outline
+    label in the badge cell gives the outcome (§ 7 string 18); the lines
+    give the cause. An undetermined-install row reads "install settings
+    in" before its files, never its reason, which would read as a
+    statement about the files. Advisory lines are shown without their `#`
+    and the word that opens them. `Not in the export:` is unchanged.
 13. **A locked row's badge never prints a slug** (§ 9.3).
 14. **Dimmed rows keep full strength where it counts.** A locked row
     (unit, drop-in or default target) and a drop-in under an excluded
@@ -543,22 +546,21 @@ generated per row (React `useId`), appended to today's id, so no two
 elements of the section share an id. Each occurrence's
 `aria-describedby` names its own notes, never its twin's.
 
-### 6.7 Reported, not carried
+### 6.7 Other links and mounts
 
 The last group, open, with a one-line description under its header:
-"inspectah reports these and does not carry them. No toggle: the lines
-under each row are the Containerfile's comments for it." It holds the
-rows of § 6.6 item 11. It is drawn under "All" and "Needs follow-up" and
-counts toward "Needs follow-up". A mount finding keeps its link to its
+"These rows have no box. The lines under each row are the comments the
+Containerfile has for it." It holds the rows of § 6.6 item 11. It is drawn under "All" and "Not carried" and
+counts toward "Not carried". A mount finding keeps its link to its
 unit file's Configuration Files row.
 
 ### 6.8 Orphan drop-ins
 
 A drop-in whose `unit` has no `unit_states` row goes at the end of the
 group named for its `kind` (the parent's kind, § 11.1); a drop-in with no
-`kind` goes in "Other units". The block keeps today's heading "Other
-drop-in overrides", note "These overrides have no unit-state decision
-row.", per-unit subheading and test ids (`dropin-orphans`,
+`kind` goes in "Other units". The block has the heading "Other
+drop-ins", the note "The units these belong to have no row in this
+group.", per-unit subheading and test ids (`dropin-orphans`,
 `dropin-orphan-group-<unit>`), now inside the group. More than one kind
 group can hold such a block. Orphan drop-ins are shown under "All" only
 and do not count toward the group's count.
@@ -567,7 +569,7 @@ and do not count toward the group's count.
 
 | Case | What shows |
 |---|---|
-| No `unit_states`, no `unit_dropins`, no reported row, and a default target | Heading, then the filter bar by the rule of § 6.4, then the Default target group, then "No other unit differs from its preset, and no drop-in was found." The target is the only row with an outcome, so a carried target draws no bar (both stock hosts); an excluded target draws it with All 1 and Excluded 1, a declined one with All 1 and Needs follow-up 1 and the hint. Under a value that hides the target, the filter's empty state below applies and the sentence still shows. |
+| No `unit_states`, no `unit_dropins`, no reported row, and a default target | Heading, then the filter bar by the rule of § 6.4, then the Default target group, then "No other unit differs from its preset, and no drop-in was found." The target is the only row with an outcome, so a carried target draws no bar (both stock hosts); an excluded target draws it with All 1 and Excluded 1, a declined one with All 1 and Not carried 1 and the hint. Under a value that hides the target, the filter's empty state below applies and the sentence still shows. |
 | The same with no default target | Heading, then "No unit differs from its preset, and no drop-in was found." This replaces "No service state changes detected." (§ 9.1). |
 | A kind with no row | No group (§ 6.2). |
 | A filter value that shows no row (reachable after Undo, or when only pinned rows held it) | Under the bar: "No units match this filter." and a link button "Show all", which sets the filter to "All". "Show all" removes itself, so when it held focus, focus goes to the bar's "All" button (§ 6.13 Focus after a removal). |
@@ -600,48 +602,48 @@ Kitchen-sink RHEL 10.2, filter "All":
 
 ```
 Systemd units
-Show  [All 23] [Needs follow-up 9] [Carried 14] [Excluded 0]
-Needs follow-up: the Containerfile writes a comment for the row and no command.
+Show  [All 23] [Not carried 9] [Carried 14] [Excluded 0]
+Not carried: the image may not match the source host here. The exported Containerfile has a comment for each of these rows.
 v Default target
   [x] graphical.target
       The target the source host boots to. Included, the image boots to it too.
-v Services 11  (5 need follow-up)
+v Services 11  (5 not carried)
   [x] bluetooth.service (bluez)  masked  preset: enable
-  [x] cups.service (cups)  enabled  preset: enable                        [Advisory]
+  [x] cups.service (cups)  enabled  preset: enable                        [Not carried]
       cups.service is enabled on the source host. Not carried: ...
-      Also=  cups.socket installed   cups.path ...
-  [x] driftify-also-main.service (local)  enabled  preset: disable  [Unknown Origin] [Advisory]
+      Switched together with:  cups.socket not enabled on the host   cups.path ...
+  [x] driftify-also-main.service (local)  enabled  preset: disable  [No package] [Not carried]
   ...
   [x] httpd.service (httpd)  enabled  preset: disable
-      |- [x] /etc/systemd/system/httpd.service.d/override.conf  [Drop-in Override]
-      |- [x] /etc/systemd/system/httpd.service.d/limits.conf    [Drop-in Override]
+      |- [x] /etc/systemd/system/httpd.service.d/override.conf  [Drop-in]
+      |- [x] /etc/systemd/system/httpd.service.d/limits.conf    [Drop-in]
   ...
-  [x] wg-quick@wg0.service (wireguard-tools) Instance of wg-quick@.service  enabled  preset: disable  [Omitted]
+  [x] wg-quick@wg0.service (wireguard-tools) Instance of wg-quick@.service  enabled  preset: disable  [Not carried]
       wg-quick@wg0.service (its configuration /etc/wireguard/wg0.conf holds a redacted value; ...
-  Other drop-in overrides
-  These overrides have no unit-state decision row.
+  Other drop-ins
+  The units these belong to have no row in this group.
   sshd.service
-      |- [x] /etc/systemd/system/sshd.service  [Shadow override]
+      |- [x] /etc/systemd/system/sshd.service  [Replaces package unit]
 v Sockets 6
   [x] cockpit.socket (cockpit-ws)  disabled  preset: enable
   ...
 v Timers 1
-  [x] myapp-report.timer (local)  enabled  preset: disable  [Unknown Origin]
-v Other units 1  (1 needs follow-up)
-  [x] tmp.mount mount (systemd)  masked  preset: disable                  [FIXME]
+  [x] myapp-report.timer (local)  enabled  preset: disable  [No package]
+v Other units 1  (1 not carried)
+  [x] tmp.mount mount (systemd)  masked  preset: disable                  [Not carried]
       tmp.mount is masked on the source host, where /tmp is then a directory ...
-v Reported, not carried 3
-  inspectah reports these and does not carry them. No toggle: ...
-  driftify-static.service  wanted by multi-user.target   [Link its [Install] does not make]
-      # Advisory: multi-user.target.wants/driftify-static.service is a link ...
-  driftify-upheld.service  upheld by multi-user.target   [[Install] cannot be relied on]
-      # Advisory: multi-user.target.upholds/driftify-upheld.service is not carried: ...
-  driftify-upheld.service  upheld by  /etc/systemd/system/driftify-upheld.service  [[Install] cannot be relied on]
-      # Advisory: ...
+v Other links and mounts 3
+  These rows have no box. ...
+  driftify-static.service  wanted by multi-user.target   [Not carried]
+      multi-user.target.wants/driftify-static.service is a link ...
+  driftify-upheld.service  upheld by multi-user.target   [Not carried]
+      multi-user.target.upholds/driftify-upheld.service is not carried: ...
+  driftify-upheld.service  install settings in  /etc/systemd/system/driftify-upheld.service  [Not carried]
+      ...
 ```
 
-With "Needs follow-up" selected, the same host shows Services with its 5
-declined rows, Other units with `tmp.mount`, and Reported, not carried;
+With "Not carried" selected, the same host shows Services with its 5
+declined rows, Other units with `tmp.mount`, and Other links and mounts;
 Default target, Sockets and Timers are not drawn.
 
 ### 6.11 Reaching a row: Scheduled Tasks, `Also=`, search, "Go to owner"
@@ -831,7 +833,7 @@ it and the words the row shows (§ 2 item 10), lowercased:
 - a manual link: `unit`, `parent`, `relation` (the wire word), its
   relation phrase (string 17, such as "required by") and its advisory
   lines;
-- an undetermined install: `unit`, its reason words as the row shows
+- an undetermined install: `unit`, the words before its files as the row shows
   them (the wire word with `_` as a space, such as `upheld by`),
   `install_files` and its advisory lines;
 - a mount finding: `unit`, `kind`, `mount_point` and its advisory lines.
@@ -1078,7 +1080,7 @@ Requirements, each proved by a test in § 10:
 - The section id `units`, the group slug `services-scheduling`, the
   batch toggle and its menu text are unchanged.
 - The section heading is "Systemd units", with no shadow-override count:
-  a full shadow has its own orange "Shadow override" label on its row.
+  a full shadow has its own orange "Replaces package unit" label on its row.
 - The sidebar's decision count for `units` is unchanged: unit rows,
   drop-ins and the target; reported rows have no toggle and are not
   counted.
@@ -1122,10 +1124,11 @@ Every string this spec adds or changes. All are frontend labels except
 a reason or advisory sentence: those stay single-sourced in the pipeline
 crate and are referenced, not restated (`declined.text`,
 `attention_reason`, `withheld.text`, `shadow_rationale`, `advisories[]`,
-`not_applied`, and the existing labels "Other drop-in overrides", "These
-overrides have no unit-state decision row.", "Also=", "Needs
+`not_applied`, and the labels "Other drop-ins", "The units these belong
+to have no row in this group.", "Switched together with:", "Needs
 configuration:", "Keeps data in:", "Not in the export:", "Instance of",
-"Shadow override", "[Install]", "Drop-in Override", "Unknown Origin").
+"Replaces package unit", "Changes what starts it", "Drop-in", "No
+package").
 
 | # | String | Where it shows |
 |---|---|---|
@@ -1133,22 +1136,22 @@ configuration:", "Keeps data in:", "Not in the export:", "Instance of",
 | 2 | `Default target` | Group title |
 | 3 | `Services` / `Sockets` / `Timers` / `Paths` | Kind group titles |
 | 4 | `Other units` | Group title |
-| 5 | `Reported, not carried` | Group title |
-| 6 | `inspectah reports these and does not carry them. No toggle: the lines under each row are the Containerfile's comments for it.` | Description under the Reported, not carried header |
+| 5 | `Other links and mounts` | Group title |
+| 6 | `These rows have no box. The lines under each row are the comments the Containerfile has for it.` | Description under the Other links and mounts header |
 | 7 | `Show` | Filter bar label and the `ToggleGroup`'s `aria-label` |
-| 8 | `All` / `Needs follow-up` / `Carried` / `Excluded` | Filter values, each followed by its count badge |
-| 9 | `Needs follow-up: the Containerfile writes a comment for the row and no command.` | Hint under the filter bar |
-| 10 | `{n} needs follow-up` (n = 1), `{n} need follow-up` (n > 1) | Follow-up flag on a kind group header |
+| 8 | `All` / `Not carried` / `Carried` / `Excluded` | Filter values, each followed by its count badge |
+| 9 | `Not carried: the image may not match the source host here. The exported Containerfile has a comment for each of these rows.` | Hint under the filter bar |
+| 10 | `{n} not carried` | Follow-up flag on a kind group header |
 | 11 | `The target the source host boots to. Included, the image boots to it too.` | Explanation under the default target row |
 | 12 | `No other unit differs from its preset, and no drop-in was found.` | Quiet host with a default target |
 | 13 | `No unit differs from its preset, and no drop-in was found.` | Empty section, no default target; replaces `No service state changes detected.` |
 | 14 | `No units match this filter.` and the link button `Show all` | Filter that shows no row |
-| 15 | `FIXME` / `Advisory` / `Omitted` | Outcome label, by `declined.renders` |
+| 15 | `Not carried` | Outcome label, whatever `declined.renders` is |
 | 16 | `preset: {default_state}` | State against preset (was `(preset: {default_state})`) |
-| 17 | `wanted by` / `required by` / `upheld by` / `has alias` / `named in Also= by` | A link's relation, by `relation` |
-| 18 | `Link its [Install] does not make` (`static_unit`), `Link made by hand` (`not_in_install`), `Only some of its links` (`partial_install`), `Tied to a host device` (`host_device`), `Only the /etc files name it` (`host_install_only`), `Only the package unit names it` (`vendor_install_only`), `[Install] cannot be relied on` (`undetermined`, and every undetermined-install row) | A link's cause label |
+| 17 | `wanted by` / `required by` / `upheld by` / `also named` / `switched together with` | A link's relation, by `relation` |
+| 18 | `Not carried`; `Extra link` for a link with cause `vendor_install_only`, and `Only the package pairs them` for that cause with relation `also`. While `not_applied` holds a path, the row's one line does not give the cause, so `host_install_only` reads `Not carried: only this host's files name it` and an undetermined install `Not carried: install settings not understood`. A mount finding has none | A reported row's label |
 | 19 | `Showing all {n} rows.` | Live region, filter All (`row` when n = 1). In strings 19 to 22, n is the number of rows shown, orphan drop-ins included (§ 6.4 Announcement), so under All it can exceed the bar's All count |
-| 20 | `Showing {n} rows that need follow-up.` (`1 row that needs follow-up` when n = 1) | Live region |
+| 20 | `Showing {n} rows that are not carried.` (`1 row that is not carried` when n = 1) | Live region |
 | 21 | `Showing {n} carried rows.` (`1 carried row`) | Live region |
 | 22 | `Showing {n} excluded rows.` (`1 excluded row`) | Live region |
 | 23 | `Unit excluded` | Drop-in badge while its parent is excluded (was `Service excluded`) |

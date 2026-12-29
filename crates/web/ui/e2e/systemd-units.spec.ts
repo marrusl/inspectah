@@ -217,33 +217,36 @@ test.describe("Systemd units section", () => {
     ).toBeVisible();
     expect(await groupHeaders(page)).toEqual([
       "Default target",
-      "Services 11, 5 need follow-up",
+      "Services 11, 5 not carried",
       "Sockets 6",
       "Timers 1",
-      "Other units 1, 1 needs follow-up",
-      "Reported, not carried 3",
+      "Other units 1, 1 not carried",
+      "Other links and mounts 3",
     ]);
     expect(await filterTexts(page)).toEqual([
       "All 23",
-      "Needs follow-up 9",
+      "Not carried 9",
       "Carried 14",
       "Excluded 0",
     ]);
     await expect(filterButtons(page).filter({ hasText: "Excluded" })).toBeDisabled();
   });
 
-  test("P2: Needs follow-up leaves 9 rows, All restores 24 beside the bar's All 23", async ({ page }) => {
+  test("P2: Not carried leaves 9 rows, All restores 24 beside the bar's All 23", async ({ page }) => {
     await setupUnits(page);
     const section = await openUnits(page);
     const live = section.locator('[aria-live="polite"]');
 
-    await filterButtons(page).filter({ hasText: "Needs follow-up" }).click();
+    await filterButtons(page).filter({ hasText: "Not carried" }).click();
     await expect(shownCountedRows(page)).toHaveCount(9);
     await expect(shownOrphanRows(page)).toHaveCount(0);
     expect(
       (await groupHeaders(page)).map((name) => name.replace(/ \d.*$/, "")),
-    ).toEqual(["Services", "Other units", "Reported, not carried"]);
-    await expect(live).toHaveText("Showing 9 rows that need follow-up.");
+    ).toEqual(["Services", "Other units", "Other links and mounts"]);
+    await expect(live).toHaveText("Showing 9 rows that are not carried.");
+    // The Containerfile's lines, without its comment markup.
+    await expect(section.getByTestId("manual-link-advisory").first()).toHaveText(/^multi-user\.target\.wants\//);
+    await expect(section).not.toContainText(/# (Advisory|FIXME|Omitted)/);
 
     await filterButtons(page).filter({ hasText: "All" }).click();
     // 24 rows shown: the 23 with an outcome and sshd.service's orphan drop-in.
@@ -278,7 +281,7 @@ test.describe("Systemd units section", () => {
     const section = page.getByTestId("service-section");
     await expect(page.getByTestId("default-target")).toBeFocused();
 
-    const followUp = filterButtons(page).filter({ hasText: "Needs follow-up" });
+    const followUp = filterButtons(page).filter({ hasText: "Not carried" });
     const isFollowUpFocused = () => followUp.evaluate((el) => el === document.activeElement);
     for (let i = 0; i < MAX_KEY_PRESSES && !(await isFollowUpFocused()); i++) {
       await page.keyboard.press("Shift+Tab");
@@ -323,15 +326,15 @@ test.describe("Systemd units section", () => {
     });
 
     // Counted by hand from the recorded post-exclude body, not by the
-    // section's own helpers. Before the op the bar read All 23, Needs
-    // follow-up 9, Carried 14, Excluded 0 (P1): 19 unit rows, the default
+    // section's own helpers. Before the op the bar read All 23, Not
+    // carried 9, Carried 14, Excluded 0 (P1): 19 unit rows, the default
     // target and 3 reported rows; 6 declined unit rows and the 3 reported
-    // rows need follow-up. In the body tmp.mount is include false with no
-    // declined: it moves from Needs follow-up to Excluded, and the 14
+    // rows are not carried. In the body tmp.mount is include false with no
+    // declined: it moves from Not carried to Excluded, and the 14
     // carried rows and the total are unchanged.
     await expect
       .poll(() => filterTexts(page))
-      .toEqual(["All 23", "Needs follow-up 8", "Carried 14", "Excluded 1"]);
+      .toEqual(["All 23", "Not carried 8", "Carried 14", "Excluded 1"]);
 
     await expect(tmpMount).toBeFocused();
     await expect(tmpMount.getByRole("checkbox")).not.toBeChecked();
@@ -385,7 +388,7 @@ test.describe("Systemd units section", () => {
     await openUnits(page);
     await expectNoBlockingViolations(page, [SECTION_SELECTOR]);
 
-    await filterButtons(page).filter({ hasText: "Needs follow-up" }).click();
+    await filterButtons(page).filter({ hasText: "Not carried" }).click();
     await expect(shownCountedRows(page)).toHaveCount(9);
     await expectNoBlockingViolations(page, [SECTION_SELECTOR]);
   });

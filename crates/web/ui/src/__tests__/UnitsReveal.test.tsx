@@ -181,7 +181,7 @@ async function expectFocused(testId: string) {
 describe("reveal step 2: the outcome filter (§ 6.11)", () => {
   it("sets the filter to All when it hides the destination", async () => {
     await openUnits(kitchenSink);
-    await selectFilter("Needs follow-up");
+    await selectFilter("Not carried");
     expect(isShown(screen.queryByTestId("service-item-cups.socket"))).toBe(false);
     navigate("cups.socket");
     await expectFocused("service-item-cups.socket");
@@ -190,12 +190,12 @@ describe("reveal step 2: the outcome filter (§ 6.11)", () => {
 
   it("keeps the filter when it already shows the destination", async () => {
     await openUnits(kitchenSink);
-    await selectFilter("Needs follow-up");
-    // cups.service is declined, so "Needs follow-up" shows it.
+    await selectFilter("Not carried");
+    // cups.service is declined, so "Not carried" shows it.
     expect(isShown(screen.queryByTestId("service-item-cups.service"))).toBe(true);
     navigate("cups.service");
     await expectFocused("service-item-cups.service");
-    expect(selectedFilter()).toBe("Needs follow-up");
+    expect(selectedFilter()).toBe("Not carried");
   });
 });
 
@@ -224,7 +224,7 @@ describe("U26: a units search result, reveal half (§ 6.11)", () => {
   it("shows and focuses a row key's row under a filter and in a collapsed group", async () => {
     await openUnits(kitchenSink);
     await collapse("Sockets");
-    await selectFilter("Needs follow-up");
+    await selectFilter("Not carried");
     expect(isShown(screen.queryByTestId("service-item-cockpit.socket"))).toBe(false);
     navigate(JSON.stringify(["unit_state", "cockpit.socket"]));
     await expectFocused("service-item-cockpit.socket");
@@ -325,7 +325,7 @@ describe("U15: an Also= link reveals its member (§ 6.6 item 5)", () => {
 describe("U26: an Also= link into retained state (§ 6.11)", () => {
   it("sets the filter to All when it hides the member", async () => {
     await openUnits(kitchenSink);
-    await selectFilter("Needs follow-up");
+    await selectFilter("Not carried");
     expect(isShown(screen.queryByTestId("service-item-cups.socket"))).toBe(false);
     await userEvent.click(cupsSocketLink());
     await expectFocused("service-item-cups.socket");

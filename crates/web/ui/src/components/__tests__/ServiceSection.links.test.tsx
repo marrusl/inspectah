@@ -61,6 +61,11 @@ const STATIC_LINES = [
   "#   To carry it, add after the configuration COPY: RUN systemctl add-wants -- multi-user.target backup.service",
 ];
 
+const STATIC_SHOWN = [
+  STATIC_LINES[0].replace("# Advisory: ", ""),
+  STATIC_LINES[1].replace("#   ", ""),
+];
+
 const ALSO_LINES = [
   "# Advisory: app.service's package unit names helper.service in Also=, and its files under /etc/systemd/system do not. The package install in the image acted on the package's list.",
   "#   Check helper.service with systemctl is-enabled in the image.",
@@ -155,8 +160,8 @@ describe("ServiceSection: hand-made links", () => {
     const lines = within(row)
       .getAllByTestId("manual-link-advisory")
       .map((l) => l.textContent);
-    expect(lines).toEqual(STATIC_LINES);
-    expect(describedBy(row)).toEqual([STATIC_LINES.join("")]);
+    expect(lines).toEqual(STATIC_SHOWN);
+    expect(describedBy(row)).toEqual([STATIC_SHOWN.join("")]);
     expect(within(row).queryByTestId("manual-link-not-applied")).not.toBeInTheDocument();
   });
 
@@ -184,7 +189,7 @@ describe("ServiceSection: hand-made links", () => {
     const alsoRow = linkRow(also);
     expect(alsoRow).toHaveAttribute("data-cause", "vendor_install_only");
     expect(within(alsoRow).getByTestId("manual-link-relation")).toHaveTextContent(
-      /^named in Also= by$/,
+      /^switched together with$/,
     );
     expect(within(alsoRow).getByTestId("manual-link-parent")).toHaveTextContent(
       /^app\.service$/,
@@ -193,7 +198,7 @@ describe("ServiceSection: hand-made links", () => {
       within(alsoRow)
         .getAllByTestId("manual-link-advisory")
         .map((l) => l.textContent),
-    ).toEqual(ALSO_LINES);
+    ).toEqual([ALSO_LINES[0].replace("# Advisory: ", ""), ALSO_LINES[1].replace("#   ", "")]);
     expect(linkRow(hostOnly)).toHaveAttribute("data-cause", "host_install_only");
     expect(linkRow(vendorOnly)).toHaveAttribute("data-cause", "vendor_install_only");
     for (const row of [alsoRow, linkRow(hostOnly), linkRow(vendorOnly)]) {
@@ -234,9 +239,9 @@ describe("ServiceSection: hand-made links", () => {
       within(row)
         .getAllByTestId("manual-link-advisory")
         .map((l) => l.textContent),
-    ).toEqual([OMITTED_LINE]);
+    ).toEqual([OMITTED_LINE.replace("# Omitted: ", "")]);
     const described = describedBy(row);
-    expect(described[0]).toBe(OMITTED_LINE);
+    expect(described[0]).toBe(OMITTED_LINE.replace("# Omitted: ", ""));
     expect(described[1]).toContain(ADD);
   });
 
@@ -277,7 +282,7 @@ describe("ServiceSection: undetermined installs", () => {
     expect(row).toHaveAttribute("tabindex", "0");
     expect(row).toHaveAttribute("data-reason", "upheld_by");
     expect(within(row).getByTestId("undetermined-install-reason")).toHaveTextContent(
-      /^upheld by$/,
+      /^install settings in$/,
     );
     expect(
       within(row)
@@ -288,7 +293,10 @@ describe("ServiceSection: undetermined installs", () => {
       within(row)
         .getAllByTestId("undetermined-install-advisory")
         .map((l) => l.textContent),
-    ).toEqual(UNDETERMINED_LINES);
+    ).toEqual([
+      UNDETERMINED_LINES[0].replace("# Advisory: ", ""),
+      UNDETERMINED_LINES[1].replace("#   ", ""),
+    ]);
     expect(
       within(row).queryByTestId("undetermined-install-not-applied"),
     ).not.toBeInTheDocument();
@@ -304,6 +312,7 @@ describe("ServiceSection: undetermined installs", () => {
     );
     const row = screen.getByTestId("undetermined-install-need.service");
     expect(within(row).queryByTestId("install-file")).not.toBeInTheDocument();
+    expect(within(row).queryByTestId("undetermined-install-reason")).not.toBeInTheDocument();
     expect(within(row).getAllByTestId("undetermined-install-advisory")).toHaveLength(2);
   });
 
@@ -328,7 +337,7 @@ describe("ServiceSection: undetermined installs", () => {
       within(row)
         .getAllByTestId("undetermined-install-advisory")
         .map((l) => l.textContent),
-    ).toEqual([line]);
+    ).toEqual([line.replace("# Omitted: ", "")]);
   });
 });
 
@@ -425,6 +434,8 @@ describe("ServiceSection: Also= members and install drop-ins", () => {
             also: [
               { unit: "a.service", links: "installed" },
               { unit: "c.service", links: "unlinked" },
+              { unit: "d.service", links: "inert" },
+              { unit: "e.service", links: "other" },
             ],
           }),
           // Control: a row with no members lists none.
@@ -441,8 +452,10 @@ describe("ServiceSection: Also= members and install drop-ins", () => {
         within(m).getByTestId("also-member-links").textContent,
       ]),
     ).toEqual([
-      ["a.service", "installed"],
-      ["c.service", "unlinked"],
+      ["a.service", "enabled on the host"],
+      ["c.service", "not enabled on the host"],
+      ["d.service", "nothing to enable"],
+      ["e.service", "check on the host"],
     ]);
     expect(
       within(screen.getByTestId("service-item-httpd.service")).queryByTestId("also-member"),
@@ -461,7 +474,7 @@ describe("ServiceSection: Also= members and install drop-ins", () => {
     );
     expect(
       within(screen.getByTestId(`dropin-item-${install}`)).getByTestId("install-dropin-badge"),
-    ).toBeInTheDocument();
+    ).toHaveTextContent(/^Changes what starts it$/);
     expect(
       within(screen.getByTestId(`dropin-item-${other}`)).queryByTestId("install-dropin-badge"),
     ).not.toBeInTheDocument();

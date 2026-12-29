@@ -18,6 +18,7 @@ import {
   GROUP_TITLES,
   QUIET_HOST_SENTENCES,
   causeName,
+  commentText,
   defaultTargetPresentation,
   dropinRowPresentation,
   followUpFlagText,
@@ -206,7 +207,7 @@ function OutcomeLabel({ label }: { label: RowLabel }) {
   );
 }
 
-/** A reported row's cause label in its badge cell (§ 6.6 item 12, § 7 string 18). */
+/** A reported row's label in its badge cell (§ 6.6 item 12, § 7 string 18). */
 function CauseLabel({ text }: { text: string }) {
   return (
     <div role="gridcell" className="inspectah-decision-row__badge">
@@ -349,7 +350,7 @@ function DropInRow({
             data-testid="install-dropin-badge"
           >
             <Label color="blue" isCompact>
-              [Install]
+              Changes what starts it
             </Label>
           </div>
         )}
@@ -360,7 +361,7 @@ function DropInRow({
             data-testid={`shadow-badge-dropin-${di.path}`}
           >
             <Label color="orange" isCompact>
-              Shadow override
+              Replaces package unit
             </Label>
           </div>
         )}
@@ -422,7 +423,7 @@ interface MountFindingRowProps {
 
 /**
  * An administrator's mount, automount or swap unit: what the host had and
- * the export's advisory lines, as given. No toggle and no keyboard action:
+ * the export's advisory lines. No toggle and no keyboard action:
  * the export decides nothing here. The unit file is decided on its config
  * row, which `unit_file_path` names.
  */
@@ -498,7 +499,7 @@ function MountFindingRow({
         <div id={advisoriesId} className="inspectah-mount-finding__advisories">
           {f.advisories.map((line, i) => (
             <div key={i} data-testid="mount-finding-advisory">
-              {line}
+              {commentText(line)}
             </div>
           ))}
         </div>
@@ -585,7 +586,7 @@ function InstancePaths({
   );
 }
 
-/** The server's advisory lines for a row, as given, one per line. */
+/** The server's advisory lines for a row, one per line, without their comment prefix. */
 function AdvisoryLines({
   id,
   testId,
@@ -599,7 +600,7 @@ function AdvisoryLines({
     <div id={id} className="inspectah-mount-finding__advisories">
       {lines.map((line, i) => (
         <div key={i} data-testid={testId}>
-          {line}
+          {commentText(line)}
         </div>
       ))}
     </div>
@@ -608,7 +609,7 @@ function AdvisoryLines({
 
 /**
  * A link inspectah reports and does not carry, an `Also=` name included:
- * its relation, its parent and the export's lines, as given. No toggle
+ * its relation, its parent and the export's lines. No toggle
  * and no keyboard action: the export decides nothing here.
  */
 function ManualLinkRow({
@@ -673,9 +674,8 @@ function ManualLinkRow({
 }
 
 /**
- * A unit whose `[Install]` cannot be relied on: its reason, its install
- * files and the export's block, as given. No toggle and no keyboard
- * action.
+ * A unit whose `[Install]` cannot be relied on: its install files and the
+ * export's block. No toggle and no keyboard action.
  */
 function UndeterminedInstallRow({
   record: r,
@@ -711,9 +711,11 @@ function UndeterminedInstallRow({
       <div className="inspectah-decision-row__main">
         <div role="gridcell" className="inspectah-decision-row__name">
           <span>{r.unit}</span>
-          <span className="inspectah-unit-kind" data-testid="undetermined-install-reason">
-            {labels.detail}
-          </span>
+          {labels.detail !== null && (
+            <span className="inspectah-unit-kind" data-testid="undetermined-install-reason">
+              {labels.detail}
+            </span>
+          )}
           {r.install_files.map((f) => (
             <code key={f} className="inspectah-unit-paths__path" data-testid="install-file">
               {f}
@@ -981,7 +983,7 @@ function UnitBranchView({
         )}
         {p.alsoMembers.length > 0 && (
           <div role="gridcell" className="inspectah-unit-paths inspectah-unit-also">
-            <span className="inspectah-unit-paths__label">Also=</span>
+            <span className="inspectah-unit-paths__label">Switched together with:</span>
             {p.alsoMembers.map((m) => {
               return (
                 <span key={m.unit} data-testid="also-member">
@@ -1004,7 +1006,7 @@ function UnitBranchView({
                     data-testid="also-member-links"
                     style={{ color: SUBTLE_TEXT_COLOR }}
                   >
-                    {m.links}
+                    {m.state}
                   </span>
                 </span>
               );
@@ -1284,10 +1286,10 @@ export function ServiceSection({
               {/* Not a heading: the block sits in the group's rowgroup, which
                   may own rows only, and a generic element is transparent to it. */}
               <div className="inspectah-service-section__orphan-heading">
-                Other drop-in overrides
+                Other drop-ins
               </div>
               <p className="inspectah-service-section__orphan-note">
-                These overrides have no unit-state decision row.
+                The units these belong to have no row in this group.
               </p>
               {group.orphans.map((block) => (
                 <div key={block.unit} data-testid={`dropin-orphan-group-${block.unit}`}>

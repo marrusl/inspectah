@@ -15,7 +15,7 @@ import type { DefaultTargetView } from "../../api/types";
 import type { UnitFields } from "../unitOutcome";
 import { loadUnitFields } from "../../__tests__/fixtures/systemd-units/load";
 
-const HINT = "Needs follow-up: the Containerfile writes a comment for the row and no command.";
+const HINT = "Not carried: the image may not match the source host here. The exported Containerfile has a comment for each of these rows.";
 const STRING_12 = "No other unit differs from its preset, and no drop-in was found.";
 const STRING_14 = "No units match this filter.";
 
@@ -108,7 +108,7 @@ function unitRows(title: string): string[] {
 }
 
 function reportedRows(): HTMLElement[] {
-  return Array.from(groupGrid("Reported, not carried").querySelectorAll<HTMLElement>('[role="row"]'));
+  return Array.from(groupGrid("Other links and mounts").querySelectorAll<HTMLElement>('[role="row"]'));
 }
 
 /** Every flag label in a group header. */
@@ -156,7 +156,7 @@ describe("U6: when the bar is drawn", () => {
 
   it("draws the kitchen-sink bar with its counts, Excluded disabled and the hint", () => {
     renderUnits(loadUnitFields("kitchen-sink"));
-    expect(barTexts()).toEqual(["All 23", "Needs follow-up 9", "Carried 14", "Excluded 0"]);
+    expect(barTexts()).toEqual(["All 23", "Not carried 9", "Carried 14", "Excluded 0"]);
     expect(filterButton("Excluded")).toBeDisabled();
     expect(screen.getByText(HINT)).toBeInTheDocument();
     expect(selected()).toBe("All");
@@ -164,7 +164,7 @@ describe("U6: when the bar is drawn", () => {
 
   it("draws the bar without the hint when something is excluded and nothing needs follow-up", () => {
     renderUnits(withoutFollowUp());
-    expect(barTexts()).toEqual(["All 20", "Needs follow-up 0", "Carried 19", "Excluded 1"]);
+    expect(barTexts()).toEqual(["All 20", "Not carried 0", "Carried 19", "Excluded 1"]);
     expect(screen.queryByText(HINT)).not.toBeInTheDocument();
   });
 
@@ -177,10 +177,10 @@ describe("U6: when the bar is drawn", () => {
 });
 
 describe("U7: what each value shows, rendered", () => {
-  it("Needs follow-up shows the declined branches, tmp.mount and the reported rows", async () => {
+  it("Not carried shows the declined branches, tmp.mount and the reported rows", async () => {
     renderUnits(loadUnitFields("kitchen-sink"));
-    await select("Needs follow-up");
-    expect(groupTitles()).toEqual(["Services", "Other units", "Reported, not carried"]);
+    await select("Not carried");
+    expect(groupTitles()).toEqual(["Services", "Other units", "Other links and mounts"]);
     expect(unitRows("Services")).toEqual([
       "cups.service",
       "driftify-also-main.service",
@@ -222,7 +222,7 @@ describe("U7: what each value shows, rendered", () => {
       "Sockets",
       "Timers",
       "Other units",
-      "Reported, not carried",
+      "Other links and mounts",
     ]);
     expect(screen.getByTestId("dropin-orphans")).toBeInTheDocument();
     expect(reportedRows()).toHaveLength(3);
@@ -230,10 +230,10 @@ describe("U7: what each value shows, rendered", () => {
 });
 
 describe("U5: no follow-up flag under a filter", () => {
-  it("shows flags under All and none under Needs follow-up", async () => {
+  it("shows flags under All and none under Not carried", async () => {
     renderUnits(loadUnitFields("kitchen-sink"));
-    expect(flags()).toEqual(["5 need follow-up", "1 needs follow-up"]);
-    await select("Needs follow-up");
+    expect(flags()).toEqual(["5 not carried", "1 not carried"]);
+    await select("Not carried");
     expect(flags()).toEqual([]);
   });
 });
@@ -250,10 +250,10 @@ describe("U9: persistence", () => {
 
   it("keeps the selected value across a view update", async () => {
     const { rerender } = renderUnits(loadUnitFields("kitchen-sink"));
-    await select("Needs follow-up");
+    await select("Not carried");
     rerender(section(cupsExcluded()));
-    expect(selected()).toBe("Needs follow-up");
-    expect(filterButton("Needs follow-up")).toHaveTextContent("Needs follow-up 8");
+    expect(selected()).toBe("Not carried");
+    expect(filterButton("Not carried")).toHaveTextContent("Not carried 8");
   });
 
   it("returns to All when the bar stops being drawn, and reads All when it returns", async () => {
@@ -284,7 +284,7 @@ describe("U9: persistence", () => {
     });
     const href = window.location.href;
     renderUnits(loadUnitFields("kitchen-sink"));
-    await select("Needs follow-up");
+    await select("Not carried");
     await select("Carried");
     expect(window.location.href).toBe(href);
     expect(setItem).not.toHaveBeenCalled();
@@ -292,7 +292,7 @@ describe("U9: persistence", () => {
 });
 
 describe("U35 (a): filter counts over true duplicates", () => {
-  /** All, Needs follow-up, Carried, Excluded, as numbers. */
+  /** All, Not carried, Carried, Excluded, as numbers. */
   function counts(): number[] {
     return barTexts().map((t) => Number(t.replace(/^\D+/, "")));
   }
@@ -348,7 +348,7 @@ describe("U35 (a): filter counts over true duplicates", () => {
     expect(shownTwins()).toEqual([false]);
     await select("Carried");
     expect(shownTwins()).toEqual([true]);
-    await select("Needs follow-up");
+    await select("Not carried");
     expect(shownTwins()).toEqual([]);
   });
 });
@@ -356,14 +356,14 @@ describe("U35 (a): filter counts over true duplicates", () => {
 describe("U23: the filter's empty states (§ 6.9 rows 1 and 4)", () => {
   it("stock10 with the target excluded: All 1, Excluded 1 and string 12", () => {
     renderUnits(stock10WithTarget({ ...decidedRow(false) }));
-    expect(barTexts()).toEqual(["All 1", "Needs follow-up 0", "Carried 0", "Excluded 1"]);
+    expect(barTexts()).toEqual(["All 1", "Not carried 0", "Carried 0", "Excluded 1"]);
     expect(screen.getByText(STRING_12)).toBeInTheDocument();
     expect(screen.queryByText(HINT)).not.toBeInTheDocument();
   });
 
-  it("stock10 with the target declined: All 1, Needs follow-up 1, the hint and string 12", () => {
+  it("stock10 with the target declined: All 1, Not carried 1, the hint and string 12", () => {
     renderUnits(stock10WithTarget(plantedDeclinedTarget()));
-    expect(barTexts()).toEqual(["All 1", "Needs follow-up 1", "Carried 0", "Excluded 0"]);
+    expect(barTexts()).toEqual(["All 1", "Not carried 1", "Carried 0", "Excluded 0"]);
     expect(screen.getByText(HINT)).toBeInTheDocument();
     expect(screen.getByText(STRING_12)).toBeInTheDocument();
   });
@@ -401,7 +401,7 @@ describe("U23: the filter's empty states (§ 6.9 rows 1 and 4)", () => {
     const { rerender } = renderUnits(stock10WithTarget({ ...decidedRow(false) }));
     await select("Excluded");
     rerender(section(stock10WithTarget(plantedDeclinedTarget())));
-    const followUp = filterButton("Needs follow-up");
+    const followUp = filterButton("Not carried");
     act(() => followUp.focus());
     // A pointer that does not move focus, as Safari's click on a button.
     fireEvent.click(screen.getByRole("button", { name: "Show all" }));
@@ -435,8 +435,8 @@ describe("U33: the live region", () => {
 
   it("states the shown count for each value, plural", async () => {
     renderUnits(loadUnitFields("kitchen-sink"));
-    await select("Needs follow-up");
-    expect(liveRegion()!.textContent).toBe("Showing 9 rows that need follow-up.");
+    await select("Not carried");
+    expect(liveRegion()!.textContent).toBe("Showing 9 rows that are not carried.");
     await select("Carried");
     expect(liveRegion()!.textContent).toBe("Showing 14 carried rows.");
     await select("All");
@@ -523,10 +523,10 @@ describe("U33: the live region", () => {
     expect(liveRegion()!.textContent).toBe("Showing all 1 row.");
   });
 
-  it("states one row that needs follow-up, singular", async () => {
+  it("states one row that is not carried, singular", async () => {
     renderUnits(stock10WithTarget(plantedDeclinedTarget()));
-    await select("Needs follow-up");
-    expect(liveRegion()!.textContent).toBe("Showing 1 row that needs follow-up.");
+    await select("Not carried");
+    expect(liveRegion()!.textContent).toBe("Showing 1 row that is not carried.");
   });
 
   it("states one carried row, singular", async () => {

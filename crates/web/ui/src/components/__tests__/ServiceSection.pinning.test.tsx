@@ -152,7 +152,7 @@ function unitRows(title: string): string[] {
 function outcomeLabels(row: HTMLElement): string[] {
   return Array.from(row.querySelectorAll(".pf-v6-c-label"))
     .map((l) => l.textContent ?? "")
-    .filter((t) => ["FIXME", "Advisory", "Omitted"].includes(t));
+    .filter((t) => t === "Not carried");
 }
 
 function withUnit(fields: UnitFields, unit: string, change: (row: UnitFields["unit_states"][number]) => void) {
@@ -170,10 +170,10 @@ function cupsExcluded(): UnitFields {
   });
 }
 
-/** Under "Needs follow-up", toggles cups.service; the view excludes it. */
+/** Under "Not carried", toggles cups.service; the view excludes it. */
 async function toggleCupsUnderFollowUp() {
   const result = renderUnits(loadUnitFields("kitchen-sink"));
-  await select("Needs follow-up");
+  await select("Not carried");
   respondWith(cupsExcluded());
   await userEvent.click(screen.getByRole("checkbox", { name: "Toggle cups.service" }));
   await waitFor(() =>
@@ -185,7 +185,7 @@ async function toggleCupsUnderFollowUp() {
 describe("U8 (a): toggling a row under a filter keeps it in place", () => {
   it("keeps cups.service in place and focused, without its outcome label, with counts updated", async () => {
     renderUnits(loadUnitFields("kitchen-sink"));
-    await select("Needs follow-up");
+    await select("Not carried");
     const group = screen.getByTestId("service-group-cups.service");
     const before = group.previousElementSibling;
     const after = group.nextElementSibling;
@@ -193,7 +193,7 @@ describe("U8 (a): toggling a row under a filter keeps it in place", () => {
     expect(before).toBeNull();
     expect(after).not.toBeNull();
     const row = screen.getByTestId("service-item-cups.service");
-    expect(outcomeLabels(row)).toEqual(["Advisory"]);
+    expect(outcomeLabels(row)).toEqual(["Not carried"]);
 
     respondWith(cupsExcluded());
     await userEvent.click(within(row).getByRole("checkbox", { name: "Toggle cups.service" }));
@@ -205,7 +205,7 @@ describe("U8 (a): toggling a row under a filter keeps it in place", () => {
     const rowNow = screen.getByTestId("service-item-cups.service");
     expect(rowNow.contains(document.activeElement)).toBe(true);
     expect(outcomeLabels(rowNow)).toEqual([]);
-    expect(count("Needs follow-up")).toBe(8);
+    expect(count("Not carried")).toBe(8);
     expect(count("Excluded")).toBe(1);
   });
 
@@ -227,21 +227,21 @@ describe("U8 (a): toggling a row under a filter keeps it in place", () => {
 describe("U8 (b): including a parent's [Install] drop-in under a filter", () => {
   it("keeps the parent's branch in place, the drop-in included and focused", async () => {
     renderUnits(loadUnitFields("planted"));
-    await select("Needs follow-up");
-    const followUp = count("Needs follow-up");
+    await select("Not carried");
+    const followUp = count("Not carried");
     const carried = count("Carried");
     const branch = screen.getByTestId("service-group-install-dropin-demo.service");
     const before = branch.previousElementSibling;
     const after = branch.nextElementSibling;
     expect(outcomeLabels(screen.getByTestId("service-item-install-dropin-demo.service"))).toEqual([
-      "Omitted",
+      "Not carried",
     ]);
 
     respondWith(loadPlantedAfterInclude());
     const dropin = screen.getByTestId(`dropin-item-${INSTALL_DROPIN}`);
     act(() => dropin.focus());
     await userEvent.keyboard("x");
-    await waitFor(() => expect(count("Needs follow-up")).toBe(followUp - 1));
+    await waitFor(() => expect(count("Not carried")).toBe(followUp - 1));
 
     const branchNow = screen.getByTestId("service-group-install-dropin-demo.service");
     expect(branchNow.previousElementSibling).toBe(before);
@@ -275,13 +275,13 @@ describe("pins accumulate while the operator works (§ 6.4)", () => {
 });
 
 describe("U8 (d): a row changed by an Undo follows the filter", () => {
-  it("leaves Needs follow-up when its declined clears with no toggle on its branch", async () => {
+  it("leaves Not carried when its declined clears with no toggle on its branch", async () => {
     await toggleCupsUnderFollowUp();
     expect(unitRows("Services")).toContain("iscsid.service");
     act(() => pushView(withUnit(cupsExcluded(), "iscsid.service", (r) => delete r.declined)));
     expect(unitRows("Services")).not.toContain("iscsid.service");
     expect(unitRows("Services")).toContain("cups.service");
-    expect(count("Needs follow-up")).toBe(7);
+    expect(count("Not carried")).toBe(7);
   });
 });
 
@@ -290,7 +290,7 @@ describe("U8 (e): what clears pins", () => {
     await toggleCupsUnderFollowUp();
     expect(unitRows("Services")).toContain("cups.service");
     await select("Carried");
-    await select("Needs follow-up");
+    await select("Not carried");
     expect(screen.queryByTestId("service-item-cups.service")).not.toBeInTheDocument();
   });
 
@@ -391,19 +391,19 @@ describe("U8 (c): toggling a row under a section query keeps it shown", () => {
 
 describe("U8 (e): what clears pins, with a section query", () => {
   it("a query change drops every pin", async () => {
-    await toggleCupsUnderQuery("Needs follow-up");
+    await toggleCupsUnderQuery("Not carried");
     expect(screen.getByTestId("service-item-cups.service")).toBeInTheDocument();
     act(() => setQuery("socke"));
     expect(screen.queryByTestId("service-item-cups.service")).not.toBeInTheDocument();
   });
 
   it("a reveal that clears the query drops every pin", async () => {
-    await toggleCupsUnderQuery("Needs follow-up");
+    await toggleCupsUnderQuery("Not carried");
     // tmp.mount needs follow-up and does not match the query: step 1 alone.
     act(() => reveal("tmp.mount"));
     expect(screen.getByTestId("service-item-tmp.mount")).toBeInTheDocument();
-    expect(selected()).toBe("Needs follow-up");
-    // Excluded and unpinned, cups.service leaves "Needs follow-up".
+    expect(selected()).toBe("Not carried");
+    // Excluded and unpinned, cups.service leaves "Not carried".
     expect(screen.queryByTestId("service-item-cups.service")).not.toBeInTheDocument();
   });
 
@@ -434,7 +434,7 @@ describe("U8 (e): what clears pins, with a section query", () => {
   });
 
   it("a reveal that sets the filter to All and keeps the query drops every pin", async () => {
-    await toggleCupsUnderQuery("Needs follow-up");
+    await toggleCupsUnderQuery("Not carried");
     // cups.socket matches the query and is carried: step 2 alone.
     expect(screen.queryByTestId("service-item-cups.socket")).not.toBeInTheDocument();
     act(() => reveal("cups.socket"));
@@ -445,7 +445,7 @@ describe("U8 (e): what clears pins, with a section query", () => {
   });
 
   it("the bar ceasing to be drawn keeps the pin, with a query", async () => {
-    await toggleCupsUnderQuery("Needs follow-up");
+    await toggleCupsUnderQuery("Not carried");
     const quiet = loadUnitFields("kitchen-sink");
     for (const row of quiet.unit_states) delete row.declined;
     quiet.manual_links = [];
@@ -464,7 +464,7 @@ describe("U8 (e): what clears pins, with a section query", () => {
 describe("U8: when a toggle pins", () => {
   it("pins before the op returns, so an Undo-like view meanwhile does not hide the row", async () => {
     renderUnits(loadUnitFields("kitchen-sink"));
-    await select("Needs follow-up");
+    await select("Not carried");
     const finish = respondLater(cupsExcluded());
     act(() => screen.getByTestId("service-item-cups.service").focus());
     await userEvent.keyboard(" ");
@@ -518,7 +518,7 @@ describe("a pinned record that leaves the view", () => {
 describe("focus after a toggle (§ 6.13)", () => {
   it("returns focus to the toggled row when it was lost while the op ran", async () => {
     renderUnits(loadUnitFields("kitchen-sink"));
-    await select("Needs follow-up");
+    await select("Not carried");
     const finish = respondLater(cupsExcluded());
     const row = screen.getByTestId("service-item-cups.service");
     act(() => row.focus());
@@ -533,7 +533,7 @@ describe("focus after a toggle (§ 6.13)", () => {
 
   it("leaves focus alone when the operator moved it elsewhere", async () => {
     renderUnits(loadUnitFields("kitchen-sink"));
-    await select("Needs follow-up");
+    await select("Not carried");
     const finish = respondLater(cupsExcluded());
     act(() => screen.getByTestId("service-item-cups.service").focus());
     await userEvent.keyboard(" ");
@@ -547,7 +547,7 @@ describe("focus after a toggle (§ 6.13)", () => {
 describe("a failed op", () => {
   it("keeps the branch shown and focused, the counts unchanged, and reports the failure", async () => {
     const { onMutationError } = renderUnits(loadUnitFields("kitchen-sink"));
-    await select("Needs follow-up");
+    await select("Not carried");
     let reject!: (err: Error) => void;
     mockFetch.mockReturnValueOnce(new Promise((_, r) => (reject = r)));
     const row = screen.getByTestId("service-item-cups.service");
@@ -563,15 +563,15 @@ describe("a failed op", () => {
     const rowNow = screen.getByTestId("service-item-cups.service");
     expect(rowNow).toBe(row);
     expect(document.activeElement).toBe(rowNow);
-    expect(count("Needs follow-up")).toBe(9);
+    expect(count("Not carried")).toBe(9);
     expect(count("Excluded")).toBe(0);
     expect(within(rowNow).getByRole("checkbox", { name: "Toggle cups.service" })).toBeChecked();
 
     // The pin outlives the failure: a later view that would hide the row
-    // under Needs follow-up (excluded, declined cleared) still shows it.
+    // under Not carried (excluded, declined cleared) still shows it.
     act(() => pushView(cupsExcluded()));
     expect(screen.getByTestId("service-item-cups.service")).toBe(row);
-    expect(count("Needs follow-up")).toBe(8);
+    expect(count("Not carried")).toBe(8);
     expect(count("Excluded")).toBe(1);
   });
 });

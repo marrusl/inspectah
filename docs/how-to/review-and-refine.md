@@ -142,7 +142,7 @@ units", with the owning row's state beside it and a "Go to owner" link. The
 explanation beside it reads "The Systemd units row for this same path
 carries the file into the image. Decide it there."
 A unit at its preset state that has a drop-in is listed under "Other
-drop-in overrides" at the end of the group for its kind in the Systemd
+drop-ins" at the end of the group for its kind in the Systemd
 units section.
 
 The Systemd units section groups its rows by kind: Default target,
@@ -151,7 +151,7 @@ with no row is not shown. Each group has a header you can collapse, with
 a count badge of the unit rows or reported rows it shows (drop-ins are
 not counted). The Default target group has no count, and neither has a
 kind group that shows only orphan drop-ins. Under All, a kind group's header also
-flags the rows that need follow-up, for example "5 need follow-up". Rows
+flags the rows that are not carried, for example "5 not carried". Rows
 are sorted by unit name, and a row stays where it is when you include or
 exclude it. The groups and rows work as follows:
 
@@ -164,35 +164,38 @@ exclude it. The groups and rows work as follows:
   kinds. A row inspectah flagged shows why, for example a package updater
   that is excluded by default, and one row shows one reason.
 - **Outcome labels.** When inspectah declines to carry a unit's command,
-  or the default target's, the row shows "FIXME", "Advisory" or "Omitted",
-  the same word as the Containerfile's `# FIXME:`, `# Advisory:` or
-  `# Omitted:` comment, and the reason under the row in the Containerfile's
-  words. A row you excluded writes no command either, but it shows no
-  label, only its unchecked box. A link row or an undetermined-install row
-  under "Reported, not carried" shows a cause label instead, and a mount
-  unit's row there shows none.
-- **Links.** An `Also=` member that has its own row in the section is a
-  link to that row. A path a unit needs that has a Configuration Files
-  row links to it.
-- **Filter.** When a row needs follow-up or is excluded, a Show bar above
-  the groups offers All, Needs follow-up, Carried and Excluded, each with
-  its count. "Needs follow-up" means the Containerfile writes a comment
-  for the row and no command. Choosing a value hides the other rows and
+  or the default target's, the row shows "Not carried", and the reason
+  under the row in the words of the Containerfile's comment. A row you
+  excluded writes no command either, but it shows no label, only its
+  unchecked box.
+- **Links.** "Switched together with:" lists the units a unit's `Also=`
+  setting reaches, each with its state on the source host. One that has
+  its own row in the section is a link to that row. A path a unit needs
+  that has a Configuration Files row links to it.
+- **Filter.** When a row is not carried or is excluded, a Show bar above
+  the groups offers All, Not carried, Carried and Excluded, each with
+  its count. "Not carried" means the image may not match the source host
+  there, and the exported Containerfile has a comment for the row.
+  Choosing a value hides the other rows and
   announces how many rows are shown. A row you toggle stays visible,
   with its drop-ins, until you change the filter or the search.
-- **Reported, not carried.** The last group lists what inspectah reports
-  and does not carry: links a unit's `[Install]` section does not make,
+- **Other links and mounts.** The last group lists what inspectah reports
+  and leaves to you: links a unit's `[Install]` section does not make,
   units whose `[Install]` cannot be relied on, and the administrator's
-  mount, automount and swap units. Rows have no toggle. Each shows the
+  mount, automount and swap units. Rows have no box. Each shows the
   Containerfile's comment lines for it, rows for one unit sit together,
   and a mount unit's row links to its unit file's Configuration Files
   row.
   A link row reads, for example, "wanted by" or "upheld by" its parent,
-  with a cause label for why it is reported. An undetermined-install row
-  shows the reason in words and a cause label. A mount unit's row shows its
-  kind, a link to its file and its advisory lines, and no cause label.
-- **Drop-ins and files.** A drop-in's badge reads "Unit excluded" while
-  its unit is excluded. A configuration file or drop-in that the export
+  and shows "Not carried", or "Extra link" when the image has a link the
+  source host does not. A unit whose `[Install]` cannot be relied on reads
+  "install settings in" and its files. The lines under the row give the
+  cause. A mount unit's row shows its kind, a link to its file and its
+  comment lines, and no label.
+- **Drop-ins and files.** A full unit file that replaces the package's
+  shows "Replaces package unit", and a drop-in with an `[Install]` section
+  shows "Changes what starts it". A drop-in's badge reads "Unit excluded"
+  while its unit is excluded. A configuration file or drop-in that the export
   does not write, because another file claims the same path, shows why
   under its row.
 - **Search and keys.** `/` searches the section for the words a row shows.

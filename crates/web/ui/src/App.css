@@ -1000,11 +1000,10 @@ body,
   font-size: var(--pf-t--global--font--size--xs);
 }
 
-/* The Containerfile's advisory lines, one per line, as written. */
+/* The Containerfile's advisory lines, one per line, as ordinary text. */
 .inspectah-mount-finding__advisories {
   padding: 0 var(--pf-t--global--spacer--md) var(--pf-t--global--spacer--xs)
     calc(var(--pf-t--global--spacer--md) + 28px);
-  font-family: var(--pf-t--global--font--family--mono);
   font-size: var(--pf-t--global--font--size--xs);
   color: var(--pf-t--global--text--color--subtle);
   white-space: pre-wrap;

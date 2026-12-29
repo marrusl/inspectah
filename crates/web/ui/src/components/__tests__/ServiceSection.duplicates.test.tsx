@@ -98,12 +98,12 @@ describe("duplicated rows keep their own ids (§ 6.6, § 6.12)", () => {
     [
       "link row",
       'manual-link-["wants","multi-user.target","dup-link-demo.service"]',
-      ["# Advisory: multi-user.target.wants/dup-link-demo.service"],
+      ["multi-user.target.wants/dup-link-demo.service"],
     ],
     [
       "mount finding row",
       `mount-finding-${planted.mount_findings[0].unit}`,
-      [`# Advisory: ${planted.mount_findings[0].unit}`],
+      [`${planted.mount_findings[0].unit}`],
     ],
   ])("each duplicated %s resolves its own references inside itself", (_name, testId, expected) => {
     renderUnits(withNotedDups);

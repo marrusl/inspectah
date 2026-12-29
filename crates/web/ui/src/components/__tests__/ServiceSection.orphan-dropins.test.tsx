@@ -82,10 +82,10 @@ describe("ServiceSection drop-ins without a parent service row", () => {
     ).toBeInTheDocument();
   });
 
-  it("states that the group's overrides have no unit-state row", () => {
+  it("states that the group's drop-ins have no unit row there", () => {
     render(<ServiceSection {...defaultProps} dropins={[makeDropin()]} />);
     const group = screen.getByTestId("dropin-orphans");
-    expect(group).toHaveTextContent("These overrides have no unit-state decision row.");
+    expect(group).toHaveTextContent("The units these belong to have no row in this group.");
     // A record's drop-in lands here too, so the note claims nothing about presets.
     expect(group.textContent).not.toMatch(/preset/i);
   });

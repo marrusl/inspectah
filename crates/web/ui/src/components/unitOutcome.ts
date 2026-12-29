@@ -6,7 +6,6 @@
  */
 import type {
   CarryAdvisory,
-  DeclinedView,
   DefaultTargetView,
   DropInDecisionDto,
   LinkRelation,
@@ -239,7 +238,7 @@ export const GROUP_TITLES: Record<GroupId, string> = {
   timers: "Timers",
   paths: "Paths",
   other_units: "Other units",
-  reported: "Reported, not carried",
+  reported: "Other links and mounts",
 };
 
 /** The kinds with a group of their own; every other kind is Other units. */
@@ -360,44 +359,70 @@ export function groupUnits(keyed: KeyedFields): UnitGroupModel[] {
 
 // --- Labels (§ 7) ---
 
-/** § 7 string 15, by `declined.renders`: the Containerfile's own prefixes. */
-export const OUTCOME_LABELS: Record<DeclinedView["renders"], "FIXME" | "Advisory" | "Omitted"> = {
-  fixme: "FIXME",
-  advisory: "Advisory",
-  omitted: "Omitted",
-};
+/** § 7 string 15: a declined row's outcome, and a reported row's label. */
+const NOT_CARRIED = "Not carried";
 
 /** § 7 string 17, shown before a link's parent. */
 export const RELATION_LABELS: Record<LinkRelation, string> = {
   wants: "wanted by",
   requires: "required by",
   upholds: "upheld by",
-  alias: "has alias",
-  also: "named in Also= by",
+  alias: "also named",
+  also: "switched together with",
 };
 
-/** § 7 string 18 for `undetermined`, and for every undetermined-install row. */
-export const UNDETERMINED_CAUSE_LABEL = "[Install] cannot be relied on";
+/** Shown before an undetermined install's files. */
+const INSTALL_FILES_PHRASE = "install settings in";
 
-/** § 7 string 18 for the causes that serialize as a bare string. */
-const CAUSE_LABELS: Record<Exclude<ManualLinkCause, object>, string> = {
-  static_unit: "Link its [Install] does not make",
-  not_in_install: "Link made by hand",
-  partial_install: "Only some of its links",
-  host_device: "Tied to a host device",
-  host_install_only: "Only the /etc files name it",
-  vendor_install_only: "Only the package unit names it",
-};
-
-/** A link's cause label. `cause` is externally tagged: branch on `typeof`. */
-export function causeLabel(cause: ManualLinkCause): string {
-  return typeof cause === "string" ? CAUSE_LABELS[cause] : UNDETERMINED_CAUSE_LABEL;
+/** Whether the export leaves out an install file the row depends on. */
+function leavesOutFiles(row: { not_applied?: string[] }): boolean {
+  return (row.not_applied ?? []).length > 0;
 }
 
-/** § 7 string 10; `null` when no row of the group needs follow-up. */
+/**
+ * § 7 string 18, a link row's label. The row's lines give the cause, so the
+ * label gives the outcome. When an install file is left out, one line about
+ * that file takes the place of the row's own, so the label keeps the cause.
+ */
+export function linkLabel(link: Pick<ManualLinkView, "cause" | "relation" | "not_applied">): string {
+  if (link.cause === "vendor_install_only") {
+    // The image has what the host lacks. A name in Also= is not a link.
+    return link.relation === "also" ? "Only the package pairs them" : "Extra link";
+  }
+  if (link.cause === "host_install_only" && leavesOutFiles(link)) {
+    return `${NOT_CARRIED}: only this host's files name it`;
+  }
+  return NOT_CARRIED;
+}
+
+/** § 7 string 18, an undetermined-install row's label, by the same rule. */
+function undeterminedLabel(row: UndeterminedInstallView): string {
+  return leavesOutFiles(row) ? `${NOT_CARRIED}: install settings not understood` : NOT_CARRIED;
+}
+
+/** A Containerfile comment's `#`, and the word that opens its first line. */
+const COMMENT_PREFIX = /^#\s*(?:(?:Advisory|FIXME|Omitted):\s*)?/;
+
+/**
+ * One of the pipeline's lines as a row shows it. The server sends a reported
+ * row the Containerfile's comment lines, `#` included, because both come from
+ * one source; on the page the comment markup is noise. Only the prefix goes.
+ */
+export function commentText(line: string): string {
+  return line.replace(COMMENT_PREFIX, "");
+}
+
+/** What the source host has for an `Also=` member, by the wire's word. */
+const MEMBER_STATES: Record<MemberLinks, string> = {
+  installed: "enabled on the host",
+  unlinked: "not enabled on the host",
+  inert: "nothing to enable",
+  other: "check on the host",
+};
+
+/** § 7 string 10; `null` when every row of the group is carried or excluded. */
 export function followUpFlagText(n: number): string | null {
-  if (n === 0) return null;
-  return n === 1 ? `${n} needs follow-up` : `${n} need follow-up`;
+  return n === 0 ? null : `${n} not carried`;
 }
 
 /** What a group header draws and is named by (§ 6.3). */
@@ -407,7 +432,7 @@ export interface GroupHeader {
   /**
    * The header button's accessible name: the title, then the count after
    * a space when the badge is drawn, then a comma and the flag's text when
-   * the flag is drawn ("Services 11, 5 need follow-up"). The badge and
+   * the flag is drawn ("Services 11, 5 not carried"). The badge and
    * the label render as adjacent text with no separator.
    */
   name: string;
@@ -421,10 +446,10 @@ export function groupHeader(title: string, count?: number, followUpText?: string
   return { badge, name };
 }
 
-/** § 7 string 6, the one line under a group's header; only Reported, not carried has one (§ 6.7). */
+/** § 7 string 6, the one line under a group's header; only the last group has one (§ 6.7). */
 export const GROUP_DESCRIPTIONS: Partial<Record<GroupId, string>> = {
   reported:
-    "inspectah reports these and does not carry them. No toggle: the lines under each row are the Containerfile's comments for it.",
+    "These rows have no box. The lines under each row are the comments the Containerfile has for it.",
 };
 
 // --- What a row shows (§ 6.5, § 6.6, § 6.7, § 9.3) ---
@@ -435,20 +460,17 @@ export interface RowLabel {
   color: "orange" | "blue" | "grey" | "red" | "green";
 }
 
-/** The outcome label's colour, by `declined.renders` (§ 6.6 item 2). */
-export const OUTCOME_COLORS: Record<DeclinedView["renders"], "orange" | "blue" | "grey"> = {
-  fixme: "orange",
-  advisory: "blue",
-  omitted: "grey",
-};
-
-/** A declined row's outcome label (§ 6.6 item 2, § 7 string 15). */
-export function outcomeLabel(declined: DeclinedView): RowLabel {
-  return { text: OUTCOME_LABELS[declined.renders], color: OUTCOME_COLORS[declined.renders] };
-}
+/**
+ * A declined row's outcome label (§ 6.6 item 2, § 7 string 15): one colour,
+ * since the same words in three would say something in colour alone.
+ */
+const OUTCOME_LABEL: RowLabel = { text: NOT_CARRIED, color: "grey" };
 
 /** The triage reason a unit row shows no badge for (§ 6.6 item 3). */
 const NON_DEFAULT_STATE_REASON = "service_non_default_state";
+
+/** The triage reason a full shadow shows no badge for: its own badge says more. */
+const DROP_IN_REASON = "service_drop_in_present";
 
 /**
  * Advisories that say why the export would not write the row's command. The
@@ -473,7 +495,8 @@ export interface RowPath {
 /** A member on a unit row's `Also=` line, and whether it links to its own row. */
 export interface AlsoMember {
   unit: string;
-  links: MemberLinks;
+  /** What the source host has for it, in words. */
+  state: string;
   linked: boolean;
 }
 
@@ -530,7 +553,7 @@ export function unitRowPresentation(row: ServiceDecisionDto, context: UnitRowCon
     toggleLabel: `Toggle ${row.unit}`,
     triageBadge:
       locked || row.triage.primary_reason === NON_DEFAULT_STATE_REASON ? null : triageBadge(row.triage),
-    outcome: row.declined ? outcomeLabel(row.declined) : null,
+    outcome: row.declined ? OUTCOME_LABEL : null,
     advisories:
       locked || row.declined
         ? []
@@ -541,7 +564,7 @@ export function unitRowPresentation(row: ServiceDecisionDto, context: UnitRowCon
       // A bare member name reveals `["unit_state", member]`, so it links
       // only when that row exists (§ 6.11).
       const key = rowKeyForItemId(m.unit);
-      return { unit: m.unit, links: m.links, linked: key !== null && context.unitRowKeys.has(key) };
+      return { unit: m.unit, state: MEMBER_STATES[m.links], linked: key !== null && context.unitRowKeys.has(key) };
     }),
     requiredConfig: row.required_config.map((path) => ({ path, linked: context.configPaths.has(path) })),
     dataPaths: row.data_paths.map((path) => ({ path, linked: false })),
@@ -564,11 +587,14 @@ export interface DropInRowPresentation {
   lockedLabel: string | null;
   /** The "Unit excluded" badge (string 23): while the parent is excluded, unless locked. */
   unitExcluded: boolean;
-  /** The triage badge, any reason: none while the parent is excluded or the drop-in is locked. */
+  /**
+   * The triage badge: none while the parent is excluded or the drop-in is
+   * locked, and no "Drop-in" on a full shadow.
+   */
   triageBadge: RowLabel | null;
-  /** One of the parent unit's install drop-ins: the "[Install]" badge. */
+  /** One of the parent unit's install drop-ins: the "Changes what starts it" badge. */
   installDropIn: boolean;
-  /** A full shadow: the "Shadow override" badge. */
+  /** A full shadow: the "Replaces package unit" badge. */
   fullShadow: boolean;
   /** A full shadow's advisory sentence, from the catalog, under the row. */
   shadowRationale: string | null;
@@ -601,7 +627,10 @@ export function dropinRowPresentation(
       : `Toggle ${dropin.path}`,
     lockedLabel: locked ? (ownLock ?? LOCKED_DROPIN_NO_REASON) : null,
     unitExcluded: parentExcluded && !locked,
-    triageBadge: parentExcluded || locked ? null : triageBadge(dropin.triage),
+    triageBadge:
+      parentExcluded || locked || (fullShadow && dropin.triage.primary_reason === DROP_IN_REASON)
+        ? null
+        : triageBadge(dropin.triage),
     installDropIn: parent?.install_drop_ins?.includes(dropin.path) ?? false,
     fullShadow,
     shadowRationale: shadowAdvisory ? advisorySentences([shadowAdvisory])[0] : null,
@@ -626,15 +655,21 @@ export function defaultTargetPresentation(target: DefaultTargetView): DefaultTar
     locked,
     toggleable: !locked,
     toggleLabel: locked ? `${target.target} (locked)` : `Toggle ${target.target}`,
-    outcome: target.declined ? outcomeLabel(target.declined) : null,
+    outcome: target.declined ? OUTCOME_LABEL : null,
   };
 }
 
 /** The words a reported row shows beside its unit, and its cause label (§ 6.6 item 12). */
 export interface ReportedRowLabels {
-  /** A link's relation phrase, an undetermined install's reason words, a mount finding's kind. */
-  detail: string;
-  /** The cause label in the badge cell; a mount finding has none. */
+  /**
+   * A link's relation phrase, the words before an undetermined install's
+   * files (`null` when it has none), a mount finding's kind.
+   */
+  detail: string | null;
+  /**
+   * The label in the badge cell. A mount finding has none: its fields do not
+   * say whether the export renamed the unit and enables it.
+   */
   cause: string | null;
 }
 
@@ -642,9 +677,12 @@ export interface ReportedRowLabels {
 export function reportedRowLabels(record: ReportedRow["record"]): ReportedRowLabels {
   switch (record.kind) {
     case "manual_link":
-      return { detail: RELATION_LABELS[record.data.relation], cause: causeLabel(record.data.cause) };
+      return { detail: RELATION_LABELS[record.data.relation], cause: linkLabel(record.data) };
     case "undetermined_install":
-      return { detail: reasonWords(record.data.reason), cause: UNDETERMINED_CAUSE_LABEL };
+      return {
+        detail: record.data.install_files.length > 0 ? INSTALL_FILES_PHRASE : null,
+        cause: undeterminedLabel(record.data),
+      };
     case "mount_finding":
       return { detail: record.data.kind, cause: null };
   }
@@ -665,7 +703,7 @@ export const FILTER_VALUES: readonly FilterValue[] = ["all", "needs_follow_up", 
 /** § 7 string 8, the filter values. */
 export const FILTER_LABELS: Record<FilterValue, string> = {
   all: "All",
-  needs_follow_up: "Needs follow-up",
+  needs_follow_up: NOT_CARRIED,
   carried: "Carried",
   excluded: "Excluded",
 };
@@ -718,11 +756,6 @@ function unitStateFields(row: ServiceDecisionDto): (string | null | undefined)[]
   ];
 }
 
-/** An undetermined install's reason as its row shows it: `_` as a space. */
-export function reasonWords(reason: string): string {
-  return reason.replace(/_/g, " ");
-}
-
 function isBranch(value: UnitBranch | Keyed): value is UnitBranch {
   return "head" in value;
 }
@@ -746,17 +779,17 @@ function recordFields(record: UnitRecord): (string | null | undefined)[] {
         record.data.parent,
         record.data.relation,
         RELATION_LABELS[record.data.relation],
-        ...record.data.advisories,
+        ...record.data.advisories.map(commentText),
       ];
     case "undetermined_install":
       return [
         record.data.unit,
-        reasonWords(record.data.reason),
+        INSTALL_FILES_PHRASE,
         ...record.data.install_files,
-        ...record.data.advisories,
+        ...record.data.advisories.map(commentText),
       ];
     case "mount_finding":
-      return [record.data.unit, record.data.kind, record.data.mount_point, ...record.data.advisories];
+      return [record.data.unit, record.data.kind, record.data.mount_point, ...record.data.advisories.map(commentText)];
   }
 }
 
@@ -800,7 +833,7 @@ function globalSearchTitle(record: UnitRecord): string {
     case "manual_link":
       return `${record.data.unit} (${record.data.relation} ${record.data.parent})`;
     case "undetermined_install":
-      return `${record.data.unit} (${reasonWords(record.data.reason)})`;
+      return `${record.data.unit} (install settings)`;
     case "mount_finding":
       return `${record.data.unit} (${record.data.mount_point ?? record.data.kind})`;
   }
@@ -1274,7 +1307,7 @@ export function rowMoveTarget(
 /** § 7 strings 19 to 22, by filter value: [one row, n rows]. */
 const LIVE_REGION_TEMPLATES: Record<FilterValue, [string, (n: number) => string]> = {
   all: ["Showing all 1 row.", (n) => `Showing all ${n} rows.`],
-  needs_follow_up: ["Showing 1 row that needs follow-up.", (n) => `Showing ${n} rows that need follow-up.`],
+  needs_follow_up: ["Showing 1 row that is not carried.", (n) => `Showing ${n} rows that are not carried.`],
   carried: ["Showing 1 carried row.", (n) => `Showing ${n} carried rows.`],
   excluded: ["Showing 1 excluded row.", (n) => `Showing ${n} excluded rows.`],
 };

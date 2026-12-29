@@ -183,7 +183,7 @@ describe("ServiceSection", () => {
       }),
     ];
     render(<ServiceSection {...defaultProps} services={services} />);
-    expect(screen.getByText("Unknown Origin")).toBeInTheDocument();
+    expect(screen.getByText("No package")).toBeInTheDocument();
   });
 
   it("does not show badge for baseline (routine) services", () => {
@@ -496,13 +496,13 @@ describe("ServiceSection full shadow on the drop-in row", () => {
     );
 
     const shadowRow = screen.getByTestId(`dropin-item-${SHADOW_PATH}`);
-    expect(within(shadowRow).getByText("Shadow override")).toBeInTheDocument();
+    expect(within(shadowRow).getByText("Replaces package unit")).toBeInTheDocument();
     expect(
       within(shadowRow).getByTestId(`shadow-rationale-dropin-${SHADOW_PATH}`),
     ).toHaveTextContent(catalogSentence({ key: "full_shadow" }));
 
     const plainRow = screen.getByTestId(`dropin-item-${PLAIN_PATH}`);
-    expect(within(plainRow).queryByText("Shadow override")).toBeNull();
+    expect(within(plainRow).queryByText("Replaces package unit")).toBeNull();
     expect(
       within(plainRow).queryByTestId(`shadow-rationale-dropin-${PLAIN_PATH}`),
     ).toBeNull();
@@ -521,7 +521,7 @@ describe("ServiceSection full shadow on the drop-in row", () => {
     const row = within(orphans).getByTestId(`dropin-item-${SHADOW_PATH}`);
     expect(
       within(row).getByTestId(`shadow-badge-dropin-${SHADOW_PATH}`),
-    ).toHaveTextContent("Shadow override");
+    ).toHaveTextContent("Replaces package unit");
     expect(screen.queryByTestId("service-item-sshd.service")).toBeNull();
   });
 
@@ -582,8 +582,8 @@ describe("ServiceSection full shadow on the drop-in row", () => {
     const badgeTexts = within(row)
       .getAllByRole("gridcell")
       .map((b) => b.textContent);
-    const triageIdx = badgeTexts.indexOf("Unknown Origin");
-    const shadowIdx = badgeTexts.indexOf("Shadow override");
+    const triageIdx = badgeTexts.indexOf("No package");
+    const shadowIdx = badgeTexts.indexOf("Replaces package unit");
     expect(triageIdx).toBeGreaterThanOrEqual(0);
     expect(triageIdx).toBeLessThan(shadowIdx);
   });
@@ -602,11 +602,11 @@ describe("ServiceSection full shadow on the drop-in row", () => {
     );
 
     const row = screen.getByTestId(`dropin-item-${SHADOW_PATH}`);
-    expect(within(row).queryByText("Unknown Origin")).toBeNull();
+    expect(within(row).queryByText("No package")).toBeNull();
     const badgeTexts = within(row)
       .getAllByRole("gridcell")
       .map((b) => b.textContent);
-    const shadowIdx = badgeTexts.indexOf("Shadow override");
+    const shadowIdx = badgeTexts.indexOf("Replaces package unit");
     const lockedIdx = badgeTexts.indexOf("Incompatible service");
     expect(shadowIdx).toBeGreaterThanOrEqual(0);
     expect(shadowIdx).toBeLessThan(lockedIdx);

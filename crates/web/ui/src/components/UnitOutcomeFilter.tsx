@@ -17,9 +17,13 @@ export function unitFilterButtonId(value: FilterValue): string {
 /** § 7 string 7: the bar's label and the toggle group's accessible name. */
 const SHOW_LABEL = "Show";
 
-/** § 7 string 9, under the bar while a row needs follow-up. */
-const FOLLOW_UP_HINT =
-  "Needs follow-up: the Containerfile writes a comment for the row and no command.";
+/**
+ * § 7 string 9, under the bar while a row is not carried. "May": a mount the
+ * host does not enable, or one the export renames and enables, is counted
+ * here and matches.
+ */
+const NOT_CARRIED_HINT =
+  "Not carried: the image may not match the source host here. The exported Containerfile has a comment for each of these rows.";
 
 /**
  * The units outcome filter (§ 6.4, § 6.13): a toggle group of four values,
@@ -66,7 +70,7 @@ export function UnitOutcomeFilter({ counts, value, onChange, announcement }: Uni
             color: "var(--pf-t--global--text--color--subtle)",
           }}
         >
-          {FOLLOW_UP_HINT}
+          {NOT_CARRIED_HINT}
         </p>
       )}
       <div className="pf-v6-screen-reader" aria-live="polite">

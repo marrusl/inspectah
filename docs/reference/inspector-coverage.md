@@ -233,7 +233,7 @@ A full shadow that has no state change gets no unit row, in the scan or in `refi
 
 **One decision per file.** The same path can appear in Configuration Files (from the `/etc` walk) and in Service Drop-ins. The Service Drop-ins entry owns the decision; in single-host `refine` it is the row in the Systemd units section. The Configuration Files entry for that path is marked informational with the note "controlled in Service Drop-ins", and `refine` refuses to toggle it. This avoids two checkboxes over one file, where one could be on and the other off. Sysctl files need no such handling: the Kernel/Boot inspector records them for its explanation and offers no decision over them.
 
-**Drop-ins with no unit-state row.** A unit with no state change, such as one at its preset state, has no parent unit row. In `refine`, its drop-ins appear in a separate group headed "Other drop-in overrides", with the note "These overrides have no unit-state decision row." Each drop-in row there is the decision for its file.
+**Drop-ins with no unit-state row.** A unit with no state change, such as one at its preset state, has no parent unit row. In `refine`, its drop-ins appear in a separate group headed "Other drop-ins", with the note "The units these belong to have no row in this group." Each drop-in row there is the decision for its file.
 
 ---
 

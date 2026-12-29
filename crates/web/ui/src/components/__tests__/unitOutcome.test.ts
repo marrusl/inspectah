@@ -9,10 +9,8 @@ import type { DeclinedView, LinkRelation, ManualLinkCause, ServiceDecisionDto } 
 import {
   GROUP_ORDER,
   GROUP_TITLES,
-  OUTCOME_LABELS,
   RELATION_LABELS,
-  UNDETERMINED_CAUSE_LABEL,
-  causeLabel,
+  linkLabel,
   followUpFlagText,
   groupHeader,
   groupUnits,
@@ -130,7 +128,7 @@ describe("U3: groups and their order (§ 6.2)", () => {
       timers: "Timers",
       paths: "Paths",
       other_units: "Other units",
-      reported: "Reported, not carried",
+      reported: "Other links and mounts",
     });
   });
 
@@ -225,8 +223,8 @@ describe("U5: the follow-up flag (§ 6.3 item 4)", () => {
   });
 
   it.each<[number, string | null]>([
-    [1, "1 needs follow-up"],
-    [5, "5 need follow-up"],
+    [1, "1 not carried"],
+    [5, "5 not carried"],
     [0, null],
   ])("followUpFlagText(%i)", (n, expected) => {
     expect(followUpFlagText(n)).toBe(expected);
@@ -238,9 +236,9 @@ describe("the group header's badge and accessible name (§ 6.3)", () => {
     ["the title alone, with no count", undefined, undefined, null, "Services"],
     ["the title alone, at count 0", 0, null, null, "Services"],
     ["the title and the count", 11, null, 11, "Services 11"],
-    ["the title, a comma and the flag, at count 0", 0, "5 need follow-up", null, "Services, 5 need follow-up"],
-    ["the title, a comma and the flag, with no count", undefined, "1 needs follow-up", null, "Services, 1 needs follow-up"],
-    ["the title, the count, a comma and the flag", 11, "5 need follow-up", 11, "Services 11, 5 need follow-up"],
+    ["the title, a comma and the flag, at count 0", 0, "5 not carried", null, "Services, 5 not carried"],
+    ["the title, a comma and the flag, with no count", undefined, "1 not carried", null, "Services, 1 not carried"],
+    ["the title, the count, a comma and the flag", 11, "5 not carried", 11, "Services 11, 5 not carried"],
   ])("%s", (_form, count, flag, badge, name) => {
     expect(groupHeader("Services", count, flag)).toEqual({ badge, name });
   });
@@ -278,31 +276,32 @@ describe("U20: reported rows and their labels (§ 6.6 items 2, 11, 12)", () => {
       wants: "wanted by",
       requires: "required by",
       upholds: "upheld by",
-      alias: "has alias",
-      also: "named in Also= by",
+      alias: "also named",
+      also: "switched together with",
     };
     expect(RELATION_LABELS).toEqual(expected);
   });
 
-  it.each<[ManualLinkCause, string]>([
-    ["static_unit", "Link its [Install] does not make"],
-    ["not_in_install", "Link made by hand"],
-    ["partial_install", "Only some of its links"],
-    ["host_device", "Tied to a host device"],
-    ["host_install_only", "Only the /etc files name it"],
-    ["vendor_install_only", "Only the package unit names it"],
-    [{ undetermined: { reason: "upheld_by" } }, "[Install] cannot be relied on"],
-    [{ undetermined: { reason: "specifier" } }, "[Install] cannot be relied on"],
-  ])("names the cause %j with string 18", (cause, expected) => {
-    expect(causeLabel(cause)).toBe(expected);
-  });
-
-  it("labels every undetermined-install row with string 18's undetermined label", () => {
-    expect(UNDETERMINED_CAUSE_LABEL).toBe("[Install] cannot be relied on");
-  });
-
-  it("names every outcome label with string 15", () => {
-    expect(OUTCOME_LABELS).toEqual({ fixme: "FIXME", advisory: "Advisory", omitted: "Omitted" });
+  const FILE = ["/etc/systemd/system/a.service.d/10.conf"];
+  it.each<[ManualLinkCause, LinkRelation, string[] | undefined, string]>([
+    ["static_unit", "wants", undefined, "Not carried"],
+    ["not_in_install", "wants", undefined, "Not carried"],
+    ["partial_install", "wants", undefined, "Not carried"],
+    ["host_device", "wants", undefined, "Not carried"],
+    [{ undetermined: { reason: "upheld_by" } }, "upholds", undefined, "Not carried"],
+    ["host_install_only", "wants", undefined, "Not carried"],
+    ["host_install_only", "also", undefined, "Not carried"],
+    ["vendor_install_only", "wants", undefined, "Extra link"],
+    // A name in Also= is a pairing, not a link.
+    ["vendor_install_only", "also", undefined, "Only the package pairs them"],
+    // The line in place of the row's own names only the file left out, so the label keeps the cause.
+    ["host_install_only", "wants", FILE, "Not carried: only this host's files name it"],
+    ["vendor_install_only", "wants", FILE, "Extra link"],
+    ["vendor_install_only", "also", FILE, "Only the package pairs them"],
+    // An empty list is no file left out.
+    ["host_install_only", "wants", [], "Not carried"],
+  ])("labels a %j link, relation %s, files left out %j, with string 18", (cause, relation, not_applied, expected) => {
+    expect(linkLabel({ cause, relation, not_applied })).toBe(expected);
   });
 });
 

@@ -122,7 +122,7 @@ describe("U7: what each filter value shows (§ 6.4)", () => {
     expect(shownRowCount(shown)).toBe(24);
   });
 
-  it("Needs follow-up shows the declined branches and the reported rows", () => {
+  it("Not carried shows the declined branches and the reported rows", () => {
     const shown = showGroups(ksGroups, state({ filter: "needs_follow_up" }));
     expect(shown.map((g) => g.id)).toEqual(["services", "other_units", "reported"]);
     expect(heads(shownGroup(shown, "services"))).toEqual([
@@ -155,7 +155,7 @@ describe("U7: what each filter value shows (§ 6.4)", () => {
 describe("pins (§ 6.4)", () => {
   const httpd = headKey(ksGroups, "httpd.service");
 
-  it("shows a pinned carried branch in its place under Needs follow-up, with its drop-ins", () => {
+  it("shows a pinned carried branch in its place under Not carried, with its drop-ins", () => {
     const shown = showGroups(ksGroups, state({ filter: "needs_follow_up", pins: new Set([httpd]) }));
     const services = shownGroup(shown, "services");
     expect(heads(services)).toEqual([
@@ -238,6 +238,19 @@ describe("U24: section search matching (§ 6.12)", () => {
     expect(rows[0].record.data.unit).toBe("driftify-upheld.service");
   });
 
+  it("searches a reported row's lines as the row shows them, with no comment prefix", () => {
+    const [link] = keyFields({
+      ...kitchenSink,
+      manual_links: [{ ...FIELD_LINK, advisories: ["# Advisory: the first line.", "#   The second line."] }],
+    }).manualLinks;
+    for (const text of [sectionSearchText(link), globalSearchText(link.record)]) {
+      expect(text).toContain("the first line.");
+      expect(text).toContain("the second line.");
+      expect(text).not.toContain("#");
+      expect(text).not.toContain("advisory:");
+    }
+  });
+
   it("treats a blank query as no query", () => {
     expect(showGroups(ksGroups, state({ query: "  " }))).toEqual(showGroups(ksGroups, state()));
   });
@@ -310,7 +323,7 @@ describe("U24: section search matching (§ 6.12)", () => {
     }
   });
 
-  it("holds the words a reported row shows: relation phrase, reason words, kind and mount point (§ 2 item 10)", () => {
+  it("holds the words a reported row shows: relation phrase, install files phrase, kind and mount point (§ 2 item 10)", () => {
     const keyed = keyFields({
       ...kitchenSink,
       manual_links: [{ ...FIELD_LINK, relation: "requires" }],
@@ -318,7 +331,7 @@ describe("U24: section search matching (§ 6.12)", () => {
       mount_findings: [FIELD_MOUNT],
     });
     expect(sectionSearchText(keyed.manualLinks[0])).toContain("required by");
-    expect(sectionSearchText(keyed.undeterminedInstalls[0])).toContain("foreign name");
+    expect(sectionSearchText(keyed.undeterminedInstalls[0])).toContain("install settings in");
     const mount = sectionSearchText(keyed.mountFindings[0]);
     expect(mount).toContain("fieldmountkind");
     expect(mount).toContain(FIELD_MOUNT.mount_point!);
@@ -426,14 +439,14 @@ describe("U25: global search text (§ 6.12 table)", () => {
     expect(text).toContain("default target");
   });
 
-  it("holds an undetermined install's reason, with _ as a space, apart from the unit row's", () => {
+  it("holds an undetermined install's reason, from its line, and its name line's words, apart from the unit row's", () => {
     const install = plantedKeyed.undeterminedInstalls.find(
       (k) => k.record.data.unit === "data-demo.mount",
     )!.record;
     expect(globalSearchText(install)).toContain("specifier");
     expect(globalSearchText(unitRow("data-demo.mount"))).not.toContain("specifier");
     const foreign = plantedKeyed.undeterminedInstalls.find((k) => k.record.data.unit === "demo.service")!;
-    expect(globalSearchText(foreign.record)).toContain("foreign name");
+    expect(globalSearchText(foreign.record)).toContain("install settings in");
   });
 
   it("tells the three links of one unit apart", () => {
@@ -498,7 +511,7 @@ describe("U25: global search entries (§ 6.12)", () => {
     expect(titleOf(JSON.stringify(["manual_link", "wants", "graphical.target", "multi-link-demo.service"]))).toBe(
       "multi-link-demo.service (wants graphical.target)",
     );
-    expect(titleOf(JSON.stringify(["undetermined_install", "data-demo.mount"]))).toBe("data-demo.mount (specifier)");
+    expect(titleOf(JSON.stringify(["undetermined_install", "data-demo.mount"]))).toBe("data-demo.mount (install settings)");
     expect(titleOf(JSON.stringify(["mount_finding", "data-demo.mount"]))).toBe("data-demo.mount (/data/demo)");
     for (const e of entries) {
       for (const word of e.title.toLowerCase().replace(/[()]/g, "").split(" ")) {
@@ -579,7 +592,7 @@ describe("§ 6.11 locating a row and what hides it", () => {
     const httpdKey = rowKey(ksKeyed.unitStates.find((k) => k.record.data.unit === "httpd.service")!.record);
     const loc = locateRow(ksGroups, httpdKey)!;
 
-    it("a carried row under Needs follow-up is hidden by the filter alone", () => {
+    it("a carried row under Not carried is hidden by the filter alone", () => {
       const s = state({ filter: "needs_follow_up" });
       expect(hiddenByFilter(ksGroups, loc, s)).toBe(true);
       expect(hiddenByQuery(ksGroups, loc, s)).toBe(false);
@@ -756,7 +769,7 @@ describe("filterBarPresentation (§ 6.4 values, counts, disabled values and the 
     const bar = filterBarPresentation(counts(9, 14, 0), "all");
     expect(bar.items.map((i) => [i.value, i.label, i.count])).toEqual([
       ["all", "All", 23],
-      ["needs_follow_up", "Needs follow-up", 9],
+      ["needs_follow_up", "Not carried", 9],
       ["carried", "Carried", 14],
       ["excluded", "Excluded", 0],
     ]);
@@ -990,8 +1003,8 @@ describe("liveRegionText (§ 7 strings 19 to 22)", () => {
   it.each<[FilterValue, number, string]>([
     ["all", 23, "Showing all 23 rows."],
     ["all", 1, "Showing all 1 row."],
-    ["needs_follow_up", 9, "Showing 9 rows that need follow-up."],
-    ["needs_follow_up", 1, "Showing 1 row that needs follow-up."],
+    ["needs_follow_up", 9, "Showing 9 rows that are not carried."],
+    ["needs_follow_up", 1, "Showing 1 row that is not carried."],
     ["carried", 14, "Showing 14 carried rows."],
     ["carried", 1, "Showing 1 carried row."],
     ["excluded", 2, "Showing 2 excluded rows."],

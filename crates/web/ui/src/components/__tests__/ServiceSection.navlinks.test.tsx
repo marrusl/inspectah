@@ -69,13 +69,13 @@ describe("U15: Also= members link to their own row (§ 6.6 item 5)", () => {
     expect(kitchenSink.unit_states.some((r) => r.unit === "cups.path")).toBe(false);
   });
 
-  it("keeps the links word beside each member", () => {
+  it("says what the host has for each member", () => {
     renderUnits(kitchenSink, { onNavigateToItem: vi.fn() });
-    const cups = kitchenSink.unit_states.find((r) => r.unit === "cups.service")!;
-    for (const m of cups.also!) {
-      expect(within(alsoMember("cups.service", m.unit)).getByTestId("also-member-links").textContent).toBe(
-        m.links,
-      );
+    for (const [unit, words] of [
+      ["cups.socket", "not enabled on the host"],
+      ["cups.path", "enabled on the host"],
+    ]) {
+      expect(within(alsoMember("cups.service", unit)).getByTestId("also-member-links").textContent).toBe(words);
     }
   });
 

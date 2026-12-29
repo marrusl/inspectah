@@ -8,7 +8,7 @@ import userEvent from "@testing-library/user-event";
 import { UnitOutcomeFilter } from "../UnitOutcomeFilter";
 import type { FilterValue, OutcomeCounts } from "../unitOutcome";
 
-const HINT = "Needs follow-up: the Containerfile writes a comment for the row and no command.";
+const HINT = "Not carried: the image may not match the source host here. The exported Containerfile has a comment for each of these rows.";
 const KITCHEN_SINK: OutcomeCounts = { all: 23, needs_follow_up: 9, carried: 14, excluded: 0 };
 
 function renderFilter(
@@ -47,7 +47,7 @@ describe("UnitOutcomeFilter", () => {
     renderFilter();
     expect(within(group()).getAllByRole("button").map((b) => b.textContent)).toEqual([
       "All 23",
-      "Needs follow-up 9",
+      "Not carried 9",
       "Carried 14",
       "Excluded 0",
     ]);
@@ -56,7 +56,7 @@ describe("UnitOutcomeFilter", () => {
   it("marks the selected value pressed and the others not", () => {
     renderFilter(KITCHEN_SINK, "carried");
     expect(item(/^Carried/)).toHaveAttribute("aria-pressed", "true");
-    for (const name of [/^All/, /^Needs follow-up/, /^Excluded/]) {
+    for (const name of [/^All/, /^Not carried/, /^Excluded/]) {
       expect(item(name)).toHaveAttribute("aria-pressed", "false");
     }
   });
@@ -84,7 +84,7 @@ describe("UnitOutcomeFilter", () => {
 
   it("calls onChange with the value clicked", async () => {
     const onChange = renderFilter();
-    await userEvent.click(item(/^Needs follow-up/));
+    await userEvent.click(item(/^Not carried/));
     expect(onChange).toHaveBeenCalledWith("needs_follow_up");
   });
 

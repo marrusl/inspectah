@@ -19,10 +19,10 @@ import {
   GROUP_DESCRIPTIONS,
   QUIET_HOST_SENTENCES,
   causeName,
+  commentText,
   defaultTargetPresentation,
   dropinRowPresentation,
   keyFields,
-  outcomeLabel,
   reportedRowLabels,
   unitRowKeySet,
   unitRowPresentation,
@@ -73,24 +73,18 @@ const DECLINED: Record<DeclinedView["renders"], DeclinedView> = {
 };
 
 describe("the outcome label (§ 6.6 item 2, string 15)", () => {
-  it.each<[DeclinedView["renders"], string, string]>([
-    ["fixme", "FIXME", "orange"],
-    ["advisory", "Advisory", "blue"],
-    ["omitted", "Omitted", "grey"],
-  ])("labels %s %s in %s", (renders, text, color) => {
-    expect(outcomeLabel(DECLINED[renders])).toEqual({ text, color });
-  });
+  const NOT_CARRIED = { text: "Not carried", color: "grey" };
 
-  it("gives a unit row and the default target the label of their declined", () => {
-    expect(unitRowPresentation(unit({ declined: DECLINED.fixme }), ctx()).outcome).toEqual({
-      text: "FIXME",
-      color: "orange",
-    });
+  it.each<DeclinedView["renders"]>(["fixme", "advisory", "omitted"])(
+    "labels a declined row Not carried in one colour, whatever comment it renders as: %s",
+    (renders) => {
+      expect(unitRowPresentation(unit({ declined: DECLINED[renders] }), ctx()).outcome).toEqual(NOT_CARRIED);
+    },
+  );
+
+  it("gives an undeclined row none, and the default target the same label when declined", () => {
     expect(unitRowPresentation(unit({ declined: undefined }), ctx()).outcome).toBeNull();
-    expect(defaultTargetPresentation(planted.default_target!).outcome).toEqual({
-      text: "Omitted",
-      color: "grey",
-    });
+    expect(defaultTargetPresentation(planted.default_target!).outcome).toEqual(NOT_CARRIED);
     expect(defaultTargetPresentation(kitchenSink.default_target!).outcome).toBeNull();
   });
 });
@@ -102,7 +96,7 @@ describe("a unit row's triage badge (§ 6.6 item 3)", () => {
 
   it("shows any other reason as before, coloured by its level", () => {
     expect(unitRowPresentation(unit({ triage: UNKNOWN_ORIGIN }), ctx()).triageBadge).toEqual({
-      text: "Unknown Origin",
+      text: "No package",
       color: "red",
     });
   });
@@ -173,8 +167,8 @@ describe("Also= members link to their own row (§ 6.6 item 5)", () => {
     const cups = kitchenSink.unit_states.find((r) => r.unit === "cups.service")!;
     const p = unitRowPresentation(cups, ctx({ unitRowKeys: unitRowKeySet(keyFields(kitchenSink)) }));
     expect(p.alsoMembers).toEqual([
-      { unit: "cups.socket", links: cups.also![0].links, linked: true },
-      { unit: "cups.path", links: cups.also![1].links, linked: false },
+      { unit: "cups.socket", state: "not enabled on the host", linked: true },
+      { unit: "cups.path", state: "enabled on the host", linked: false },
     ]);
   });
 
@@ -236,7 +230,7 @@ describe("a drop-in row (§ 6.6 items 3 and 6, string 23)", () => {
   it("keeps its triage badge under an included parent, even the non-default state reason", () => {
     const p = dropinRowPresentation(dropin({ triage: UNKNOWN_ORIGIN }), parent);
     expect(p.unitExcluded).toBe(false);
-    expect(p.triageBadge).toEqual({ text: "Unknown Origin", color: "red" });
+    expect(p.triageBadge).toEqual({ text: "No package", color: "red" });
     expect(dropinRowPresentation(dropin({ triage: ROUTINE }), parent).triageBadge).toBeNull();
     expect(dropinRowPresentation(dropin({ triage: NON_DEFAULT_STATE }), parent).triageBadge).not.toBeNull();
   });
@@ -289,6 +283,18 @@ describe("a drop-in row (§ 6.6 items 3 and 6, string 23)", () => {
     expect(dropinRowPresentation(dropin({}), parent)).toMatchObject({ fullShadow: false, shadowRationale: null });
   });
 
+  it("shows a full shadow no Drop-in badge beside its own, and any other triage badge", () => {
+    const shadow = { shadow_type: "full_shadow" as const, advisories: [{ key: "full_shadow" }] };
+    const dropIn = triage("site", "service_drop_in_present");
+    expect(dropinRowPresentation(dropin({ ...shadow, triage: dropIn }), parent).triageBadge).toBeNull();
+    expect(dropinRowPresentation(dropin({ ...shadow, triage: UNKNOWN_ORIGIN }), parent).triageBadge).toEqual({
+      text: "No package",
+      color: "red",
+    });
+    // Control: a plain drop-in keeps it.
+    expect(dropinRowPresentation(dropin({ triage: dropIn }), parent).triageBadge?.text).toBe("Drop-in");
+  });
+
   it("treats an orphan drop-in as under no excluded or locked parent", () => {
     const p = dropinRowPresentation(dropin({ triage: UNKNOWN_ORIGIN }), null);
     expect(p).toMatchObject({
@@ -297,7 +303,7 @@ describe("a drop-in row (§ 6.6 items 3 and 6, string 23)", () => {
       locked: false,
       toggleable: true,
       installDropIn: false,
-      triageBadge: { text: "Unknown Origin", color: "red" },
+      triageBadge: { text: "No package", color: "red" },
     });
   });
 });
@@ -315,6 +321,21 @@ describe("the default target (§ 6.5)", () => {
       toggleable: false,
       locked: true,
     });
+  });
+});
+
+describe("the pipeline's lines as the page shows them", () => {
+  it.each([
+    ["# Advisory: a.service is tied to a device.", "a.service is tied to a device."],
+    ["# FIXME: tmp.mount is masked.", "tmp.mount is masked."],
+    ["# Omitted: a.service links (x)", "a.service links (x)"],
+    ["#   To carry it, add this: RUN true", "To carry it, add this: RUN true"],
+    // Only the line's own prefix goes: the rest is the host's text.
+    ["# Advisory: a.service reads # Omitted: b", "a.service reads # Omitted: b"],
+    ["#   See Advisory: x", "See Advisory: x"],
+    ["no comment prefix", "no comment prefix"],
+  ])("shows %j as %j", (line, shown) => {
+    expect(commentText(line)).toBe(shown);
   });
 });
 
@@ -337,15 +358,34 @@ describe("a reported row's words (§ 6.6 item 12, § 6.7, strings 17 and 18)", (
   it("gives a link its relation phrase and its cause label", () => {
     expect(reportedRowLabels({ kind: "manual_link", data: link })).toEqual({
       detail: "upheld by",
-      cause: "Link its [Install] does not make",
+      cause: "Not carried",
     });
   });
 
-  it("gives an undetermined install its reason words and the undetermined label", () => {
+  it.each<UndeterminedInstallView["reason"]>(["upheld_by", "specifier", "foreign_name", "unreadable"])(
+    "says an undetermined install's files hold its install settings, whatever the reason: %s",
+    (reason) => {
+      const data = { ...undetermined, reason, install_files: ["/etc/systemd/system/c.service"] };
+      expect(reportedRowLabels({ kind: "undetermined_install", data })).toEqual({
+        detail: "install settings in",
+        cause: "Not carried",
+      });
+    },
+  );
+
+  it("gives an undetermined install with no install file no words that would need one", () => {
     expect(reportedRowLabels({ kind: "undetermined_install", data: undetermined })).toEqual({
-      detail: "upheld by",
-      cause: "[Install] cannot be relied on",
+      detail: null,
+      cause: "Not carried",
     });
+  });
+
+  it("keeps the cause in the label when an install file is left out, since the line does not give it", () => {
+    const file = "/etc/systemd/system/c.service";
+    const data = { ...undetermined, install_files: [file], not_applied: [file] };
+    expect(reportedRowLabels({ kind: "undetermined_install", data }).cause).toBe(
+      "Not carried: install settings not understood",
+    );
   });
 
   it("gives a mount finding its kind and no cause", () => {
@@ -362,10 +402,10 @@ describe("a reported row's words (§ 6.6 item 12, § 6.7, strings 17 and 18)", (
 });
 
 describe("group descriptions and quiet-host sentences (§ 6.7, § 6.9 rows 1 and 2, strings 6, 12, 13)", () => {
-  it("describes Reported, not carried, and no other group", () => {
+  it("describes Other links and mounts, and no other group", () => {
     expect(GROUP_DESCRIPTIONS).toEqual({
       reported:
-        "inspectah reports these and does not carry them. No toggle: the lines under each row are the Containerfile's comments for it.",
+        "These rows have no box. The lines under each row are the comments the Containerfile has for it.",
     });
   });
 

@@ -348,7 +348,7 @@ describe("U32: the roving tab stop (§ 6.13)", () => {
       unit_states: planted.unit_states.filter((r) => r.unit === "packagekit.service" || r.unit === "bluetooth.service"),
       unit_dropins: [],
     });
-    await select("Needs follow-up");
+    await select("Not carried");
     expect(screen.queryAllByTestId(/^service-item-/)).toHaveLength(0);
     const stop = theStop();
     expect(stop).toBe(firstShownRowEl());

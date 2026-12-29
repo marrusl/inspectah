@@ -48,7 +48,7 @@ describe("UnitGroup structure (U32)", () => {
   });
 
   it("labels the grid by the title alone, with no count or flag", () => {
-    render(<Harness count={11} followUpText="5 need follow-up" />);
+    render(<Harness count={11} followUpText="5 not carried" />);
     const labelId = grid().getAttribute("aria-labelledby");
     expect(labelId).toBe("unit-group-title-services");
     expect(document.getElementById(labelId!)!.textContent).toBe("Services");
@@ -89,8 +89,8 @@ describe("UnitGroup structure (U32)", () => {
   });
 
   it("names the button by title, count and flag", () => {
-    render(<Harness count={11} followUpText="5 need follow-up" />);
-    expect(screen.getByRole("button", { name: "Services 11, 5 need follow-up" })).toBeInTheDocument();
+    render(<Harness count={11} followUpText="5 not carried" />);
+    expect(screen.getByRole("button", { name: "Services 11, 5 not carried" })).toBeInTheDocument();
   });
 
   it("names the button by title and count when there is no flag", () => {
@@ -112,8 +112,8 @@ describe("UnitGroup structure (U32)", () => {
   });
 
   it.each([undefined, 0])("names a button with no badge (count %s) by the title, a comma and the flag", (count) => {
-    render(<Harness count={count} followUpText="5 need follow-up" />);
-    const button = screen.getByRole("button", { name: "Services, 5 need follow-up" });
+    render(<Harness count={count} followUpText="5 not carried" />);
+    const button = screen.getByRole("button", { name: "Services, 5 not carried" });
     expect(button.querySelector(".pf-v6-c-badge")).toBeNull();
   });
 

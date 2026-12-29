@@ -176,8 +176,8 @@ describe("U25: every units row is a result under its row key (§ 6.12)", () => {
     ],
     [
       "an undetermined install",
-      "foreign",
-      "demo.service (foreign name)",
+      "does not admit",
+      "demo.service (install settings)",
       JSON.stringify(["undetermined_install", "demo.service"]),
     ],
     ["a mount finding", "/data/demo", "data-demo.mount (/data/demo)", JSON.stringify(["mount_finding", "data-demo.mount"])],
@@ -223,7 +223,7 @@ describe("U25: one unit name in four kinds (§ 6.12 Duplicates)", () => {
     [SHARED, unitKey(SHARED)],
     [`${SHARED} (/data/demo)`, JSON.stringify(["mount_finding", SHARED])],
     [`${SHARED} (wants multi-user.target)`, JSON.stringify(["manual_link", "wants", "multi-user.target", SHARED])],
-    [`${SHARED} (specifier)`, JSON.stringify(["undetermined_install", SHARED])],
+    [`${SHARED} (install settings)`, JSON.stringify(["undetermined_install", SHARED])],
   ];
 
   it("gives four results, each focusing its own row", async () => {
@@ -238,7 +238,7 @@ describe("U25: one unit name in four kinds (§ 6.12 Duplicates)", () => {
   it("finds the undetermined install, not the unit row, by a word only in its reason", async () => {
     await openUnits(planted);
     const results = await globalSearch("specifier");
-    expect(titles(results)).toContain(`${SHARED} (specifier)`);
+    expect(titles(results)).toContain(`${SHARED} (install settings)`);
     expect(titles(results)).not.toContain(SHARED);
   });
 });
@@ -248,11 +248,11 @@ describe("U25: a unit name that holds another kind's test id (§ 6.11)", () => {
     await openUnits(planted);
     const both = await globalSearch("demo.service");
     const unitRow = only(both, "undetermined-install-demo.service");
-    const install = only(both, "demo.service (foreign name)");
+    const install = only(both, "demo.service (install settings)");
     expect(unitRow.option).not.toBe(install.option);
 
-    expect(titles(await globalSearch("foreign"))).not.toContain("undetermined-install-demo.service");
-    expect(titles(await globalSearch("undetermined-install-demo"))).not.toContain("demo.service (foreign name)");
+    expect(titles(await globalSearch("does not admit"))).not.toContain("undetermined-install-demo.service");
+    expect(titles(await globalSearch("undetermined-install-demo"))).not.toContain("demo.service (install settings)");
 
     await selectAndExpectFocus(
       only(await globalSearch("demo.service"), "undetermined-install-demo.service"),
@@ -260,7 +260,7 @@ describe("U25: a unit name that holds another kind's test id (§ 6.11)", () => {
     );
     expect(screen.getByTestId("service-item-undetermined-install-demo.service")).toHaveFocus();
     await selectAndExpectFocus(
-      only(await globalSearch("demo.service"), "demo.service (foreign name)"),
+      only(await globalSearch("demo.service"), "demo.service (install settings)"),
       JSON.stringify(["undetermined_install", "demo.service"]),
     );
   });
@@ -363,7 +363,7 @@ describe("selecting a units result leaves no pending focus behind", () => {
   it.each<[string, string, string, string]>([
     ["a drop-in", "limits-demo", LIMITS_DROPIN, JSON.stringify(["dropin", LIMITS_DROPIN])],
     ["a unit row", "wg-quick@wg0", "wg-quick@wg0.service", unitKey("wg-quick@wg0.service")],
-    ["a reported row", "foreign", "demo.service (foreign name)", JSON.stringify(["undetermined_install", "demo.service"])],
+    ["a reported row", "does not admit", "demo.service (install settings)", JSON.stringify(["undetermined_install", "demo.service"])],
   ])("%s: a later section change focuses main content", async (_kind, query, title, key) => {
     serve(emptyView({ ...planted }));
     render(<App />);
@@ -388,13 +388,13 @@ describe("U31: the label of units results (§ 6.12, § 6.14)", () => {
 });
 
 describe("U26: a global search result selected from within the units section (§ 6.11)", () => {
-  it("shows and focuses cockpit.socket under Needs follow-up with Sockets collapsed", async () => {
+  it("shows and focuses cockpit.socket under Not carried with Sockets collapsed", async () => {
     await openUnits(kitchenSink);
     const sockets = screen.getByRole("button", { name: /^Sockets\b/ });
     await userEvent.click(sockets);
     expect(sockets).toHaveAttribute("aria-expanded", "false");
     const bar = screen.getByRole("group", { name: "Show" });
-    await userEvent.click(within(bar).getByRole("button", { name: /^Needs follow-up \d+$/ }));
+    await userEvent.click(within(bar).getByRole("button", { name: /^Not carried \d+$/ }));
     expect(screen.queryByTestId("service-item-cockpit.socket")).toBeNull();
 
     await selectAndExpectFocus(
@@ -462,7 +462,7 @@ describe("U26: a reveal lands after the section query it clears has settled (§ 
         .getAllByRole("button")
         .filter((b) => b.getAttribute("aria-pressed") === "true")
         .map((b) => (b.textContent ?? "").replace(/ \d+$/, ""));
-    await userEvent.click(within(bar()).getByRole("button", { name: /^Needs follow-up \d+$/ }));
+    await userEvent.click(within(bar()).getByRole("button", { name: /^Not carried \d+$/ }));
     await userEvent.keyboard("/");
     const box = await screen.findByRole("textbox", { name: "Filter section items" });
     // cups.service's reason holds "socket"; excluded, its reason is gone.
@@ -480,13 +480,13 @@ describe("U26: a reveal lands after the section query it clears has settled (§ 
     await selectAndExpectFocus(only(await globalSearch("cups.service"), "cups.service"), unitKey("cups.service"));
     expect(screen.getByTestId("service-item-cups.service")).toHaveFocus();
 
-    // A later toggle under Needs follow-up leaves the filter where the operator put it.
-    await userEvent.click(within(bar()).getByRole("button", { name: /^Needs follow-up \d+$/ }));
+    // A later toggle under Not carried leaves the filter where the operator put it.
+    await userEvent.click(within(bar()).getByRole("button", { name: /^Not carried \d+$/ }));
     const iscsid = screen.getByRole("checkbox", { name: "Toggle iscsid.service" });
     await userEvent.click(iscsid);
     await waitFor(() => expect(served.ops()).toBe(2));
     await act(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
-    expect(pressed()).toEqual(["Needs follow-up"]);
+    expect(pressed()).toEqual(["Not carried"]);
     expect(screen.queryByTestId("service-item-cups.service")).toBeNull();
     expect(screen.getByTestId("service-item-iscsid.service")).toBeInTheDocument();
   });
