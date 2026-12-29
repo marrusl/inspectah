@@ -180,11 +180,19 @@ const AFTER_QUOTE: &str = r#"(?:[^\s"'\\;)&|`,:\]}>]|\\+(?:[ \t]|[^\s"'\\]))"#;
 /// included. The quotes that open it are part of it. A quote that closes a
 /// string the whole command is in is not, nor is what ends a word in a
 /// shell or a list (`;`, `)`, `&`, `|`, a backtick, `,`) at the word's end.
+/// `;`, `)`, `&` and `|` right after a quoted argument end it, and `&&` and
+/// `||` end any.
 ///
-/// Known limits: a quote inside a word with a space or a separator right
-/// after it (`MAPLE" RIVER"`, `MAPLE":RIVER"`) reads as the end of such a
-/// string, so ` RIVER"` stays. A line break escaped in a JSON string reads
-/// as part of the word, so the next line's first word goes with it.
+/// Known limits:
+/// - One `;`, `&` or `|` inside an unquoted word is part of it, as it is in
+///   a unit's `ExecStart=`, so in a script `--password x;ls` loses `;ls`.
+/// - Punctuation that ends an unquoted password (`--password RIVER9,`)
+///   stays: it cannot be told from the list or the sentence around it.
+/// - A quote inside a word with a space or a separator right after it
+///   (`MAPLE" RIVER"`, `MAPLE":RIVER"`) reads as the end of a string the
+///   command is in, so ` RIVER"` stays.
+/// - A line break escaped in a JSON string reads as part of the word, so
+///   the next line's first word goes with it.
 static WORD_ARGUMENT: LazyLock<String> = LazyLock::new(|| {
     // The argument opened by a quote, to the next of the same kind.
     let quoted = [
@@ -198,8 +206,12 @@ static WORD_ARGUMENT: LazyLock<String> = LazyLock::new(|| {
     let quoted_part = format!(
         r#"(?:\\*["'])*(?:"{AFTER_QUOTE}{inner}"|\\+"{AFTER_QUOTE}{inner}\\+"|\\*'{AFTER_QUOTE}{inner}'|\\*["']{AFTER_QUOTE})"#
     );
-    let part = format!(r#"[;)&|`,]*(?:[^\s"'\\;)&|`,]|\\+(?:[ \t]|[^\s"'\\])|{quoted_part})"#);
-    format!("(?:{quoted})(?:{part})*|(?:{part})+")
+    let part = format!(r#"(?:[^\s"'\\;)&|`,]|\\+(?:[ \t]|[^\s"'\\])|{quoted_part})"#);
+    // What can be between two parts of an unquoted word: any run of
+    // separators with no `&&` or `||` in it.
+    let no_pair = r"&?(?:\|&)*\|?";
+    let separators = format!("(?:{no_pair}[;)`,])*{no_pair}");
+    format!("(?:{quoted})(?:[`,]*{part})*|(?:{separators}{part})+")
 });
 
 /// A name that ends in a credential key, at the boundary

@@ -1454,6 +1454,37 @@ fn a_flag_placeholder_covers_the_argument_alone() {
             r#"{"a":"agent --password \"CEDAR\\\"9\"MAPLE","b":"c"}"#,
             r#"{"a":"agent --password @","b":"c"}"#,
         ),
+        // An operator after a quoted argument, and `&&` and `||` after any.
+        (
+            r#"agent --password "CEDAR9"&&logger registered"#,
+            "agent --password @&&logger registered",
+        ),
+        (
+            "agent --password 'CEDAR9';logger x",
+            "agent --password @;logger x",
+        ),
+        (
+            r#"agent --password "CEDAR9"|cat -n"#,
+            "agent --password @|cat -n",
+        ),
+        ("(agent --password 'CEDAR 9')x", "(agent --password @)x"),
+        (
+            r#"{"a":"agent --password \"CEDAR 9\"&&logger x","b":"c"}"#,
+            r#"{"a":"agent --password @&&logger x","b":"c"}"#,
+        ),
+        (
+            "agent --password CEDAR9&&logger x",
+            "agent --password @&&logger x",
+        ),
+        (
+            "agent --password CEDAR9||logger x",
+            "agent --password @||logger x",
+        ),
+        // One alone is a character of the password in a unit.
+        (
+            "ExecStart=/usr/bin/agent --password CEDAR&|;MAPLE|&9 -v",
+            "ExecStart=/usr/bin/agent --password @ -v",
+        ),
         // A quoted argument that starts as the text after a string does.
         (
             r#"ipa-client-install --password ',"CEDAR9'"#,
