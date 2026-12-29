@@ -3,6 +3,7 @@ pub mod aggregate;
 pub mod baseline;
 pub mod catalog;
 pub mod cmdline;
+pub mod crontab;
 pub mod defaults;
 pub mod group_state;
 pub mod locale;

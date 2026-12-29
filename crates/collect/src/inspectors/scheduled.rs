@@ -2,6 +2,7 @@ use super::units::install::{DropInRoot, DropInSource, drop_in_dirs, selected_dro
 use super::units::links::read_host_links;
 use super::units::specifiers::{SpecifierSet, expand_unit_specifiers, trigger_unit_ignored};
 use inspectah_core::accounts::{NssEntry, PasswdEntry};
+use inspectah_core::crontab::{CrontabFormat, cron_lines};
 use inspectah_core::traits::executor::{Executor, FileMetadata, READ_FILE_SIZE_CAP};
 use inspectah_core::traits::inspector::{
     InspectionContext, Inspector, InspectorError, InspectorOutput, RpmState,
@@ -250,7 +251,12 @@ fn scan_cron_dir(
             continue;
         };
 
-        check_cron_commands(&content, &file_path, !personal, hints);
+        let format = if personal {
+            CrontabFormat::Personal
+        } else {
+            CrontabFormat::System
+        };
+        check_cron_commands(&content, &file_path, format, hints);
     }
 }
 
@@ -350,44 +356,19 @@ fn scan_cron_file(
         Err(_) => return,
     };
 
-    check_cron_commands(&content, file_path, true, hints);
-}
-
-/// Returns true if a line looks like a cron entry (starts with a digit, `*` or `@`).
-fn is_cron_line(line: &str) -> bool {
-    line.starts_with(|c: char| c.is_ascii_digit() || c == '*' || c == '@')
+    check_cron_commands(&content, file_path, CrontabFormat::System, hints);
 }
 
 /// Emits a redaction hint for each job command in a cron file's `content`
-/// that may hold a credential. `has_user_field` is true for a system
-/// crontab, whose entries name a user between the schedule and the command.
+/// that may hold a credential.
 fn check_cron_commands(
     content: &str,
     file_path: &str,
-    has_user_field: bool,
+    format: CrontabFormat,
     hints: &mut Vec<RedactionHint>,
 ) {
-    /// The fields of a schedule: a shortcut such as `@daily`, or minute to
-    /// day of week.
-    const SHORTCUT_FIELDS: usize = 1;
-    const SCHEDULE_FIELDS: usize = 5;
-
-    for line in content.lines().map(str::trim) {
-        if !is_cron_line(line) {
-            continue;
-        }
-        let schedule = if line.starts_with('@') {
-            SHORTCUT_FIELDS
-        } else {
-            SCHEDULE_FIELDS
-        };
-        let command_at = schedule + usize::from(has_user_field);
-        let command = line
-            .split_whitespace()
-            .skip(command_at)
-            .collect::<Vec<_>>()
-            .join(" ");
-        check_command_redaction(&command, file_path, hints);
+    for job in cron_lines(content, format) {
+        check_command_redaction(&job.command, file_path, hints);
     }
 }
 
