@@ -272,6 +272,29 @@ fn a_directive_with_a_space_loses_its_credential_alone() {
             "rootpw --lock --plaintext CEDAR9 # not --iscrypted",
             "rootpw --lock --plaintext @ # not --iscrypted",
         ),
+        (
+            KICKSTART,
+            "rootpw --plaintext --allow-ssh CEDAR9",
+            "rootpw --plaintext --allow-ssh @",
+        ),
+        (
+            KICKSTART,
+            "rootpw --allow-ssh --lock CEDAR9",
+            "rootpw --allow-ssh --lock @",
+        ),
+        (
+            KICKSTART,
+            "rootpw --plaintext CEDAR9 --allow-ssh",
+            "rootpw --plaintext @ --allow-ssh",
+        ),
+        (
+            KICKSTART,
+            "rootpw CEDAR9 --lock --allow-ssh",
+            "rootpw @ --lock --allow-ssh",
+        ),
+        // A quoted password can start as a delimiter does.
+        (REDIS, "requirepass \":CEDAR9\"", "requirepass @"),
+        (SLAPD, "rootpw '=CEDAR9 MAPLE9'", "rootpw @"),
     ]));
     failures.extend(self::failures(unchanged(&[
         (REDIS, "requirepass \"\""),
@@ -279,6 +302,7 @@ fn a_directive_with_a_space_loses_its_credential_alone() {
         (NSLCD, "bindpw\nssl no"),
         (KICKSTART, "rootpw --lock"),
         (KICKSTART, "rootpw --lock # no root login"),
+        (KICKSTART, "rootpw --lock --allow-ssh"),
         (KICKSTART, "rootpw --iscrypted --lock"),
         (KICKSTART, "rootpw --iscrypted locked"),
         (KICKSTART, "rootpw --lock --iscrypted locked"),

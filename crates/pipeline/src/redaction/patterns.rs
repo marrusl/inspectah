@@ -914,7 +914,7 @@ pub(crate) static PATTERNS: LazyLock<Vec<SecretPattern>> = LazyLock::new(|| {
         // `rootpw` (slapd.conf) and `requirepass` (redis.conf) take one
         // word. kickstart's `rootpw` has options, before it or after.
         credential_directive(
-            r"(?:requirepass|rootpw(?:[ \t]+--[a-z]+)*)[ \t]+",
+            r"(?:requirepass|rootpw(?:[ \t]+--[a-z\-]+)*)[ \t]+",
             WORD_VALUE,
         ),
     ]
@@ -977,7 +977,7 @@ fn is_directive_value(content: &str, caps: &Captures<'_>) -> bool {
         return false;
     };
     let word = value.as_str().trim_matches(['"', '\'']);
-    if word.is_empty() || word.starts_with(['=', ':']) {
+    if word.is_empty() || value.as_str().starts_with(['=', ':']) {
         return false;
     }
     let directive = content[whole.start()..value.start()].trim_start();
