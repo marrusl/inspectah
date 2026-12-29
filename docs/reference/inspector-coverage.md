@@ -300,7 +300,7 @@ The Storage inspector does not walk `/var`. inspectah does not plan or carry dat
 
 | Data source | Purpose |
 |:------------|:--------|
-| `/etc/cron.d/`, `/etc/crontab` | System cron entries |
+| `/etc/cron.d/`, `/etc/crontab` | System cron entries. A file crond skips by its name is not listed: one that starts with `.` or `#`, or ends in `~`, `.rpmsave`, `.rpmnew` or `.rpmorig`. |
 | `/etc/cron.hourly/`, `/etc/cron.daily/`, `/etc/cron.weekly/`, `/etc/cron.monthly/` | Periodic cron scripts |
 | `/var/spool/cron/` | Personal crontabs: type, link count, owner and mode, and the text of each one cron would accept |
 | `/etc/passwd` | Which uid may own each personal crontab |

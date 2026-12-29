@@ -3,6 +3,7 @@ use super::units::links::read_host_links;
 use super::units::specifiers::{SpecifierSet, expand_unit_specifiers, trigger_unit_ignored};
 use inspectah_core::accounts::{NssEntry, PasswdEntry};
 use inspectah_core::crontab::{CrontabFormat, cron_lines};
+use inspectah_core::machine_state::RPM_BACKUP_SUFFIXES;
 use inspectah_core::traits::executor::{Executor, FileMetadata, READ_FILE_SIZE_CAP};
 use inspectah_core::traits::inspector::{
     InspectionContext, Inspector, InspectorError, InspectorOutput, RpmState,
@@ -245,7 +246,11 @@ fn scan_cron_dir(
             None if is_rpm_owned => None,
             None => exec.read_file(Path::new(&file_path)).ok(),
         };
-        section.cron_jobs.push(job);
+        // A name cron skips is no cron job. Its commands are still checked:
+        // the file may be carried as a configuration file.
+        if personal || !cron_skips(entry_name) {
+            section.cron_jobs.push(job);
+        }
 
         let Some(content) = content else {
             continue;
@@ -258,6 +263,17 @@ fn scan_cron_dir(
         };
         check_cron_commands(&content, &file_path, format, hints);
     }
+}
+
+/// Whether crond skips a file of this name in `/etc/cron.d`, as measured
+/// on RHEL 9 and 10: a leading `.` or `#`, an editor's trailing `~`, or a
+/// copy rpm kept.
+fn cron_skips(name: &str) -> bool {
+    name.starts_with(['.', '#'])
+        || name.ends_with('~')
+        || RPM_BACKUP_SUFFIXES
+            .iter()
+            .any(|suffix| name.ends_with(suffix))
 }
 
 /// The accounts in the host's `/etc/passwd`, or `None` when it cannot be
@@ -1076,6 +1092,44 @@ mod tests {
         } else {
             panic!("expected ScheduledTasks section");
         }
+    }
+
+    /// A file crond skips is not listed, and its commands are still
+    /// checked for credentials.
+    #[test]
+    fn a_cron_d_file_crond_skips_is_hinted_and_not_listed() {
+        let skipped = [
+            "#backup#",
+            "backup~",
+            "backup.rpmsave",
+            "backup.rpmnew",
+            "backup.rpmorig",
+        ];
+        let listed = ["backup", "backup.bak", "back#up"];
+        let mut names = vec![".placeholder"];
+        names.extend(skipped);
+        names.extend(listed);
+        let mut exec = MockExecutor::new().with_dir("/etc/cron.d", names);
+        for name in skipped.iter().chain(&listed) {
+            exec = exec.with_file(
+                &format!("/etc/cron.d/{name}"),
+                "0 2 * * * root sync --password x\n",
+            );
+        }
+        let mut section = ScheduledTaskSection::default();
+        let mut hints = Vec::new();
+        scan_cron_dir(
+            &exec,
+            &mut section,
+            "/etc/cron.d",
+            "cron.d",
+            Some(&empty_rpm_state()),
+            &mut hints,
+            &mut Vec::new(),
+        );
+        let paths: Vec<&str> = section.cron_jobs.iter().map(|j| j.path.as_str()).collect();
+        assert_eq!(paths, listed.map(|name| format!("etc/cron.d/{name}")));
+        assert_eq!(hints.len(), skipped.len() + listed.len(), "{hints:?}");
     }
 
     // ---- Test 2: test_scan_cron_file_system_crontab ----
