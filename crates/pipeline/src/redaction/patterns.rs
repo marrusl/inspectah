@@ -1958,28 +1958,25 @@ const LINE_VALUE_SUFFIXES: &[&str] = &[
     ".env",
 ];
 
-/// Files of the NSS format, whose lines are not `key = value` assignments:
-/// each names a database and lists its sources. `user-nsswitch.conf` is the
+/// Files of the NSS format, each line of which names a database and lists
+/// its sources. `user-nsswitch.conf` is the
 /// copy that authselect 1.2 (RHEL 9) keeps in `/etc/authselect` for the
 /// admin to edit.
 const NSS_FILE_NAMES: &[&str] = &["nsswitch.conf", "user-nsswitch.conf"];
 /// The key of the user database in an NSS file.
 const NSS_PASSWD_KEY: &str = "passwd:";
 
-/// Whether the file at `path`, or the one it is rpm's copy of, is an NSS
-/// file ([`NSS_FILE_NAMES`]).
-fn is_nss_file(path: &str) -> bool {
+/// Whether the match `whole` in the file at `path`, or in rpm's copy of
+/// one, is the [`NSS_PASSWD_KEY`] that opens a line of an NSS file, its
+/// indentation in the match or not. Sources follow it, never a credential,
+/// and no list of them is complete: a vendor module has any name, and an
+/// authselect template has `{if ...}` there.
+pub(crate) fn is_nss_passwd_key(content: &str, whole: Range<usize>, path: &str) -> bool {
     let path = rpm_backup_base(path).unwrap_or(path);
     NSS_FILE_NAMES.contains(&path.rsplit('/').next().unwrap_or(path))
-}
-
-/// Whether the match `whole` in the file at `path` is the
-/// [`NSS_PASSWD_KEY`] that opens a line of an NSS file. Sources follow it,
-/// never a credential, and no list of them is complete: a vendor module
-/// has any name, and an authselect template has `{if ...}` there.
-pub(crate) fn is_nss_passwd_key(content: &str, whole: Range<usize>, path: &str) -> bool {
-    content[whole.clone()].starts_with(NSS_PASSWD_KEY)
-        && is_nss_file(path)
+        && content[whole.clone()]
+            .trim_start()
+            .starts_with(NSS_PASSWD_KEY)
         && content[..whole.start]
             .rsplit('\n')
             .next()
@@ -2009,7 +2006,7 @@ pub(crate) fn is_crontab(path: &str) -> bool {
 pub(crate) fn value_runs_to_line_end(path: &str) -> bool {
     let path = rpm_backup_base(path).unwrap_or(path);
     let name = path.rsplit('/').next().unwrap_or(path);
-    is_crontab(path) || LINE_VALUE_SUFFIXES.iter().any(|s| name.ends_with(s)) && !is_nss_file(path)
+    is_crontab(path) || LINE_VALUE_SUFFIXES.iter().any(|s| name.ends_with(s))
 }
 
 /// Shadow line classification result.

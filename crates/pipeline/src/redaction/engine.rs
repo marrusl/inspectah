@@ -5757,10 +5757,11 @@ baseurl = https://cdn.redhat.com
         snap.config.unwrap().files.remove(0).content
     }
 
-    const NSS_FILES: [&str; 4] = [
+    const NSS_FILES: [&str; 5] = [
         "/etc/nsswitch.conf",
         "/etc/nsswitch.conf.rpmnew",
         "/etc/authselect/user-nsswitch.conf",
+        "/etc/authselect/user-nsswitch.conf.rpmsave",
         "/etc/authselect/custom/site/nsswitch.conf",
     ];
 
@@ -5817,6 +5818,58 @@ baseurl = https://cdn.redhat.com
             }
             let comments = "# passwd: db files\n#password = example\n";
             assert_eq!(redacted_config(path, comments), comments, "{path}");
+        }
+    }
+
+    /// A password in an NSS file goes to the end of its line, as in any
+    /// `.conf` file, and the database lines around it stay.
+    #[test]
+    fn an_nss_file_loses_a_password_with_spaces_whole() {
+        let mut kept = Vec::new();
+        for path in NSS_FILES {
+            for password in ["alpha bravo", "files bravo"] {
+                for eol in ["\n", "\r\n"] {
+                    let file = |value: &str| {
+                        format!("passwd: sss files{eol}password={value}{eol}group: sss files{eol}")
+                    };
+                    let line = |value: &str| format!("password={value}{eol}");
+                    for text in [&file as &dyn Fn(&str) -> String, &line] {
+                        let out = redacted_config(path, &text(password));
+                        if out != text("REDACTED_PASSWORD_1") {
+                            kept.push(format!("{path}: {:?} became {out:?}", text(password)));
+                        }
+                    }
+                }
+            }
+        }
+        assert!(kept.is_empty(), "{}", kept.join("\n"));
+    }
+
+    /// `nsswitch.conf` as read from a RHEL 9.8 and a RHEL 10.2 host, and
+    /// authselect 1.2.6's template for its `sssd` profile: no line of a
+    /// real NSS file is redacted.
+    #[test]
+    fn a_whole_nss_file_is_kept_byte_for_byte() {
+        const SSSD_TEMPLATE: &str = r#"passwd:     {if "with-files-domain":sss files|files sss} systemd   {exclude if "with-custom-passwd"}
+group:      {if "with-files-domain":sss files|files sss} systemd   {exclude if "with-custom-group"}
+netgroup:   sss files           {exclude if "with-custom-netgroup"}
+automount:  sss files           {exclude if "with-custom-automount"}
+services:   sss files           {exclude if "with-custom-services"}
+sudoers:    files sss           {include if "with-sudo"}
+subid:      sss {include if "with-subid"}
+"#;
+        for path in NSS_FILES {
+            for text in [
+                include_str!(
+                    "../../../../testdata/fixtures/config/authselect/rhel-9.8/nsswitch.conf"
+                ),
+                include_str!(
+                    "../../../../testdata/fixtures/config/authselect/rhel-10.2/nsswitch.conf"
+                ),
+                SSSD_TEMPLATE,
+            ] {
+                assert_eq!(redacted_config(path, text), text, "{path}");
+            }
         }
     }
 
