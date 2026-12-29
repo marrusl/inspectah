@@ -240,15 +240,18 @@ fn scan_cron_dir(
             }
         };
         let cron_source = job.source.clone();
+        // A personal crontab's text is the one just read: a second read
+        // would open a file the checks refused, and a FIFO blocks the scan.
+        let content = match &job.crontab {
+            Some(Crontab::Text(text)) => Some(text.clone()),
+            Some(Crontab::NotCarried(_)) => None,
+            None if is_rpm_owned => None,
+            None => exec.read_file(Path::new(&file_path)).ok(),
+        };
         section.cron_jobs.push(job);
 
-        if is_rpm_owned {
+        let Some(content) = content else {
             continue;
-        }
-
-        let content = match exec.read_file(Path::new(&file_path)) {
-            Ok(c) => c,
-            Err(_) => continue,
         };
 
         parse_cron_entries(

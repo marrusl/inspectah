@@ -627,10 +627,14 @@ fn a_crontab_that_is_no_plain_single_file_is_not_accepted() {
         .with_file("/srv/alice", "@daily /usr/bin/true\n")
         .with_hard_link(ALICE, "/srv/alice");
     let directory = spool().with_dir(ALICE, vec![]);
+    // The mock panics when a special file is opened: on a host a FIFO
+    // would block the scan.
+    let special = spool().with_special_file(ALICE);
     for (what, exec) in [
         ("a symlink", link),
         ("two hard links", hard_link),
         ("a directory", directory),
+        ("a special file", special),
     ] {
         assert_eq!(
             crontab_of(&exec),
@@ -663,4 +667,55 @@ fn a_crontab_the_scan_cannot_read_as_text_is_unreadable() {
             "{what}"
         );
     }
+}
+
+/// Every job command is read for credentials: a personal crontab's, and
+/// those of the cron files under `/etc`. One hint per command, at the
+/// file's path; a schedule, a comment or a variable line gives none.
+#[test]
+fn a_job_command_that_may_hold_a_credential_gives_a_hint() {
+    let etc = "# password in a comment\n\
+        30 2 * * * root /opt/backup --password example\n\
+        @reboot root /opt/first --token example\n\
+        0 4 * * * root /usr/bin/true\n";
+    let personal = "MAILTO=token@example.com\n\
+        */5 * * * * /opt/sync --secret example\n\
+        @daily /opt/report --token example\n\
+        @reboot /opt/first --password example\n\
+        @weekly /usr/bin/true\n";
+    let exec = crontab_host("alice", ALICE_UID)
+        .with_file(ALICE, personal)
+        .with_file_mode(ALICE, 0o100600)
+        .with_owner(ALICE, ALICE_UID, ALICE_UID)
+        .with_file("/etc/crontab", etc)
+        .with_dir("/etc/cron.d", vec!["backup"])
+        .with_file("/etc/cron.d/backup", etc);
+    let source = pkg_source();
+    let ctx = InspectionContext {
+        source_system: &source,
+        executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
+        rpm_state: Some(&RpmState::default()),
+        baseline_data: &inspectah_core::test_support::test_base(),
+        accounts: &inspectah_core::accounts::HostAccounts::empty(),
+        ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
+    };
+    let output = ScheduledTasksInspector::new()
+        .inspect(&ctx, &NullProgress)
+        .expect("inspector should succeed");
+    let hinted = |path: &str| -> Vec<&str> {
+        output
+            .redaction_hints
+            .iter()
+            .filter(|hint| hint.path == path)
+            .map(|hint| hint.reason.as_str())
+            .collect()
+    };
+    let matched = |pattern: &str| format!("command may contain credentials (matched '{pattern}')");
+    for path in ["/etc/crontab", "/etc/cron.d/backup"] {
+        assert_eq!(hinted(path), [matched("password"), matched("token")]);
+    }
+    assert_eq!(
+        hinted(ALICE),
+        [matched("secret"), matched("token"), matched("password")]
+    );
 }
