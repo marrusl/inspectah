@@ -24,7 +24,7 @@ Third-party/out-of-tree kernel modules flagged in `/proc/modules` with taint fla
 Service state changes are detected by the service inspector, but there is no distinction between admin-created custom units and shipped units. New `.service`/`.timer`/`.socket` files in `/etc/systemd/system/` are caught as config files but not semantically flagged as "this is a custom unit." **Needs enhancement to service inspector.**
 
 ### Container Registry Auth
-Registry authentication in `~/.config/containers/auth.json`, `/etc/containers/registries.conf`, mirror configurations. Not detected at all. Required for the bootc image to pull the right images from the right registries. **Needs its own spec.**
+Registry authentication in `~/.config/containers/auth.json`, `/etc/containers/registries.conf`, mirror configurations. Partly covered: files under `/etc/containers/`, such as `auth.json` and a changed `registries.conf`, are carried as configuration files, with registry logins redacted. Nothing reads what they mean, so nothing says that the image needs a login or a mirror, and the per-user `auth.json` is not collected. Required for the bootc image to pull the right images from the right registries. **Needs its own spec.**
 
 ### RHEL Subscription State
 Subscription-manager state, enabled repos, content access mode. Not detected — subscription certs are excluded for privacy. No `subscription-manager identity` or `subscription-manager list` query. Important for understanding the host's entitlement posture. **Needs its own spec.**
