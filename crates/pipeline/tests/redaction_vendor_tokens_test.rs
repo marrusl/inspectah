@@ -1429,6 +1429,7 @@ fn a_registry_login_is_found_by_what_it_decodes_to() {
             "{{{indent}\"auths\": {{\"quay.io\": {{\"auth\": \"{auth}\"}}}}}}"
         ))
     };
+    let mut failures = Vec::new();
     for (input, want) in [
         (
             format!("auth = \"{auth}\""),
@@ -1450,10 +1451,37 @@ fn a_registry_login_is_found_by_what_it_decodes_to() {
             "{\"identitytoken\":\"hunter2\",\"n\":1}".to_string(),
             "{\"identitytoken\":\"REDACTED_REGISTRY_LOGIN_1\",\"n\":1}",
         ),
+        // JSON allows a line break around the colon.
+        (
+            format!("{{\"auth\"\n\t:\r\n\"{auth}\"}}"),
+            "{\"auth\"\n\t:\r\n\"REDACTED_REGISTRY_LOGIN_1\"}",
+        ),
+        (
+            "{\"identitytoken\"\n:\n\"hunter2\"}".to_string(),
+            "{\"identitytoken\"\n:\n\"REDACTED_REGISTRY_LOGIN_1\"}",
+        ),
+        (
+            "{\"registrytoken\"\n:\n\"hunter2\"}".to_string(),
+            "{\"registrytoken\"\n:\n\"REDACTED_REGISTRY_LOGIN_1\"}",
+        ),
+        (
+            format!("{{\"a\": \"{{\\\"auth\\\":\\n \\\"{auth}\\\"}}\"}}"),
+            "{\"a\": \"{\\\"auth\\\":\\n \\\"REDACTED_REGISTRY_LOGIN_1\\\"}\"}",
+        ),
+        // A login with no user name.
+        (
+            format!("{{\"auth\": \"{}\"}}", STANDARD.encode(":hunter2")),
+            "{\"auth\": \"REDACTED_REGISTRY_LOGIN_1\"}",
+        ),
+        (
+            format!("//npm.example.com/:_auth={}", STANDARD.encode(":hunter2")),
+            "//npm.example.com/:_auth=REDACTED_REGISTRY_LOGIN_1",
+        ),
     ] {
         let (text, names) = redacted("/etc/myapp/registry.txt", &input);
-        assert_eq!(text, want, "{input}");
-        assert_eq!(names, ["registry_login"], "{input}");
+        if text != want || names != ["registry_login"] {
+            failures.push(format!("{input}\n  gave {text}\n  with {names:?}"));
+        }
     }
     let no_login = STANDARD.encode("{\"kind\": \"settings\", \"n\": 1}");
     let no_colon = STANDARD.encode("a value with no separator");
@@ -1466,12 +1494,21 @@ fn a_registry_login_is_found_by_what_it_decodes_to() {
         "{\"auth\":\"\",\"auth\":\"none\"}".to_string(),
         format!("auth = \"{no_colon}\""),
         format!("settings: {no_login}"),
+        // A key with no value, before a line that decodes to a login.
+        format!("[server]\nauth =\n{auth} = x"),
+        format!("auth:\n  {auth}: x"),
+        format!("auth\n{auth}"),
+        // Words whose first byte in base64 is a colon.
+        "auth = OpenID".to_string(),
+        "auth: Optional".to_string(),
+        format!("{{\"auth\": \"{}\"}}", STANDARD.encode(":")),
     ] {
-        assert_eq!(
-            redacted("/etc/myapp/registry.txt", &text),
-            (text.clone(), Vec::new())
-        );
+        let (after, names) = redacted("/etc/myapp/registry.txt", &text);
+        if after != text || !names.is_empty() {
+            failures.push(format!("{text}\n  gave {after}\n  with {names:?}"));
+        }
     }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
 /// A quadlet's `Secret=` names a secret podman holds

@@ -825,10 +825,12 @@ pub(crate) static PATTERNS: LazyLock<Vec<SecretPattern>> = LazyLock::new(|| {
         // files, so [`decodes_to_a_login`] asks that the value decode to
         // one. Read under any quoting and after `=` too, which covers
         // containerd's `auth = "..."` and npm's `_auth=...`. The quotes are
-        // no part of the secret, so the file stays JSON.
+        // no part of the secret, so the file stays JSON. Only a quoted name
+        // and value may have a line break between them, as JSON allows: a
+        // bare `auth:` or `auth =` ends with its line.
         SecretPattern {
             regex: Regex::new(&format!(
-                r#"(?i:(?:^|[^a-z0-9])auth\\*["']?[ \t]*[:=][ \t]*\\*["']?)(?P<{SECRET_GROUP}>{BASE64_BYTE}{{4,}}={{0,2}})"#
+                r#"(?i:(?:^|[^a-z0-9])auth(?:\\*["']?[ \t]*[:=][ \t]*\\*["']?|{JSON_COLON}))(?P<{SECRET_GROUP}>{BASE64_BYTE}{{4,}}={{0,2}})"#
             ))
             .unwrap(),
             accept: Some(decodes_to_a_login),
@@ -838,7 +840,7 @@ pub(crate) static PATTERNS: LazyLock<Vec<SecretPattern>> = LazyLock::new(|| {
         // (docker/cli's `AuthConfig`). No other file has these names.
         SecretPattern {
             regex: Regex::new(&format!(
-                r#"(?i)["'](?:identity|registry)token\\*["'][ \t]*:[ \t]*\\*["'](?P<{SECRET_GROUP}>(?:[^"'\\\r\n]|\\+[^"'\\\r\n])+)"#
+                r#"(?i)["'](?:identity|registry)token{JSON_COLON}(?P<{SECRET_GROUP}>(?:[^"'\\\r\n]|\\+[^"'\\\r\n])+)"#
             ))
             .unwrap(),
             ..vendor_credential(REGISTRY_LOGIN, "")
@@ -1213,6 +1215,11 @@ fn is_left_to_a_hash_pattern(content: &str, value: Range<usize>) -> bool {
 /// The name a registry login's findings and placeholders carry.
 const REGISTRY_LOGIN: &str = "registry_login";
 
+/// What is between a member's name and its string value in JSON, the quotes
+/// around it included. In JSON inside a JSON string a line break or tab is
+/// escaped.
+const JSON_COLON: &str = r#"\\*["'](?:\s|\\+[nrt])*:(?:\s|\\+[nrt])*\\*["']"#;
+
 /// One character of a base64 value in either alphabet, a `/` escaped or
 /// not, as JSON allows.
 const BASE64_BYTE: &str = r"(?:[A-Za-z0-9+/_\-]|\\+/)";
@@ -1237,17 +1244,21 @@ fn decode_base64(text: &str) -> Option<Vec<u8>> {
 }
 
 /// Whether an `auth` value is a login: base64 of `user:password`, the user
-/// name some printable text. A word that is no base64 decodes to bytes that
-/// are neither.
+/// name text without control characters. A word that is no base64 decodes to
+/// bytes that are not. The user name can be empty; then nothing but the
+/// password tells a login from a word such as `OpenID`, so that must be such
+/// text too, and not empty.
 fn decodes_to_a_login(_content: &str, caps: &Captures<'_>) -> bool {
+    let is_text = |bytes: &[u8]| {
+        std::str::from_utf8(bytes).is_ok_and(|text| !text.contains(char::is_control))
+    };
     let login = caps
         .name(SECRET_GROUP)
         .and_then(|value| decode_base64(value.as_str()));
-    login.is_some_and(|login| {
-        login.iter().position(|&b| b == b':').is_some_and(|colon| {
-            std::str::from_utf8(&login[..colon])
-                .is_ok_and(|user| !user.is_empty() && !user.contains(char::is_control))
-        })
+    login.is_some_and(|login| match login.iter().position(|&b| b == b':') {
+        Some(0) => login.len() > 1 && is_text(&login[1..]),
+        Some(colon) => is_text(&login[..colon]),
+        None => false,
     })
 }
 
