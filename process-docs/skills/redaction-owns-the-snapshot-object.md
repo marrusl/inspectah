@@ -1214,8 +1214,8 @@ Four fields had this gap, found one at a time:
 
 `SystemdTimer` has carried no file content since phase 3 of the units
 plan: a local timer's file is a config entry or a drop-in row, scrubbed
-by those passes. `timer_content` and `service_content` remain on
-`generated_timer_units` only.
+by those passes. The other type with `timer_content` was a unit made from
+a cron entry, which the scan no longer makes.
 
 `scheduled_tasks.cron_jobs[].crontab`, a personal crontab's text, was
 scrubbed from the day it was added, under `/var/spool/cron/<user>`: both

@@ -221,7 +221,7 @@ render rows as `ContextItem`, which carries one optional decision field:
 pub struct ContextItem {
     // ... id, title, subtitle, detail, searchable_text ...
     pub decision: Option<ContextDecision>,
-    // ... unit_link, generated_timer, ownership: per-row-kind fields ...
+    // ... unit_link, ownership: per-row-kind fields ...
 }
 ```
 
@@ -230,8 +230,7 @@ pub struct ContextItem {
 row is the place a `SetInclude` op targets. The TypeScript `ContextItem`
 carries it as `decision?`. A reference row carries no advisory. The
 other optional fields each belong to one row kind (a scheduled timer's
-`unit` and `unit_row`, a generated timer's `generated_timer`, a
-firewall zone's `ownership`). Every optional field is
+`unit` and `unit_row`, a firewall zone's `ownership`). Every optional field is
 `#[serde(skip_serializing_if = "Option::is_none")]`, so a plain
 reference row carrying none of them serializes byte-identically to the
 pre-phase-0 layout. This is the only byte-identity guarantee the
@@ -242,39 +241,7 @@ it returns `Some` for a decided row that is not a machine-state row and
 for a locked one, and `None` for an informational row, so a row that
 offers no decision renders with no control to offer.
 
-## 1b. Scheduled Tasks rows: identity, and the generated-timer exception
-
-**Generated timer rows are an exception to the `decision` contract.** A
-timer or `@reboot` service converted from cron is decided on its
-Scheduled Tasks row (`ItemId::GeneratedTimer { name }`), but its row
-carries no `decision`. Reference sections come from
-`/api/snapshot/sections`, which the UI fetches once; the row's state
-changes with every operation, including one on another row (excluding
-its cron job excludes it). So the state is in `/api/view`, which is
-recomputed per operation:
-
-- `generated_timers[]`: `name`, `disposition`, `level`, `advisories`,
-  and `cron_job_excluded`. The disposition is one record's, the
-  projection's `generated_timer_views` ranking locked, then included,
-  then an exclusion with a `cron_job_excluded` reason, so the row is
-  included while any record of the name is, since the export carries the
-  name while one is: two cron files can generate one name.
-  `cron_job_excluded` is read from a `cron_job_excluded` reason on any
-  record of the name (`exclude_timers_of_excluded_cron_jobs` writes it
-  after the operator's ops), so it can be set on an included row.
-- `declined_generated[]`: a generated request the export declines, with
-  `row: { row: "scheduled", name }`.
-
-**Join both through the row's `generated_timer` field, the generated
-name.** Never derive the name by parsing the row's id. The id is an
-identity, not a key into the view: an earlier version joined on a
-`generated:` prefix, and a collected timer whose own name began with that
-prefix took the generated row's decline note.
-
-The row offers a toggle unless it is excluded and `cron_job_excluded` is
-set: the server refuses that include, so the row shows why instead.
-While any record is still included, excluding stays available even when
-one source cron job is excluded.
+## 1b. Row identity: mounts and Scheduled Tasks
 
 **Mount row ids are source, identity and occurrence.** The Mount points
 section (`storage`) sends its rows in subsections `fstab`, `mounted`,
@@ -300,12 +267,10 @@ the reference projection):
 | Collected timer | `timer:<path>`, or `timer:<name>` when the snapshot records no path |
 | Instance timer described from its template's file | `timer-instance:` and the JSON-encoded `[path, name]` |
 | At job | `at:<file>` |
-| Generated timer | `generated:<index>:<name>`, `<index>` its place in `generated_timer_units` |
 
 The kind ends at the first `:` and contains none, so rows of two kinds
 never share an id, and within a kind the source is unique. Names are not:
-a shadowed timer's `/etc` and vendor files, a collected timer and a
-generated one, and two lines of one cron file all share names. A shared
+a shadowed timer's `/etc` and vendor files share one. A shared
 id is a shared React key, DOM id and GlobalSearch key, so search and
 reveal land on the wrong row. Rows of other reference sections keep the
 projection's ids.
@@ -460,7 +425,7 @@ Every single-host row DTO sends three fields in place of `include`,
 `locked` and `attention_reason` (convergence spec § 9.2):
 `ServiceDecisionDto`, `DropInDecisionDto`, `QuadletDecisionDto`,
 `FlatpakDecisionDto`, `TunedDecisionDto`, `DefaultTargetDto`,
-`LanguagePackageEnvDto`, `UnmanagedFileItemDto`, `GeneratedTimerDto`,
+`LanguagePackageEnvDto`, `UnmanagedFileItemDto`,
 and the account rows (`UserGroupDecisionDto`, the core row flattened).
 Package and config rows (`PackageRowDto`, `ConfigFileDto`) keep the
 disposition on `entry` and add `level` and `advisories` beside it.
@@ -758,7 +723,7 @@ before that guard shipped can replay a toggle on an advisory config path.
 `edited`; a row already at `include` is left as it is, so an op sets
 `edited` only on rows it changes; a locked or informational row is never
 changed. That covers every `SetInclude` arm, the unit's drop-in cascade,
-the group switch, the cron job's generated units, the repo cascade and
+the group switch, the repo cascade and
 the repo's owned files and keys. The group switch goes through
 `cascade_include`, which is `edit_include` except that a `warn` row it
 would include is left as it is. A repo's include

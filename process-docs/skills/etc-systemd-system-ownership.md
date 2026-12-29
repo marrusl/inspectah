@@ -117,15 +117,17 @@ after the package became an `Orphaned` copy of the unit file.
 | A timer is enabled, disabled or masked | Units (`state_changes`) | The unit row |
 | A local timer's file, and its paired service's file | Config (`config.files`), like every other local unit file | The config row |
 | When a timer fires and what it runs (`OnCalendar=`, `ExecStart=`, description, trigger) | Scheduled (`systemd_timers`) | None. It is a description. |
-| A timer generated from a cron entry: its content, its staging, its enable | Scheduled (`generated_timer_units`) | The generated-timer row |
-| Cron jobs, at jobs | Scheduled | Unchanged |
+| What a cron file under `/etc` runs | Scheduled (`cron_jobs`) | None. The file's config row carries it. |
+| A personal crontab | Scheduled (`cron_jobs`) | Its own row |
+| At jobs | Scheduled | None |
 
 **Each fact has one control, and a fact that depends on another is
 resolved at render by omission, never by a second writer.** An `enable`
 depends on the unit file being in the image: if the operator excludes a
 local timer's file, the `enable` is omitted with a reason, and nothing
-else writes the file or enables the unit. A generated unit never lands
-over a collected one ([unit-state-correctness](unit-state-correctness.md)).
+else writes the file or enables the unit. The generated
+`flatpak-provision.service` never lands over a collected one
+([unit-state-correctness](unit-state-correctness.md)).
 
 ## Unmanaged files
 

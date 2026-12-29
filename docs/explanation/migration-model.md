@@ -150,8 +150,8 @@ Understanding the boundaries is as important as understanding the capabilities:
   the image), it's done. There is no daemon, no agent, no ongoing process.
 - **Does not make migration decisions for you.** It presents findings and
   classifications. Whether a particular package belongs in your image, whether a
-  config file should be baked in or templated at deploy time, whether a cron job
-  should become a systemd timer. Those are decisions the sysadmin makes.
+  config file should be baked in or templated at deploy time. Those are
+  decisions the sysadmin makes.
 
 ## The role of the sysadmin
 

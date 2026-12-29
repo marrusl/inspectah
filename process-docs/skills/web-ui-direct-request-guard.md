@@ -73,9 +73,8 @@ runGuarded(key, () =>
   Keep it with the guard's owner, in `useItemFailures`
   (`crates/web/ui/src/hooks/useItemFailures.ts`). The Users section does
   this: `MainContent` holds each user's last failed request by username,
-  and the card shows it on return. The generated timer toggle does the
-  same by generated name, and `ContextItem` shows the failure in the
-  row's live region. `onMutationError` is for a failure nothing else
+  and the card shows it on return.
+  `onMutationError` is for a failure nothing else
   shows: App and AggregateApp hold the last one in `useOpFailure` and
   show it above the section (`OpFailureAlert`, a polite live region that
   stays in the page), with a specific message for the origin guard's 403.
@@ -123,10 +122,8 @@ runGuarded(key, () =>
   `components/userHistory.ts`) and passes the changed names to
   `MainContent` as `historyChange`, which calls `end` on them. Users the
   step did not change keep their failures. App sends `historyChange` on
-  every successful step, with `users` empty when no user record changed,
-  because the generated-timer failures end on any step: a step that
-  changed only a generated row must still end them, or the restored row
-  keeps a failure about the record it replaced. Compare records rather than
+  every successful step, with `users` empty when no user record changed.
+  Compare records rather than
   read the undone op from `/api/ops`: that is a separate request that
   can fail, and it would need per-op knowledge of which item an op
   touches.
@@ -213,7 +210,6 @@ control that forgot to check would still send.
 | Kernel argument switch, edit, discard | `KernelArgumentSection` | `MainContent` (`useKernelArgumentControls`) | `["kernel-argument", name]` |
 | Service row | `ServiceSection` | `MainContent` | `["service", unit]` |
 | Service drop-in row | `ServiceSection` | `MainContent` | `["dropin", path]` |
-| Generated timer row | `ContextItem` (Scheduled Tasks) | `MainContent` | `["generated-timer", name]` |
 | User password | `UsersGroupsSection` | `MainContent` | username |
 | Local user delivery switch | `UsersGroupsSection` | `MainContent` | `local-user-delivery` (its own guard and failure) |
 | Language package pin | `LanguagePackageList` | `MainContent` | `["pin", ecosystem, env_path, package, version]` |

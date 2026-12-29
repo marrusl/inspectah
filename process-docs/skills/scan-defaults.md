@@ -12,8 +12,8 @@ each new default had to be written twice.
 
 On a single host every default is written once, by
 `inspectah_pipeline::defaults::decide_host`, which `finish_scan` runs
-after the dnf cache pass and before the reconciliation passes
-(`settle_repo_ownership`, then `exclude_timers_of_excluded_cron_jobs`).
+after the dnf cache pass and before the reconciliation pass,
+`settle_repo_ownership`.
 
 - **Core decides, pipeline fills facts.** Each rule is a function in
   `crates/core/src/defaults/rules.rs` from a row's facts (core types
@@ -163,6 +163,5 @@ pull nothing in, and can move their dependencies from `installed_with` to
 - Rules, facts, `resolve`, `table_rank`: `crates/core/src/defaults/rules.rs`
 - Name lists: `crates/core/src/defaults/tables.rs`
 - The pass: `crates/pipeline/src/defaults/host.rs`
-- The generated-timer reconciliation: `crates/pipeline/src/defaults/reconcile.rs`
 - Tests: `crates/cli/tests/decide_host_test.rs` (each § 5.1 row through a
   mock scan), the unit tests in `rules.rs`

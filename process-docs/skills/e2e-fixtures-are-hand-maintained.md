@@ -251,13 +251,10 @@ holds one row of every single-host family the convergence spec's § 9.2
 lists: an included and a locked unit, an ordinary and a full-shadow
 drop-in, a `warn` package, a decided, a shadowed and an advisory config
 row, a quadlet, a flatpak, the tuned profile, the default target, a
-language environment, an unmanaged file, a cron job, a collected and a
-generated timer and an account. It is recorded at `health`, `groups`,
+language environment, an unmanaged file, a cron job, a collected
+timer and an account. It is recorded at `health`, `groups`,
 `view` and `sections` (`/api/snapshot/sections`, the reference rows with
-their `decision`), and once after an op:
-`row-families-cron-excluded.op.json` is the `/api/op` answer
-(`OpResponse`, the view plus `left_unchanged`) to excluding the cron job,
-which excludes the generated timer with its `cron_job_excluded` reason.
+their `decision`).
 `decision_surface_test.rs` reads the same snapshot through the router.
 Vitest reads the recordings through
 `src/__tests__/fixtures/recorded.ts` (`recordedView`,
@@ -324,13 +321,12 @@ refine session over a driftify kitchen-sink scan of a real host, cut to
 `units` and `scheduled_tasks`. Its `myapp-report.timer` row is the unit
 row the view holds. Rules for taking or changing a real-host body:
 
-- Check the body before committing, and leave out every row that names
-  an account of the scanned machine. In a sections body these are an `at`
-  job (its owner and home directory), a per-user crontab (its spool path
-  `var/spool/cron/<account>`) and the timer generated from that crontab;
-  the account is in the `id`, `title`, `subtitle`, `detail` or
-  `searchable_text`. The sensitive-tarball hook checks tarballs only, so
-  nothing else catches it.
+- Check the body before committing, and leave out every row that names an
+  account of the scanned machine. In a sections body these are an `at` job
+  (its owner and home directory) and a per-user crontab (its spool path
+  `var/spool/cron/<account>`); the account is in the `id`, `title`,
+  `subtitle`, `detail` or `searchable_text`. The sensitive-tarball hook
+  checks tarballs only, so nothing else catches it.
 - `/api/health` returns an empty hostname at schema 28, so a test that
   searches for the host name needs the scan's output directory name.
 - The preset `sections.json` cannot serve the units section: it lacks

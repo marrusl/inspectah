@@ -64,8 +64,8 @@ compare would answer differently from the stager. `is_staged` reads
 **A generated unit never lands beside or over a collected one.** The
 interim rules of phase 2 are retired: generated and flatpak offers
 written `beside` a collected file, the per-unit withhold that followed,
-and `plan.deferred`, which left a collected unit's `enable` to the
-Scheduled Tasks section. In their place, rule 3 of `staged_writes` is the
+and `plan.deferred`, which left a collected unit's `enable` to another
+section. In their place, rule 3 of `staged_writes` is the
 generated-name collision of § 10.2, and for this rule only a collected
 unit is any unit the units section names (`collected_unit_paths`):
 
@@ -75,21 +75,15 @@ unit is any unit the units section names (`collected_unit_paths`):
   its file lets the generated unit back in.
 - `Reservation::Inventory`: an inventory entry or mount finding with no
   state change, such as a package's unit at its preset. It has no row to
-  exclude, so the advice is to write the timer and its service by hand
-  under other names. A unit with a state change is decided by that row
-  alone, included or excluded, which keeps the flatpak rescan case as it
-  was.
+  exclude, so the advice is to write the generated unit by hand under
+  another name. A unit with a state change is decided by that row alone,
+  included or excluded, which keeps the flatpak rescan case as it was.
 
-Every file of a generated unit with such a name is withheld as
-`WithheldWhy::GeneratedNameCollision { unit, reserved_by }`, the paired
-service of a generated timer included, and the plan declines its request
-with `OmissionReason::GeneratedNameCollision { name, reserved_by }`.
-`name` is the file that collided, not the generated unit: a collision on
-the paired service alone must name the service, or the FIXME describes a
-unit the host does not have. Two
-cron units of one name are one destination twice and the last one is
-written; every other clash at one destination is an ordinary
-`Conflict`.
+A generated unit with such a name is withheld as
+`WithheldWhy::GeneratedNameCollision { unit, reserved_by }`, and the plan
+declines its request with
+`OmissionReason::GeneratedNameCollision { name, reserved_by }`. Every
+other clash at one destination is an ordinary `Conflict`.
 
 **No other writer under `/etc/systemd/system`.** The unmanaged-files
 section copies its own tree after the unit state section, outside
@@ -143,16 +137,15 @@ repo-owned destination is refused at load. Never let a config twin yield
 to or outvote a repo decision again: either way the bytes the repo
 section excluded, or a refused key's placeholder, can ship. Two
 differing config entries at one destination still conflict, and the
-stager's own rule 6 (one write when contents match, a `Conflict` when
+stager's own rule 5 (one write when contents match, a `Conflict` when
 they differ) stays as the backstop for a snapshot built in memory.
 
 **What the decision covers.** Under `config/`, `drop-ins/` and
 `flatpak/`, `write_config_tree` writes `writes` and nothing else except
 the flatpak manifest (below). The decision covers config entries, repo
 files, GPG keys, firewall zones, drop-in rows (a local timer's file is
-one of these two, never a scheduled-section offer), the units the
-scheduled section generates from cron, the flatpak provisioning
-service, and the kernel arguments file (`KargsFile`, at
+one of these two, never a scheduled-section offer), the flatpak
+provisioning service, and the kernel arguments file (`KargsFile`, at
 `KARGS_PATH`), which is decided like a collected offer, not like a
 generated unit. Still written outside the decision: the flatpak manifest
 (`flatpak/flatpak-install.json`), quadlets (`quadlet/`), env files

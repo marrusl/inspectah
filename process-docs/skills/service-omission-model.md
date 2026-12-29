@@ -29,35 +29,22 @@ skipped and continuations joined, on the scan and the refine export, and
 requires the (verb, unit) pairs to equal the plan's. A new section that
 needs a `systemctl` line adds a request to the plan.
 
-The plan takes three kinds of request (§ 10.2):
+The plan takes two kinds of request (§ 10.2):
 
 - each included state change, and the included default target
   (`plan_default_target`), rendered in the unit state section;
-- the units inspectah generates from cron entries (timers, and the
-  service of an `@reboot` entry), in `UnitPlan.scheduled`, copied and
-  enabled in the Scheduled Tasks section before the unit state section;
-- `flatpak-provision.service`, in `UnitPlan.workloads`, copied and
-  enabled in the container workloads section after it.
+- `flatpak-provision.service`, the one unit inspectah generates, in
+  `UnitPlan.workloads`, copied and enabled in the container workloads
+  section after the unit state section.
 
-A generated request needs only its own files: the timer and its paired
-service, or the `@reboot` service. When the stager withheld one as
-`GeneratedNameCollision` the request is declined with
-`OmissionReason::GeneratedNameCollision`, a FIXME in the generated
-unit's own section; when one is missing for any other reason it is
-declined with `UnitFileNotStaged`, an `# Omitted:` line. A generated unit
-whose row is excluded, or whose cron job's row is excluded, is no
-request at all, so it is never declined: the generated-timer
-reconciliation (`exclude_timers_of_excluded_cron_jobs` in
-`crates/pipeline/src/defaults/reconcile.rs`) excludes the units of an
-excluded cron job with `cron_job_excluded`, keeping their `edited`, in
-`finish_scan` and in every refine projection, and refine refuses
-including one of them while the cron job stays excluded. Declines are in
-`UnitPlan.generated_declined` with their `GeneratedSource` (the cron
-row's name, or the flatpak provisioning service), which refine projects
-as `declined_generated` for the scheduled or flatpak row. A name that is
-not a unit name, or that the stager refuses, is no request: the
-Scheduled Tasks section names it in a `# FIXME:`
-(`refused_generated_name_fixme`).
+The generated request needs only its own file. When the stager withheld
+it as `GeneratedNameCollision` the request is declined with
+`OmissionReason::GeneratedNameCollision`, a FIXME in the workloads
+section; when it is missing for any other reason it is declined with
+`UnitFileNotStaged`, an `# Omitted:` line. Ask for the collision first:
+the collected unit's own file is staged at the same path. The decline is
+in `UnitPlan.generated_declined` with its `GeneratedSource`, which refine
+projects as `declined_generated` for the flatpak row.
 
 The kernel and boot section writes the tuned profile and no `systemctl`
 line: `tuned.service` is enabled, disabled or masked only through its own
@@ -169,8 +156,7 @@ both are withheld and named in a FIXME. Identical content offered twice
 at one destination is one write, and a repo file, GPG key or firewall
 zone yields to a config entry at its destination. A unit inspectah
 generates whose name a collected unit shares is withheld as
-`GeneratedNameCollision`, every file of it (the paired service of a
-generated timer included), so a generated file never replaces the
+`GeneratedNameCollision`, so a generated file never replaces the
 host's own. The staging rules in full are in
 [unit-state-correctness](unit-state-correctness.md).
 
@@ -553,8 +539,8 @@ RUN systemctl set-default -- multi-user.target \
         kdump.service
 ```
 
-The Scheduled Tasks and workloads sections use the same writer, so their
-`systemctl enable` stays beside the timers and the flatpak service it
+The workloads section uses the same writer, so its `systemctl enable`
+stays beside the flatpak service it
 enables. There is no `[ -e <unit file> ]` test, no `systemctl cat` and no
 extra package on the install line. Keep that: `systemctl cat` exits 1 in
 an image build even for a unit that exists, and `systemctl is-enabled`

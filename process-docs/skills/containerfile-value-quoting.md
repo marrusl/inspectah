@@ -246,13 +246,9 @@ quote and no line break. Of that set only `\` is outside the bare set, so
 `foox2dbar.service`. `--` makes a name that starts with `-` (`-.slice`)
 an operand; quotes never did. Decide by the allowlist, never by "quote if
 it holds a backslash", so a wider `UnitName` set still renders correctly. No `systemctl` line is written outside the plan:
-converted cron timers and `@reboot` services, and
-`flatpak-provision.service`, are plan requests whose enables
-`systemctl_lines` writes in their own sections, and `tuned.service` is a
-unit row like any other. A generated unit's name still comes from the
-snapshot as text, so `generated_unit_name` in `unit_plan.rs` proves it a
-`UnitName` the stager would stage, and the Scheduled Tasks section writes
-a FIXME for one it refuses.
+`flatpak-provision.service` is a plan request whose enable
+`systemctl_lines` writes in the container workloads section, and
+`tuned.service` is a unit row like any other.
 
 **A value with two emission surfaces is proved once for both, or the fix
 is half a fix.** `ExportPath` guards the tmpfiles.d `d` entry as well as

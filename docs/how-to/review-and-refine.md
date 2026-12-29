@@ -666,9 +666,9 @@ based on your selections.
 Redaction runs during the scan, before the tarball is written. It covers
 file content in configuration, repo, drop-in, and unit files, the kernel
 command line, sysctl files and running values, container environment
-variables, Quadlet unit text, compose files, cron, at, and timer commands
-and timer unit content, language-package manifests, and sudoers and
-shadow entries. The full list is in the
+variables, Quadlet unit text, compose files, personal crontabs, at and
+timer commands, language-package manifests, and sudoers and shadow
+entries. The full list is in the
 [Redaction engine](../reference/inspector-coverage.md#redaction-engine)
 reference.
 

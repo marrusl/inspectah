@@ -307,7 +307,7 @@ The Storage inspector does not walk `/var`. inspectah does not plan or carry dat
 | `*.timer` files in `/etc/systemd/system/` and `/usr/lib/systemd/system/` | Existing systemd timers (local and vendor), with the paired `.service` file's `ExecStart` |
 | `/var/spool/at/` | Pending at jobs |
 
-**Extra output:** Generates systemd timer unit equivalents for discovered cron entries (stored as `GeneratedTimerUnit`).
+**Cron jobs stay in cron.** No job is converted to a systemd timer. A cron file under `/etc` is carried by its Configuration Files entry, and its row here is a description. A personal crontab is carried by its own row.
 
 **Personal crontabs are recorded with their text**, byte for byte apart from redacted values, so the export can carry them. The row records a reason instead of the text when the file cannot be carried:
 
@@ -319,7 +319,7 @@ The Storage inspector does not walk `/var`. inspectah does not plan or carry dat
 
 A crontab is also left out when inspectah does not write the user name into a build file, as with `alice@example.com`. The Containerfile gives the reason for each in a `# FIXME:` line.
 
-**Timers are described here and controlled elsewhere.** An existing timer's row records its schedule (`OnCalendar=`), its command (`ExecStart=`), its description and where its file is, and has no include toggle. Its state (enabled, disabled or masked) is a row in the Systemd units section, and a local timer's file is a Configuration Files entry, or a Service Drop-ins entry when it is a copy of a vendor timer. A generated cron timer is the exception: its row is its one control, and the export copies and enables it in the Scheduled Tasks section. Excluding the row in refine leaves its timer, its service and its enable out, and excluding the cron job it came from does the same for every unit generated from that job. When a unit collected from the host has the name of a generated file, a unit with a row or one listed in the unit inventory, the generated files are not written and the Containerfile says so in a `# FIXME:` naming that unit. At jobs are listed in a `# FIXME:` and never carried, so their rows take no operation.
+**Timers are described here and controlled elsewhere.** An existing timer's row records its schedule (`OnCalendar=`), its command (`ExecStart=`), its description and where its file is, and has no include toggle. Its state (enabled, disabled or masked) is a row in the Systemd units section, and a local timer's file is a Configuration Files entry, or a Service Drop-ins entry when it is a copy of a vendor timer. At jobs are listed in a `# FIXME:` and never carried, so their rows take no operation.
 
 Scans cron, at and timer command content for secret-like patterns (`password`, `secret`, `token`, `key`, `credential`) and emits redaction hints.
 
@@ -627,7 +627,7 @@ rendering. It is not an inspector but operates on inspector output.
 | Kernel/Boot | The kernel command line, and the sysctl section: file content, link targets and running values. A running value with a match is removed, not scrubbed, and a changed file or a removed value leaves the host's sysctl values and drift unstated. |
 | Network | Proxy URLs with embedded credentials (a dedicated masker) |
 | Containers | Container environment variables, Quadlet unit content, and compose file content |
-| Scheduled tasks | The whole text of personal crontabs, cron, at and timer commands, and the generated `.service` and `.timer` unit content |
+| Scheduled tasks | The whole text of personal crontabs, and at and timer commands. The text of a cron file under `/etc` is covered as a configuration file. |
 | Non-RPM software | `.env` files, git remote URLs, and language-package manifests (`requirements.txt`, `package.json`, `package-lock.json`, `Gemfile`, `Gemfile.lock`), where registry URLs can carry credentials |
 | Users | Sudoers rules and shadow entries |
 
