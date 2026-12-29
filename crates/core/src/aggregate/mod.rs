@@ -236,9 +236,7 @@ pub fn merge_snapshots_with(
     merged.sensitive_snapshot = sorted_snapshots.iter().any(|s| s.sensitive_snapshot);
     merged.preserved_credentials = sorted_snapshots.iter().any(|s| s.preserved_credentials);
     merged.preserved_ssh_keys = sorted_snapshots.iter().any(|s| s.preserved_ssh_keys);
-    merged.redaction_skipped = sorted_snapshots
-        .iter()
-        .any(|s| s.redaction_state == Some(RedactionState::Raw));
+    merged.redaction_skipped = sorted_snapshots.iter().any(|s| s.is_unredacted());
 
     // Subscription merge: OR the boolean, pick winner by latest typed expiry
     merged.preserved_subscription = sorted_snapshots.iter().any(|s| s.preserved_subscription);
@@ -1646,6 +1644,17 @@ mod tests {
         assert!(merged.sensitive_snapshot);
         // redaction_state is dropped for merged snapshots
         assert!(merged.redaction_state.is_none());
+    }
+
+    #[test]
+    fn a_raw_aggregate_stays_raw_when_merged_again() {
+        let mut fleet = valid_snap("host-a");
+        fleet.redaction_skipped = true;
+
+        let (merged, _) =
+            crate::own_base::merge_snapshots(vec![fleet, valid_snap("host-b")], None, None)
+                .unwrap();
+        assert!(merged.rows().redaction_skipped);
     }
 
     #[test]

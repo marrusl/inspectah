@@ -12,7 +12,6 @@ use inspectah_core::aggregate::validate::{
 use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::traits::renderer::RenderContext;
 use inspectah_core::types::aggregate::TargetAgreement;
-use inspectah_core::types::redaction::RedactionState;
 use inspectah_core::types::verified_upload::VerifiedUploads;
 use inspectah_pipeline::archive::{ArchiveError, ArchiveLimits};
 use inspectah_pipeline::defaults::{decide_fleet, merge_fleet};
@@ -20,6 +19,7 @@ use inspectah_pipeline::fleet_input::{self, FleetInputError};
 use inspectah_pipeline::fleet_payloads::{FLEET_PAYLOAD_STORE_DIR, PayloadStore, PayloadWarning};
 use inspectah_pipeline::render;
 use inspectah_pipeline::render::not_carried::not_carried_notice;
+use inspectah_pipeline::render::sensitivity::{export_stem, unmarked_name_line};
 use inspectah_pipeline::render::tarball::{create_tarball, get_output_stamp};
 use inspectah_pipeline::render::unmanaged::stage_fleet_unmanaged;
 
@@ -104,7 +104,7 @@ fn run_aggregate(args: &AggregateArgs) -> Result<()> {
             if snapshot.preserved_ssh_keys {
                 sensitive_types.insert("SSH keys");
             }
-            if snapshot.redaction_state == Some(RedactionState::Raw) {
+            if snapshot.is_unredacted() {
                 sensitive_types.insert("unredacted secrets");
             }
         }
@@ -218,7 +218,7 @@ fn run_aggregate(args: &AggregateArgs) -> Result<()> {
     .context("failed to stage the fleet's unmanaged payloads")?;
 
     // --- Step 7: Create tarball ---
-    let stamp = get_output_stamp(&stamp_prefix(&label));
+    let stamp = export_stem(get_output_stamp(&stamp_prefix(&label)), &merged);
     let tarball_name = format!("{stamp}.tar.gz");
 
     let tarball_path = if let Some(path) = &args.output_file {
@@ -284,6 +284,14 @@ fn run_aggregate(args: &AggregateArgs) -> Result<()> {
     }
 
     eprintln!("Output: {}", tarball_path.display());
+    if merged.is_unredacted() {
+        eprintln!(
+            "\u{26a0}  Unredacted: at least one host in this fleet was scanned with --no-redaction"
+        );
+        if let Some(line) = unmarked_name_line(&merged, &tarball_path) {
+            eprintln!("{line}");
+        }
+    }
 
     // Last, as the scan prints it: the fleet export's audit report and
     // Containerfile, which the notice points at, are in this tarball.

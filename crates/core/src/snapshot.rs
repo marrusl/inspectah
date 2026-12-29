@@ -165,6 +165,13 @@ impl InspectionSnapshot {
         }
     }
 
+    /// Whether redaction was skipped (`--no-redaction`) for this scan, or
+    /// for any host of this fleet: a merge keeps no `redaction_state` and
+    /// records it in `redaction_skipped` alone.
+    pub fn is_unredacted(&self) -> bool {
+        self.redaction_skipped || self.redaction_state == Some(RedactionState::Raw)
+    }
+
     /// Minimum accepted schema version.
     ///
     /// Held equal to `SCHEMA_VERSION`: the loading contract is an exact

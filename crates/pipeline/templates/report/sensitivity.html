@@ -1,0 +1,5 @@
+<div class="completeness-banner">
+  {% for b in sensitivity_banners %}
+  <p><strong>{{ b.label }}</strong> {{ b.before_flag }}<code>{{ b.flag }}</code>{{ b.after_flag }}</p>
+  {% endfor %}
+</div>

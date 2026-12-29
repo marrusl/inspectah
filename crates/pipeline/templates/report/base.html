@@ -11,6 +11,9 @@
 </head>
 <body>
   {% include "report/header.html" %}
+  {%- if sensitivity_banners %}
+    {% include "report/sensitivity.html" %}
+  {%- endif %}
   {% if failed_sections | length > 0 or degraded_sections | length > 0 %}
     {% include "report/completeness.html" %}
   {% endif %}

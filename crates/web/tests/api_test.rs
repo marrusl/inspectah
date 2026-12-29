@@ -9057,6 +9057,147 @@ async fn fleet_export_is_named_after_the_fleet() {
     );
 }
 
+/// The download name and top directory of a session over `snap` (loaded
+/// from a tarball, as refine loads it), and its audit report.
+async fn marked_export(
+    snap: InspectionSnapshot,
+    ops: &[(&str, serde_json::Value)],
+) -> (String, String, String) {
+    let tmp = tempfile::tempdir().unwrap();
+    let tarball = tmp.path().join("scan.tar.gz");
+    write_scan_tarball(&tarball, &crate::own_base::with_own_base(snap));
+    let app = app(Arc::new(AppState {
+        session: Arc::new(Mutex::new(
+            inspectah_refine::tarball::from_tarball(&tarball).unwrap(),
+        )),
+    }));
+    for (uri, body) in ops {
+        let (status, body) = post_json(&app, uri, body.clone()).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+    }
+    let generation = view(&app).await["generation"].as_u64().unwrap();
+    let request = Request::builder()
+        .method("POST")
+        .uri("/api/tarball")
+        .header("content-type", "application/json")
+        .header("x-ack-sensitive", "true")
+        .body(Body::from(
+            serde_json::json!({ "generation": generation }).to_string(),
+        ))
+        .unwrap();
+    let response = app.oneshot(request).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let name = response.headers()["content-disposition"]
+        .to_str()
+        .unwrap()
+        .to_string();
+    let bytes = response.into_body().collect().await.unwrap().to_bytes();
+    let mut archive = tar::Archive::new(flate2::read::GzDecoder::new(&bytes[..]));
+    let first = archive.entries().unwrap().next().unwrap().unwrap();
+    let path = first.path().unwrap().to_string_lossy().into_owned();
+    let top = path.split('/').next().unwrap().to_string();
+    let audit = String::from_utf8(tarball_member(&bytes, "audit-report.md").unwrap()).unwrap();
+    (name, top, audit)
+}
+
+/// A raw scan's and a raw fleet's download is named `-UNREDACTED`, top
+/// directory included, and bannered. A preserve scan's keeps its name and
+/// its banner after refine clears the kept hash; a default scan's has
+/// neither, nor does one given a new password in refine.
+#[tokio::test]
+async fn export_marks_what_was_not_redacted() {
+    use inspectah_core::types::redaction::RedactionState;
+    let scan = |state: RedactionState| {
+        let mut snap = InspectionSnapshot::new();
+        snap.meta
+            .insert("hostname".into(), serde_json::json!("web01"));
+        snap.users_groups = Some(UserGroupSection {
+            users: vec![serde_json::json!({
+                "name": "admin",
+                "uid": 1000,
+                "password_choice": "preserve",
+                "password_hash": "$6$adminsalt$AdminHash"
+            })],
+            ..Default::default()
+        });
+        snap.redaction_state = Some(state);
+        snap
+    };
+    let redacted = || RedactionState::FullyRedacted {
+        redacted_by: "inspectah".into(),
+        config_hash: String::new(),
+    };
+    let password = |body: serde_json::Value| vec![("/api/user-password", body)];
+
+    let mut fleet = language_variant_snapshot();
+    fleet.redaction_state = None;
+    fleet.redaction_skipped = true;
+    fleet.sensitive_snapshot = true;
+    let mut preserved = scan(redacted());
+    preserved.sensitive_snapshot = true;
+    preserved.preserved_credentials = true;
+
+    let cleared = password(serde_json::json!({"username": "admin", "choice": "none"}));
+    let new = password(serde_json::json!({
+        "username": "admin", "choice": "new", "hash": "$6$newsalt$NewHash"
+    }));
+    for (what, snap, ops, stem, banner) in [
+        (
+            "raw scan",
+            scan(RedactionState::Raw),
+            vec![],
+            "inspectah-web01-refined-UNREDACTED",
+            Some("> **UNREDACTED:** this scan ran with"),
+        ),
+        (
+            "raw fleet",
+            fleet,
+            vec![],
+            "inspectah-web-tier-refined-UNREDACTED",
+            Some("> **UNREDACTED:** at least one host"),
+        ),
+        (
+            "preserve, hash cleared",
+            preserved,
+            cleared,
+            "inspectah-web01-refined",
+            Some("> **Sensitive:** this export comes from a scan run with"),
+        ),
+        (
+            "default scan",
+            scan(redacted()),
+            vec![],
+            "inspectah-web01-refined",
+            None,
+        ),
+        (
+            "new password in refine",
+            scan(redacted()),
+            new,
+            "inspectah-web01-refined",
+            None,
+        ),
+    ] {
+        let (name, top, audit) = marked_export(snap, &ops).await;
+        assert_eq!(
+            name,
+            format!("attachment; filename=\"{stem}.tar.gz\""),
+            "{what}"
+        );
+        assert_eq!(top, stem, "{what}");
+        match banner {
+            Some(banner) => assert!(
+                audit.lines().nth(2).unwrap().starts_with(banner),
+                "{what}: {audit}"
+            ),
+            None => {
+                assert!(!audit.contains("UNREDACTED"), "{what}");
+                assert!(!audit.contains("Sensitive:"), "{what}");
+            }
+        }
+    }
+}
+
 /// Including an environment whose hosts disagree includes one variant,
 /// the merge's most prevalent, never every variant: two `npm ci` blocks
 /// would install over the same staged manifests. Holds after a restore.

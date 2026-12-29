@@ -35,6 +35,7 @@ pub fn render_readme(snap: &InspectionSnapshot) -> String {
 
     lines.push("# inspectah output".into());
     lines.push(String::new());
+    lines.extend(super::sensitivity::banner_markdown(snap));
 
     // Completeness warning
     let (affected_ids, reason) = match &snap.completeness {

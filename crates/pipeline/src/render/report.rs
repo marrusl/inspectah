@@ -110,6 +110,10 @@ const TEMPLATES: &[(&str, &str)] = &[
         include_str!("../../templates/report/units.html"),
     ),
     (
+        "report/sensitivity.html",
+        include_str!("../../templates/report/sensitivity.html"),
+    ),
+    (
         "report/source-info.html",
         include_str!("../../templates/report/source-info.html"),
     ),
@@ -1183,6 +1187,8 @@ pub fn render_report(snap: &InspectionSnapshot, _context: &RenderContext) -> Str
 
     // ── Redactions section data (always rendered) ─────────────
     let redaction_count = snap.redactions.len();
+    let redaction_skipped_note = super::sensitivity::redaction_skipped_note(snap);
+    let sensitivity_banners = Value::from_serialize(super::sensitivity::sensitivity_banners(snap));
 
     // System type — use serde name for human-readable display
     let system_type = serde_json::to_string(&snap.system_type)
@@ -1334,6 +1340,7 @@ pub fn render_report(snap: &InspectionSnapshot, _context: &RenderContext) -> Str
         failed_sections => failed_val,
         degraded_sections => degraded_val,
         completeness_reason,
+        sensitivity_banners,
         summary_cards => summary_cards_val,
         toc_entries => toc_entries_val,
         system_type,
@@ -1442,6 +1449,7 @@ pub fn render_report(snap: &InspectionSnapshot, _context: &RenderContext) -> Str
         warnings_list => warnings_list_val,
         // Redactions (always rendered)
         redaction_count,
+        redaction_skipped_note,
         // Section group counts
         group_packages_count,
         group_sysconfig_count,

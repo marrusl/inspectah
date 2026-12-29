@@ -41,6 +41,8 @@ set -euo pipefail
 REPO_ALLOWLIST='
 # expected member of a rendered output tarball
 crates/cli/tests/copy_source_exists_test.rs README.md
+# member of the scan, aggregate and refine tarballs the test unpacks
+crates/cli/tests/export_marker_test.rs README.md
 # read from the tempfile::TempDir a scan or refine export renders into
 crates/cli/tests/kargs_file_export_test.rs README.md
 # read from the tempfile::TempDir a scan or refine export renders into
@@ -53,6 +55,8 @@ crates/cli/tests/warning_markdown_test.rs README.md
 crates/collect/src/inspectors/subscription.rs notes.md
 # the renderer writes README.md into the output directory
 crates/pipeline/src/render/mod.rs README.md
+# read from a tempfile::TempDir the test renders into
+crates/pipeline/src/render/sensitivity.rs README.md
 # test writes it into a temporary source tree
 crates/pipeline/src/render/tarball.rs README.md
 # expected member list of the rendered output

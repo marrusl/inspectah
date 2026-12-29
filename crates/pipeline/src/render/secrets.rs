@@ -411,13 +411,20 @@ pub fn render_secrets_review(snap: &InspectionSnapshot) -> String {
     let has_redactions = !snap.redactions.is_empty();
     let has_subscription = snap.preserved_subscription;
 
-    if !has_redactions && !has_subscription {
-        return "# Secrets Review\n\nNo redactions recorded.\n".to_string();
-    }
-
     let mut lines = Vec::new();
     lines.push("# Secrets Review".into());
     lines.push(String::new());
+    lines.extend(super::sensitivity::banner_markdown(snap));
+    let skipped_note = super::sensitivity::redaction_skipped_note(snap);
+    if let Some(note) = skipped_note {
+        lines.push(note.into());
+        lines.push(String::new());
+    }
+
+    if !has_redactions && !has_subscription {
+        lines.push("No redactions recorded.\n".into());
+        return lines.join("\n");
+    }
 
     let mut by_file: BTreeMap<String, Vec<&RedactionFinding>> = BTreeMap::new();
     for finding in &snap.redactions {
@@ -464,11 +471,13 @@ pub fn render_secrets_review(snap: &InspectionSnapshot) -> String {
         format!(", {n_flagged} flagged for review")
     };
     let files = if by_file.len() == 1 { "file" } else { "files" };
-    lines.push(format!(
-        "> Detected secrets: {n_redacted} redacted{breakdown}{flagged_part}, in {} {files}",
-        by_file.len()
-    ));
-    lines.push(String::new());
+    if !by_file.is_empty() || skipped_note.is_none() {
+        lines.push(format!(
+            "> Detected secrets: {n_redacted} redacted{breakdown}{flagged_part}, in {} {files}",
+            by_file.len()
+        ));
+        lines.push(String::new());
+    }
 
     if !by_file.is_empty() {
         lines.push(

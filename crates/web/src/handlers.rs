@@ -493,7 +493,11 @@ pub async fn export_tarball(
                 .unwrap_or("inspectah"),
         };
         let sanitized = inspectah_pipeline::render::tarball::sanitize_hostname(hostname);
-        let filename = format!("inspectah-{sanitized}-refined.tar.gz");
+        let stem = inspectah_pipeline::render::sensitivity::export_stem(
+            format!("inspectah-{sanitized}-refined"),
+            snapshot,
+        );
+        let filename = format!("{stem}.tar.gz");
         (plan, session.is_sensitive(), filename)
     };
     // Lock is released here.

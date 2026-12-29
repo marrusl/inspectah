@@ -57,6 +57,7 @@ use inspectah_pipeline::redaction::engine::{RedactOptions, redact, redact_unmana
 use inspectah_pipeline::render;
 use inspectah_pipeline::render::baseline_fmt;
 use inspectah_pipeline::render::not_carried::not_carried_notice;
+use inspectah_pipeline::render::sensitivity::{export_stem, unmarked_name_line};
 use inspectah_pipeline::render::tarball::{PackError, create_tarball, get_output_stamp};
 use inspectah_pipeline::validate::validate;
 
@@ -952,13 +953,7 @@ pub fn run_scan(args: &ScanArgs, assume_yes: bool) -> Result<ScanOutcome> {
     }
 
     // Step 8: Create tarball
-    let stamp = get_output_stamp(&hostname);
-    let tarball_name = format!("{stamp}.tar.gz");
-
-    let tarball_path = match &args.output {
-        Some(path) => path.clone(),
-        None => PathBuf::from(&tarball_name),
-    };
+    let (stamp, tarball_path) = scan_output(&snapshot, &hostname, args.output.as_deref());
 
     if let Some(parent) = tarball_path.parent()
         && !parent.as_os_str().is_empty()
@@ -973,7 +968,7 @@ pub fn run_scan(args: &ScanArgs, assume_yes: bool) -> Result<ScanOutcome> {
         &ArchiveLimits::SCAN,
     ) {
         Ok(()) => {
-            let sensitivity = build_sensitivity_notice(&snapshot);
+            let sensitivity = build_sensitivity_notice(&snapshot, &tarball_path);
             let end_state = ScanEndState::Completed {
                 path: tarball_path.clone(),
                 sensitivity: sensitivity.clone(),
@@ -1004,6 +999,22 @@ pub fn run_scan(args: &ScanArgs, assume_yes: bool) -> Result<ScanOutcome> {
             }
         }
     }
+}
+
+/// A scan tarball's top directory and path: named by the host and time, and
+/// marked when the scan is unredacted, except that a path given with `-o`
+/// is kept exactly as given.
+fn scan_output(
+    snapshot: &inspectah_core::snapshot::InspectionSnapshot,
+    hostname: &str,
+    output: Option<&Path>,
+) -> (String, PathBuf) {
+    let stamp = export_stem(get_output_stamp(hostname), snapshot);
+    let path = output.map_or_else(
+        || PathBuf::from(format!("{stamp}.tar.gz")),
+        Path::to_path_buf,
+    );
+    (stamp, path)
 }
 
 /// The way out of a refused tarball the operator has: a single unmanaged
@@ -1257,11 +1268,13 @@ fn format_cert_expiry_line(
     }
 }
 
-/// Build the sensitivity notice string for the `Completed` footer.
+/// Build the sensitivity notice string for the `Completed` footer of the
+/// scan written to `tarball`.
 ///
 /// Returns `None` when the snapshot has no sensitive data.
 fn build_sensitivity_notice(
     snapshot: &inspectah_core::snapshot::InspectionSnapshot,
+    tarball: &Path,
 ) -> Option<String> {
     if !snapshot.sensitive_snapshot {
         return None;
@@ -1278,7 +1291,7 @@ fn build_sensitivity_notice(
         preserved_items.push("subscription");
     }
 
-    let is_raw = matches!(snapshot.redaction_state, Some(RedactionState::Raw));
+    let is_raw = snapshot.is_unredacted();
 
     let mut lines = Vec::new();
     lines.push("\u{26a0}  Snapshot contains sensitive data:".to_string());
@@ -1295,6 +1308,7 @@ fn build_sensitivity_notice(
 
     if is_raw {
         lines.push("   Redaction: skipped (raw secrets retained)".to_string());
+        lines.extend(unmarked_name_line(snapshot, tarball).map(str::to_string));
     } else {
         lines.push("   Redaction: active".to_string());
     }
@@ -1663,12 +1677,44 @@ VARIANT_ID="workstation"
         assert!(format_cert_expiry_line(&snap).is_none());
     }
 
+    /// A raw scan's name and top directory are marked; a path given with
+    /// `-o` is kept and the footer says it is unmarked. A redacted or
+    /// `--preserve` scan gets no marker.
+    #[test]
+    fn only_a_raw_scan_is_named_unredacted() {
+        let mut snap = inspectah_core::snapshot::InspectionSnapshot::new();
+        snap.sensitive_snapshot = true;
+        snap.preserved_credentials = true;
+        let given = Path::new("/srv/out/web.tar.gz");
+        let unmarked = "not marked UNREDACTED";
+
+        let (top, path) = scan_output(&snap, "web01", None);
+        assert!(top.starts_with("web01-") && top.ends_with('Z'), "{top}");
+        assert_eq!(path, PathBuf::from(format!("{top}.tar.gz")));
+        let notice = build_sensitivity_notice(&snap, given).unwrap();
+        assert!(!notice.contains(unmarked), "{notice}");
+
+        snap.redaction_state = Some(RedactionState::Raw);
+        let (top, path) = scan_output(&snap, "web01", None);
+        assert!(top.ends_with("Z-UNREDACTED"), "{top}");
+        assert_eq!(path, PathBuf::from(format!("{top}.tar.gz")));
+        let notice = build_sensitivity_notice(&snap, &path).unwrap();
+        assert!(!notice.contains(unmarked), "{notice}");
+
+        let (top, path) = scan_output(&snap, "web01", Some(given));
+        assert!(top.ends_with("Z-UNREDACTED"), "{top}");
+        assert_eq!(path, given);
+        let notice = build_sensitivity_notice(&snap, &path).unwrap();
+        assert!(notice.contains(unmarked), "{notice}");
+    }
+
     #[test]
     fn sensitivity_notice_includes_cert_expiry() {
         let expiry = time::OffsetDateTime::now_utc() + time::Duration::days(5);
         let mut snap = snapshot_with_expiry(expiry);
         snap.sensitive_snapshot = true;
-        let notice = build_sensitivity_notice(&snap).expect("should produce notice");
+        let notice = build_sensitivity_notice(&snap, Path::new("scan.tar.gz"))
+            .expect("should produce notice");
         assert!(notice.contains("Preserved: subscription"));
         assert!(notice.contains("Subscription certs expire:"));
         assert!(notice.contains("Rebuild soon"));
@@ -1679,7 +1725,8 @@ VARIANT_ID="workstation"
         let mut snap = inspectah_core::snapshot::InspectionSnapshot::new();
         snap.sensitive_snapshot = true;
         snap.preserved_ssh_keys = true;
-        let notice = build_sensitivity_notice(&snap).expect("should produce notice");
+        let notice = build_sensitivity_notice(&snap, Path::new("scan.tar.gz"))
+            .expect("should produce notice");
         assert!(notice.contains("ssh-keys"));
         assert!(!notice.contains("Subscription certs"));
     }

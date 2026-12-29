@@ -202,6 +202,7 @@ pub fn render_audit(snap: &InspectionSnapshot, uploads: &VerifiedUploads) -> Str
 
     lines.push("# Audit Report".into());
     lines.push(String::new());
+    lines.extend(super::sensitivity::banner_markdown(snap));
 
     // Aggregate summary section
     if let Some(meta) = &snap.aggregate_meta {

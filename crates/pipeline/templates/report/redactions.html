@@ -2,6 +2,11 @@
 
 {% call section("redactions", "Redactions", count=redaction_count, state="normal") %}
 
+{% if redaction_skipped_note -%}
+<p>{{ redaction_skipped_note }}</p>
+{% endif -%}
+{% if redaction_count or not redaction_skipped_note -%}
 <p class="text-muted">{{ redaction_count }} item(s) redacted. See secrets-review.md for details.</p>
+{%- endif %}
 
 {% endcall %}

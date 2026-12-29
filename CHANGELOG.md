@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 - **Breaking: vendor tokens have finding names of their own**: a GitHub token's finding `pattern` is `github_token`, where it was `genericcredential`, and its placeholder `REDACTED_GITHUB_TOKEN_<N>`. A vendor token under a known key, such as `token=ghp_...`, is named for its vendor too, where it was `password`. Scripts that match the old names must change. Re-scan to get the new ones.
+- **Breaking: an unredacted export says so in its name**: scans run with `--no-redaction`, aggregates with such a host and refine exports of either now end in `-UNREDACTED`, both the file name and the directory inside, unless `-o` names the file. Their README, audit reports and secrets review open with a warning, and after `--preserve` they name the kinds of data kept. Scripts that match the old names must change.
 - **Breaking: a repository's package counts are replaced in the refine API**: each `repo_groups` entry now sends `listed_count`, `listed_included` and `dependency_count` in place of `effective_member_count`, `effective_included` and `effective_unlisted`, and including a repository that is already carried is refused with 422. Scripts that read the old fields must read the new ones.
 
 ### Fixed

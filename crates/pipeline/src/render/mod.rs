@@ -32,6 +32,7 @@ pub mod report;
 pub mod safety;
 pub mod secrets;
 pub mod selinux;
+pub mod sensitivity;
 pub mod sysctl_report;
 pub mod system_accounts;
 pub mod sysusers;
