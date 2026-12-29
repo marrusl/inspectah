@@ -835,9 +835,9 @@ it and the words the row shows (§ 2 item 10), lowercased:
 - a manual link: `unit`, `parent`, `relation` (the wire word), its
   relation phrase (string 17, such as "required by"), its label
   (string 18) and its advisory lines;
-- an undetermined install: `unit`, the words before its files as the row shows
-  them (the wire word with `_` as a space, such as `upheld by`),
-  `install_files`, its label (string 18) and its advisory lines;
+- an undetermined install: `unit`, "install settings in" (which the row
+  shows before its files when it has any), `install_files`, its label
+  (string 18) and its advisory lines;
 - a mount finding: `unit`, `kind`, `mount_point` and its advisory lines.
 
 Global search indexes the same text for each row (table below, whose
