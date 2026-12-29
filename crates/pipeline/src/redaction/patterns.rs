@@ -144,7 +144,32 @@ macro_rules! credential_keys {
     () => {
         concat!(
             flag_credential_keys!(),
-            "|credential|private_key|encryption_key|signing_key|master_key|service_key|authtok"
+            "|credential|private_key|encryption_key|signing_key|master_key|service_key|authtok",
+            "|passphrase|pgpassword|mysql_pwd|bindpw|rootpw|requirepass"
+        )
+    };
+}
+
+/// A key named for a credential, to its end, as a regex for a pattern that
+/// ignores case. What comes after it says that the key ends there, so
+/// `passwordFile`, `secretName` and `accessKeyId` are none. It is one of:
+/// - a [`credential_keys`] name, whole or after `_` or a non-word character;
+/// - a name ending in `_pass`. `pass` with no `_` before it also ends
+///   `bypass` and `compass`;
+/// - the same words at the end of a camelCase name (`dbPassword`,
+///   `ClientSecret`, `accessKey`), read by their capitals, so the `passwd`
+///   of `chpasswd` is none. `Credential` is not one of them: systemd's
+///   `LoadCredential=` and `ImportCredential=` name a file or a credential
+///   held elsewhere.
+macro_rules! credential_key {
+    () => {
+        concat!(
+            r"(?:(?:^|\b|_)(?:",
+            credential_keys!(),
+            r"|(?-i:(?:api|access|secret|auth|private|encryption|signing|master|service)Key)",
+            r")|_pass",
+            r"|(?-i:Password|Passwd|Passphrase|Secret|Token",
+            r"|(?:Api|Access|Secret|Auth|Private|Encryption|Signing|Master|Service)Key))"
         )
     };
 }
@@ -152,15 +177,18 @@ macro_rules! credential_keys {
 /// The generic `key=value` credential pattern's source; see its entry in
 /// [`PATTERNS`].
 const GENERIC_CREDENTIAL: &str = concat!(
-    r"(?i)(?:^|\b|_)(?:",
-    credential_keys!(),
-    r")[ \t]*[=:][ \t]*(?P<secret>\S+)"
+    r"(?i)",
+    credential_key!(),
+    r"[ \t]*[=:][ \t]*(?P<secret>\S+)"
 );
+
+/// A value that is one word of its line, quoted whole or not at all, as a
+/// regex: a quoted one with its quotes and on to the next whitespace.
+const WORD_VALUE: &str = r#""(?:[^"\\\r\n]|\\[^\r\n]?)+"?\S*|'(?:[^'\r\n]|'')+'?\S*|\S+"#;
 
 /// A flag named for a credential, as a regex: it ends in one of
 /// [`flag_credential_keys`], each `_` of which a flag may write as `-`, or
-/// in `passphrase`, which is no key of the generic pattern: dracut's
-/// `ask_passphrase=1` is a setting.
+/// in `passphrase`.
 static FLAG_NAME: LazyLock<String> = LazyLock::new(|| {
     let keys = flag_credential_keys!().replace('_', r"[_\-]");
     format!(r"(?P<{FLAG_GROUP}>--?(?:[a-z0-9_\-]*[_\-])?(?:{keys}|passphrase))")
@@ -214,10 +242,9 @@ static WORD_ARGUMENT: LazyLock<String> = LazyLock::new(|| {
     format!("(?:{quoted})(?:[`,]*{part})*|(?:{separators}{part})+")
 });
 
-/// A name that ends in a credential key, at the boundary
-/// [`GENERIC_CREDENTIAL`] requires before one.
+/// A name that ends in a credential key ([`credential_key`]).
 static CREDENTIAL_NAME: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(concat!(r"(?i)(?:^|\b|_)(?:", credential_keys!(), r")$"))
+    Regex::new(concat!(r"(?i)", credential_key!(), "$"))
         .expect("the credential name pattern compiles")
 });
 
@@ -235,6 +262,12 @@ pub(crate) static GENERIC_CREDENTIAL_PATTERN: LazyLock<usize> = LazyLock::new(||
         .iter()
         .position(|pat| pat.regex.as_str() == GENERIC_CREDENTIAL)
         .expect("PATTERNS holds the generic credential pattern")
+});
+
+/// A WireGuard key setting; see its entry in [`PATTERNS`].
+static WIREGUARD_KEY: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)(?:PrivateKey|PreSharedKey)[ \t]*=[ \t]*(?P<secret>[A-Za-z0-9+/]{43}=)")
+        .expect("the WireGuard key pattern compiles")
 });
 
 /// All compiled patterns. `LazyLock` ensures they compile exactly once.
@@ -296,7 +329,8 @@ pub(crate) static PATTERNS: LazyLock<Vec<SecretPattern>> = LazyLock::new(|| {
             remediation: "Remove password hash or use a secrets manager",
         },
         // Generic password/credential in key=value config.
-        // Covers password=, passwd=, db_password=, secret=, api_key= (also
+        // The keys are [`credential_key`]'s: password=, passwd=, db_password=,
+        // dbPassword=, smtp_pass=, passphrase=, secret=, api_key= (also
         // apikey= and api-key=, so an `x-api-key:` header), token=, authToken=
         // (npm's `_authToken=`), credential=, private_key=, access_key=, secret_key=, *_key= (compound
         // forms only, since bare "key=" is too broad for config files), and
@@ -433,7 +467,7 @@ pub(crate) static PATTERNS: LazyLock<Vec<SecretPattern>> = LazyLock::new(|| {
         },
         // WireGuard private key (base64, 44 chars including trailing =)
         SecretPattern {
-            regex: Regex::new(r"(?i)(?:PrivateKey|PreSharedKey)[ \t]*=[ \t]*(?P<secret>[A-Za-z0-9+/]{43}=)").unwrap(),
+            regex: WIREGUARD_KEY.clone(),
             finding_kind: FindingKind::WireguardKey,
             filter_nss_pam_tokens: false,
             spares_repo_id_headers: false,
@@ -478,9 +512,9 @@ pub(crate) static PATTERNS: LazyLock<Vec<SecretPattern>> = LazyLock::new(|| {
         // or its tie order.
         SecretPattern {
             regex: Regex::new(concat!(
-                r"(?i)(?:^|\b|_)(?:",
-                credential_keys!(),
-                r#")"[ \t]*:[ \t]*(?P<secret>"(?:[^"\\\r\n]|\\[^\r\n]?)+"?\S*)"#
+                r"(?i)",
+                credential_key!(),
+                r#""[ \t]*:[ \t]*(?P<secret>"(?:[^"\\\r\n]|\\[^\r\n]?)+"?\S*)"#
             ))
             .unwrap(),
             finding_kind: FindingKind::Password,
@@ -511,9 +545,9 @@ pub(crate) static PATTERNS: LazyLock<Vec<SecretPattern>> = LazyLock::new(|| {
         // its tie order.
         SecretPattern {
             regex: Regex::new(concat!(
-                r"(?i)(?:^|\b|_)(?:",
-                credential_keys!(),
-                r#")[ \t]*[=:][ \t]*(?P<secret>"(?:[^"\\\r\n]|\\[^\r\n]?)+"?\S*|'(?:[^'\r\n]|'')+'?\S*)"#
+                r"(?i)",
+                credential_key!(),
+                r#"[ \t]*[=:][ \t]*(?P<secret>"(?:[^"\\\r\n]|\\[^\r\n]?)+"?\S*|'(?:[^'\r\n]|'')+'?\S*)"#
             ))
             .unwrap(),
             finding_kind: FindingKind::Password,
@@ -562,9 +596,9 @@ pub(crate) static PATTERNS: LazyLock<Vec<SecretPattern>> = LazyLock::new(|| {
         // it changes no other pattern's index or its tie order.
         SecretPattern {
             regex: Regex::new(concat!(
-                r"(?im)^[ \t]*(?:[a-z0-9_.\-]*[_.\-])?(?:",
-                credential_keys!(),
-                r"|psk)[ \t]*[=:][ \t]*(?P<secret>[^\r\n]*[^ \t\r\n])"
+                r"(?im)^[ \t]*(?:[a-z0-9_.\-]*",
+                credential_key!(),
+                r"|(?:[a-z0-9_.\-]*[_.\-])?psk)[ \t]*[=:][ \t]*(?P<secret>[^\r\n]*[^ \t\r\n])"
             ))
             .unwrap(),
             finding_kind: FindingKind::Password,
@@ -573,7 +607,7 @@ pub(crate) static PATTERNS: LazyLock<Vec<SecretPattern>> = LazyLock::new(|| {
             reach: Reach::DataLines,
             detection_method: DetectionMethod::Pattern,
             confidence: Confidence::High,
-            accept: None,
+            accept: Some(is_no_other_value),
             remediation:
                 "Use environment variables or a secrets manager instead of inline passwords",
             paths: Some(value_runs_to_line_end),
@@ -874,6 +908,15 @@ pub(crate) static PATTERNS: LazyLock<Vec<SecretPattern>> = LazyLock::new(|| {
                 &format!("e[wy]{BASE64_BYTE}{{18,}}={{0,2}}"),
             )
         },
+        // A credential after a directive's name and whitespace. `bindpw`
+        // (nslcd.conf, ldap.conf) takes the rest of its line.
+        credential_directive("bindpw[ \\t]+", r"[^\r\n]*[^ \t\r\n]"),
+        // `rootpw` (slapd.conf) and `requirepass` (redis.conf) take one
+        // word. kickstart's `rootpw` has options, before it or after.
+        credential_directive(
+            r"(?:requirepass|rootpw(?:[ \t]+--[a-z]+)*)[ \t]+",
+            WORD_VALUE,
+        ),
     ]
 });
 
@@ -901,6 +944,57 @@ fn vendor_credential(credential: &'static str, form: &str) -> SecretPattern {
         paths: None,
         remediation: "provision",
     }
+}
+
+/// A pattern for a credential that a line gives after a directive's name
+/// and whitespace. `directive` is all that comes before `value`.
+fn credential_directive(directive: &str, value: &str) -> SecretPattern {
+    SecretPattern {
+        regex: Regex::new(&format!(
+            r"(?im)^[ \t]*{directive}(?P<{SECRET_GROUP}>{value})"
+        ))
+        .expect("a credential directive pattern compiles"),
+        finding_kind: FindingKind::Password,
+        filter_nss_pam_tokens: false,
+        spares_repo_id_headers: false,
+        reach: Reach::DataLines,
+        detection_method: DetectionMethod::Pattern,
+        confidence: Confidence::High,
+        accept: Some(is_directive_value),
+        paths: None,
+        remediation: "Use environment variables or a secrets manager instead of inline passwords",
+    }
+}
+
+/// Whether the word after a credential directive is a credential. An empty
+/// string is none: redis writes `requirepass ""` for no password. Nor is
+/// `= x`, an assignment the key patterns read. After kickstart's `rootpw`,
+/// neither is an option, a comment, nor anything on a line with
+/// `--iscrypted`, which holds a hash the hash patterns replace or a word
+/// such as `locked`.
+fn is_directive_value(content: &str, caps: &Captures<'_>) -> bool {
+    let (Some(whole), Some(value)) = (caps.get(0), caps.name(SECRET_GROUP)) else {
+        return false;
+    };
+    let word = value.as_str().trim_matches(['"', '\'']);
+    if word.is_empty() || word.starts_with(['=', ':']) {
+        return false;
+    }
+    let directive = content[whole.start()..value.start()].trim_start();
+    if !directive.to_ascii_lowercase().starts_with("rootpw") {
+        return true;
+    }
+    let line = &content[whole.start()..];
+    let line = line.split('\n').next().unwrap_or(line);
+    let end = kickstart_line(line).comment_start.unwrap_or(line.len());
+    let is_crypted = kickstart_line(&line[..end])
+        .args
+        .iter()
+        .any(|arg| arg == "--iscrypted");
+    !is_crypted
+        && !word.starts_with("--")
+        && !(directive.contains("--") && word.starts_with('#'))
+        && !WHOLE_PREFIXED_HASH.is_match(word)
 }
 
 /// A pattern for a credential that is a flag's argument. `form` has the
@@ -1131,10 +1225,13 @@ fn is_no_podman_secret_flag(content: &str, caps: &Captures<'_>) -> bool {
 }
 
 /// Whether a `key=value` match is a credential, and this pattern's to
-/// replace: no secret podman holds ([`is_no_podman_secret_flag`]), and no
-/// argument the flag pattern replaces ([`is_left_to_the_flag_pattern`]).
+/// replace: no secret podman holds ([`is_no_podman_secret_flag`]), no
+/// argument the flag pattern replaces ([`is_left_to_the_flag_pattern`]) and
+/// no other value ([`is_no_other_value`]).
 fn is_assigned_credential(content: &str, caps: &Captures<'_>) -> bool {
-    is_no_podman_secret_flag(content, caps) && !is_left_to_the_flag_pattern(content, caps)
+    is_no_podman_secret_flag(content, caps)
+        && !is_left_to_the_flag_pattern(content, caps)
+        && is_no_other_value(content, caps)
 }
 
 /// A flag named for a credential and nothing else.
@@ -1150,7 +1247,8 @@ static LEADING_ARGUMENT: LazyLock<Regex> = LazyLock::new(|| {
 /// Whether a `key=value` match is a flag's (`--password=x`) whose argument
 /// the flag pattern replaces. That pattern finds the argument's end, where
 /// `\S+` takes the quote that closes the string the command is in. What the
-/// flag pattern leaves as written (`--password=$PW`) is still a value here.
+/// flag pattern leaves as written (`--password=$PW`) is still a value here,
+/// but for a `--passphrase=`, which is all the flag pattern's.
 fn is_left_to_the_flag_pattern(content: &str, caps: &Captures<'_>) -> bool {
     let Some(value) = caps.name(SECRET_GROUP) else {
         return false;
@@ -1165,12 +1263,45 @@ fn is_left_to_the_flag_pattern(content: &str, caps: &Captures<'_>) -> bool {
     if !WHOLE_FLAG_NAME.is_match(flag) {
         return false;
     }
-    LEADING_ARGUMENT
-        .find(&content[value.start()..])
-        .is_some_and(|argument| {
-            let argument = value.start()..value.start() + argument.end();
-            is_argument_of(content, name..before.len(), argument)
-        })
+    flag.to_ascii_lowercase().ends_with("passphrase")
+        || LEADING_ARGUMENT
+            .find(&content[value.start()..])
+            .is_some_and(|argument| {
+                let argument = value.start()..value.start() + argument.end();
+                is_argument_of(content, name..before.len(), argument)
+            })
+}
+
+/// The prompt that the stock `openssl.cnf` gives `challengePassword`.
+const OPENSSL_CHALLENGE_PROMPT: &str = "A challenge password";
+
+/// A switch in dracut's scripts (`ask_passphrase=1`), not a passphrase.
+const ASK_PASSPHRASE: &str = "ask_passphrase";
+
+/// The length of a WireGuard key in base64, its padding included.
+const WIREGUARD_KEY_LEN: usize = 44;
+
+/// Whether the value under a credential key is neither another pattern's
+/// (a WireGuard key, which keeps its own name) nor text known to be no
+/// credential: [`OPENSSL_CHALLENGE_PROMPT`] or the value of
+/// [`ASK_PASSPHRASE`]. It reads no further than the match and the prompt,
+/// so a line of many keys is not read again for each.
+fn is_no_other_value(content: &str, caps: &Captures<'_>) -> bool {
+    let (Some(whole), Some(value)) = (caps.get(0), caps.name(SECRET_GROUP)) else {
+        return false;
+    };
+    let is_wireguard_key = value.len() == WIREGUARD_KEY_LEN
+        && WIREGUARD_KEY
+            .captures(whole.as_str())
+            .is_some_and(|key| &key[SECRET_GROUP] == value.as_str());
+    let is_prompt = content[value.start()..]
+        .strip_prefix(OPENSSL_CHALLENGE_PROMPT)
+        .is_some_and(|rest| {
+            let rest = rest.trim_start_matches([' ', '\t']);
+            rest.is_empty() || rest.starts_with(['\r', '\n'])
+        });
+    let key = content[..value.start()].trim_end_matches([' ', '\t', '=', ':']);
+    !is_wireguard_key && !is_prompt && !key.ends_with(ASK_PASSPHRASE)
 }
 
 /// The quadlet types with a `Secret=` key (podman-systemd.unit(5)).

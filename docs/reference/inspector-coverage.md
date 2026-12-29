@@ -629,7 +629,8 @@ Compose files get two passes. The compose scrubber rewrites credentials by its o
 | PEM private key | Full private key blocks (`-----BEGIN...-----END`), including RSA, EC, DSA and OpenSSH | Private keys |
 | PEM certificate | Full certificate blocks | Certificates |
 | Password hash | Modular crypt hashes (`$1$`, `$2b$`, `$5$`, `$6$`, `$y$`, and others) anywhere in content | `$6$rounds=...` |
-| Credential assignment | `password`, `secret`, `token`, `api_key`, `apikey`, `x-api-key`, `authToken` and similar keys followed by `=` or `:` and a value, or as a JSON key followed by a string | `db_password=...`, `"token": "..."` |
+| Credential assignment | `password`, `passwd`, `passphrase`, `secret`, `token`, `api_key`, `apikey`, `x-api-key`, `access_key`, `authToken` and similar keys, whole or at the end of a longer name (`db_password`, `dbPassword`, `ClientSecret`, `accessKey`), names ending in `_pass`, and `PGPASSWORD`, `MYSQL_PWD`, `bindpw`, `rootpw` and `requirepass`, followed by `=` or `:` and a value, or as a JSON key followed by a string. See "Key names left as written" below. | `db_password=...`, `"dbPassword": "..."`, `SMTP_PASS=...` |
+| Credential directive | The value after `bindpw` (`nslcd.conf`, `ldap.conf`), `rootpw` (`slapd.conf`, kickstart) or `requirepass` (`redis.conf`) and a space, at the start of a line. kickstart's options stay, and on a `rootpw` line with `--iscrypted` only a password hash is replaced. | `bindpw ...`, `rootpw --plaintext ...` |
 | Credential flag | The whole argument, quoted or with escaped spaces, after a flag whose name ends in `password`, `passwd`, `passphrase`, `secret`, `token`, `authtoken`, `apikey`, `api-key`, `api-secret`, `access-key`, `secret-key` or `auth-key`, with `-` or `_` between the words, on one line or as the next string of a list. A quote or separator that belongs to the text around the argument stays. See "Flags left as written" below for what is no credential there. | `--password ...`, `--client-secret ...`, `"--token", "..."` |
 | Connection string | PostgreSQL, MongoDB and Redis URIs and JDBC URLs with a password | `mongodb://user:pass@host/db` |
 | Cloud and network keys | AWS access key IDs (`AKIA`, `ASIA`, `ABIA`, `ACCA`, `A3T`), WireGuard keys, Wi-Fi PSKs | `AKIA...` |
@@ -651,6 +652,11 @@ Compose files get two passes. The compose scrubber rewrites credentials by its o
   The vendor credentials in the table, from GitHub token to Bearer token,
   are the exception: they are redacted in comments too, because commenting
   a token out does not revoke it.
+- **Key names left as written**: the credential word must end the name, so
+  `passwordFile`, `secretName`, `tokenUrl` and `accessKeyId` are not
+  credentials. `PWD`, `OLDPWD` and `bypass` are not either. Known limits:
+  other abbreviations, such as `dbPass`, `DB_PWD` or a bare `pass`, are not
+  recognized.
 - **Flags left as written**: the argument of a credential flag stays when
   it is a variable such as `$TOKEN`, an unquoted word that starts with `-`
   (it reads as the next flag), a slot in a template or usage text

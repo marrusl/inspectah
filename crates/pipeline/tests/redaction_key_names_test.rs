@@ -1,0 +1,360 @@
+//! The names a credential's key can have: camelCase, abbreviated and
+//! run-together ones, and directives with a space in place of `=`. Checked
+//! through the whole `redact()` pass, with the names that only resemble
+//! them.
+
+use crate::redaction_vendor_tokens_test::{config_snapshot, redacted, survivors};
+use inspectah_pipeline::redaction::engine::{RedactOptions, redact};
+
+/// What an `@` in an expected text stands for.
+const PW: &str = "REDACTED_PASSWORD_1";
+
+const CONF: &str = "/etc/myapp/app.conf";
+const SCRIPT: &str = "/etc/myapp/start.sh";
+const JSON: &str = "/etc/myapp/app.json";
+const YAML: &str = "/etc/myapp/app.yaml";
+const UNIT: &str = "/etc/systemd/system/myapp.service";
+
+/// Key names that end in a credential word.
+const KEYS: &[&str] = &[
+    "dbPassword",
+    "adminPassword",
+    "keyStorePassword",
+    "bindPassword",
+    "DBPassword",
+    "userPasswd",
+    "keyPassphrase",
+    "clientSecret",
+    "ClientSecret",
+    "apiToken",
+    "accessKey",
+    "AccessKey",
+    "secretKey",
+    "awsSecretKey",
+    "privateKey",
+    "signingKey",
+    "PGPASSWORD",
+    "MYSQL_PWD",
+    "bindpw",
+    "rootpw",
+    "requirepass",
+    "smtp_pass",
+    "DB_PASS",
+    "passphrase",
+    "wpa_passphrase",
+];
+
+/// A path and the text of a line in it, `KEY` for the key's name, with an
+/// `@` for the placeholder in the text expected.
+const FORMS: &[(&str, &str, &str)] = &[
+    (CONF, "KEY=CEDAR9", "KEY=@"),
+    (
+        CONF,
+        "[db]\nKEY = CEDAR9 MAPLE9\nx = 1",
+        "[db]\nKEY = @\nx = 1",
+    ),
+    (SCRIPT, "export KEY=CEDAR9 X=1", "export KEY=@ X=1"),
+    (SCRIPT, "export KEY='CEDAR9 MAPLE9' X=1", "export KEY=@ X=1"),
+    (SCRIPT, "KEY=\"CEDAR9 MAPLE9\" agent -v", "KEY=@ agent -v"),
+    (YAML, "db:\n  KEY: CEDAR9\n  x: 1", "db:\n  KEY: @\n  x: 1"),
+    (YAML, "  KEY: \"CEDAR9 MAPLE9\"", "  KEY: @"),
+    (UNIT, "Environment=KEY=CEDAR9 X=1", "Environment=KEY=@ X=1"),
+    // The value goes with its quotes and what touches them, as it does
+    // under `password`.
+    (
+        JSON,
+        r#"{"KEY": "CEDAR9 MAPLE9", "x": 1}"#,
+        r#"{"KEY": @ "x": 1}"#,
+    ),
+    (JSON, "{\n  \"KEY\": \"CEDAR9\"\n}", "{\n  \"KEY\": @\n}"),
+    (
+        UNIT,
+        r#"Environment="KEY=CEDAR9" "X=1""#,
+        r#"Environment="KEY=@ "X=1""#,
+    ),
+];
+
+/// The rows `redact` does not turn into the text expected, or without one
+/// `password` finding when a placeholder is.
+fn failures<'a>(rows: impl IntoIterator<Item = (&'a str, String, String)>) -> Vec<String> {
+    let mut failures = Vec::new();
+    for (path, input, want) in rows {
+        let (text, names) = redacted(path, &input);
+        let found: &[&str] = if want.contains('@') {
+            &["password"]
+        } else {
+            &[]
+        };
+        if text != want.replace('@', PW) || names != found {
+            failures.push(format!("{path}: {input}\n  gave {text}\n  with {names:?}"));
+        }
+    }
+    failures
+}
+
+/// Rows of a path, an input and the text expected.
+fn table<'a>(rows: &[(&'a str, &str, &str)]) -> Vec<(&'a str, String, String)> {
+    rows.iter()
+        .map(|&(path, input, want)| (path, input.to_owned(), want.to_owned()))
+        .collect()
+}
+
+/// Rows of a path and a text that stays as written.
+fn unchanged<'a>(rows: &[(&'a str, &str)]) -> Vec<(&'a str, String, String)> {
+    rows.iter()
+        .map(|&(path, text)| (path, text.to_owned(), text.to_owned()))
+        .collect()
+}
+
+#[test]
+fn a_value_under_each_key_name_is_redacted_in_each_form() {
+    // `password` is the reference: each name does what it does.
+    let keys = ["password"].iter().chain(KEYS);
+    let rows = keys.flat_map(|key| {
+        FORMS
+            .iter()
+            .map(|&(path, input, want)| (path, input.replace("KEY", key), want.replace("KEY", key)))
+    });
+    let failures = failures(rows);
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// No value reaches the snapshot or an exported file.
+#[test]
+fn no_value_under_a_key_name_is_exported() {
+    let mut secrets = Vec::new();
+    let mut content = String::new();
+    for (i, key) in KEYS.iter().enumerate() {
+        let secret = format!("CEDAR{i}MAPLE");
+        content.push_str(&format!("{key} = {secret}\n"));
+        secrets.push(secret);
+    }
+    for (directive, i) in [("bindpw", 90), ("rootpw", 91), ("requirepass", 92)] {
+        let secret = format!("CEDAR{i}MAPLE");
+        content.push_str(&format!("{directive} {secret}\n"));
+        secrets.push(secret);
+    }
+    let mut snapshot = config_snapshot(CONF, &content);
+    redact(&mut snapshot, &RedactOptions::default());
+    let survivors = survivors(&snapshot, &secrets);
+    assert!(survivors.is_empty(), "{}", survivors.join("\n"));
+}
+
+#[test]
+fn a_name_that_does_not_end_in_a_credential_word_is_left_alone() {
+    let failures = failures(unchanged(&[
+        // The word is not the end of the name.
+        (CONF, "passwordFile = /run/secrets/db"),
+        (CONF, "dbPasswordFile = /run/secrets/db"),
+        (YAML, "secretName: db-login"),
+        (YAML, "tokenUrl: https://login.example.com/token"),
+        (JSON, r#"{"accessKeyId": "example-id", "tokenUrl": "x"}"#),
+        (CONF, "passwordPolicy = strict"),
+        (CONF, "passwordAuthentication = no"),
+        ("/etc/ssh/sshd_config", "PasswordAuthentication no"),
+        ("/etc/ssh/sshd_config", "PermitEmptyPasswords no"),
+        (YAML, "passphrases: 2"),
+        (CONF, "bindpw_file = /run/secrets/ldap"),
+        // An abbreviation inside another word.
+        (SCRIPT, "PWD=/home/x"),
+        (SCRIPT, "OLDPWD=/home/x"),
+        (SCRIPT, "export PWD=/home/x OLDPWD=/tmp"),
+        (CONF, "bypass=1"),
+        (CONF, "compass=north"),
+        (CONF, "passthrough=yes"),
+        (CONF, "pass_through = yes"),
+        (YAML, "bypass: true"),
+        // The camelCase words are read by their capitals.
+        ("/etc/sudoers.d/ops", "%ops ALL=(ALL) NOPASSWD: ALL"),
+        (YAML, "chpasswd: {expire: false}"),
+        // `_pass` with no delimiter after it.
+        (
+            "/etc/nginx/conf.d/app.conf",
+            "proxy_pass http://127.0.0.1:8080;",
+        ),
+        (
+            "/etc/pam.d/system-auth",
+            "auth sufficient pam_unix.so try_first_pass",
+        ),
+        // systemd's credential settings name a file or a stored credential.
+        (UNIT, "LoadCredential=db:/etc/myapp/db.cred"),
+        (UNIT, "ImportCredential=myapp.*"),
+        // openssl.cnf's stock prompt, and a switch in dracut's scripts.
+        (
+            "/etc/pki/tls/openssl.cnf",
+            "challengePassword\t\t= A challenge password\nchallengePassword_min\t\t= 4\n",
+        ),
+        (SCRIPT, "ask_passphrase=1"),
+        // A comment, an empty value, and NSS and PAM words, as under
+        // `password`.
+        (CONF, "# dbPassword = CEDAR9"),
+        ("/etc/redis/redis.conf", "# requirepass foobared"),
+        (CONF, "dbPassword ="),
+        (CONF, "passphrase =\nx = 1"),
+        (CONF, "dbPassword = files"),
+        (YAML, "passphrase: sss"),
+        // A directive's name in another place or another name.
+        (CONF, "pam_password_prohibit_message Use the bindpw tool"),
+        ("/etc/nslcd.conf", "rootpwmoddn cn=admin,dc=example"),
+        ("/etc/sudoers", "Defaults rootpw"),
+    ]));
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// A reference and a placeholder under the new names do what they do under
+/// `password`: a key's value is replaced whatever it is.
+#[test]
+fn a_reference_under_a_new_name_is_read_as_under_password() {
+    let mut failures = Vec::new();
+    for value in [
+        "$DB_PASSWORD",
+        "${DB_PASSWORD}",
+        "\"$DB_PASSWORD\"",
+        "{{ pw }}",
+        "\"{{ pw }}\"",
+        "\"\"",
+        PW,
+    ] {
+        for (path, sep) in [(CONF, " = "), (SCRIPT, "="), (YAML, ": ")] {
+            let after = |key: &str| {
+                let (text, names) = redacted(path, &format!("{key}{sep}{value}"));
+                (text.strip_prefix(key).map(str::to_owned), names)
+            };
+            let want = after("password");
+            for key in KEYS {
+                if after(key) != want {
+                    failures.push(format!("{path}: {key}{sep}{value}"));
+                }
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[test]
+fn a_directive_with_a_space_loses_its_credential_alone() {
+    const NSLCD: &str = "/etc/nslcd.conf";
+    const SLAPD: &str = "/etc/openldap/slapd.conf";
+    const REDIS: &str = "/etc/redis/redis.conf";
+    const KICKSTART: &str = "/root/anaconda-ks.cfg";
+    let mut failures = failures(table(&[
+        (
+            NSLCD,
+            "uid nslcd\nbindpw CEDAR9\nssl no",
+            "uid nslcd\nbindpw @\nssl no",
+        ),
+        // The rest of the line is the password.
+        (NSLCD, "bindpw\tCEDAR9 MAPLE9 \n", "bindpw\t@ \n"),
+        ("/etc/openldap/ldap.conf", "BINDPW CEDAR9", "BINDPW @"),
+        (
+            SLAPD,
+            "rootdn \"cn=x\"\nrootpw\t\tCEDAR9\n",
+            "rootdn \"cn=x\"\nrootpw\t\t@\n",
+        ),
+        (SLAPD, "rootpw \"CEDAR9 MAPLE9\"", "rootpw @"),
+        (SLAPD, "rootpw {SSHA}CEDAR9MAPLE", "rootpw @"),
+        (
+            REDIS,
+            "port 1\r\nrequirepass CEDAR9\r\nport 2",
+            "port 1\r\nrequirepass @\r\nport 2",
+        ),
+        (REDIS, "requirepass 'CEDAR9 MAPLE9'", "requirepass @"),
+        // kickstart's options stay, on either side of the password.
+        (KICKSTART, "rootpw CEDAR9", "rootpw @"),
+        (
+            KICKSTART,
+            "rootpw --plaintext CEDAR9",
+            "rootpw --plaintext @",
+        ),
+        (KICKSTART, "rootpw CEDAR9 --lock", "rootpw @ --lock"),
+        (
+            KICKSTART,
+            "rootpw --lock --plaintext CEDAR9 # not --iscrypted",
+            "rootpw --lock --plaintext @ # not --iscrypted",
+        ),
+    ]));
+    failures.extend(self::failures(unchanged(&[
+        (REDIS, "requirepass \"\""),
+        (REDIS, "requirepass"),
+        (NSLCD, "bindpw\nssl no"),
+        (KICKSTART, "rootpw --lock"),
+        (KICKSTART, "rootpw --lock # no root login"),
+        (KICKSTART, "rootpw --iscrypted --lock"),
+        (KICKSTART, "rootpw --iscrypted locked"),
+        (KICKSTART, "rootpw --lock --iscrypted locked"),
+        (KICKSTART, "rootpw '--iscrypted' locked"),
+    ])));
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+
+    // A hash is still found by the hash patterns, under its own name.
+    let prefixed = format!("$6${}${}", "abcdefgh", "x".repeat(86));
+    let unprefixed = "Xy7GAadnWeabc";
+    for (input, hash) in [
+        (format!("rootpw --iscrypted {prefixed}"), prefixed.as_str()),
+        (format!("rootpw {prefixed} --iscrypted"), &prefixed),
+        (format!("rootpw {prefixed}"), &prefixed),
+        (format!("rootpw --iscrypted {unprefixed}#x"), unprefixed),
+    ] {
+        let (text, names) = redacted(KICKSTART, &input);
+        assert_eq!(text, input.replace(hash, "REDACTED_PASSWORDHASH_1"));
+        assert_eq!(names, ["passwordhash"], "{input}");
+    }
+}
+
+/// A WireGuard key keeps its own finding name, `PrivateKey` being a
+/// camelCase name too.
+#[test]
+fn a_wireguard_key_is_named_for_what_it_is() {
+    let key = format!("{}=", "A".repeat(43));
+    for line in ["PrivateKey = ", "  PrivateKey=", "privateKey = "] {
+        let (text, names) = redacted("/etc/wireguard/wg0.conf", &format!("{line}{key}"));
+        assert_eq!(text, format!("{line}REDACTED_WIREGUARDKEY_1"));
+        assert_eq!(names, ["wireguardkey"], "{line}");
+    }
+}
+
+/// The stock files and saved command outputs among the fixtures hold no
+/// credential, and none of their bytes change.
+#[test]
+fn a_fixture_with_no_credential_stays_as_it_is() {
+    /// The fixtures that hold one.
+    const WITH_CREDENTIALS: &[&str] = &[
+        "network/proxy-environment",
+        "network/dnf-proxy.conf",
+        "containers/podman-inspect.json",
+        "containers/compose.yaml",
+        "nonrpm/env-file.txt",
+    ];
+    let root = std::path::Path::new(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../testdata/fixtures"
+    ));
+    let mut read = 0;
+    for dir in [
+        "config",
+        "containers",
+        "kernelboot",
+        "network",
+        "nonrpm",
+        "scheduled",
+        "selinux",
+        "services",
+        "storage",
+        "users",
+    ] {
+        for entry in walkdir::WalkDir::new(root.join(dir)) {
+            let entry = entry.unwrap();
+            let name = entry.path().strip_prefix(root).unwrap().to_str().unwrap();
+            if !entry.file_type().is_file() || WITH_CREDENTIALS.contains(&name) {
+                continue;
+            }
+            let Ok(content) = std::fs::read_to_string(entry.path()) else {
+                continue;
+            };
+            let (text, names) = redacted(&format!("/etc/{name}"), &content);
+            assert!(text == content && names.is_empty(), "{name}: {names:?}");
+            read += 1;
+        }
+    }
+    assert!(read > 50, "only {read} fixtures were read");
+}

@@ -145,7 +145,7 @@ fn exported(snapshot: &InspectionSnapshot) -> Vec<(String, String)> {
 
 /// Each of `secrets` still in the serialized snapshot, the secrets review
 /// or a file of the export: `secret in place`.
-fn survivors(snapshot: &InspectionSnapshot, secrets: &[String]) -> Vec<String> {
+pub(crate) fn survivors(snapshot: &InspectionSnapshot, secrets: &[String]) -> Vec<String> {
     let mut places = exported(snapshot);
     places.push((
         "the snapshot".into(),
@@ -161,7 +161,7 @@ fn survivors(snapshot: &InspectionSnapshot, secrets: &[String]) -> Vec<String> {
     out
 }
 
-fn config_snapshot(path: &str, content: &str) -> InspectionSnapshot {
+pub(crate) fn config_snapshot(path: &str, content: &str) -> InspectionSnapshot {
     let mut snapshot = InspectionSnapshot::new();
     snapshot.config = Some(ConfigSection {
         withheld: Vec::new(),
@@ -177,7 +177,7 @@ fn config_snapshot(path: &str, content: &str) -> InspectionSnapshot {
 
 /// The one config file of `config_snapshot(path, content)` after `redact`,
 /// and the names of its findings.
-fn redacted(path: &str, content: &str) -> (String, Vec<String>) {
+pub(crate) fn redacted(path: &str, content: &str) -> (String, Vec<String>) {
     let mut snapshot = config_snapshot(path, content);
     redact(&mut snapshot, &RedactOptions::default());
     let names = snapshot

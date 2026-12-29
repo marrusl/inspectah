@@ -762,6 +762,20 @@ protection blocks a push that holds a format-valid one, in a test as
 anywhere. `redaction_vendor_tokens_test.rs` has a table of them; a row
 there is checked in every kind of field.
 
+**A key's name is a credential's only where it ends in the word.** Every
+key pattern shares `credential_key!`, whose words end the name because the
+delimiter has to come next: `dbPassword=` is a hit and `dbPasswordFile=` is
+none. The camelCase words are matched by their capitals (`(?-i:...)`), so
+sudo's `NOPASSWD:` and cloud-init's `chpasswd:` are none. Stock text uses
+some of the names for other things, and each exception is for one of these:
+systemd's `LoadCredential=` names a file (`Credential` is no camelCase
+word), `openssl.cnf` has `challengePassword = A challenge password`, a
+prompt (`is_no_other_value`), and dracut's scripts have `ask_passphrase=1`.
+WireGuard's `PrivateKey` is a camelCase name too, and the generic pattern
+wins ties, so that match gives way or the finding loses its name. A name
+added to `credential_keys!` that is also a flag's (`passphrase`) must leave
+the flag to the flag pattern, or `--passphrase=$PW` loses its variable.
+
 **A flag's name does not say that a credential follows.** The flag
 patterns (`credential_flag`) take their names from `credential_keys!`
 through `flag_credential_keys!`, so a key added there is read as a flag
@@ -796,7 +810,7 @@ command. With `=`, the generic key pattern matches the flag too, and its
 `\S+` runs on past the argument; `is_left_to_the_flag_pattern` drops that
 match, but only when the flag pattern replaces the same value. So what the
 flag pattern leaves (`--password=$PW`, `"--password=" + pw`) is still
-replaced as any key's value is.
+replaced as any key's value is, but for `--passphrase=`.
 
 **A quote right after a flag is told by what is before it.** In
 `"agent --password " + pw` it closes a string, and a placeholder there
