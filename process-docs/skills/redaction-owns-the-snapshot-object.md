@@ -539,6 +539,8 @@ the first word of a quoted value, so in
 `"rd.iscsi.password=files bravo7k"` the filter dropped `files`, the scan
 found nothing, the whole-value pass never ran, and the password reached
 both exports. `rd.iscsi.password=files` is a password on its own too.
+Nor does the NSS/PAM filter apply to a crontab (`is_crontab`): cron gives
+the words no meaning, and `PASSWORD=files` shipped.
 Before a new filter goes in, check it against the kernel command line
 and any other path whose format it does not describe
 (`nss_pam_and_comment_exemptions_do_not_apply_to_kernel_arguments`).

@@ -755,8 +755,9 @@ Compose files get two passes. The compose scrubber rewrites credentials by its o
   line stays as written. In any other file `Secret=` is redacted.
 - **False-positive filtering**: known non-sensitive values after
   `password:` or `passwd:` (NSS and PAM tokens such as `files`, `sss`,
-  `required`, `pam_unix.so`) are filtered out before redaction. Files
-  under `/etc/pam.d/` are exempt from inspector hints.
+  `required`, `pam_unix.so`) are filtered out before redaction, except on
+  the kernel command line and in a crontab, where they mean nothing and are
+  redacted. Files under `/etc/pam.d/` are exempt from inspector hints.
 - **Structure preservation**: a redacted secret becomes a token of the
   form `REDACTED_<KIND>_<N>`, such as `REDACTED_PASSWORD_1`, and the key
   and delimiter before it stay. A PostgreSQL, MongoDB or Redis URI

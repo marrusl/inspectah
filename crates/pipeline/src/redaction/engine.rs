@@ -20,7 +20,7 @@ use std::sync::LazyLock;
 use crate::redaction::patterns::{
     GENERIC_CREDENTIAL_PATTERN, PATTERNS, Reach, SCHEME_SEPARATOR, SCHEME_SEPARATOR_RE,
     SECRET_GROUP, SecretPattern, account_hash_finding, account_row_hash, is_credential_name,
-    is_quadlet_secret_name, scan_shadow, value_runs_to_line_end,
+    is_crontab, is_quadlet_secret_name, scan_shadow, value_runs_to_line_end,
 };
 use crate::render::language_packages::scrub_manifest_auth;
 use crate::render::safety::{KernelArg, kernel_args, kernel_name_eq};
@@ -738,7 +738,8 @@ fn note_searched_bytes(bytes: usize) {
 /// - Matches on comment lines (`#`, plus `;` / `//` where `path` uses them;
 ///   none on the kernel command line)
 /// - Matches whose value is a known NSS/PAM token, for a pattern with
-///   `filter_nss_pam_tokens` set, except on the kernel command line
+///   `filter_nss_pam_tokens` set, except on the kernel command line and
+///   in a crontab
 /// - PasswordHash matches in the shadow pass's text ([`is_shadow_path`])
 ///
 /// Every pattern goes through this one path, with or without a
@@ -969,8 +970,14 @@ fn eligible_match(
     // line: the words are nsswitch and PAM syntax, and there a pattern's
     // secret can be only the first word of a quoted value
     // (`"rd.iscsi.password=files bravo"`), so skipping it left the whole
-    // value unredacted. `files` alone is a password there too.
-    if pat.filter_nss_pam_tokens && !is_kernel_cmdline(path) && is_false_positive_value(text) {
+    // value unredacted. `files` alone is a password there too. Nor in a
+    // crontab: cron gives the words no meaning, so `PASSWORD=files` is a
+    // password.
+    if pat.filter_nss_pam_tokens
+        && !is_kernel_cmdline(path)
+        && !path.is_some_and(is_crontab)
+        && is_false_positive_value(text)
+    {
         return None;
     }
 
@@ -5700,6 +5707,37 @@ baseurl = https://cdn.redhat.com
             .map(|f| f.path.as_str())
             .collect();
         assert_eq!(paths, BTreeSet::from(["/var/spool/cron/alice"]));
+    }
+
+    /// Cron gives an NSS or PAM word no meaning, so in each kind of crontab
+    /// one is a password like any other. `nsswitch.conf` and a PAM file
+    /// keep theirs.
+    #[test]
+    fn an_nss_or_pam_word_is_a_password_in_a_crontab() {
+        const INPUT: &str = "PASSWORD=files\nDB_PASSWORD=required\n\
+             @daily API_TOKEN=optional /usr/bin/backup\n";
+        let redacted = |path: &str, input: &str| {
+            let mut snap = config_snapshot(path, input);
+            redact(&mut snap, &RedactOptions::default());
+            snap.config.unwrap().files.remove(0).content
+        };
+        for path in [
+            "/etc/crontab",
+            "/etc/cron.d/backup",
+            "/var/spool/cron/alice",
+        ] {
+            let out = redacted(path, INPUT);
+            for word in ["files", "required", "optional"] {
+                assert!(!out.contains(word), "{path}: {word} survives: {out}");
+            }
+            assert!(out.ends_with(" /usr/bin/backup\n"), "{path}: {out}");
+        }
+        for (path, input) in [
+            ("/etc/nsswitch.conf", "passwd: files\n"),
+            ("/etc/pam.d/system-auth", "password: required\n"),
+        ] {
+            assert_eq!(redacted(path, input), input, "{path}");
+        }
     }
 
     #[test]

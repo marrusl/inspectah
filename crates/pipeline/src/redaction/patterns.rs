@@ -1972,7 +1972,7 @@ const CRONTAB_DIRS: &[&str] = &["/etc/cron.d/", "/var/spool/cron/"];
 /// Whether cron reads the file at `path`, a host path with its leading
 /// `/`, as a crontab. Cron takes a variable's value to the end of its line.
 /// A job line opens with its schedule, so no key opens it.
-fn is_crontab(path: &str) -> bool {
+pub(crate) fn is_crontab(path: &str) -> bool {
     path == SYSTEM_CRONTAB || CRONTAB_DIRS.iter().any(|dir| path.starts_with(dir))
 }
 
