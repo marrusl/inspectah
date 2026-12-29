@@ -803,14 +803,18 @@ fn vendor_credential(credential: &'static str, form: &str) -> SecretPattern {
 /// `\` are not: a placeholder over one breaks a command that held no
 /// credential. Only a bare word is the next flag: a quoted one is a value
 /// whatever it starts with, and base64url credentials can start with `-`.
+/// A `$` or backtick right after a backslash is a character of the value,
+/// not an expansion. That also masks a reference deferred to an inner
+/// shell (`\"\$TOKEN\"`), which is accepted: a missed credential ships,
+/// while a false match costs a placeholder.
 fn is_flag_value(_content: &str, caps: &Captures<'_>) -> bool {
     caps.name(SECRET_GROUP).is_some_and(|value| {
         let value = value.as_str();
         // Single quotes stay on: the shell expands nothing in them.
         let unquoted = value.trim_start_matches(['\\', '"']);
-        !value.starts_with('-')
-            && !unquoted.starts_with(['$', '`'])
-            && !value.trim_matches(['\\', '"', '\'']).is_empty()
+        let opening = &value[..value.len() - unquoted.len()];
+        let expands = unquoted.starts_with(['$', '`']) && !opening.ends_with('\\');
+        !value.starts_with('-') && !expands && !value.trim_matches(['\\', '"', '\'']).is_empty()
     })
 }
 
@@ -818,8 +822,9 @@ fn is_flag_value(_content: &str, caps: &Captures<'_>) -> bool {
 /// header: base64url of a JSON object with an `alg` member, which RFC 7515
 /// and RFC 7516 require. The pattern's `e[wy]` already says that it opens
 /// with `{`; JSON allows whitespace and other members before `alg`, so
-/// this decodes the part rather than ask for a longer prefix. A trailing group too short to decode is dropped, not a reason to pass
-/// over the token.
+/// this decodes the part rather than ask for a longer prefix. A trailing
+/// group too short to decode is dropped, not a reason to pass over the
+/// token.
 fn names_an_algorithm(_content: &str, caps: &Captures<'_>) -> bool {
     const ALG_MEMBER: &[u8] = b"\"alg\"";
     /// Base64 characters that decode on their own.

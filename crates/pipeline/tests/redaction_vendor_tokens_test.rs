@@ -547,6 +547,48 @@ fn text_that_only_resembles_a_credential_is_left_alone() {
     }
 }
 
+/// A backslash before `$` or a backtick makes it a character of the value
+/// after a credential flag, so that value is a credential and is masked in
+/// the whole export. Without one it opens an expansion, and the line is
+/// exported byte for byte with no finding.
+#[test]
+fn an_escaped_expansion_after_a_flag_is_a_value() {
+    let secret = body("ESCAPEDSIGIL", 24);
+    let mut failures = Vec::new();
+    for value in [
+        format!("\"\\${secret}\""),
+        format!("\\${secret}"),
+        format!("\"\\`{secret}\""),
+        format!("\\`{secret}"),
+        // Quoted inside a quoted command.
+        format!("\\\"\\${secret}\\\""),
+    ] {
+        let line = format!("agent --token {value}\n");
+        let mut snapshot = config_snapshot("/etc/myapp/start.sh", &line);
+        redact(&mut snapshot, &RedactOptions::default());
+        for left in survivors(&snapshot, std::slice::from_ref(&secret)) {
+            failures.push(format!("{value}: {left}"));
+        }
+    }
+    for value in [
+        "$TOKEN",
+        "\"$TOKEN\"",
+        "\"${TOKEN}\"",
+        "$(cat /etc/agent/id)",
+        "\"$(cat /etc/agent/id)\"",
+        "`cat /etc/agent/id`",
+        "\"`cat /etc/agent/id`\"",
+        "\\\"$TOKEN\\\"",
+    ] {
+        let line = format!("agent --token {value}\n");
+        let (text, names) = redacted("/etc/myapp/start.sh", &line);
+        if text != line || !names.is_empty() {
+            failures.push(format!("{value}: became {text:?}, {names:?}"));
+        }
+    }
+    assert!(failures.is_empty(), "{failures:#?}");
+}
+
 /// A field that is run refuses the new placeholders as it does the old:
 /// the kernel argument that held a token is left out of the kargs file,
 /// and the flatpak remote whose URL held one is not added.
