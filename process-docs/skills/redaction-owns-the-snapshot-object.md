@@ -763,13 +763,13 @@ anywhere. `redaction_vendor_tokens_test.rs` has a table of them; a row
 there is checked in every kind of field.
 
 **A flag's name does not say that a credential follows.** The flag
-pattern (`CREDENTIAL_FLAG`) takes its names from `credential_keys!`
+patterns (`credential_flag`) take their names from `credential_keys!`
 through `flag_credential_keys!`, so a key added there is read as a flag
 too. What follows can also be the next flag, a usage text's
 `PASSWORD`, a sentence, a PAM control (`-password optional ...`), or the
 name of a podman secret, and `is_flag_value` leaves those. Each exception
-is there for text that stock files or units hold; add one only with such
-text, since it is a way for a credential to ship. podman's `--secret`
+is there for text that stock files, units or common commands hold; add one
+only with such text, since it is a way for a credential to ship. podman's `--secret`
 (`is_podman_secret`) is left by its options, or by `podman`, `docker` or
 `buildah` as a word before it in the same command. That ships the
 `--secret` of a program in the container (`podman run IMAGE --secret x`),
@@ -780,6 +780,22 @@ rule to `--secret=x`, and `is_quadlet_secret_name` keeps a quadlet's
 breaks the unit. It needs the file's path, so it is a filter in
 `eligible_match` and not an `accept`. A hash after `--password` is left
 to the hash patterns, which name it a hash and keep its quotes.
+
+**A placeholder covers the argument and nothing around it.** A flag's value
+ends where the word ends, not at the next space: `\S+` took the `"` and `,`
+after the last word of a quoted command and left broken JSON. A quote after
+the argument belongs to the text around it unless a word character follows
+(`WORD_ARGUMENT`). A list item is a pattern for each way to quote it
+(`flag_in_list`), with the quotes outside the secret, and all of them go
+through `is_flag_value`, so an exception holds in a list as it does in a
+command. The generic key pattern still takes `\S+` after `=`, so
+`sh -c "agent --password=x"` loses its closing quote.
+
+**A manifest takes the flag patterns and no key pattern**
+(`redact_scrubbed_manifest`). A `package.json` script is a command, while
+`"token"` or `password` there can be a dependency's name. No manifest is
+checked against a hash of its own text: the hashes in lockfiles are of
+packages.
 
 **A login under an ordinary word is found by what it decodes to.** `auth`
 is a setting in many files, so the registry login pattern asks that its

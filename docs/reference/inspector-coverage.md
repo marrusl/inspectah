@@ -630,7 +630,7 @@ Compose files get two passes. The compose scrubber rewrites credentials by its o
 | PEM certificate | Full certificate blocks | Certificates |
 | Password hash | Modular crypt hashes (`$1$`, `$2b$`, `$5$`, `$6$`, `$y$`, and others) anywhere in content | `$6$rounds=...` |
 | Credential assignment | `password`, `secret`, `token`, `api_key`, `apikey`, `x-api-key`, `authToken` and similar keys followed by `=` or `:` and a value, or as a JSON key followed by a string | `db_password=...`, `"token": "..."` |
-| Credential flag | The argument after a flag whose name ends in `password`, `passwd`, `passphrase`, `secret`, `token`, `authtoken`, `apikey`, `api-key`, `api-secret`, `access-key`, `secret-key` or `auth-key`, with `-` or `_` between the words, on one line or as the next string of a list. See "Flags left as written" below for what is no credential there. | `--password ...`, `--client-secret ...`, `"--token", "..."` |
+| Credential flag | The whole argument, quoted or with escaped spaces, after a flag whose name ends in `password`, `passwd`, `passphrase`, `secret`, `token`, `authtoken`, `apikey`, `api-key`, `api-secret`, `access-key`, `secret-key` or `auth-key`, with `-` or `_` between the words, on one line or as the next string of a list. A quote or separator that belongs to the text around the argument stays. See "Flags left as written" below for what is no credential there. | `--password ...`, `--client-secret ...`, `"--token", "..."` |
 | Connection string | PostgreSQL, MongoDB and Redis URIs and JDBC URLs with a password | `mongodb://user:pass@host/db` |
 | Cloud and network keys | AWS access key IDs (`AKIA`, `ASIA`, `ABIA`, `ACCA`, `A3T`), WireGuard keys, Wi-Fi PSKs | `AKIA...` |
 | GitHub token | A token by its prefix (`ghp_`, `gho_`, `ghu_`, `ghs_`, `ghr_`, `github_pat_`), under any key or none: a flag argument, a URL, an unknown key | `--token ghp_...` |
@@ -641,7 +641,7 @@ Compose files get two passes. The compose scrubber rewrites credentials by its o
 | Artifactory key | An API key or reference token, under any key or none | `AKCp...` |
 | age identity | An age secret key, under any key or none | `AGE-SECRET-KEY-1...` |
 | JSON Web Token | A signed or encrypted token whose header names an algorithm, under any key or none | `eyJ....eyJ....` |
-| Registry login | The `auth` value of a containers `auth.json` or Docker `config.json`, under any quoting, when it decodes to `user:password`; `identitytoken` and `registrytoken` beside it; and a whole login file in one line of base64, as a Kubernetes Secret holds it. The file is carried with placeholders, its registry names and credential helpers kept, so log in again on the image. | `"auth": "..."` |
+| Registry login | The `auth` value of a containers `auth.json` or Docker `config.json`, under any quoting, when it decodes to `user:password` or, with no user name, `:password`; `identitytoken` and `registrytoken` beside it; and a whole login file in one line of base64, as a Kubernetes Secret holds it. The file is carried with placeholders, its registry names and credential helpers kept, so log in again on the image. | `"auth": "..."` |
 | Bearer token | The value after `Bearer` in an `Authorization` header, or after `Bearer` anywhere when it is 20 characters or more and holds a digit | `Authorization: Bearer ...` |
 
 ### Behaviors
@@ -654,16 +654,26 @@ Compose files get two passes. The compose scrubber rewrites credentials by its o
 - **Flags left as written**: the argument of a credential flag stays when
   it is a variable such as `$TOKEN`, an unquoted word that starts with `-`
   (it reads as the next flag), a slot in a template or usage text
-  (`{{ pw }}`, `<password>`, `--password PASSWORD`), or a word of a
-  sentence (`--password is required`). A switch that turns a credential
-  off, such as `--no-ask-password`, has none. A podman `--secret` stays
+  (`{{ pw }}`, `{pw}`, `<password>`, `--password PASSWORD`), or a word of a
+  sentence (`--password is required`). Braces or angles around anything but
+  a plain name, as in `{Cedar9!Oak}`, are a password and are redacted; a
+  password that is a plain name in them is not. A switch that turns a
+  credential off or asks for one, such as `--no-ask-password`,
+  `--skip-password` or `--verify-passphrase`, has none. The items of a
+  list follow the same rules. A podman `--secret` stays
   when it has podman's options in it (`id=token,src=...`,
   `db,type=env`), or is a bare name after the word `podman`, `docker` or
   `buildah` in the same command or in a quadlet's `PodmanArgs=`: it names a
   secret podman holds. For any other program `--secret` is redacted. Known
   limit: the program in the container is not told from podman, so its own
   secret in `podman run IMAGE --secret ...` or `podman exec` is not
-  redacted.
+  redacted. Another: in an argument with a quote partway through and a
+  space or separator right after that quote (`MAPLE" RIVER"`), the part
+  from the quote on is not redacted.
+- **Manifests**: a language-package manifest is searched for registry URLs,
+  the vendor credentials in the table and credential flags, so the password
+  in a `package.json` script is redacted. Its other keys, such as
+  `"password": "..."`, are left as written.
 - **Quadlet secrets**: `Secret=` in a `.container` or `.build` quadlet, or
   in a drop-in of one, takes the name of a secret podman holds, so the
   line stays as written. In any other file `Secret=` is redacted.
