@@ -20,7 +20,7 @@ use std::sync::LazyLock;
 use crate::redaction::patterns::{
     GENERIC_CREDENTIAL_PATTERN, PATTERNS, Reach, SCHEME_SEPARATOR, SCHEME_SEPARATOR_RE,
     SECRET_GROUP, SecretPattern, account_hash_finding, account_row_hash, is_credential_name,
-    is_crontab, is_quadlet_secret_name, scan_shadow, value_runs_to_line_end,
+    is_crontab, is_nss_passwd_key, is_quadlet_secret_name, scan_shadow, value_runs_to_line_end,
 };
 use crate::render::language_packages::scrub_manifest_auth;
 use crate::render::safety::{KernelArg, kernel_args, kernel_name_eq};
@@ -740,6 +740,7 @@ fn note_searched_bytes(bytes: usize) {
 /// - Matches whose value is a known NSS/PAM token, for a pattern with
 ///   `filter_nss_pam_tokens` set, except on the kernel command line and
 ///   in a crontab
+/// - An NSS file's `passwd:` key ([`is_nss_passwd_key`])
 /// - PasswordHash matches in the shadow pass's text ([`is_shadow_path`])
 ///
 /// Every pattern goes through this one path, with or without a
@@ -953,6 +954,15 @@ fn eligible_match(
     // podman secret. A placeholder there breaks the unit and reports a
     // credential that is not there.
     if path.is_some_and(|path| is_quadlet_secret_name(content, whole.range(), path)) {
+        return None;
+    }
+
+    // Filter 1d: skip an NSS file's `passwd:`, for the patterns that work
+    // from a credential key, which are those that ask for filter 2. A
+    // vendor token or a hash on the line is found by its own pattern.
+    if pat.filter_nss_pam_tokens
+        && path.is_some_and(|path| is_nss_passwd_key(content, whole.range(), path))
+    {
         return None;
     }
 
@@ -5740,27 +5750,88 @@ baseurl = https://cdn.redhat.com
         }
     }
 
-    /// `passwd:` in an NSS file lists sources; the line here is the one in a
-    /// stock RHEL 9 host's `user-nsswitch.conf`. Only the rule that takes a
-    /// value to the end of its line is off there: a password still goes, by
-    /// the generic pattern.
+    /// What `redact()` makes of `input` as the config file at `path`.
+    fn redacted_config(path: &str, input: &str) -> String {
+        let mut snap = config_snapshot(path, input);
+        redact(&mut snap, &RedactOptions::default());
+        snap.config.unwrap().files.remove(0).content
+    }
+
+    const NSS_FILES: [&str; 4] = [
+        "/etc/nsswitch.conf",
+        "/etc/nsswitch.conf.rpmnew",
+        "/etc/authselect/user-nsswitch.conf",
+        "/etc/authselect/custom/site/nsswitch.conf",
+    ];
+
+    /// `passwd:` opening a line of an NSS file names a database, so what
+    /// follows is kept whatever it is: the sources of a stock RHEL 9
+    /// `user-nsswitch.conf`, a source inspectah does not know, and the
+    /// template syntax of an authselect 1.2.6 profile.
     #[test]
-    fn an_nss_file_keeps_its_sources_and_loses_a_password() {
+    fn an_nss_file_keeps_its_passwd_line() {
+        let mut damaged = Vec::new();
+        for path in NSS_FILES {
+            for line in [
+                "passwd:     sss files systemd\n",
+                "passwd: db files\n",
+                "passwd: vas4 files\n",
+                " \tpasswd:db\n",
+                "passwd:     {if \"with-files-domain\":sss files|files sss} systemd   \
+                 {exclude if \"with-custom-passwd\"}\n",
+            ] {
+                let out = redacted_config(path, line);
+                if out != line {
+                    damaged.push(format!("{path}: {line:?} became {out:?}"));
+                }
+            }
+        }
+        assert!(damaged.is_empty(), "{}", damaged.join("\n"));
+    }
+
+    /// Only that key is spared. Any other credential in the file goes, on a
+    /// `passwd:` line too, and comments are read as in any file.
+    #[test]
+    fn an_nss_file_loses_every_other_credential() {
+        let token = format!("ghp_{}", "a1B2c3D4e5".repeat(4));
+        let hash = format!("$6$saltsalt${}", "a1B2c3D4e5".repeat(9)[..86].to_owned());
+        for path in NSS_FILES {
+            for (input, secret) in [
+                ("password = hunter2\n".to_string(), "hunter2"),
+                ("passwd=hunter2\n".into(), "hunter2"),
+                ("PASSWD: hunter2\n".into(), "hunter2"),
+                ("db_passwd: hunter2\n".into(), "hunter2"),
+                ("hosts: files passwd: hunter2\n".into(), "hunter2"),
+                ("passwd: db password=hunter2\n".into(), "hunter2"),
+                (format!("passwd: {token}\n"), &token),
+                (format!("passwd: db {token}\n"), &token),
+                (format!("# passwd: {token}\n"), &token),
+                (format!("passwd:{hash}:19000:0:99999:7:::\n"), &hash),
+            ] {
+                let out = redacted_config(path, &input);
+                assert!(!out.contains(secret), "{path}: {input:?} became {out:?}");
+                assert!(
+                    out.contains("REDACTED_"),
+                    "{path}: {input:?} became {out:?}"
+                );
+            }
+            let comments = "# passwd: db files\n#password = example\n";
+            assert_eq!(redacted_config(path, comments), comments, "{path}");
+        }
+    }
+
+    /// Outside an NSS file `passwd:` is a credential key.
+    #[test]
+    fn a_passwd_key_in_any_other_file_is_redacted() {
         for path in [
-            "/etc/nsswitch.conf",
-            "/etc/nsswitch.conf.rpmnew",
-            "/etc/authselect/user-nsswitch.conf",
+            "/etc/app.conf",
+            "/etc/app/app.yml",
+            "/etc/app/nsswitch.conf.yml",
+            "/etc/my-nsswitch.conf",
         ] {
-            let redacted = |input: &str| {
-                let mut snap = config_snapshot(path, input);
-                redact(&mut snap, &RedactOptions::default());
-                snap.config.unwrap().files.remove(0).content
-            };
-            let sources = "passwd:     sss files systemd\ngroup:      sss files systemd\n";
-            assert_eq!(redacted(sources), sources, "{path}");
             assert_eq!(
-                redacted("passwd: files sss\npassword = hunter2\n"),
-                "passwd: files sss\npassword = REDACTED_PASSWORD_1\n",
+                redacted_config(path, "passwd: db\n"),
+                "passwd: REDACTED_PASSWORD_1\n",
                 "{path}"
             );
         }
