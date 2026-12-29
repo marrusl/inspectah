@@ -19,7 +19,7 @@ use crate::types::warnings::Warning;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
-pub const SCHEMA_VERSION: u32 = 42;
+pub const SCHEMA_VERSION: u32 = 43;
 
 /// `meta["hostname_source"]` on a snapshot whose name was set by the
 /// `INSPECTAH_HOSTNAME` override rather than read from the host. The
@@ -309,7 +309,11 @@ impl InspectionSnapshot {
     /// the first host's values, credentials included, with no record of a
     /// disagreement, and loading never reruns the merge: only
     /// re-aggregating settles them.
-    const MIN_SCHEMA: u32 = 42;
+    ///
+    /// Schema 43 gives a personal crontab's row the file's text, or why
+    /// there is none. A schema-42 row holds neither, so the export would
+    /// drop the crontab with nothing to say so. Only a re-scan reads it.
+    const MIN_SCHEMA: u32 = 43;
 
     /// Loads a snapshot of exactly this schema version.
     ///
@@ -352,6 +356,7 @@ impl InspectionSnapshot {
         crate::machine_state::validate(&snap)?;
         crate::repo_ownership::check_repo_ownership(&snap)?;
         snap.check_kernel_arguments()?;
+        snap.check_crontabs()?;
         snap.check_compared_with_base()
             .map_err(SnapshotError::Release)?;
         Ok(snap)
@@ -364,6 +369,7 @@ impl InspectionSnapshot {
     pub fn to_validated_json(&self) -> Result<String, SnapshotError> {
         crate::machine_state::validate(self)?;
         self.check_kernel_arguments()?;
+        self.check_crontabs()?;
         Ok(serde_json::to_string_pretty(self)?)
     }
 
@@ -398,6 +404,18 @@ impl InspectionSnapshot {
         kernel
             .check_arguments(self.aggregate_meta.is_none())
             .map_err(|(name, rule)| SnapshotError::KernelArgument { name, rule })
+    }
+
+    /// Every cron row holds a personal crontab exactly when it is one
+    /// ([`crate::types::scheduled::CronJob::check_crontab`]).
+    fn check_crontabs(&self) -> Result<(), SnapshotError> {
+        for job in self.scheduled_tasks.iter().flat_map(|s| &s.cron_jobs) {
+            job.check_crontab().map_err(|rule| SnapshotError::Crontab {
+                path: job.path.clone(),
+                rule,
+            })?;
+        }
+        Ok(())
     }
 }
 
@@ -485,6 +503,16 @@ pub enum SnapshotError {
     KernelArgument {
         name: String,
         rule: crate::types::kernelboot::KernelArgumentRule,
+    },
+    /// A cron row holds a personal crontab and is not one, or the other
+    /// way round. Never repaired: re-scan, or re-aggregate.
+    #[error(
+        "cron file {path}: {rule}. inspectah always writes snapshots that hold this; this one \
+         was edited or written by another version. Re-scan the host, or re-aggregate the scans."
+    )]
+    Crontab {
+        path: String,
+        rule: crate::types::scheduled::CrontabRule,
     },
     /// The snapshot was not compared with a base of the host's own major
     /// release. Never repaired: re-scan.
@@ -601,7 +629,7 @@ mod tests {
 
     #[test]
     fn test_future_version_rejected() {
-        let json = r#"{"schema_version": 43, "meta": {}, "system_type": "package-mode", "preflight": {"status": "ok"}, "warnings": [], "redactions": []}"#;
+        let json = r#"{"schema_version": 44, "meta": {}, "system_type": "package-mode", "preflight": {"status": "ok"}, "warnings": [], "redactions": []}"#;
         let result = InspectionSnapshot::load(json);
         assert!(
             result.is_err(),

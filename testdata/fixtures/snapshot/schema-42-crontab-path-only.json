@@ -1,0 +1,13 @@
+{
+  "schema_version": 42,
+  "scheduled_tasks": {
+    "cron_jobs": [
+      {
+        "path": "var/spool/cron/alice",
+        "source": "spool/cron (alice)",
+        "rpm_owned": false,
+        "disposition": {"kind": "decided", "include": true, "edited": false}
+      }
+    ]
+  }
+}

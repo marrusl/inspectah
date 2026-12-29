@@ -3,6 +3,7 @@ use inspectah_core::snapshot::{InspectionSnapshot, SCHEMA_VERSION, SnapshotError
 use inspectah_core::types::kernelboot::KernelBootSection;
 use inspectah_core::types::repo::RepoId;
 use inspectah_core::types::rpm::{InstalledGroup, PackageEntry, RpmSection};
+use inspectah_core::types::scheduled::CrontabRule;
 use inspectah_core::types::selinux::{
     LocalModule, ModuleInventory, ModuleName, SelinuxBoolean, SelinuxMode, SelinuxSection,
 };
@@ -1357,15 +1358,15 @@ fn expected_keys(keys: &[&str]) -> BTreeSet<String> {
     keys.iter().map(|k| (*k).to_string()).collect()
 }
 
-/// The snapshot format guard: schema 42 and the key sets of the package
+/// The snapshot format guard: schema 43 and the key sets of the package
 /// and unit structs are pinned. Serde ignores unknown fields and
 /// defaults missing ones, so a field added, renamed or removed with
 /// `#[serde(default)]` passes every round-trip test; this one fails
 /// instead. Every `skip_serializing_if` field is set to a non-default
 /// value so it appears.
 #[test]
-fn schema_42_format_guard_pins_package_and_unit_keys() {
-    assert_eq!(SCHEMA_VERSION, 42);
+fn schema_43_format_guard_pins_package_and_unit_keys() {
+    assert_eq!(SCHEMA_VERSION, 43);
 
     let package = PackageEntry {
         acknowledged: true,
@@ -1515,6 +1516,64 @@ fn schema_41_is_refused() {
         inspectah_core::aggregate::notices::user_fields_differ(&loaded).is_empty(),
         "and no notice says the hosts disagreed"
     );
+}
+
+/// A schema-42 single host: the row of `alice`'s crontab records its path
+/// alone. The other production loaders' refusal tests read the same
+/// fixture file with `include_str!`.
+const SCHEMA_42_SNAPSHOT: &str =
+    include_str!("../../../testdata/fixtures/snapshot/schema-42-crontab-path-only.json");
+
+/// Schema 42 is the last version whose scan did not read a personal
+/// crontab's text into the snapshot, so nothing in it can be carried.
+/// Rewritten at the current version the row is refused too, and with the
+/// text recorded it loads.
+#[test]
+fn schema_42_is_refused() {
+    match InspectionSnapshot::load(&crate::own_base::own_base_json(SCHEMA_42_SNAPSHOT)) {
+        Err(SnapshotError::UnsupportedVersion(v)) => assert_eq!(v, 42),
+        other => panic!("expected UnsupportedVersion(42), got {other:?}"),
+    }
+
+    let mut current: serde_json::Value = serde_json::from_str(SCHEMA_42_SNAPSHOT).unwrap();
+    current["schema_version"] = SCHEMA_VERSION.into();
+    let load = |json: &serde_json::Value| {
+        InspectionSnapshot::load(&crate::own_base::own_base_json(&json.to_string()))
+    };
+    match load(&current) {
+        Err(SnapshotError::Crontab { path, rule }) => {
+            assert_eq!(path, "var/spool/cron/alice");
+            assert_eq!(rule, CrontabRule::Unrecorded);
+        }
+        other => panic!("expected the crontab check, got {other:?}"),
+    }
+    let row = &mut current["scheduled_tasks"]["cron_jobs"][0];
+    row["crontab"] = serde_json::json!({"text": "@daily /usr/bin/true\n"});
+    load(&current).expect("a row with its text loads");
+}
+
+/// A cron file under `/etc` that holds a personal crontab does not load,
+/// and is not written.
+#[test]
+fn an_etc_cron_file_holds_no_personal_crontab() {
+    let mut json: serde_json::Value = serde_json::from_str(SCHEMA_42_SNAPSHOT).unwrap();
+    json["schema_version"] = SCHEMA_VERSION.into();
+    json["scheduled_tasks"]["cron_jobs"] = serde_json::json!([
+        {"path": "etc/cron.d/backup", "crontab": {"text": "x"}},
+    ]);
+    let json = crate::own_base::own_base_json(&json.to_string());
+    assert!(matches!(
+        InspectionSnapshot::load(&json),
+        Err(SnapshotError::Crontab {
+            rule: CrontabRule::NotPersonal,
+            ..
+        })
+    ));
+    let snap: InspectionSnapshot = serde_json::from_str(&json).unwrap();
+    assert!(matches!(
+        snap.to_validated_json(),
+        Err(SnapshotError::Crontab { .. })
+    ));
 }
 
 /// One host's tally of `value` on `web01`, observed and selected.

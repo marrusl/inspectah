@@ -9,11 +9,11 @@ description: Snapshot JSON schema is version-gated by exact match (MIN_SCHEMA ==
 `schema_version` field. The loading contract is an exact match:
 
 ```rust
-pub const SCHEMA_VERSION: u32 = 42;
+pub const SCHEMA_VERSION: u32 = 43;
 
 // ...
 
-const MIN_SCHEMA: u32 = 42;
+const MIN_SCHEMA: u32 = 43;
 
 // `schema_version` is read alone first, then the rest
 if !(Self::MIN_SCHEMA..=SCHEMA_VERSION).contains(&version) {
@@ -23,7 +23,7 @@ if !(Self::MIN_SCHEMA..=SCHEMA_VERSION).contains(&version) {
 
 `MIN_SCHEMA` and `SCHEMA_VERSION` are independent constants, not tied
 together by the type system -- they just currently hold the same value
-(both 42). Only `schema_version == 42` loads; any other value is
+(both 43). Only `schema_version == 43` loads; any other value is
 rejected. Snapshots on an older schema must be re-scanned -- there is no
 migration path, and with the window closed to an exact match there is no
 longer even a one-release grace period for a prior version.
@@ -33,7 +33,7 @@ Bumping `SCHEMA_VERSION` alone widens the window: 30 with `MIN_SCHEMA`
 still 29 accepts both. Ask what the prior version *is* before leaving it
 accepted, and derive the answer rather than reusing the last one.
 
-Nineteen bumps, two different arguments, all landing on "reject":
+Twenty bumps, two different arguments, all landing on "reject":
 
 - 23 -> 24 added a cross-inspector annotation written once, at collect
   time, so a schema-23 snapshot is by definition one collected before
@@ -313,6 +313,14 @@ Nineteen bumps, two different arguments, all landing on "reject":
   The `user_unit_enablement` report advisory rides the same unreleased
   bump: no released version wrote 42, and a schema-42 snapshot from a
   build before it simply has no enablement links.
+- 42 -> 43 gave the row of a personal crontab its `crontab`: the file's
+  text, or why there is none. A schema-42 row parses with neither, and
+  the export would drop the crontab without a word. The text is read on
+  the host. **Semantic staleness.** The refusal tests
+  (`schema_42_is_refused` in all three loaders) read
+  `testdata/fixtures/snapshot/schema-42-crontab-path-only.json`.
+  Loading also checks each cron row (`CronJob::check_crontab`): a
+  personal crontab's row holds a `crontab`, and no other row does.
 
 The second argument does not follow from the first. A renamed field
 would force the bump even if the data were recoverable, and stale

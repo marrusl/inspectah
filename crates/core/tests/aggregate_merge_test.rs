@@ -18,7 +18,7 @@ use inspectah_core::types::rpm::{
     EnabledModuleStream, PackageEntry, RepoFile, RpmSection, VersionChange, VersionLockEntry,
 };
 use inspectah_core::types::scheduled::{
-    AtJob, CronJob, GeneratedTimerUnit, ScheduledTaskSection, SystemdTimer,
+    AtJob, CronJob, Crontab, CrontabProblem, GeneratedTimerUnit, ScheduledTaskSection, SystemdTimer,
 };
 use inspectah_core::types::selinux::{
     FcontextFileType, FcontextRule, FcontextSource, HostSelinuxMode, SelinuxContext, SelinuxMode,
@@ -1844,6 +1844,66 @@ fn test_merge_scheduled_sections_all_none() {
         &inspectah_core::aggregate::merge::ClassPaths::default(),
     );
     assert!(result.is_none());
+}
+
+/// A crontab is carried from a fleet only when every host that has it has
+/// the same text, whichever host comes first, and re-aggregating does not
+/// bring one host's text back.
+#[test]
+fn a_fleets_personal_crontab_is_one_text_or_a_reason() {
+    use Crontab::{NotCarried, Text};
+    use CrontabProblem::{HostsDiffer, NotAccepted, Unreadable};
+    let text = |t: &str| Text(t.into());
+    for (what, hosts, merged) in [
+        ("same text", vec![text("a"), text("a")], text("a")),
+        (
+            "one byte apart",
+            vec![text("a\n"), text("a")],
+            NotCarried(HostsDiffer),
+        ),
+        (
+            "one host unread",
+            vec![text("a"), NotCarried(Unreadable)],
+            NotCarried(Unreadable),
+        ),
+        (
+            "one host refused",
+            vec![text("a"), text("a"), NotCarried(NotAccepted)],
+            NotCarried(NotAccepted),
+        ),
+        (
+            "two texts and one unread",
+            vec![text("a"), NotCarried(Unreadable), text("b")],
+            NotCarried(HostsDiffer),
+        ),
+        (
+            "an aggregate that already differed",
+            vec![NotCarried(HostsDiffer), text("a")],
+            NotCarried(HostsDiffer),
+        ),
+    ] {
+        let mut reversed = hosts.clone();
+        reversed.reverse();
+        for hosts in [hosts, reversed] {
+            let sections = hosts
+                .iter()
+                .map(|crontab| {
+                    Some(ScheduledTaskSection {
+                        cron_jobs: vec![CronJob::personal("alice", crontab.clone())],
+                        ..Default::default()
+                    })
+                })
+                .collect();
+            let names: Vec<String> = (0..hosts.len()).map(|i| format!("host-{i}")).collect();
+            let section =
+                merge_scheduled_sections(sections, hosts.len(), &names, &Default::default())
+                    .unwrap();
+            let [job] = section.cron_jobs.as_slice() else {
+                panic!("{what}: one row, got {:?}", section.cron_jobs);
+            };
+            assert_eq!(job.crontab.as_ref(), Some(&merged), "{what}");
+        }
+    }
 }
 
 #[test]

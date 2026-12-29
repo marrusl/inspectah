@@ -9,7 +9,9 @@ use inspectah_core::traits::inspector::{InspectionContext, Inspector, InspectorE
 use inspectah_core::traits::progress::NullProgress;
 use inspectah_core::types::completeness::SectionData;
 use inspectah_core::types::os::OsRelease;
-use inspectah_core::types::scheduled::{ScheduledTaskSection, TimerTrigger};
+use inspectah_core::types::scheduled::{
+    Crontab, CrontabProblem, ScheduledTaskSection, TimerTrigger,
+};
 use inspectah_core::types::system::SourceSystem;
 use std::collections::HashSet;
 use std::path::PathBuf;
@@ -482,4 +484,183 @@ fn a_linked_instance_of_a_vendor_template_timer_is_described() {
         TimerTrigger::Unit("fetch-run@mirror.service".to_owned().try_into().unwrap())
     );
     assert!(instance.trigger_drop_ins.is_empty());
+}
+
+// ── Personal crontabs ───────────────────────────────────────────────
+
+const PASSWD: &str = "root:x:0:0:root:/root:/bin/bash\n\
+    alice:x:1001:1001::/home/alice:/bin/bash\n\
+    bob:x:1002:1002::/home/bob:/bin/bash\n";
+const ALICE_UID: u32 = 1001;
+const BOB_UID: u32 = 1002;
+/// A uid no `/etc/passwd` entry has, as a directory user's is.
+const DIRECTORY_UID: u32 = 90_001;
+/// The most a crontab may hold and still be carried.
+const CRONTAB_LIMIT: usize = 1024 * 1024;
+
+/// A host whose spool holds one crontab, `user`'s, with cron's own mode
+/// and `uid` as owner.
+fn crontab_host(user: &str, uid: u32) -> MockExecutor {
+    let path = format!("/var/spool/cron/{user}");
+    MockExecutor::new()
+        .with_file("/etc/passwd", PASSWD)
+        .with_dir("/var/spool/cron", vec![user])
+        .with_file(&path, "@daily /usr/bin/true\n")
+        .with_file_mode(&path, 0o100600)
+        .with_owner(&path, uid, uid)
+}
+
+/// What the scan of `exec` records for its one personal crontab.
+fn crontab_of(exec: &MockExecutor) -> Crontab {
+    let source = pkg_source();
+    let ctx = InspectionContext {
+        source_system: &source,
+        executor: &inspectah_core::machine_state::ScreenedExecutor::new(exec),
+        rpm_state: Some(&RpmState::default()),
+        baseline_data: &inspectah_core::test_support::test_base(),
+        accounts: &inspectah_core::accounts::HostAccounts::empty(),
+        ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
+    };
+    let output = ScheduledTasksInspector::new()
+        .inspect(&ctx, &NullProgress)
+        .expect("inspector should succeed");
+    let SectionData::ScheduledTasks(section) = output.section else {
+        panic!("expected SectionData::ScheduledTasks");
+    };
+    let [job] = section.cron_jobs.as_slice() else {
+        panic!("one cron row, got {:?}", section.cron_jobs);
+    };
+    assert!(job.disposition.is_included(), "on by default");
+    job.crontab.clone().expect("a personal row holds a crontab")
+}
+
+const ALICE: &str = "/var/spool/cron/alice";
+
+#[test]
+fn a_crontab_cron_accepts_is_recorded_byte_for_byte() {
+    let text = "# caf\u{e9}\r\nMAILTO=\"\"\n\n  */5 * * * * /opt/x 100%% \t\n@reboot /opt/last";
+    let exec = crontab_host("alice", ALICE_UID)
+        .with_file(ALICE, text)
+        .with_file_mode(ALICE, 0o100600)
+        .with_owner(ALICE, ALICE_UID, ALICE_UID);
+    assert_eq!(crontab_of(&exec), Crontab::Text(text.into()));
+
+    let full = "#".repeat(CRONTAB_LIMIT);
+    let exec = crontab_host("alice", 0)
+        .with_file(ALICE, &full)
+        .with_file_mode(ALICE, 0o100600);
+    assert_eq!(crontab_of(&exec), Crontab::Text(full));
+}
+
+/// Whose uid may own a crontab: root's always, a local user's own, and
+/// for a user `/etc/passwd` lacks any uid it gives no other account.
+#[test]
+fn a_crontab_is_carried_only_from_an_owner_cron_accepts() {
+    for (user, uid, carried) in [
+        ("alice", ALICE_UID, true),
+        ("alice", 0, true),
+        ("alice", BOB_UID, false),
+        ("alice", DIRECTORY_UID, false),
+        ("root", 0, true),
+        ("root", ALICE_UID, false),
+        ("carol", DIRECTORY_UID, true),
+        ("carol", 0, true),
+        ("carol", ALICE_UID, false),
+    ] {
+        let got = crontab_of(&crontab_host(user, uid));
+        let is_text = matches!(got, Crontab::Text(_));
+        assert_eq!(is_text, carried, "{user}'s owned by {uid}: {got:?}");
+        if !carried {
+            assert_eq!(got, Crontab::NotCarried(CrontabProblem::NotAccepted));
+        }
+    }
+}
+
+#[test]
+fn without_the_account_file_only_roots_uid_is_accepted() {
+    for (uid, carried) in [(0, true), (ALICE_UID, false)] {
+        let exec = crontab_host("alice", uid)
+            .with_file_error("/etc/passwd", std::io::ErrorKind::PermissionDenied);
+        assert_eq!(matches!(crontab_of(&exec), Crontab::Text(_)), carried);
+    }
+}
+
+#[test]
+fn a_crontab_is_carried_only_with_a_mode_cron_accepts() {
+    for (mode, carried) in [
+        (0o600, true),
+        (0o400, true),
+        (0o644, true),
+        (0o000, false),
+        (0o200, false),
+        (0o700, false),
+        (0o620, false),
+        (0o602, false),
+        (0o1600, false),
+        (0o2600, false),
+        (0o4600, false),
+    ] {
+        let exec = crontab_host("alice", ALICE_UID).with_file_mode(ALICE, 0o100000 | mode);
+        let got = crontab_of(&exec);
+        assert_eq!(
+            matches!(got, Crontab::Text(_)),
+            carried,
+            "{mode:o}: {got:?}"
+        );
+        if !carried {
+            assert_eq!(got, Crontab::NotCarried(CrontabProblem::NotAccepted));
+        }
+    }
+}
+
+#[test]
+fn a_crontab_that_is_no_plain_single_file_is_not_accepted() {
+    let spool = || {
+        MockExecutor::new()
+            .with_file("/etc/passwd", PASSWD)
+            .with_dir("/var/spool/cron", vec!["alice"])
+    };
+    let link = spool()
+        .with_file("/srv/alice", "@daily /usr/bin/true\n")
+        .with_link(ALICE, "/srv/alice");
+    let hard_link = spool()
+        .with_file("/srv/alice", "@daily /usr/bin/true\n")
+        .with_hard_link(ALICE, "/srv/alice");
+    let directory = spool().with_dir(ALICE, vec![]);
+    for (what, exec) in [
+        ("a symlink", link),
+        ("two hard links", hard_link),
+        ("a directory", directory),
+    ] {
+        assert_eq!(
+            crontab_of(&exec),
+            Crontab::NotCarried(CrontabProblem::NotAccepted),
+            "{what}"
+        );
+    }
+}
+
+#[test]
+fn a_crontab_the_scan_cannot_read_as_text_is_unreadable() {
+    let host = || crontab_host("alice", ALICE_UID);
+    let owned = |exec: MockExecutor| {
+        exec.with_file_mode(ALICE, 0o100600)
+            .with_owner(ALICE, ALICE_UID, ALICE_UID)
+    };
+    let failed = host().with_file_error(ALICE, std::io::ErrorKind::PermissionDenied);
+    let no_metadata = host().with_metadata_error(ALICE, std::io::ErrorKind::PermissionDenied);
+    let too_large = owned(host().with_file(ALICE, &"#".repeat(CRONTAB_LIMIT + 1)));
+    let not_utf8 = owned(host().with_file_bytes(ALICE, b"# caf\xe9\n@daily /usr/bin/true\n"));
+    for (what, exec) in [
+        ("a failed read", failed),
+        ("a failed lstat", no_metadata),
+        ("over 1 MB", too_large),
+        ("not UTF-8", not_utf8),
+    ] {
+        assert_eq!(
+            crontab_of(&exec),
+            Crontab::NotCarried(CrontabProblem::Unreadable),
+            "{what}"
+        );
+    }
 }

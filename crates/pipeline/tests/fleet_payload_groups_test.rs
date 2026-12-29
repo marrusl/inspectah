@@ -21,7 +21,7 @@ use inspectah_core::types::nonrpm::{
 use inspectah_core::types::os::OsRelease;
 use inspectah_core::types::redaction::RedactionState;
 use inspectah_core::types::rpm::{RepoFile, RpmSection};
-use inspectah_core::types::scheduled::{CronJob, ScheduledTaskSection};
+use inspectah_core::types::scheduled::{CronJob, Crontab, CrontabProblem, ScheduledTaskSection};
 use inspectah_core::types::selinux::{
     FcontextFileType, FcontextRule, FcontextValue, SelinuxContext, SelinuxSection,
 };
@@ -94,8 +94,42 @@ fn cron(source: &str, disposition: Disposition) -> CronJob {
         path: CRON_PATH.into(),
         source: source.into(),
         rpm_owned: false,
+        crontab: None,
         disposition,
         aggregate: None,
+    }
+}
+
+/// The fleet compares crontabs as their scans wrote them. Two that differ
+/// only in a redacted password hold one placeholder and are one text, as
+/// two configuration files are; in an unredacted scan they differ.
+#[test]
+fn crontabs_that_differ_only_in_a_password_differ_only_unredacted() {
+    let job = |password: &str| {
+        let text = format!("DB_PASSWORD={password} two\n@daily /usr/bin/true\n");
+        CronJob::personal("alice", Crontab::Text(text))
+    };
+    for no_redaction in [false, true] {
+        let mut hosts = hosts_named(&both_orders(job("alpha"), job("bravo"))[0], put_cron);
+        if !no_redaction {
+            for host in &mut hosts {
+                redact(host, &RedactOptions::default());
+            }
+        }
+        let merged = fleet(hosts);
+        let crontab = merged.scheduled_tasks.as_ref().unwrap().cron_jobs[0]
+            .crontab
+            .clone()
+            .unwrap();
+        if no_redaction {
+            assert_eq!(crontab, Crontab::NotCarried(CrontabProblem::HostsDiffer));
+        } else {
+            let Crontab::Text(text) = crontab else {
+                panic!("one text for both hosts: {crontab:?}");
+            };
+            assert!(text.ends_with("\n@daily /usr/bin/true\n"), "{text}");
+            assert!(!text.contains("alpha") && !text.contains("two"), "{text}");
+        }
     }
 }
 

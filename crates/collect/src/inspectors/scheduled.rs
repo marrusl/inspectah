@@ -1,7 +1,8 @@
 use super::units::install::{DropInRoot, DropInSource, drop_in_dirs, selected_drop_ins};
 use super::units::links::read_host_links;
 use super::units::specifiers::{SpecifierSet, expand_unit_specifiers, trigger_unit_ignored};
-use inspectah_core::traits::executor::Executor;
+use inspectah_core::accounts::{NssEntry, PasswdEntry};
+use inspectah_core::traits::executor::{Executor, FileMetadata, READ_FILE_SIZE_CAP};
 use inspectah_core::traits::inspector::{
     InspectionContext, Inspector, InspectorError, InspectorOutput, RpmState,
 };
@@ -10,7 +11,8 @@ use inspectah_core::types::Disposition;
 use inspectah_core::types::completeness::{InspectorId, SectionData, SourceSystemKind};
 use inspectah_core::types::redaction::{Confidence, RedactionHint};
 use inspectah_core::types::scheduled::{
-    AtJob, CronJob, GeneratedTimerUnit, ScheduledTaskSection, SystemdTimer, TimerTrigger,
+    AtJob, CronJob, Crontab, CrontabProblem, GeneratedTimerUnit, ScheduledTaskSection,
+    SystemdTimer, TimerTrigger,
 };
 use inspectah_core::types::units::{UnitName, systemd_reads_drop_in};
 use inspectah_core::types::warnings::Warning;
@@ -19,6 +21,10 @@ use std::path::Path;
 
 /// Secret-like patterns in cron/at commands that trigger redaction hints.
 const SECRET_PATTERNS: &[&str] = &["password", "secret", "token", "key", "credential"];
+
+/// The host's own account file, which decides whose uid may own a
+/// personal crontab.
+const PASSWD_PATH: &str = "/etc/passwd";
 
 /// Inspects scheduled tasks: cron directories, system/user crontabs,
 /// existing systemd timers, at jobs, and generates timer units from cron entries.
@@ -207,6 +213,10 @@ fn scan_cron_dir(
         Err(_) => return,
     };
 
+    // Only `/var/spool/cron` holds personal crontabs, each named for its user.
+    let personal = source == "spool/cron";
+    let local_users = personal.then(|| read_local_users(exec)).flatten();
+
     for entry_name in &entries {
         if entry_name.starts_with('.') {
             continue;
@@ -216,20 +226,21 @@ fn scan_cron_dir(
             .map(|s| s.is_rpm_owned(Path::new(&file_path)))
             .unwrap_or(false);
 
-        // For spool/cron, include user name in source
-        let cron_source = if source == "spool/cron" {
-            format!("spool/cron ({entry_name})")
+        let job = if personal {
+            let crontab =
+                read_personal_crontab(exec, &file_path, entry_name, local_users.as_deref());
+            CronJob::personal(entry_name, crontab)
         } else {
-            source.to_string()
+            CronJob {
+                path: strip_leading_slash(&file_path),
+                source: source.to_string(),
+                rpm_owned: is_rpm_owned,
+                disposition: Disposition::included(),
+                ..Default::default()
+            }
         };
-
-        section.cron_jobs.push(CronJob {
-            path: strip_leading_slash(&file_path),
-            source: cron_source.clone(),
-            rpm_owned: is_rpm_owned,
-            disposition: Disposition::included(),
-            ..Default::default()
-        });
+        let cron_source = job.source.clone();
+        section.cron_jobs.push(job);
 
         if is_rpm_owned {
             continue;
@@ -248,6 +259,72 @@ fn scan_cron_dir(
             entry_name,
             hints,
         );
+    }
+}
+
+/// The accounts in the host's `/etc/passwd`, or `None` when it cannot be
+/// read. Not NSS: the owner rules turn on whether the file names the user.
+/// A name or comment that is not UTF-8 does not lose the other accounts.
+fn read_local_users(exec: &dyn Executor) -> Option<Vec<PasswdEntry>> {
+    let bytes = exec
+        .read_file_bytes(Path::new(PASSWD_PATH), READ_FILE_SIZE_CAP as usize)
+        .ok()?;
+    Some(PasswdEntry::parse_all(&String::from_utf8_lossy(&bytes)))
+}
+
+/// The crontab of `user` at `path`: its text byte for byte, or why the
+/// export does not carry it. The file is opened only when cron would
+/// accept it.
+fn read_personal_crontab(
+    exec: &dyn Executor,
+    path: &str,
+    user: &str,
+    local_users: Option<&[PasswdEntry]>,
+) -> Crontab {
+    let path = Path::new(path);
+    let Ok(meta) = exec.symlink_metadata(path) else {
+        return Crontab::NotCarried(CrontabProblem::Unreadable);
+    };
+    if !cron_accepts(&meta) || !owner_accepted(meta.uid, user, local_users) {
+        return Crontab::NotCarried(CrontabProblem::NotAccepted);
+    }
+    exec.read_file_bytes(path, READ_FILE_SIZE_CAP as usize)
+        .ok()
+        .and_then(|bytes| String::from_utf8(bytes).ok())
+        .map_or(
+            Crontab::NotCarried(CrontabProblem::Unreadable),
+            Crontab::Text,
+        )
+}
+
+/// Cron's own test of a crontab's type, link count and mode
+/// (`process_crontab` in cronie's `src/database.c`): no execute,
+/// setuid, setgid, sticky or group or other write bit, and the owner can
+/// read it. `meta` is the path's `lstat`, so a symlink is refused, though
+/// cron follows some.
+fn cron_accepts(meta: &FileMetadata) -> bool {
+    /// The mode bits cron looks at, and what they must be.
+    const CHECKED_BITS: u32 = 0o7533;
+    const OWNER_READ: u32 = 0o400;
+    meta.is_regular() && meta.nlink == 1 && meta.permissions() & CHECKED_BITS == OWNER_READ
+}
+
+/// Whether cron accepts `uid` as the owner of `user`'s crontab. Root's
+/// always is. For a user `/etc/passwd` names, only that user's own is
+/// besides. The scan cannot look up a directory user's uid, so it trusts
+/// any but one `/etc/passwd` gives to another account. When the file
+/// could not be read, nothing says whose the uid is, and only root's is
+/// accepted.
+fn owner_accepted(uid: u32, user: &str, local_users: Option<&[PasswdEntry]>) -> bool {
+    if uid == 0 {
+        return true;
+    }
+    let Some(local_users) = local_users else {
+        return false;
+    };
+    match local_users.iter().find(|entry| entry.name == user) {
+        Some(entry) => entry.uid == uid,
+        None => local_users.iter().all(|entry| entry.uid != uid),
     }
 }
 

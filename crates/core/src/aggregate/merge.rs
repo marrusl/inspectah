@@ -924,7 +924,9 @@ enum UnmanagedObservation<'a> {
 // Scheduled task types
 // ---------------------------------------------------------------------------
 
-use crate::types::scheduled::{AtJob, CronJob, GeneratedTimerUnit, SystemdTimer};
+use crate::types::scheduled::{
+    AtJob, CronJob, Crontab, CrontabProblem, GeneratedTimerUnit, SystemdTimer,
+};
 
 impl AggregateMergeable for CronJob {
     /// The host path this row stages at.
@@ -3096,6 +3098,45 @@ pub fn merge_storage_sections(
     })
 }
 
+/// Give every host's row of one personal crontab the same crontab, so the
+/// merge has one payload per user and never picks one host's jobs for the
+/// fleet: the text when every host that has the crontab has that text,
+/// `hosts_differ` when two texts differ, and otherwise why a host's copy
+/// has none. A host's unread or refused crontab is not known to match, so
+/// it stops the others' text.
+///
+/// The texts are compared as the merge gets them. In a redacted scan two
+/// crontabs that differ only in a credential hold the same placeholder and
+/// are one text, as two configuration files are.
+fn settle_crontabs(rows: &mut [(usize, CronJob)]) {
+    let mut held: BTreeMap<String, BTreeSet<Crontab>> = BTreeMap::new();
+    for (_, job) in rows.iter() {
+        if let Some(crontab) = &job.crontab {
+            held.entry(job.path.clone())
+                .or_default()
+                .insert(crontab.clone());
+        }
+    }
+    for (_, job) in rows.iter_mut() {
+        let Some(crontabs) = held.get(&job.path).filter(|held| held.len() > 1) else {
+            continue;
+        };
+        let texts = crontabs
+            .iter()
+            .filter(|c| matches!(c, Crontab::Text(_)))
+            .count();
+        let differ = Crontab::NotCarried(CrontabProblem::HostsDiffer);
+        job.crontab = if texts > 1 || crontabs.contains(&differ) {
+            Some(differ)
+        } else {
+            crontabs
+                .iter()
+                .find(|c| matches!(c, Crontab::NotCarried(_)))
+                .cloned()
+        };
+    }
+}
+
 /// Merge scheduled task sections from multiple hosts.
 pub fn merge_scheduled_sections(
     sections: Vec<Option<ScheduledTaskSection>>,
@@ -3107,12 +3148,9 @@ pub fn merge_scheduled_sections(
         return None;
     }
 
-    let cron_jobs = merge_items(
-        collect_items(&sections, |s| &s.cron_jobs),
-        total_hosts,
-        hostnames,
-        class,
-    );
+    let mut host_jobs = collect_items(&sections, |s| &s.cron_jobs);
+    settle_crontabs(&mut host_jobs);
+    let cron_jobs = merge_items(host_jobs, total_hosts, hostnames, class);
     let systemd_timers = merge_items(
         collect_items(&sections, |s| &s.systemd_timers),
         total_hosts,

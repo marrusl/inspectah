@@ -8,6 +8,7 @@ use inspectah_core::types::redaction::{
     Confidence, DetectionMethod, FindingKind, RedactionFinding, RedactionHint, RedactionKind,
     RedactionState,
 };
+use inspectah_core::types::scheduled::Crontab;
 use inspectah_core::types::selinux::FcontextRule;
 use inspectah_core::types::sysctl::{SysctlFileBody, SysctlSection};
 use regex::{Captures, Regex};
@@ -3443,6 +3444,15 @@ pub fn redact(snapshot: &mut InspectionSnapshot, _opts: &RedactOptions) {
 
     // Scan scheduled task commands and service-unit content blobs for secrets.
     if let Some(ref mut sched) = snapshot.scheduled_tasks {
+        // A personal crontab's whole text, variable lines included, which
+        // both exports stage into the image.
+        for job in &mut sched.cron_jobs {
+            let path = job.host_path();
+            if let Some(Crontab::Text(text)) = &mut job.crontab {
+                all_findings.extend(scan_and_redact_field(text, &path, &mut registry));
+            }
+        }
+
         // GeneratedTimerUnit.command fields (cron commands converted to timers)
         for unit in &mut sched.generated_timer_units {
             all_findings.extend(scan_and_redact_field(
@@ -3866,6 +3876,11 @@ pub fn redact(snapshot: &mut InspectionSnapshot, _opts: &RedactOptions) {
         }
     }
     if let Some(ref sched) = snapshot.scheduled_tasks {
+        for job in &sched.cron_jobs {
+            if let Some(Crontab::Text(text)) = &job.crontab {
+                post_redaction_content.insert(job.host_path(), text.clone());
+            }
+        }
         for unit in &sched.generated_timer_units {
             post_redaction_content.insert(unit.source_path.clone(), unit.command.clone());
             if !unit.service_content.is_empty() {
@@ -5708,6 +5723,34 @@ baseurl = https://cdn.redhat.com
                 snapshot.redaction_state
             );
         }
+    }
+
+    /// The whole text is redacted under the file's host path, and a job
+    /// keeps the rest of its command.
+    #[test]
+    fn a_personal_crontabs_text_is_redacted_under_its_host_path() {
+        use inspectah_core::types::scheduled::{CronJob, Crontab, ScheduledTaskSection};
+        let text = "PASSWORD=alpha bravo\n0 2 * * * API_TOKEN=charlie /usr/bin/backup --full";
+        let mut snapshot = InspectionSnapshot::new();
+        snapshot.scheduled_tasks = Some(ScheduledTaskSection {
+            cron_jobs: vec![CronJob::personal("alice", Crontab::Text(text.into()))],
+            ..Default::default()
+        });
+        redact(&mut snapshot, &RedactOptions::default());
+        let sched = snapshot.scheduled_tasks.as_ref().unwrap();
+        let Some(Crontab::Text(redacted)) = &sched.cron_jobs[0].crontab else {
+            panic!("the text stays: {:?}", sched.cron_jobs[0]);
+        };
+        for secret in ["alpha", "bravo", "charlie"] {
+            assert!(!redacted.contains(secret), "{redacted}");
+        }
+        assert!(redacted.ends_with("/usr/bin/backup --full"), "{redacted}");
+        let paths: BTreeSet<&str> = snapshot
+            .redactions
+            .iter()
+            .map(|f| f.path.as_str())
+            .collect();
+        assert_eq!(paths, BTreeSet::from(["/var/spool/cron/alice"]));
     }
 
     #[test]
