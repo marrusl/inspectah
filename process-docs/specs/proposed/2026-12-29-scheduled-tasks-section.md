@@ -3,11 +3,11 @@
 | Field | Value |
 |---|---|
 | Date | 2026-12-29 |
-| Status | Proposed. The parts in § 5 wait for a real-host test. |
+| Status | Proposed. § 5 lists what still has to be checked on a real host. |
 | Release | 0.9.1-beta.5 (Mark Russell, 2026-12-29) |
-| Decision it implements | inspectah does not convert cron jobs to systemd timers, by default or on request. The jobs stay in cron (Mark Russell, 2026-12-29). |
+| Decisions it implements | inspectah does not convert cron jobs to systemd timers, by default or on request. A personal crontab is carried unchanged, as a personal crontab (Mark Russell, 2026-12-29). |
 | Scope | The single-host refine page, carrying personal crontabs, and removing the conversion everywhere. The layout of the fleet page and of the HTML report is out of scope. |
-| Evidence | **Measured:** images built from RHEL 9 and RHEL 10 hosts, booted as containers. **Read:** code at `7e5ccdf80`. **Seen:** the RHEL 10 fixture `testdata/fixtures/gate-b/rhel10-single.json`. **Inferred** claims are marked. The page was not opened in a browser. |
+| Evidence | **Measured:** RHEL 9 and RHEL 10 images, booted as containers for § 1 and on virtual machines, with hand-written files, for § 4. **Read:** code at `d360a8159`. **Seen:** the RHEL 10 fixture `testdata/fixtures/gate-b/rhel10-single.json`. **Inferred** claims are marked. The page was not opened in a browser. |
 
 ## 1. What the page is for
 
@@ -36,10 +36,10 @@ CRON JOBS                                                                  h3
 /etc/cron.daily/cleanup.sh             daily      -> Configuration Files
   Copied to the image, where cron runs it as it does on this host.
 /var/spool/cron/appuser                                             [on]
-  Written to the image as /etc/cron.d/crontab-appuser.
-  Runs as appuser. That user is created when the machine is provisioned,
-  and cron skips these jobs until then.           -> Users & Groups
-    */15 * * * *   appuser   /opt/myapp/scripts/health-check.sh
+  Copied to the image as appuser's crontab. Cron runs its jobs as appuser.
+  appuser is created when the machine is provisioned. Until then, cron
+  skips these jobs.                               -> Users & Groups
+    */15 * * * *             /opt/myapp/scripts/health-check.sh >> ...
 
 AT JOBS                                                                    h3
 touch /tmp/driftify-at-probe           queued by opsadmin
@@ -64,7 +64,7 @@ driftify-backup.timer                  03:00      -> Configuration Files
 | Local timers (`local_timers`) | Timers whose `source` is `local` |
 | From packages (`from_packages`) | Timers whose `source` is `vendor`, and package-owned cron files with no Configuration Files row (`0hourly`, `0anacron`, an unedited `crontab`). Collapsed, with a count. |
 
-**Job lines** show the schedule, user and command as the file has them. A file with more than five shows five and a "Show N more" button. A script directory row shows its period instead.
+**Job lines** show the schedule, user and command as the file has them. A personal crontab has no user column. A file with more than five jobs shows five and a "Show N more" button. A script directory row shows its period instead.
 
 ## 3. What each row says
 
@@ -78,20 +78,20 @@ The first match wins.
 |---|---|
 | Cron file left out or withheld | Left out. See its row in Configuration Files. |
 | Cron file the scan did not collect | (Not carried) The scan could not collect this file. |
+| Personal crontab that cannot be carried | (Not carried) plus one reason from § 4.2 |
 | Personal crontab switched off | Left out. Turn this on to carry its jobs. |
-| Personal crontab that cannot be carried | (Not carried) plus one reason from § 4 |
 | Copied, but `cronie` is not in the image | (Nothing runs it) It is copied, but the image does not install `cronie`. |
 | Copied, but `crond.service` is disabled or masked | (Nothing runs it) It is copied, but `crond.service` is not enabled in the image. |
 | Cron file, copied | Copied to the image, where cron runs it as it does on this host. |
-| Personal crontab, written | Written to the image as `{path}`. |
+| Personal crontab, copied | Copied to the image as `{user}`'s crontab. Cron runs its jobs as `{user}`. |
 
 A "Nothing runs it" row links to the `cronie` row in Packages or the `crond.service` row in Systemd units, when there is one.
 
-**The job's user.** Cron skips a job whose user does not exist, and by default the export creates local users at provisioning, not in the image. While Users & Groups creates local users at provisioning, a row that cron runs gets one more line for each user its jobs name that the export creates, in `cron.d` files as well as personal crontabs:
+**When the user is not in the image yet.** By default the export creates local users at provisioning, not in the image. While Users & Groups does that, a row that cron runs gets one more line for each such user its jobs name, in `cron.d` files as well as personal crontabs, with a link to Users & Groups:
 
-> Runs as `{user}`. That user is created when the machine is provisioned, and cron skips these jobs until then.
+> `{user}` is created when the machine is provisioned. Until then, cron skips these jobs.
 
-It links to Users & Groups. When local users are created in the image, the line is not shown. There is no "left out" case: on a single host no local user can be left out.
+If one of that user's jobs is `@reboot`, the line goes on: "An `@reboot` job runs at the first boot after the user exists." When local users are created in the image, neither is shown. `root` never gets the line.
 
 ### 3.2 Other rows
 
@@ -104,36 +104,71 @@ It links to Users & Groups. When local users are created in the image, the line 
 | Local timer, file left out | Left out. See its row in Configuration Files. |
 | From packages, one line for the group | These come with packages. The image has each one whose package it has. |
 
-**Files cron ignores.** crond skips some names in `/etc/cron.d`, such as `*.rpmsave`. The collector stops listing them as cron files. They keep their Configuration Files row. A script in `cron.daily` that is not executable gets no text of its own: it is copied with its mode, so it is skipped in the image as it is on the host.
+**Files cron ignores.** crond skips some names in `/etc/cron.d`, such as `*.rpmsave`. The collector stops listing them as cron files. They keep their Configuration Files row.
 
 ## 4. Carrying personal crontabs
 
-`/var/spool/cron/appuser` becomes `/etc/cron.d/crontab-appuser`, included by default.
+The crontab goes into the image byte for byte (§ 4.3 has the one exception), and a `tmpfiles.d` line copies it to `/var/spool/cron` at boot if the machine has no crontab for that user. Kept as a personal crontab, it runs in the same SELinux context as on the host, and `crontab -l` and `crontab -e` still work.
 
-- **Rewrite:** the user's name goes after the schedule (five fields, or one `@` word) on each job line. Variables, comments and blank lines stay as they are. The first line is `# From /var/spool/cron/appuser`.
-- **Mode:** `root:root`, `0600`. The original is private to its user, and a world-readable copy would expose it.
-- **Secrets:** the content goes through the same redaction as a configuration file, and the secrets list names the source path.
-- **All or nothing:** the file is written whole or not carried.
+### 4.1 What the export writes
+
+A host with personal crontabs for `alice` and `bob` gets these Containerfile lines:
+
+```
+# === Scheduled Tasks ===
+# Personal crontabs, copied to /var/spool/cron at boot: alice, bob
+COPY config/usr/share/inspectah/crontabs/ /usr/share/inspectah/crontabs/
+COPY config/usr/lib/tmpfiles.d/inspectah-crontabs.conf /usr/lib/tmpfiles.d/
+```
+
+and this `inspectah-crontabs.conf`:
+
+```
+C /var/spool/cron/alice 0600 root root - /usr/share/inspectah/crontabs/alice
+C /var/spool/cron/bob 0600 root root - /usr/share/inspectah/crontabs/bob
+```
+
+A host with none, or with every one switched off, gets no line, no file and no directory, and no section unless it has local timers or at jobs.
+
+- **Owner:** always `root`. Cron refuses a crontab owned by the wrong uid, so the user's uid is never written.
+- **Mode:** each file under `crontabs/` is staged at `0600`, because `0644` would let every user on the machine read it. The stager's default for generated files is `0644`, so this must be set.
+- **Where it is written:** after `write_config_tree`, beside `write_users_tmpfiles`, in both export paths. The files then add no `COPY config/usr/ /usr/`.
+- **The switch** is per crontab and on by default, for `root` and every other user. It does not follow the user: on a single host no user can be left out, and if a fleet leaves one out, cron skips that crontab until the user exists.
+
+The local timer comments and the at job FIXME stay, with "Convert to systemd timers or cron" changed to "Add to cron or write a systemd timer".
+
+### 4.2 What cannot be carried
 
 | Reason | Text after "Not carried" |
 |---|---|
 | `unreadable` | The scan could not read this crontab. |
-| `line_not_understood` | Line {line} could not be read as a job. Add these jobs to a file in `/etc/cron.d`, with `{user}` after each schedule. |
-| `name_taken` | This host already has `{path}`. Add these jobs to it, with `{user}` after each schedule. |
+| `name_refused` | inspectah does not write the user name `{user}` into a build file. Add this crontab to the image yourself. |
 | `hosts_differ` (fleet only) | The hosts have different crontabs for `{user}`. |
 
-**Containerfile.** A carried crontab adds nothing: the file arrives with the existing `COPY` of `/etc`. One that is not carried gets one line under Scheduled Tasks, so that someone who never opens refine sees it: `# FIXME: the crontab of appuser is not carried: line 4 could not be read as a job`. One the operator switched off gets no line. The local timer comments and the at job FIXME stay, with "Convert to systemd timers or cron" changed to "Add to cron or write a systemd timer".
+`unreadable` covers a failed read, a file over 1 MB and text that is not UTF-8. `name_refused` is a name `AccountName` rejects, such as `alice@example.com`. Each one gets a line under Scheduled Tasks, for someone who never opens refine: `# FIXME: the crontab of appuser is not carried: the scan could not read it`. One the operator switched off gets no line.
 
-## 5. What depends on the real-host test
+### 4.3 A crontab that holds a credential
 
-Everything that can change with the result is here.
+Today only the job commands are redacted, in the generated units. The crontab's text is not in the snapshot. Now the whole text is, so redaction scans all of it, variable lines included, under `/var/spool/cron/<user>`.
 
-| The test must show | If it does not |
+It is then treated as a configuration file is: it stays included, the export carries the placeholder in place of the password, and the job line on the page shows that placeholder. An unresolved hint shows the existing `unresolved_redaction_hint` label and sentence. The Containerfile gets no line of its own for either. `secrets-review.md` lists the crontab with one new advice line:
+
+> Carried in the image with placeholders in place: on each machine, put the real values in with `crontab -u {user} -e`. An image upgrade keeps that change.
+
+### 4.4 User docs
+
+`docs/how-to/review-and-refine.md` gets a section, "Review scheduled tasks", that says what the page leaves out: a crontab the user deletes comes back at the next boot, and a changed crontab in a later image does not reach a machine that already has one. `docs/reference/output-artifacts.md` lists the two new paths.
+
+## 5. Still to check on a real host
+
+Measured on both releases with hand-written files: jobs run as the right user, a user created after boot is picked up within a minute with no restart, an existing file is kept, and a deleted one returns. Not measured:
+
+| Check | If it fails |
 |---|---|
-| A rewritten file runs each job as its user, with the same `HOME`, shell and variables, at mode `0600` and with SELinux enforcing | § 4 is not built. Every personal crontab is "Not carried" with the text below, its switch is not drawn, and the Containerfile line is `# FIXME: the crontab of appuser is not carried`. |
-| A job whose user is created after crond has started begins to run without a restart | "and cron skips these jobs until then" becomes "and cron skips these jobs until then. Restart `crond.service` after the user is created." |
-
-**Fallback text:** (Not carried) Personal crontabs do not reach the image. To keep these jobs, add a file to `/etc/cron.d` with `{user}` after the schedule on each job line.
+| An image built from inspectah's own export, with `cronie` installed by `dnf` in that build, runs a crontab for `root` and for an ordinary user, each job once per scheduled time | Fix before release |
+| With the source at `0600` in the image, the copy still happens and an ordinary user cannot read the source | Fix before release. Do not fall back to `0644`. |
+| A machine with no `/var/spool/cron`, switched to an image that has `cronie` and a crontab: jobs run, `crontab -e` works, and the directory is `0700 root root` | Add `d /var/spool/cron 0700 root root -` as the first line of `inspectah-crontabs.conf` |
+| An `@reboot` job in a personal crontab, with the user created after boot, runs at the next boot (read in cronie's source, measured only for `/etc/cron.d`) | Correct the sentence in § 3.1 |
 
 ## 6. Existing behavior
 
@@ -167,10 +202,12 @@ Everything that can change with the result is here.
 
 | Where | Field |
 |---|---|
-| Snapshot, `CronJob` (schema bump) | `jobs[]`: `schedule`, `user`, `command`, redacted. For a personal crontab also `user` and the redacted `content`, or a typed reason it cannot be carried. |
-| Sections, `scheduled_tasks` | The four subsections of § 2, ids only. Cron rows add `jobs`, `period`, `config_path` when a config row exists. |
-| View, `cron_files[]` | `path`, `outcome` (one kind per row of § 3.1, with its `path`, `line` or `user` fields) and `provisioned_users[]` (names). A personal crontab adds `disposition`, `level`, `advisories`. |
+| Snapshot, `CronJob` (schema bump) | For a personal crontab only: its redacted text, or `unreadable`, or `hosts_differ`. |
+| Sections, `scheduled_tasks` | The four subsections of § 2, ids only. Cron rows add `jobs[]` (`schedule`, `user`, `command`), `period`, and `config_path` when a config row exists. |
+| View, `cron_files[]` | `path`, `outcome` (one kind per row of § 3.1, with its `user` or `reason` fields) and `provisioned_users[]` (`name`, `has_reboot_job`). A personal crontab adds `disposition`, `level`, `advisories`. |
 | View, `local_timers[]` | Row id and `outcome`: `enabled`, `not_enabled_on_host`, `unit_excluded`, `left_out`. |
+
+The server reads `jobs[]` from text already in the snapshot and already redacted: the crontab's own, or the cron file's in its Configuration Files entry. No job is stored or redacted twice.
 
 The server works out each outcome from the export as it stands: the stager's writes, `export_installs` and the base package list for `cronie`, the unit plan for `crond.service`, and the local users with their delivery. Outcomes are tagged enums in `crates/core`, with their sentences in both copies of `en.json`. The intro, group names and group line go in `sectionText.ts`.
 
@@ -180,86 +217,68 @@ Found by searching the tree for the types, fields, ops, reason, comments and gen
 
 ### 9.1 What goes
 
-**collect**
-- `src/inspectors/scheduled.rs`: `cron_to_on_calendar` and its helpers, `make_timer_service`, `make_reboot_advisory`, `period_schedule`, and every push to `generated_timer_units`. `parse_cron_entries` stays, filling `jobs`.
-- `tests/scheduled_test.rs`
+- **collect** `src/inspectors/scheduled.rs`: `cron_to_on_calendar` and its helpers, `make_timer_service`, `make_reboot_advisory`, `period_schedule`, and every push to `generated_timer_units`. The line parser moves to `core`, for the server's `jobs[]` and for the inspector's credential hints, which stay.
+- **core** `src/types/scheduled.rs`: `GeneratedTimerUnit`, `ScheduledTaskSection::generated_timer_units`
+- **core** `src/defaults/reasons.rs`, `src/defaults/rules.rs`, `src/catalog/en.json`, `src/catalog/tests.rs`: `CronJobExcluded` and its catalog entry
+- **core** `src/aggregate/facts.rs`, `src/aggregate/merge.rs`: `RowKind::GeneratedTimer` and the merge
+- **pipeline** `src/defaults/reconcile.rs` (the whole file), `src/defaults/mod.rs`, `src/defaults/fleet.rs`, `src/orchestrate.rs`: `exclude_timers_of_excluded_cron_jobs`
+- **pipeline** `src/render/configtree.rs`: `StagedFileKind::GeneratedUnit`, the cron half of `generated_unit_groups`, and the rule for two cron units of one name
+- **pipeline** `src/render/unit_plan.rs`: `GeneratedSource::Cron`, `UnitPlan::scheduled`, the cron half of `plan_generated`
+- **pipeline** `src/render/containerfile.rs`: the section's `COPY config/etc/systemd/system/`, "Converted from cron", the `@reboot` comment, the enables, `refused_generated_name_fixme`
+- **pipeline** `src/render/audit.rs`: generated units in the timer count, the `@reboot` warning
+- **pipeline** `src/render/report.rs`, `src/render/report_data.rs`, `templates/report/scheduled.html`: the Generated Timer Units table, its rows and its share of the count
+- **pipeline** `src/render/secrets.rs`, `src/redaction/engine.rs`: the `generated:` path prefix, and the scans of generated commands and unit text. The scan of a personal crontab's text replaces them; a cron file's text is already scanned as a configuration file.
+- **pipeline** `src/render/mod.rs`, `src/render/tarball.rs`, `src/render/ownership.rs`: the field inventory, tests and a comment
+- **refine** `src/types.rs`: `ItemId::GeneratedTimer`
+- **refine** `src/session.rs`: `validate_generated_timer`, the op's apply arm, the cron job's cascade to its units, the reconcile call. `validate_cron_job` changes to accept personal crontabs only.
+- **refine** `src/projection/types.rs`, `decisions.rs`, `reference.rs`: `GeneratedTimerView`, the scheduled variant of `GeneratedRowView`, `ScheduledSource::GeneratedTimer`, and the views and rows built from them
+- **web** `src/web_types.rs`, `src/adapter.rs`: `GeneratedTimerDto`, `generated_timers`, `ContextItem::generated_timer`, the `generated:` row ids
+- **web** `src/handlers.rs`: both scheduled loops in `batch_exclude_ops`. One over personal crontabs replaces them.
+- **web** `src/aggregate_handlers.rs`: the include control on fleet cron rows that are not personal crontabs. It would change nothing.
+- **web/ui** `components/MainContent.tsx`: `scheduledDeclined`, the generated failure state, `controlFor` and `declinedFor`. Also, under `src/`, `api/types.ts`, `catalog/en.json`, `components/Sidebar.tsx`, `components/aggregate/AggregateItemRow.tsx`, and a comment in `App.tsx`.
+- **cli** `src/commands/scan.rs` (a comment)
 
-**core**
-- `src/types/scheduled.rs`: `GeneratedTimerUnit`, `ScheduledTaskSection::generated_timer_units`
-- `src/defaults/reasons.rs`, `src/defaults/rules.rs`, `src/catalog/en.json`, `src/catalog/tests.rs`: `CronJobExcluded` and its catalog entry
-- `src/aggregate/facts.rs`, `src/aggregate/merge.rs`: `RowKind::GeneratedTimer` and the merge
-- `tests/aggregate_merge_test.rs`, `tests/disposition_test.rs`
-
-**pipeline**
-- `src/defaults/reconcile.rs` (the whole file), `src/defaults/mod.rs`, `src/defaults/fleet.rs`, `src/orchestrate.rs`: `exclude_timers_of_excluded_cron_jobs`
-- `src/render/configtree.rs`: `StagedFileKind::GeneratedUnit`, the cron half of `generated_unit_groups`, and the rule for two cron units of one name
-- `src/render/unit_plan.rs`: `GeneratedSource::Cron`, `UnitPlan::scheduled`, the cron half of `plan_generated`
-- `src/render/containerfile.rs`: the section's `COPY config/etc/systemd/system/`, "Converted from cron", the `@reboot` comment, the enables, `refused_generated_name_fixme`
-- `src/render/audit.rs`: generated units in the timer count, the `@reboot` warning
-- `src/render/report.rs`, `src/render/report_data.rs`, `templates/report/scheduled.html`: the Generated Timer Units table, its rows and its share of the count
-- `src/render/secrets.rs`, `src/redaction/engine.rs`: the `generated:` path prefix and the scan of generated unit text. The command scan moves to `jobs`.
-- `src/render/mod.rs`, `src/render/tarball.rs`, `src/render/ownership.rs`: the field inventory, tests and a comment
-- `tests/`: `configtree_single_source_test.rs`, `decide_fleet_test.rs`, `instruction_injection_test.rs`, `no_guard_invariant_test.rs`, `redaction_2c_surfaces_test.rs`, `redaction_vendor_tokens_test.rs`, `smoke_render_2c.rs`, `unit_plan_test.rs`
-
-**refine**
-- `src/types.rs`: `ItemId::GeneratedTimer`
-- `src/session.rs`: `validate_generated_timer`, the op's apply arm, the cron job's cascade to its units, the reconcile call. `validate_cron_job` changes to accept personal crontabs only.
-- `src/projection/types.rs`, `decisions.rs`, `reference.rs`: `GeneratedTimerView`, the scheduled variant of `GeneratedRowView`, `ScheduledSource::GeneratedTimer`, and the views and rows built from them
-- `tests/`: `autosave_test.rs`, `serde_test.rs`, `session_test.rs`
-
-**web**
-- `src/web_types.rs`, `src/adapter.rs`: `GeneratedTimerDto`, `generated_timers`, `ContextItem::generated_timer`, the `generated:` row ids
-- `src/handlers.rs`: both scheduled loops in `batch_exclude_ops`. One over personal crontabs replaces them.
-- `src/aggregate_handlers.rs`: the include control on fleet cron rows that are not personal crontabs. It would change nothing.
-- `tests/`: `aggregate_api_test.rs`, `api_test.rs`, `contract_snapshots.rs`, `decision_surface_test.rs`, `fixture_round_trip_test.rs`, `row_families.rs`, `system_tuning_fixtures_test.rs`, `units_presets.rs`
-
-**web/ui** (under `crates/web/ui/src/`)
-- `api/types.ts`, `catalog/en.json`, `components/Sidebar.tsx`, `components/aggregate/AggregateItemRow.tsx`, `App.tsx` (a comment)
-- `components/MainContent.tsx`: `scheduledDeclined`, the generated failure state, `controlFor` and `declinedFor`
-- `test-utils/emptyView.ts`, `test-utils/recordedRows.ts`
-- Delete `__tests__/GeneratedTimerControl.test.tsx`. Edit the tests that use the type or a mock `generated_timers`: `ScheduledRowIds`, `noSystemdTimerItemId`, `App.routing`, `client`, `useMutation`, `useView`, `DecisionSections`, `EmptyStates`, `ExportDialog`, `FocusAndNavigation`, `MainContent.config-advisories`, `MainContent.declined-generated`, `MainContent.not-carried`, `MainContent.shadowed-configs`, `PendingGuards`, `ServiceSection`, `Sidebar`, `TunedSection`.
-
-**cli**
-- `src/commands/scan.rs` (a comment)
-- `tests/decide_host_test.rs`, `tests/staged_writes_parity_test.rs`, `tests/units_scan_test.rs`, `tests/support/unit_hosts.rs`
+**Tests and test helpers** are not listed: the compiler and the search in § 10 find them. Delete `web/ui/src/__tests__/GeneratedTimerControl.test.tsx`; edit the rest.
 
 **Fixtures:** 83 recorded files hold the removed fields: 15 snapshots in `web/tests/snapshots/`, 42 files in `web/ui/e2e/fixtures/`, 25 in `web/ui/src/__tests__/fixtures/system-tuning/`, and `testdata/fixtures/gate-b/rhel10-single.json`. Also the Gate B Containerfile snapshot in `pipeline/tests/snapshots/`, which names the four timers, and `catalog-render.json` in `web/ui/src/__tests__/fixtures/contract/`, which holds the removed reason. Most hold only an empty `generated_timers`. Re-record what the tests write; `e2e-fixtures-are-hand-maintained.md` says which are edited by hand.
 
 **Docs**
-- User docs: `docs/explanation/migration-model.md` (a cron job becoming a timer is no longer a decision), `docs/reference/inspector-coverage.md`, `docs/reference/snapshot-schema.md`, `docs/reference/triage-classification.md`
+- User docs: `docs/explanation/migration-model.md` lines 153-154 (a cron job becoming a timer is no longer a decision), `docs/how-to/review-and-refine.md` ("timer unit content" under Review sensitive data), `docs/reference/inspector-coverage.md`, `docs/reference/snapshot-schema.md`, `docs/reference/triage-classification.md`
 - Skills in `process-docs/skills/`: `carried-file-ownership.md`, `codebase-layout.md`, `containerfile-value-quoting.md`, `e2e-fixtures-are-hand-maintained.md`, `etc-systemd-system-ownership.md`, `index.md`, `redaction-owns-the-snapshot-object.md`, `scan-defaults.md`, `service-omission-model.md`, `unit-state-correctness.md`, `web-disposition-contract.md` (§ 1b), `web-ui-direct-request-guard.md`
+
+**driftify,** a separate repo with its own commit: `docs/coverage-detail.md` line 109 ("converted to systemd timers"), and the comment `driftify.py` line 2858 writes into a cron file ("inspectah should convert this to a systemd timer").
 
 ### 9.2 What must keep working
 
 - Cron files are still listed, and still copied by their Configuration Files rows. No `/etc` cron file changes in the export.
 - `flatpak-provision.service` is also a generated unit. `GeneratedNameCollision`, `generated_declined`, `GeneratedSource::FlatpakProvisioning` and `declined_generated` stay for it, and it is still copied before it is enabled.
 - A local timer's file, enable and comments, and its link to its unit row.
-- Secrets in cron commands are still found and redacted.
-- Older snapshots and saved sessions are not converted. The schema version goes up, and the changelog has one entry: `**Breaking:** cron jobs are no longer converted to systemd timers`, saying that they stay in cron, that personal crontabs now go to `/etc/cron.d`, and to re-scan.
+- Secrets in cron files and personal crontabs are still found and redacted.
+- Older snapshots and saved sessions are not converted. The schema version goes up, and the changelog has one entry: `**Breaking:** cron jobs are no longer converted to systemd timers`, saying that they stay in cron, that personal crontabs are now carried, and to re-scan.
 
 ### 9.3 Order
 
-1. **Removal and personal crontabs, in one landing.** Today only the generated timer carries a personal crontab's jobs, so removing it alone would drop them without a word. If the test in § 5 fails, this landing carries the "Not carried" row and Containerfile line instead.
+1. **Removal and personal crontabs, in one landing.** Today only the generated timer carries a personal crontab's jobs, so removing it alone would drop them without a word.
 2. **The page,** with the focus fix in the two existing groups.
 
-Both go in 0.9.1-beta.5.
+Both go in 0.9.1-beta.5. The checks in § 5 run on the first landing.
 
 ## 10. Acceptance
 
-1. An export of the RHEL 10 fixture has no `cron-*` unit file, no `Converted from cron` line, and `etc/cron.d/crontab-appuser` whose job line reads `*/15 * * * * appuser ...`.
-2. On a booted image built from a RHEL 9 and a RHEL 10 host, a job in `cron.d` and one in a personal crontab each run once per scheduled time, as their own user.
-3. A personal crontab with `PATH=`, a comment, an `@daily` job and a `*/15` job keeps all four lines, and only the job lines gain the user.
-4. A personal crontab with one line that is not a job is absent from the export, and both the page and the Containerfile name the line.
-5. A password in a personal crontab's command appears nowhere in the export, the snapshot or `/api/view`.
-6. On the RHEL 10 fixture the page shows 4 cron rows with 1 switch, 2 local timers and a collapsed "From packages" with 17 rows. The sidebar count is 1.
-7. Excluding `cronie` in Packages changes all 4 cron rows to "Nothing runs it" without a reload, and one Undo changes them back.
-8. Choosing to create local users in the image, in Users & Groups, removes the "Runs as `appuser`" line without a reload. Undo brings it back.
-9. "Exclude all" switches off the personal crontab and no Configuration Files row. On a host with no personal crontab the menu is not offered.
-10. Press a switch on this page, in Not carried and in Machine state, then move focus elsewhere before the request settles: focus stays where it was moved.
-11. Global search for `fstrim` opens "From packages" and focuses the row.
-12. The page passes axe, and a keyboard-only pass follows § 7.
-13. A host with Flatpaks and no cron jobs still copies and enables `flatpak-provision.service`.
-14. A search of `crates/` for `GeneratedTimer`, `generated_timer`, `cron_job_excluded` and `cron_to_on_calendar` finds nothing.
+1. An export of the RHEL 10 fixture has no `cron-*` unit file and no `Converted from cron` line. A host with crontabs for `alice` and `bob` gets exactly the lines in § 4.1. A host with none gets no crontab line, file or directory.
+2. The staged copy of a crontab with no credential has the same bytes as the host's, comments, variables and a missing last newline included, and mode `0600`, in both the scan and the refine export. No `tmpfiles.d` line names an owner other than `root`.
+3. An unreadable crontab, and in a fleet one whose text differs between hosts, is absent from the export, and the Containerfile says why. For the unreadable one the page does too.
+4. A password in a personal crontab, in a command or a variable line, appears nowhere in the export, the snapshot or `/api/view`. The crontab is still carried, with the placeholder, and `secrets-review.md` lists it with the advice in § 4.3.
+5. On the RHEL 10 fixture the page shows 4 cron rows with 1 switch, 2 local timers and a collapsed "From packages" with 17 rows. The sidebar count is 1.
+6. Excluding `cronie` in Packages changes all 4 cron rows to "Nothing runs it" without a reload, and one Undo changes them back.
+7. Choosing to create local users in the image, in Users & Groups, removes the "`appuser` is created" line without a reload. Undo brings it back. With an `@reboot` job the line has its second sentence. A crontab for `root` has neither.
+8. "Exclude all" switches off the personal crontabs, `root`'s included, and no Configuration Files row. On a host with no personal crontab the menu is not offered.
+9. Press a switch on this page, in Not carried and in Machine state, then move focus elsewhere before the request settles: focus stays where it was moved.
+10. Global search for `fstrim` opens "From packages" and focuses the row.
+11. The page passes axe, and a keyboard-only pass follows § 7.
+12. A host with Flatpaks and no cron jobs still copies and enables `flatpak-provision.service`.
+13. A search of `crates/` for `GeneratedTimer`, `generated_timer`, `cron_job_excluded` and `cron_to_on_calendar` finds nothing.
+14. The checks in § 5 pass on RHEL 9 and RHEL 10.
 
 ## 11. Later
 
