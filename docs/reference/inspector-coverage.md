@@ -667,9 +667,28 @@ Compose files get two passes. The compose scrubber rewrites credentials by its o
   secret podman holds. For any other program `--secret` is redacted. Known
   limit: the program in the container is not told from podman, so its own
   secret in `podman run IMAGE --secret ...` or `podman exec` is not
-  redacted. Another: in an argument with a quote partway through and a
-  space or separator right after that quote (`MAPLE" RIVER"`), the part
-  from the quote on is not redacted.
+  redacted.
+- **Where a flag's argument ends**: a string that ends right after the flag,
+  as in `"agent --password " + pw`, stays as written: the flag has no
+  argument there. `&&` or `||` ends an argument, and so does `;`, `)`, `&`
+  or `|` right after a quoted one. Known limits, where part or all of a
+  password is not redacted:
+  - Punctuation that ends an unquoted password, as the comma in
+    `--password Birch9,`, stays while the rest is replaced: it cannot be
+    told from the list or sentence around it.
+  - In an argument with a quote partway through and a space or separator
+    right after that quote (`MAPLE" RIVER"`), the part from the quote on
+    stays.
+  - A quoted password that starts with a space or with one of `,` `:` `;`
+    `)` `]` `}` `+` `.` `%` `&` `|` stays when a quote of the same kind
+    earlier on the line has no pair. An apostrophe between two letters does
+    not count.
+  - A password in a string added to the one with the flag
+    (`"--password " + "Birch9"`) stays.
+
+  One limit is the other way: a single `;`, `&` or `|` in an unquoted
+  argument is read as part of the password, as it is in a unit's
+  `ExecStart=`, so `--password x;ls` loses `;ls` in a shell script.
 - **Manifests**: a language-package manifest is searched for registry URLs,
   the vendor credentials in the table and credential flags, so the password
   in a `package.json` script is redacted. Its other keys, such as

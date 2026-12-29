@@ -785,11 +785,24 @@ to the hash patterns, which name it a hash and keep its quotes.
 ends where the word ends, not at the next space: `\S+` took the `"` and `,`
 after the last word of a quoted command and left broken JSON. A quote after
 the argument belongs to the text around it unless a word character follows
-(`WORD_ARGUMENT`). A list item is a pattern for each way to quote it
+(`WORD_ARGUMENT`). `;`, `)`, `&` or `|` right after a quoted argument ends
+it, and `&&` or `||` ends any; one alone inside an unquoted word is part of
+it, since in a unit's `ExecStart=` it is part of the password. Punctuation
+that ends an unquoted password (`--password x,`) stays, since a list or a
+sentence ends a word the same way. A list item is a pattern for each way to quote it
 (`flag_in_list`), with the quotes outside the secret, and all of them go
 through `is_flag_value`, so an exception holds in a list as it does in a
 command. The generic key pattern still takes `\S+` after `=`, so
 `sh -c "agent --password=x"` loses its closing quote.
+
+**A quote right after a flag is told by what is before it.** In
+`"agent --password " + pw` it closes a string, and a placeholder there
+removes the variable from a working script; in `--password ',"x'` it opens
+the password. The text after it can be the same in both, so do not judge by
+that alone: `closes_a_string` asks whether that kind of quote, at that level
+of escaping, is open at the flag. When the line is too long to tell, the
+quote opens an argument, because a missed credential ships and a wrong
+placeholder is seen in the review.
 
 **A manifest takes the flag patterns and no key pattern**
 (`redact_scrubbed_manifest`). A `package.json` script is a command, while
