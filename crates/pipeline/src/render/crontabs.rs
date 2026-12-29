@@ -7,7 +7,7 @@
 
 use std::collections::BTreeMap;
 use std::io::Write;
-use std::os::unix::fs::OpenOptionsExt;
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::Path;
 
 use inspectah_core::snapshot::InspectionSnapshot;
@@ -143,12 +143,15 @@ pub fn write_crontabs(snap: &InspectionSnapshot, out: &Path) -> std::io::Result<
     let mut conf = String::new();
     for (user, text) in &plan.carried {
         let image_path = format!("{IMAGE_DIR}/{user}");
-        std::fs::OpenOptions::new()
+        let mut file = std::fs::OpenOptions::new()
             .write(true)
             .create_new(true)
             .mode(CRONTAB_MODE)
-            .open(staged(&image_path))?
-            .write_all(text.as_bytes())?;
+            .open(staged(&image_path))?;
+        // Created with the mode, so the text is never readable by others,
+        // and set to it, because the umask can narrow a create mode.
+        file.set_permissions(std::fs::Permissions::from_mode(CRONTAB_MODE))?;
+        file.write_all(text.as_bytes())?;
         conf.push_str(&format!(
             "C {} {CRONTAB_MODE:04o} root root - {image_path}\n",
             spool_path(user)
@@ -165,7 +168,6 @@ pub fn write_crontabs(snap: &InspectionSnapshot, out: &Path) -> std::io::Result<
 mod tests {
     use super::*;
     use inspectah_core::types::scheduled::{CronJob, Crontab, ScheduledTaskSection};
-    use std::os::unix::fs::PermissionsExt;
 
     fn host(jobs: Vec<CronJob>) -> InspectionSnapshot {
         let mut snap = InspectionSnapshot::new();
