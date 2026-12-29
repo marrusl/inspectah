@@ -686,6 +686,8 @@ Compose files get two passes. The compose scrubber rewrites credentials by its o
     `f` or `rb`.
   - A password in a string added to the one with the flag
     (`"--password " + "Birch9"`) stays.
+  - In a unit's `ExecStart=`, an unquoted value that starts with `&&` or
+    `||` stays as it is.
 
   One limit is the other way: a single `;`, `&` or `|` in an unquoted
   argument is read as part of the password, as it is in a unit's
