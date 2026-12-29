@@ -1163,11 +1163,14 @@ fn what_is_no_credential_after_a_flag_is_left_alone() {
         // A switch, and a flag that takes a key's id.
         "systemctl --no-ask-password restart web",
         "cryptsetup open --test-passphrase /dev/sdb1",
+        "cryptsetup luksFormat --verify-passphrase /dev/sdb1",
+        "mysql --skip-password inventory -e 'SELECT 1'",
         "gpg --batch --export-secret-key 0123ABCD",
         // The value is filled in elsewhere.
         "agent --password \"$PW\"",
         "agent --password {{ agent_pw }}",
         "agent --password {agent_pw}",
+        "agent --password {agent.pw-2} --token <api-token> --secret {}",
         "usage: agent [--password <password>] [--db-password DB_PASSWORD]",
         "  --password PASSWORD  the password",
         // A sentence.
@@ -1178,6 +1181,8 @@ fn what_is_no_credential_after_a_flag_is_left_alone() {
         "agent --password > /var/log/agent.log",
         "-password   optional   pam_gnome_keyring.so use_authtok",
         "-password   [success=1 default=ignore]   pam_x.so",
+        "  -password optional pam_gnome_keyring.so use_authtok",
+        "auth required pam_x.so\n \t-password\t[success=1 default=ignore] pam_x.so",
         // The next flag in a list, and list items as in a command.
         "args: [\"--password\", \"--verbose\"]",
         "command: [\"psql\", \"--no-password\", \"appdb\"]",
@@ -1392,6 +1397,13 @@ fn a_flag_placeholder_covers_the_argument_alone() {
         (
             r#"{"a":"agent --password \"CEDAR\\\"9\"MAPLE","b":"c"}"#,
             r#"{"a":"agent --password @","b":"c"}"#,
+        ),
+        // Braces and angles around what is no plain name.
+        ("agent --password {CEDAR9!Oak} -v", "agent --password @ -v"),
+        ("agent --password <CEDAR9!Oak> -v", "agent --password @ -v"),
+        (
+            r#"["--password", "{CEDAR9!Oak}"]"#,
+            r#"["--password", "@"]"#,
         ),
     ] {
         let (text, names) = redacted("/etc/myapp/start.sh", input);

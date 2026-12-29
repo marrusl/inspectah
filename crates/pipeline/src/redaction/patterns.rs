@@ -1084,18 +1084,20 @@ pub(crate) fn is_quadlet_secret_name(content: &str, whole: Range<usize>, path: &
 }
 
 /// Flags that end in a credential word and take something else:
-/// cryptsetup's `--test-passphrase`, a switch, and the gpg commands that
-/// take a key's id.
+/// cryptsetup's `--test-passphrase` and `--verify-passphrase`, which are
+/// switches, and the gpg commands that take a key's id.
 const OTHER_FLAGS: &[&str] = &[
     "--test-passphrase",
+    "--verify-passphrase",
     "--delete-secret-key",
     "--export-secret-key",
     "--list-secret-key",
 ];
 
 /// The words that open a switch turning a credential off
-/// (`systemctl --no-ask-password`, `createuser --no-password`).
-const OFF_PREFIXES: &[&str] = &["--no-", "--without-"];
+/// (`systemctl --no-ask-password`, `createuser --no-password`,
+/// `mysql --skip-password`).
+const OFF_PREFIXES: &[&str] = &["--no-", "--without-", "--skip-"];
 
 /// PAM's control words (pam.conf(5)); a control can be a `[...]` list too.
 const PAM_CONTROLS: &[&str] = &[
@@ -1114,14 +1116,17 @@ const PAM_CONTROLS: &[&str] = &[
 /// module may be missing (`-password optional pam_x.so`).
 fn takes_no_credential(content: &str, flag: Range<usize>, value: &str) -> bool {
     let name = &content[flag.clone()];
-    let before = content[..flag.start].bytes().next_back();
-    let opens_line = matches!(before, None | Some(b'\n'));
-    let is_shell_default = before == Some(b':') && !name.starts_with("--");
+    let before = &content[..flag.start];
+    let opens_line = || {
+        let before = before.trim_end_matches([' ', '\t']);
+        before.is_empty() || before.ends_with('\n')
+    };
+    let is_shell_default = before.ends_with(':') && !name.starts_with("--");
     is_shell_default
         || OTHER_FLAGS.contains(&name)
         || OFF_PREFIXES.iter().any(|off| name.starts_with(off))
         || (name == "-password"
-            && opens_line
+            && opens_line()
             && (value.starts_with('[') || PAM_CONTROLS.contains(&value)))
 }
 
@@ -1132,10 +1137,12 @@ const PROSE_WORDS: &[&str] = &[
     "option", "or", "to", "was", "when", "will", "with",
 ];
 
-/// Whether `value`, a bare word after `flag`, stands for a value or is
-/// other text: punctuation alone, which is shell syntax or a mask
-/// (`--password | --user)`, `--password ***`); a template's or a usage
-/// text's slot (`{{ pw }}`, `{pw}`, `<password>`); the flag's own name in
+/// Whether `value`, a bare word or a list item after `flag`, stands for a
+/// value or is other text: punctuation alone, which is shell syntax or a
+/// mask (`--password ***`); a template's or a usage text's slot (`{{ pw }}`,
+/// `{pw}`, `<password>`), whose braces or angles hold a plain name (known
+/// limit: a password that is a plain name in them ships, where
+/// `{Cedar9!Oak}` does not); the flag's own name in
 /// upper case, as usage text spells its argument (`--db-password
 /// PASSWORD`); or one of [`PROSE_WORDS`].
 fn stands_for_a_value(flag: &str, value: &str) -> bool {
@@ -1148,10 +1155,18 @@ fn stands_for_a_value(flag: &str, value: &str) -> bool {
                 .strip_suffix(&word)
                 .is_some_and(|rest| rest.ends_with('-'))
     };
+    let is_slot = |open: char, close: char| {
+        word.strip_prefix(open)
+            .and_then(|word| word.strip_suffix(close))
+            .is_some_and(|name| {
+                name.chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'))
+            })
+    };
     value.bytes().all(|b| b"|&;<>()#:=*".contains(&b))
         || value.starts_with("{{")
-        || (word.starts_with('<') && word.ends_with('>'))
-        || (word.starts_with('{') && word.ends_with('}'))
+        || is_slot('<', '>')
+        || is_slot('{', '}')
         || is_own_name()
         || PROSE_WORDS.contains(&word)
 }
