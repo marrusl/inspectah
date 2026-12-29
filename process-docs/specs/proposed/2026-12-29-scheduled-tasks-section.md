@@ -86,14 +86,12 @@ The first match wins.
 | Cron file the scan did not collect | (Not carried) The scan could not collect this file. |
 | Personal crontab that cannot be carried | (Not carried) plus one reason from § 4.2 |
 | Personal crontab switched off | Left out. Turn this on to carry its jobs. |
-| Copied, but `cronie` is certainly not in the image: neither the base image nor `export_installs.possible` has it | (Nothing runs it) It is copied, but the image does not install `cronie`. |
+| Copied, but `cronie` is certainly not in the image: neither the base image nor `export_installs.possible` has it, and the dependency data is complete (`every_installed_package_has_a_closure`) | (Nothing runs it) It is copied, but the image does not install `cronie`. |
 | Copied, but the export disables or masks `crond.service` | (Nothing runs it) It is copied, but `crond.service` is not enabled in the image. |
 | Cron file, copied | Copied to the image, where cron runs it as it does on this host. |
 | Personal crontab, copied | Copied to the image as `{user}`'s crontab. Cron runs its jobs as `{user}`. |
 
-A "Nothing runs it" row links to the `cronie` row in Packages or the `crond.service` row in Systemd units, when there is one. A `crond.service` with no planned command is the normal case and counts as enabled.
-
-**Two limits.** An included `cronie` that the export cannot install by itself counts as installed here; Packages already warns about it. For a script directory such as `/etc/cron.daily`, the page does not check that the image has what launches it (`0hourly`, anacron).
+A "Nothing runs it" row links to the `cronie` row in Packages or the `crond.service` row in Systemd units, when there is one. **Four limits.** An included `cronie` that the export cannot install by itself counts as installed here; Packages already warns about it. When the dependency data is incomplete, nothing proves that `cronie` is absent, so the row shows the ordinary "Copied" text. A `crond.service` with no planned command means only that the export does not change it: the page takes the base image to enable it, as the RHEL and CentOS Stream packages do, but a custom base image could ship it disabled. For a script directory such as `/etc/cron.daily`, the page does not check that the image has what launches it (`0hourly`, anacron).
 
 **When the user is not in the image yet.** By default the export creates local users at provisioning, not in the image. While Users & Groups does that, a row that cron runs gets one more line for each such user its jobs name, in `cron.d` files as well as personal crontabs, with a link to Users & Groups:
 
@@ -158,17 +156,19 @@ The local timer comments and the at job FIXME stay, with "Convert to systemd tim
 | `name_refused` | inspectah does not write the user name `{user}` into a build file. Add this crontab to the image yourself. |
 | `hosts_differ` (fleet only) | The hosts have different crontabs for `{user}`. |
 
-`unreadable` covers a failed read, a file over 1 MB and text that is not UTF-8. `name_refused` is a name `AccountName` rejects, such as `alice@example.com`.
-
-`not_accepted` keeps the export from turning a file cron refuses into a valid one. It covers a path that is not a regular file, checked without following a symlink; a mode with an execute bit, or a write bit for group or others; and the wrong owner. `root`'s crontab must be owned by `root`. Any other is refused when `/etc/passwd` gives its owner's uid only to other names, and that uid is not `root`'s. A directory user's crontab, whose uid is not in `/etc/passwd`, is carried.
-
 Each one gets a line under Scheduled Tasks, for someone who never opens refine: `# FIXME: the crontab of appuser is not carried: the scan could not read it`. One the operator switched off gets no line.
+
+`unreadable` covers a failed read, a file over 1 MB and text that is not UTF-8. `name_refused` is a name `AccountName` rejects, such as `alice@example.com`. `not_accepted` keeps the export from turning a file cron refuses into a valid one. It uses cron's own check, so a crontab is carried only when all of these hold:
+
+- **File:** `lstat` says it is a regular file with one hard link, and `(mode & 07533) == 0400`. A symlink is refused, although cron follows some.
+- **Owner, when the file's user is in the host's `/etc/passwd`:** uid 0 or that user's uid, nothing else.
+- **Owner, when the file's user is not there** (a directory user): any uid except one that `/etc/passwd` gives to another account that is not `root`. The scan cannot look the user's uid up, so this trusts the directory.
 
 ### 4.3 A crontab that holds a credential
 
 Today only the job commands are redacted, in the generated units, and the crontab's text is not in the snapshot. Now the whole text is, so a normal or `--preserve` scan redacts all of it, variable lines included, under `/var/spool/cron/<user>`. A `--no-redaction` scan keeps it, by design, everywhere the text goes.
 
-Cron reads a variable's value to the end of its line, so `value_runs_to_line_end` (`pipeline/src/redaction/patterns.rs`) also covers `/etc/crontab`, `/etc/cron.d/*` and personal crontabs: `PASSWORD=alpha bravo` loses both words. The rule applies only to a key that opens its line. A job line opens with its schedule, so it is not affected.
+Cron reads a variable's value to the end of its line, so `value_runs_to_line_end` (`pipeline/src/redaction/patterns.rs`) also covers `/etc/crontab`, `/etc/cron.d/*` and personal crontabs: `PASSWORD=alpha bravo` loses both words. The rule applies only to a key that opens its line. A job line opens with its schedule, so it is not affected. One limit: cron also accepts a quoted variable name, and no redaction rule matches `"PASSWORD"=alpha bravo`, so that password stays in the text.
 
 The crontab is then treated as a configuration file is: it stays included, the export carries the placeholder in place of the password, and the job line on the page shows that placeholder. An unresolved hint shows the existing `unresolved_redaction_hint` label and sentence. The Containerfile gets no line of its own for either. `secrets-review.md` lists the crontab with one new advice line:
 
@@ -176,7 +176,7 @@ The crontab is then treated as a configuration file is: it stays included, the e
 
 ### 4.4 User docs
 
-`docs/how-to/review-and-refine.md` gets a section, "Review scheduled tasks", that says what the page leaves out. A machine that already has a crontab for the user keeps its own, so a changed one in a later image does not reach it. Rolling back, or switching a crontab off in a later image, does not remove one already on the machine. A crontab the user deletes comes back at the next boot. A job with a placeholder still runs on schedule, so put the real value in, or remove the job, first. Custom SELinux login mappings (§ 4) and the launcher of a script directory (§ 3.1) are the operator's to check. `docs/reference/output-artifacts.md` lists the two new paths.
+`docs/how-to/review-and-refine.md` gets a section, "Review scheduled tasks", that says what the page leaves out. A machine that already has a crontab for the user keeps its own, so a changed one in a later image does not reach it. Rolling back, or switching a crontab off in a later image, does not remove one already on the machine. A crontab the user deletes comes back at the next boot. A job with a placeholder still runs on schedule, so put the real value in, or remove the job, first. Custom SELinux login mappings (§ 4), a password under a quoted variable name (§ 4.3) and the launcher of a script directory (§ 3.1) are the operator's to check. `docs/reference/output-artifacts.md` lists the two new paths.
 
 ## 5. Still to check on a real host
 
@@ -184,10 +184,10 @@ Measured on both releases with hand-written files: jobs run as the right user, a
 
 | Check | If it fails |
 |---|---|
-| An image built from inspectah's own export, with `cronie` installed by `dnf` in that build, runs a crontab for `root` and for an ordinary user, each job once per scheduled time. Record that SELinux is enforcing, the copied file's label, and that the copy happens before crond starts. The ordinary user can run `crontab -l` and `crontab -e`. | Fix before release |
+| An image built from inspectah's own export, with `cronie` installed by `dnf` in that build, runs a crontab for `root` and for an ordinary user, each job once per scheduled time. Record that SELinux is enforcing, that the copied file's label is `user_cron_spool_t`, the job's own context (`id -Z` run as a job), and that the copy happens before crond starts. The ordinary user can run `crontab -l` and `crontab -e`. | Fix before release |
 | On that image, a script in `/etc/cron.daily` runs | Fix before release |
 | With the source at `0600` in the image, the copy still happens and an ordinary user cannot read the source | Fix before release. Do not fall back to `0644`. |
-| A converted machine that already has a crontab for the user keeps its content, and its jobs run once | Fix before release |
+| A converted machine that already has a crontab for the user keeps its content, and its jobs run once. After an upgrade and a rollback, the crontab is still there and its jobs still run once. | Fix before release |
 | A machine with no `/var/spool/cron`, switched to an image that has `cronie` and a crontab: jobs run, `crontab -e` works, and the directory is `0700 root root` | Add `d /var/spool/cron 0700 root root -` as the first line of `inspectah-crontabs.conf` |
 | An `@reboot` job in a personal crontab runs in the same boot when the user exists before crond starts, and at the next boot when the user is created later (read in cronie's source, measured only for `/etc/cron.d`) | Fix before release. A failure caused by ordering is a bug. |
 
@@ -231,7 +231,7 @@ Measured on both releases with hand-written files: jobs run as the right user, a
 
 The server reads `jobs[]` from text already in the snapshot: the crontab's own, or the cron file's in its Configuration Files entry. No job is stored or redacted twice.
 
-The server works out each outcome from the export as it stands: the stager's writes, `export_installs` and the base package list for `cronie`, the unit plan's `planned` commands for `crond.service` and its `declined` enables for local timers, and the local users with their delivery. Outcomes are tagged enums in `crates/core`, with their sentences in both copies of `en.json`. The intro, group names and group line go in `sectionText.ts`.
+The server works out each outcome from the export as it stands: the stager's writes, the base package list, `export_installs` and `every_installed_package_has_a_closure` for `cronie`, the unit plan's `planned` commands for `crond.service` and its `declined` enables for local timers, and the local users with their delivery. Outcomes are tagged enums in `crates/core`, with their sentences in both copies of `en.json`. The intro, group names and group line go in `sectionText.ts`.
 
 ## 9. Removing the conversion
 
@@ -289,10 +289,10 @@ Both go in 0.9.1-beta.5. The checks in § 5 run on the first landing.
 
 1. An export of the RHEL 10 fixture has no `cron-*` unit file and no `Converted from cron` line. A host with crontabs for `alice` and `bob` gets exactly the lines in § 4.1. A host with none, or with every one switched off, gets no crontab line, file or directory.
 2. The staged copy of a crontab with no credential has the same bytes as the host's, comments, variables and a missing last newline included, and mode `0600`, in both the scan and the refine export. No `tmpfiles.d` line names an owner other than `root`.
-3. For each § 4.2 reason the crontab is absent from the export, and the Containerfile says why; on a single host the page does too. Cases: a failed read, a file over 1 MB, text that is not UTF-8, a refused name, a symlink, a group-writable file, `root`'s crontab owned by `alice`, `alice`'s owned by `bob`, and in a fleet two hosts' texts that differ. One owned by a uid that is not in `/etc/passwd` is carried.
-4. In a normal and in a `--preserve` scan, a password in a personal crontab, in a command or a variable line, appears nowhere in the export, the snapshot, `/api/snapshot/sections` or `/api/view`. The crontab is still carried, with the placeholder, and `secrets-review.md` lists it with the advice in § 4.3. `PASSWORD=alpha bravo` loses both words there, in `/etc/crontab` and in `/etc/cron.d`, and a job line keeps the rest of its command. A `--no-redaction` scan keeps the text.
+3. For each § 4.2 reason the crontab is absent from the export, and the Containerfile says why; on a single host the page does too. Cases: a failed read, a file over 1 MB, text that is not UTF-8, a refused name, a symlink, a file with two hard links, modes `0000`, `4600` and `0620`, `root`'s crontab owned by `alice`, `alice`'s owned by `bob` or by a uid in no `/etc/passwd` entry, a directory user's owned by `alice`, and in a fleet two hosts' texts that differ. `alice`'s crontab owned by `root` is carried, and so is a directory user's own, whose uid is in no `/etc/passwd` entry.
+4. In a normal and in a `--preserve` scan, a password in a personal crontab, in a command or a variable line with an unquoted name, appears nowhere in the export, the snapshot, `/api/snapshot/sections` or `/api/view`. The crontab is still carried, with the placeholder, and `secrets-review.md` lists it with the advice in § 4.3. `PASSWORD=alpha bravo` loses both words there, in `/etc/crontab` and in `/etc/cron.d`, and a job line keeps the rest of its command. A `--no-redaction` scan keeps the text.
 5. On the RHEL 10 fixture the page shows 4 cron rows with 1 switch, 2 at jobs, one of them by its file path with the "no command" text, 2 local timers and a collapsed "From packages" with 17 rows. The sidebar count is 1.
-6. Excluding `cronie` in Packages changes all 4 cron rows to "Nothing runs it" without a reload, and one Undo changes them back. An export that disables or masks `crond.service` gives the same label; one with no command for it does not. A cron file that is left out, or was not collected, says that in each case.
+6. Excluding `cronie` in Packages changes all 4 cron rows to "Nothing runs it" without a reload, and one Undo changes them back. The fixture's dependency data is complete; with the `dep_closures` entry of another included package removed, excluding `cronie` makes no row say "Nothing runs it". An export that disables or masks `crond.service` gives the same label; one that writes no command for it does not. A cron file that is left out, or was not collected, says that in each case.
 7. Each local timer outcome in § 3.2 shows for its case, and the earlier one wins when two apply. Excluding the `.service` file of an enabled timer gives the "enable declined" text.
 8. Choosing to create local users in the image, in Users & Groups, removes the "`appuser` is created" line without a reload. Undo brings it back. With an `@reboot` job the line has its second sentence. A crontab for `root` has neither.
 9. "Exclude all" switches off the personal crontabs, `root`'s included, and no Configuration Files row. On a host with no personal crontab the menu is not offered. `SetInclude` on a `CronJob` with an `/etc` path is refused.
