@@ -677,9 +677,11 @@ INI-style file a value is the rest of its line, so `\S+` shipped `bravo`
 from `password=alpha bravo`. The last pattern takes a credential key
 that opens its line to the end of the line, and only in a file whose
 name says INI (`value_runs_to_line_end`: `.ini`, `.cnf`, `.cfg`, `.conf`,
-`.repo`, `.properties`, `.nmconnection`, `.env`; not `nsswitch.conf`,
-whose `passwd:` names a database) or that cron reads as a crontab
-(`/etc/crontab`, `/etc/cron.d/*`, `/var/spool/cron/*`): cron gives a
+`.repo`, `.properties`, `.nmconnection`, `.env`) or that cron reads as a
+crontab (`/etc/crontab`, `/etc/cron.d/*`, `/var/spool/cron/*`). In
+`nsswitch.conf`, `user-nsswitch.conf` and rpm's copies of them, only a
+`passwd:` that opens its line is spared, by this pattern and the other
+key patterns (`is_nss_passwd_key`): it names a database. Cron gives a
 variable the rest of its line, and a job line opens with its schedule, so
 its command keeps what follows a value. The crontab test wants the host
 path with its leading `/`: a job's command scanned alone, under a path
