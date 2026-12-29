@@ -1141,6 +1141,7 @@ fn no_registry_login_survives() {
 /// finding.
 #[test]
 fn what_is_no_credential_after_a_flag_is_left_alone() {
+    let mut failures = Vec::new();
     for text in [
         "ExecStart=/usr/bin/agent --password-file /etc/agent/pw",
         "ExecStart=/usr/bin/agent --password-stdin",
@@ -1177,17 +1178,28 @@ fn what_is_no_credential_after_a_flag_is_left_alone() {
         "agent --password > /var/log/agent.log",
         "-password   optional   pam_gnome_keyring.so use_authtok",
         "-password   [success=1 default=ignore]   pam_x.so",
-        // The next flag in a list.
+        // The next flag in a list, and list items as in a command.
         "args: [\"--password\", \"--verbose\"]",
+        "command: [\"psql\", \"--no-password\", \"appdb\"]",
+        "subprocess.run([\"systemctl\", \"--no-ask-password\", \"restart\", \"sshd\"])",
+        "command: ['podman', 'run', '--secret', 'db', 'web']",
+        "{\"cmd\": \"[\\\"podman\\\", \\\"run\\\", \\\"--secret\\\", \\\"db\\\"]\"}",
+        "args: [\"--password\", \"$PW\", \"--token\", \"{{ token }}\"]",
+        "args: [\"--password\", \"\", \"web\"]",
+        // Neighbors that are no list of arguments.
+        "{\"ask\":\"read --password\",\"test\":\"jest\"}",
+        "{\"flag\":\"--password\",\"name\":\"web\"}",
+        "{\"ask\":\"read --password \",\"test\":\"jest\"}",
         // The credential word is no flag's end, or no flag.
         "${prompt:-Password for the disk}",
     ] {
         let text = format!("{text}\n");
-        assert_eq!(
-            redacted("/etc/myapp/start.sh", &text),
-            (text.clone(), Vec::new())
-        );
+        let (after, names) = redacted("/etc/myapp/start.sh", &text);
+        if after != text || !names.is_empty() {
+            failures.push(format!("{text}  gave {after}  with {names:?}"));
+        }
     }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
 /// The text left around a flag's credential, and the name of its finding.
@@ -1209,7 +1221,7 @@ fn a_flag_keeps_its_command_when_its_credential_goes() {
         ),
         (
             "command: [\"agent\", \"--password\", \"hunter2\", \"-v\"]".to_string(),
-            "command: [\"agent\", \"--password\", REDACTED_PASSWORD_1 \"-v\"]",
+            "command: [\"agent\", \"--password\", \"REDACTED_PASSWORD_1\", \"-v\"]",
             "password",
         ),
         (
@@ -1284,6 +1296,115 @@ fn a_flag_keeps_its_command_when_its_credential_goes() {
         assert_eq!(text, want, "{input}");
         assert_eq!(names, [name], "{input}");
     }
+}
+
+/// The placeholder covers a flag's argument, all of it, and nothing around
+/// it: the quotes of a list item or of the command the flag is in stay, and
+/// so does what follows the argument. `CEDAR` and `MAPLE` mark the parts of
+/// each credential.
+#[test]
+fn a_flag_placeholder_covers_the_argument_alone() {
+    const PW: &str = "REDACTED_PASSWORD_1";
+    let mut failures = Vec::new();
+    for (input, want) in [
+        // List items, in each quoting.
+        (
+            r#"["agent", "--password", "CEDAR9 MAPLE9", "-v"]"#,
+            r#"["agent", "--password", "@", "-v"]"#,
+        ),
+        (
+            r#"["agent","--password","CEDAR\"MAPLE, x"]"#,
+            r#"["agent","--password","@"]"#,
+        ),
+        (
+            "['agent', '--password', 'CEDAR''MAPLE', '-v']",
+            "['agent', '--password', '@', '-v']",
+        ),
+        ("['--password', '$CEDAR']", "['--password', '@']"),
+        (
+            r#"{"cmd": "[\"--password\", \"CEDAR9 MAPLE\", \"-v\"]"}"#,
+            r#"{"cmd": "[\"--password\", \"@\", \"-v\"]"}"#,
+        ),
+        // The last word of a quoted command.
+        (
+            r#"sh -c "agent --password CEDAR""#,
+            r#"sh -c "agent --password @""#,
+        ),
+        (
+            r#"["sh", "-c", "agent --password CEDAR", "-v"]"#,
+            r#"["sh", "-c", "agent --password @", "-v"]"#,
+        ),
+        (
+            r#"{"a":"agent --password CEDAR","b":"c"}"#,
+            r#"{"a":"agent --password @","b":"c"}"#,
+        ),
+        (
+            r#"{"a":"agent --password \"CEDAR MAPLE\"","b":"c"}"#,
+            r#"{"a":"agent --password @","b":"c"}"#,
+        ),
+        (
+            r#"{"a":"sh -c \"agent --password CEDAR\"","b":"c"}"#,
+            r#"{"a":"sh -c \"agent --password @\"","b":"c"}"#,
+        ),
+        (
+            "bash -c 'agent --password \"CEDAR MAPLE\"' x",
+            "bash -c 'agent --password @' x",
+        ),
+        // What a shell ends a word at.
+        ("agent --password CEDAR; ls", "agent --password @; ls"),
+        ("x=$(agent --password CEDAR)", "x=$(agent --password @)"),
+        ("x=`agent --password CEDAR`", "x=`agent --password @`"),
+        (
+            "agent --password CEDAR\\\n  -v",
+            "agent --password @\\\n  -v",
+        ),
+        (
+            "{run: agent --password CEDAR, n: 1}",
+            "{run: agent --password @, n: 1}",
+        ),
+        // Escaped whitespace, and quotes inside a word.
+        (r"agent --password CEDAR\ MAPLE -v", "agent --password @ -v"),
+        (
+            "agent --password CEDAR\\ \\\tMAPLE -v",
+            "agent --password @ -v",
+        ),
+        (
+            r#"{"a":"agent --password CEDAR\\ MAPLE","b":"c"}"#,
+            r#"{"a":"agent --password @","b":"c"}"#,
+        ),
+        ("agent --passphrase=CEDAR\\ MAPLE", "agent --passphrase=@"),
+        (
+            r#"agent --password CEDAR"MAPLE 9" -v"#,
+            "agent --password @ -v",
+        ),
+        (
+            r"agent --password 'CEDAR'\''MAPLE 9' -v",
+            "agent --password @ -v",
+        ),
+        (
+            "agent --password CEDAR;&|MAPLE'9 -v",
+            "agent --password @ -v",
+        ),
+        (
+            r#"agent --password "CEDAR 9",MAPLE:'MAPLE 9' -v"#,
+            "agent --password @ -v",
+        ),
+        (
+            r#"{"a":"agent --password \"CEDAR\\\"9\"MAPLE","b":"c"}"#,
+            r#"{"a":"agent --password @","b":"c"}"#,
+        ),
+    ] {
+        let (text, names) = redacted("/etc/myapp/start.sh", input);
+        if text != want.replace('@', PW) || names != ["password"] {
+            failures.push(format!("{input}\n  gave {text}\n  with {names:?}"));
+        }
+        for part in ["CEDAR", "MAPLE"] {
+            if text.contains(part) {
+                failures.push(format!("{input}\n  kept {part}"));
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
 /// A registry login outside a JSON file, and a login file held in base64

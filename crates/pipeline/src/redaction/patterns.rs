@@ -150,25 +150,50 @@ const GENERIC_CREDENTIAL: &str = concat!(
     r")[ \t]*[=:][ \t]*(?P<secret>\S+)"
 );
 
-/// The credential flag pattern's source; see its entry in [`PATTERNS`]. The
-/// flag ends in one of [`flag_credential_keys`], each `_` of which a flag
-/// may write as `-`, or in `passphrase`, which is no key of the generic
-/// pattern: dracut's `ask_passphrase=1` is a setting.
-static CREDENTIAL_FLAG: LazyLock<String> = LazyLock::new(|| {
+/// A flag named for a credential, as a regex: it ends in one of
+/// [`flag_credential_keys`], each `_` of which a flag may write as `-`, or
+/// in `passphrase`, which is no key of the generic pattern: dracut's
+/// `ask_passphrase=1` is a setting.
+static FLAG_NAME: LazyLock<String> = LazyLock::new(|| {
     let keys = flag_credential_keys!().replace('_', r"[_\-]");
-    format!(
-        r#"(?i)(?:^|[^A-Za-z0-9_\-])(?P<{FLAG_GROUP}>--?(?:[a-z0-9_\-]*[_\-])?(?:{keys}|passphrase))(?:[ \t]+|=|(?P<{LIST_GROUP}>\\*["'][ \t]*,[ \t]*))(?P<{SECRET_GROUP}>\\+"(?:[^"\\\r\n]|\\+[^"\\\r\n])+(?:\\*")?\S*|"(?:[^"\\\r\n]|\\[^\r\n]?)+"?\S*|'(?:[^'\r\n]|'')+'?\S*|\S+)"#
-    )
+    format!(r"(?P<{FLAG_GROUP}>--?(?:[a-z0-9_\-]*[_\-])?(?:{keys}|passphrase))")
 });
 
-/// Name of the capture group holding the flag of [`CREDENTIAL_FLAG`], its
-/// dashes included.
+/// Name of the capture group holding the flag of a [`credential_flag`]
+/// pattern, its dashes included.
 const FLAG_GROUP: &str = "flag";
 
-/// Name of the capture group holding what is between a flag and its
-/// argument in a list of quoted words (`["--token", "x"]`), where that is
-/// how [`CREDENTIAL_FLAG`] found them.
-const LIST_GROUP: &str = "list";
+/// A character that goes on a word after a quote inside it. Any other
+/// character there says that the quote closed a string the word is in:
+/// `"agent --password x", "-v"`.
+const AFTER_QUOTE: &str = r#"(?:[^\s"'\\;)&|`,:\]}>]|\\+(?:[ \t]|[^\s"'\\]))"#;
+
+/// The argument after a flag and a space or `=`, as a regex: one word of a
+/// command, quoted whole, in part or not at all, its escaped spaces
+/// included. The quotes that open it are part of it. A quote that closes a
+/// string the whole command is in is not, nor is what ends a word in a
+/// shell or a list (`;`, `)`, `&`, `|`, a backtick, `,`) at the word's end.
+///
+/// Known limits: a quote inside a word with a space or a separator right
+/// after it (`MAPLE" RIVER"`, `MAPLE":RIVER"`) reads as the end of such a
+/// string, so ` RIVER"` stays. A line break escaped in a JSON string reads
+/// as part of the word, so the next line's first word goes with it.
+static WORD_ARGUMENT: LazyLock<String> = LazyLock::new(|| {
+    // The argument opened by a quote, to the next of the same kind.
+    let quoted = [
+        r#"\\+"(?:[^"\\\r\n]|\\+[^"\\\r\n])+(?:\\+")?"#,
+        r#""(?:[^"\\\r\n]|\\[^\r\n]?)+"?"#,
+        r"'(?:[^'\r\n]|'')+'?",
+    ]
+    .join("|");
+    // A quote inside a word, and what it opens if the line closes it.
+    let inner = r#"(?:[^"'\\\r\n]|\\+[^"'\\\r\n])*"#;
+    let quoted_part = format!(
+        r#"(?:\\*["'])*(?:"{AFTER_QUOTE}{inner}"|\\+"{AFTER_QUOTE}{inner}\\+"|\\*'{AFTER_QUOTE}{inner}'|\\*["']{AFTER_QUOTE})"#
+    );
+    let part = format!(r#"[;)&|`,]*(?:[^\s"'\\;)&|`,]|\\+(?:[ \t]|[^\s"'\\])|{quoted_part})"#);
+    format!("(?:{quoted})(?:{part})*|(?:{part})+")
+});
 
 /// A name that ends in a credential key, at the boundary
 /// [`GENERIC_CREDENTIAL`] requires before one.
@@ -656,25 +681,21 @@ pub(crate) static PATTERNS: LazyLock<Vec<SecretPattern>> = LazyLock::new(|| {
         },
         // A credential as the argument after a flag named for one:
         // `--password x`, `--api-key x`, `--registry-token x`, Go's
-        // single-dash `-token x`, and the two as neighbors in a list
-        // (`["--token", "x"]`). With `=` the generic pattern reads all but
-        // `--passphrase=`. The argument is taken as the quoted credential
-        // patterns take a value, and to its closing `\"` when it is quoted
-        // inside a quoted command (`sh -c "agent --token \"x y\""`).
-        // [`is_flag_value`] leaves out what is no value.
-        SecretPattern {
-            regex: Regex::new(&CREDENTIAL_FLAG).unwrap(),
-            finding_kind: FindingKind::Password,
-            filter_nss_pam_tokens: false,
-            spares_repo_id_headers: false,
-            reach: Reach::DataLines,
-            detection_method: DetectionMethod::Pattern,
-            confidence: Confidence::High,
-            accept: Some(is_flag_value),
-            paths: None,
-            remediation:
-                "Use environment variables or a secrets manager instead of inline passwords",
-        },
+        // single-dash `-token x`. With `=` the generic pattern reads all but
+        // `--passphrase=`. [`is_flag_value`] leaves out what is no value.
+        credential_flag(&format!(
+            r"(?:^|[^A-Za-z0-9_\-]){}(?:[ \t]+|=)(?P<{SECRET_GROUP}>{})",
+            *FLAG_NAME, *WORD_ARGUMENT
+        )),
+        // The two as neighbors in a list (`["--token", "x"]`), for each way
+        // to quote the argument: `"`, `'`, and `\"` for a list inside a JSON
+        // string. The quotes stay, so the list keeps its syntax.
+        credential_flag(&flag_in_list("\"", r#"[^"\\\r\n]|\\[^\r\n]"#)),
+        credential_flag(&flag_in_list("'", r"[^'\\\r\n]|\\[^\r\n]|''")),
+        credential_flag(&flag_in_list(
+            r#"\\+""#,
+            &format!(r#"[^"\\\r\n]|\\+[^"\\\r\n]|\\+"{AFTER_QUOTE}"#),
+        )),
         // GitLab tokens. Prefixes from GitLab's token prefix table
         // (docs.gitlab.com/security/tokens), every row but the session
         // cookie. The page gives no length. A classic body is 20
@@ -861,6 +882,32 @@ fn vendor_credential(credential: &'static str, form: &str) -> SecretPattern {
     }
 }
 
+/// A pattern for a credential that is a flag's argument. `form` has the
+/// flag in it ([`FLAG_NAME`]).
+fn credential_flag(form: &str) -> SecretPattern {
+    SecretPattern {
+        regex: Regex::new(&format!("(?i){form}")).expect("a credential flag pattern compiles"),
+        finding_kind: FindingKind::Password,
+        filter_nss_pam_tokens: false,
+        spares_repo_id_headers: false,
+        reach: Reach::DataLines,
+        detection_method: DetectionMethod::Pattern,
+        confidence: Confidence::High,
+        accept: Some(is_flag_value),
+        paths: None,
+        remediation: "Use environment variables or a secrets manager instead of inline passwords",
+    }
+}
+
+/// The form of a flag and its argument as neighbors in a list of quoted
+/// words, the argument opened by `quote` and made of `character`s.
+fn flag_in_list(quote: &str, character: &str) -> String {
+    format!(
+        r#"["']{}\\*["'][ \t]*,[ \t]*{quote}(?P<{SECRET_GROUP}>(?:{character})+)"#,
+        *FLAG_NAME
+    )
+}
+
 /// Whether the argument after a credential flag is a value written in
 /// place. The next flag (`--token --verbose`), an expansion the shell or
 /// systemd makes there (`--token "$TOKEN"`, `--token $(cat f)`), which
@@ -868,38 +915,58 @@ fn vendor_credential(credential: &'static str, form: &str) -> SecretPattern {
 /// `\` are not: a placeholder over one breaks a command that held no
 /// credential. Only a bare word is the next flag: a quoted one is a value
 /// whatever it starts with, and base64url credentials can start with `-`.
-/// In a list every word is quoted, so there a `-` does start a flag.
+/// In a list every word is quoted, and its quotes are not in the match, so
+/// there a `-` does start a flag.
 /// A `$` or backtick right after a backslash is a character of the value,
 /// not an expansion. That also masks a reference deferred to an inner
 /// shell (`\"\$TOKEN\"`), which is accepted: a missed credential ships,
 /// while a false match costs a placeholder.
 ///
-/// Nor is what follows a flag that takes no credential
-/// ([`takes_no_credential`]), text that stands for a value
+/// Nor is a quote that closed the string the flag ends
+/// ([`is_empty_or_closing`]), or a string before a `:`, which is the next
+/// member's name and no list item. Nor is what follows a flag that takes no
+/// credential ([`takes_no_credential`]), text that stands for a value
 /// ([`stands_for_a_value`]), the name of a podman secret
-/// ([`is_podman_secret`]) or a hash that a hash pattern
-/// replaces ([`is_left_to_a_hash_pattern`]).
+/// ([`is_podman_secret`]) or a hash that a hash pattern replaces ([`is_left_to_a_hash_pattern`]).
 fn is_flag_value(content: &str, caps: &Captures<'_>) -> bool {
     let (Some(flag), Some(value)) = (caps.name(FLAG_GROUP), caps.name(SECRET_GROUP)) else {
         return false;
     };
     let text = value.as_str();
-    // Single quotes stay on: the shell expands nothing in them.
+    let before = &content[..value.start()];
+    // The shell expands nothing in single quotes.
     let unquoted = text.trim_start_matches(['\\', '"']);
     let opening = &text[..text.len() - unquoted.len()];
-    let expands = unquoted.starts_with(['$', '`']) && !opening.ends_with('\\');
-    let bare = text.trim_start_matches(['\\', '"', '\'']);
-    if expands || bare.trim_end_matches(['\\', '"', '\'']).is_empty() {
-        return false;
-    }
-    if caps.name(LIST_GROUP).is_some() {
-        return bare.len() < text.len() && !bare.starts_with('-');
-    }
-    !text.starts_with('-')
+    let expands =
+        unquoted.starts_with(['$', '`']) && !opening.ends_with('\\') && !before.ends_with('\'');
+    // The quote before a list's item is not in the match.
+    let listed = before.ends_with(['"', '\'']);
+    let names_a_member = listed
+        && content[value.end()..]
+            .trim_start_matches(['\\', '"', '\''])
+            .trim_start()
+            .starts_with(':');
+    !expands
+        && (listed || !is_empty_or_closing(text))
+        && !names_a_member
+        && !text.starts_with('-')
         && !takes_no_credential(content, flag.range(), text)
         && !stands_for_a_value(flag.as_str(), text)
         && !(flag.as_str() == SECRET_FLAG && is_podman_secret(content, flag.start(), text))
         && !is_left_to_a_hash_pattern(content, value.range())
+}
+
+/// Whether a flag's argument is quotes with nothing in them, or starts at
+/// the quote that closed the string the flag ends, with separators up to
+/// the next string (`"ask": "read --password ", "test": "jest"`).
+fn is_empty_or_closing(text: &str) -> bool {
+    const QUOTES: [char; 2] = ['"', '\''];
+    let bare = text.trim_start_matches(['\\', '"', '\'']);
+    let next = bare.trim_start_matches([' ', '\t', ',', ':', ')', ']', '}']);
+    next.is_empty()
+        || (next.len() < bare.len()
+            && next.starts_with(QUOTES)
+            && text.trim_start_matches('\\').starts_with(QUOTES))
 }
 
 /// The flag that names a stored secret in a podman command, and takes the
@@ -948,7 +1015,7 @@ fn is_podman_secret(content: &str, flag: usize, value: &str) -> bool {
     is_option(value)
         || line.trim_start().starts_with(QUADLET_PODMAN_ARGS)
         || command
-            .split(|c: char| c.is_whitespace() || "\"'`(".contains(c))
+            .split(|c: char| c.is_whitespace() || "\\\"'`(".contains(c))
             .filter(|word| !word.starts_with('-'))
             .filter_map(|word| word.rsplit(['/', '=']).next())
             .any(|name| PODMAN_PROGRAMS.contains(&name))
