@@ -49,11 +49,6 @@ with location and provenance as attributes rather than a separate `/usr`
 section, designed as the first design task for the engineers joining the
 project. The August presentation plan is superseded.
 
-### Docs Overhaul
-
-User-facing documentation refresh ahead of 1.0. Scope needs to be
-re-drafted.
-
 ### Secrets Safety Net
 
 Guardrails against accidental credential exposure in inspectah output.
@@ -63,13 +58,6 @@ Gates the full-capture work. Needs its own spec.
 
 Add `[profile.release]` settings (`lto = "thin"`, `strip = true`,
 `codegen-units = 1`). Expected 30 to 50 percent size reduction.
-
-### Aggregate Contract Convergence
-
-Make aggregate speak `FindingKind` natively, retire the boolean include
-field and the untyped per-item metadata, and publish the result as a
-versioned refined-aggregate export contract in core. Inside 1.0's
-stability promise, and the prerequisite for factor.
 
 ### Factor Propose-Only Precursor
 
@@ -100,8 +88,7 @@ gates full capture, and v2 is the larger architecture rework.
 
 Plain-English documentation of inspectah's internal decision logic
 across five subsystems, plus internationalization and the `.git-backup/`
-history scrub. Post-1.0, and the documentation half may fold into the
-Docs Overhaul.
+history scrub. Post-1.0.
 
 ### Post-1.0 Detection Coverage
 
