@@ -35,13 +35,10 @@ const TEARDOWN_BOUND: Duration = Duration::from_secs(5);
 const POLL_INTERVAL: Duration = Duration::from_millis(50);
 /// Upper bound for the server to answer `Expect: 100-continue`.
 const CONTINUE_BOUND: Duration = Duration::from_secs(5);
-/// Pause between the head and the body of the request that holds the
-/// session lock. It leaves the server's other workers time to go idle, so
-/// the body is read by the worker polling for I/O and the handler blocks
-/// that worker. The server's runtime then sees no I/O and no signal, which
-/// is the case where the first Ctrl-C was lost. Without the pause the block
-/// often lands on another worker, and the tests pass by luck.
-const BODY_DELAY: Duration = Duration::from_millis(200);
+/// Environment that gives the server's runtime a single worker. A handler
+/// that blocks it leaves nothing on that runtime polling for I/O or
+/// signals.
+const ONE_WORKER: (&str, &str) = ("TOKIO_WORKER_THREADS", "1");
 
 /// Printed when the first Ctrl-C starts the drain.
 const SHUTTING_DOWN: &str = "Shutting down";
@@ -124,11 +121,12 @@ pub(crate) fn copy_fixture(dir: &Path) -> PathBuf {
     tarball
 }
 
-/// Start `inspectah refine` on a copy of the e2e fixture and return the
-/// server, its port read from the startup banner, and the tarball path.
-fn start_server(dir: &Path) -> (Server, u16, PathBuf) {
+/// Start `inspectah refine` on a copy of the e2e fixture, with `env` added
+/// to its environment, and return the server, its port read from the
+/// startup banner, and the tarball path.
+fn start_server(dir: &Path, env: &[(&str, &str)]) -> (Server, u16, PathBuf) {
     let tarball = copy_fixture(dir);
-    let server = spawn_refine(&tarball, &["--fresh"]);
+    let server = spawn_refine(&tarball, &["--fresh"], env);
     let banner = server.wait_for_line("http://127.0.0.1:", STARTUP_BOUND);
     let port = banner
         .split("http://127.0.0.1:")
@@ -138,13 +136,15 @@ fn start_server(dir: &Path) -> (Server, u16, PathBuf) {
     (server, port, tarball)
 }
 
-/// Spawn `inspectah -y refine` on `tarball` with `extra` arguments, on an
-/// ephemeral port, with no browser and stdin closed.
-pub(crate) fn spawn_refine(tarball: &Path, extra: &[&str]) -> Server {
+/// Spawn `inspectah -y refine` on `tarball` with `extra` arguments and
+/// `env` added to its environment, on an ephemeral port, with no browser
+/// and stdin closed.
+pub(crate) fn spawn_refine(tarball: &Path, extra: &[&str], env: &[(&str, &str)]) -> Server {
     let mut child = Command::new(assert_cmd::cargo::cargo_bin("inspectah"))
         .args(["-y", "refine", "--port", "0", "--open", "false"])
         .args(extra)
         .arg(tarball)
+        .envs(env.iter().copied())
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
@@ -229,7 +229,6 @@ fn hold_the_session_lock(port: u16, tarball: &Path) -> (TcpStream, File) {
         body.len()
     )
     .expect("send request head");
-    std::thread::sleep(BODY_DELAY);
     stream.write_all(body).expect("send request body");
 
     let deadline = Instant::now() + DIAGNOSTIC_BOUND;
@@ -252,7 +251,7 @@ fn hold_the_session_lock(port: u16, tarball: &Path) -> (TcpStream, File) {
 #[test]
 fn first_ctrl_c_exits_after_a_bounded_drain() {
     let dir = tempfile::tempdir().unwrap();
-    let (mut server, port, _) = start_server(dir.path());
+    let (mut server, port, _) = start_server(dir.path(), &[]);
     let _stalled = stall_a_request(port);
 
     server.sigint();
@@ -269,7 +268,7 @@ fn first_ctrl_c_exits_after_a_bounded_drain() {
 #[test]
 fn second_ctrl_c_force_quits_with_130() {
     let dir = tempfile::tempdir().unwrap();
-    let (mut server, port, _) = start_server(dir.path());
+    let (mut server, port, _) = start_server(dir.path(), &[]);
     let _stalled = stall_a_request(port);
 
     server.sigint();
@@ -284,7 +283,9 @@ fn second_ctrl_c_force_quits_with_130() {
 #[test]
 fn a_held_session_lock_does_not_block_exit() {
     let dir = tempfile::tempdir().unwrap();
-    let (mut server, port, tarball) = start_server(dir.path());
+    // The held lock blocks the only worker, so the first Ctrl-C is seen
+    // only if the wait for it runs somewhere else.
+    let (mut server, port, tarball) = start_server(dir.path(), &[ONE_WORKER]);
     let _held = hold_the_session_lock(port, &tarball);
 
     server.sigint();
@@ -299,7 +300,7 @@ fn a_held_session_lock_does_not_block_exit() {
 #[test]
 fn second_ctrl_c_during_teardown_force_quits_with_130() {
     let dir = tempfile::tempdir().unwrap();
-    let (mut server, port, tarball) = start_server(dir.path());
+    let (mut server, port, tarball) = start_server(dir.path(), &[]);
     let mut stalled = stall_a_request(port);
     let _held = hold_the_session_lock(port, &tarball);
 

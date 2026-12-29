@@ -55,9 +55,17 @@ pipe and wakes the listeners of all of them, so `control_rt` alone is enough.
 Keep it free of handler work and of `spawn_blocking`: its drop has no
 timeout.
 
+The server is a spawned task, so dropping its `JoinHandle` when the drain
+times out would detach it, not stop it. `serve_until_ctrl_c` aborts it: once
+any poll already under way returns, tokio never polls it again, so it cannot
+accept a connection while `exit_check` runs. The abort does not wait for a
+worker. With every worker blocked, the listener is closed only when one frees
+up or at runtime teardown.
+
 ## A handler can outlive the drain while holding the session lock
 
-When the drain times out, the connection tasks keep running. A mutation
+When the drain times out, the connection tasks keep running: `axum::serve`
+spawns each one separately, so the abort does not reach them. A mutation
 handler holds the session `Mutex` through its autosave, which hashes the
 tarball and writes the sidecar, so a stalled read can hold the lock for
 good. Post-serve code must not call `lock()` on it: `exit_check`
@@ -112,20 +120,24 @@ The other two hold the session lock by replacing the tarball with a FIFO
 and posting a mutation, so autosave blocks reading it. Opening the FIFO's
 write end with `O_NONBLOCK` fails with `ENXIO` until that read is waiting,
 which tells the test the lock is held; keep the write end open or the read
-sees end of file. The helper pauses between the request's head and body so
-that the block lands on the worker polling for I/O; without the pause it
-often misses, and the tests pass even when a lost Ctrl-C is possible. They
-check the bounded lock wait and a second Ctrl-C during teardown, which the
-blocked worker pins for its full 2 s.
+sees end of file. They check the bounded lock wait and a second Ctrl-C
+during teardown, which the blocked worker pins for its full 2 s.
 
-The teardown test also holds a `100-continue` stall. Its connection task
-outlives the drain and the lock wait, and the runtime drops it only when
-`shutdown_timeout` starts, so end of file on that socket marks teardown.
-The test signals as soon as it reads end of file. No stderr line can mark
-teardown, since any print comes before `shutdown_timeout` is entered.
+The lock-wait test is also the regression test for a hidden signal. It
+starts the server with `TOKIO_WORKER_THREADS=1`, so the held lock blocks the
+only worker and nothing on the server runtime can see SIGINT. With several
+workers the block may land on one that is not polling for I/O, and the test
+could pass with the wait back on the server runtime.
+
+The teardown test keeps the default worker count, because it needs a free
+worker to drop a connection. It also holds a `100-continue` stall. That
+connection's task outlives the drain and the lock wait, and the runtime drops
+it only when `shutdown_timeout` starts, so end of file on that socket marks
+teardown. The test signals as soon as it reads end of file. No stderr line can
+mark teardown, since any print comes before `shutdown_timeout` is entered.
 
 Tests synchronize on stderr lines read through a channel with a deadline,
 on the `100 Continue` response, on the FIFO open and on end of file. The
-only sleeps are that pause and polling intervals inside those deadlines. The
-first test asserts the drain-timeout line, so exit 0 cannot pass when the
-stalled connection was not busy.
+only sleeps are polling intervals inside those deadlines. The first test
+asserts the drain-timeout line, so exit 0 cannot pass when the stalled
+connection was not busy.

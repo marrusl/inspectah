@@ -34,7 +34,7 @@ impl Drop for ReadOnly<'_> {
 
 /// Everything refine prints before it says the server is starting.
 fn launch_output(tarball: &Path, extra: &[&str]) -> String {
-    let server = spawn_refine(tarball, extra);
+    let server = spawn_refine(tarball, extra, &[]);
     server.lines_through(STARTING, STARTUP_BOUND).join("\n")
 }
 

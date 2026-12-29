@@ -329,6 +329,10 @@ async fn serve_until_ctrl_c(
     tokio::select! {
         result = &mut server => server_result(result)?,
         () = tokio::time::sleep(SHUTDOWN_DRAIN_TIMEOUT) => {
+            // Dropping the handle would leave the task running, able to
+            // accept a request after the exit check. Connections already
+            // accepted have their own tasks and are left alone.
+            server.abort();
             eprintln!(
                 "Connections still open after {}s; exiting anyway.",
                 SHUTDOWN_DRAIN_TIMEOUT.as_secs()
