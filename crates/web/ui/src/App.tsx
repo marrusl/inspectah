@@ -389,7 +389,7 @@ function SingleHostApp({
         shownViewRef.current = result;
         setHistoryChange({ users });
       }
-      view.invalidate();
+      view.publish(result);
 
       const testId = undoFocusRef.current;
       if (testId) {
@@ -409,7 +409,7 @@ function SingleHostApp({
         });
       }
     },
-    [view.invalidate],
+    [view.publish],
   );
 
   // The last change the server refused, or that never reached it, shown
@@ -458,15 +458,14 @@ function SingleHostApp({
   const handleBatchToggle = useCallback(
     async (groupSlug: string, include: boolean) => {
       try {
-        await batchToggleGroup(groupSlug, include);
+        view.publish(await batchToggleGroup(groupSlug, include));
       } catch (err) {
         console.error("Batch toggle failed:", err);
         reportOpFailure(err);
         throw err;
       }
-      view.invalidate();
     },
-    [view.invalidate, reportOpFailure],
+    [view.publish, reportOpFailure],
   );
 
   // --- RPM upload ---
@@ -603,8 +602,8 @@ function SingleHostApp({
       pinned: boolean,
     ): Promise<PinOutcome> =>
       setPackagePin(ecosystem, envPath, pkg, version, pinned).then(
-        () => {
-          view.invalidate();
+        (updated) => {
+          view.publish(updated);
           return "applied";
         },
         (err: unknown) => {
@@ -613,14 +612,14 @@ function SingleHostApp({
           return "refused";
         },
       ),
-    [view.invalidate, reportOpFailure],
+    [view.publish, reportOpFailure],
   );
 
   const handleSetBulkPackagePin = useCallback(
     (ecosystem: string, envPath: string, pinned: boolean): Promise<PinOutcome> =>
       setBulkPackagePin(ecosystem, envPath, pinned).then(
-        () => {
-          view.invalidate();
+        (updated) => {
+          view.publish(updated);
           return "applied";
         },
         (err: unknown) => {
@@ -629,7 +628,7 @@ function SingleHostApp({
           return "refused";
         },
       ),
-    [view.invalidate, reportOpFailure],
+    [view.publish, reportOpFailure],
   );
 
   // An upload or a removal moves the view's generation like any other
@@ -759,7 +758,6 @@ function SingleHostApp({
     try {
       const result = await resetDefaults();
       setResetCounter((n) => n + 1);
-      view.invalidate();
       onMutationSuccess(result);
     } catch (err) {
       view.invalidate();

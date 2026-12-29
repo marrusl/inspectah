@@ -157,7 +157,7 @@ describe("stale export through App", () => {
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 
-  it("keeps the newer view when the dialog's refresh lands after a mutation's", async () => {
+  it("keeps the newer view when the dialog's refresh lands after a mutation", async () => {
     serve({ canUndo: true });
     render(<App />);
     const stale = generation;
@@ -179,10 +179,9 @@ describe("stale export through App", () => {
     expect(heldViews).toHaveLength(1);
     const dialogRefresh = heldViews.shift()!;
 
-    // The undo lands at stale + 2, and App shows the view it fetches next.
+    // The undo lands at stale + 2, and App shows the view it answers with.
     await act(async () => heldUndos.shift()!());
-    expect(heldViews).toHaveLength(1);
-    await act(async () => heldViews.shift()!());
+    expect(heldViews).toHaveLength(0);
     expect(dialog).toHaveTextContent(`Generation: ${stale + 2}`);
 
     // The dialog's older refresh arrives last and must not replace it.

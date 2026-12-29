@@ -39,7 +39,6 @@ const UNDO_URL = "/api/undo";
 const PASSWORD_FAILURE = "Failed to set password. Please try again.";
 
 let undos = 0;
-let views = 0;
 
 const ALICE = {
   name: "alice",
@@ -89,7 +88,6 @@ function serve(usersAfterUndo: object[]) {
         undos += 1;
         return { ok: true, status: 200, json: async () => undone };
       }
-      if (url === "/api/view") views += 1;
       if (!(url in routes)) {
         return { ok: false, status: 404, json: async () => ({ error: url }) };
       }
@@ -100,7 +98,6 @@ function serve(usersAfterUndo: object[]) {
 
 beforeEach(() => {
   undos = 0;
-  views = 0;
   vi.mocked(crypt.sha512Crypt).mockResolvedValue("$6$salt$hash");
   vi.spyOn(console, "error").mockImplementation(() => {});
 });
@@ -133,13 +130,11 @@ async function failPasswordThenUndo() {
   await waitFor(() =>
     expect(screen.getByRole("button", { name: "Undo" })).toBeEnabled(),
   );
-  const viewsBefore = views;
   await act(async () => screen.getByRole("button", { name: "Undo" }).click());
   await waitFor(() => expect(undos).toBe(1));
-  // The successful Undo refetches the view; wait until that lands.
-  await waitFor(() => expect(views).toBeGreaterThan(viewsBefore));
+  // The view the Undo answers with is on the page once Redo is offered.
   await waitFor(() =>
-    expect(screen.getByRole("button", { name: "Undo" })).toBeEnabled(),
+    expect(screen.getByRole("button", { name: "Redo" })).toBeEnabled(),
   );
 }
 
