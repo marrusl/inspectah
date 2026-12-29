@@ -696,7 +696,7 @@ fn test_github_token_under_an_unknown_key_is_redacted_and_reviewed() {
     let config = snapshot.config.as_ref().unwrap();
     assert_eq!(
         config.files[0].content,
-        "[app]\nname = demo\n\ngithub_pat = REDACTED_GENERICCREDENTIAL_1\n"
+        "[app]\nname = demo\n\ngithub_pat = REDACTED_GITHUB_TOKEN_1\n"
     );
     assert_eq!(
         config.files[1].content, clean,
@@ -719,7 +719,7 @@ fn test_github_token_under_an_unknown_key_is_redacted_and_reviewed() {
     let review = render_secrets_review(&snapshot);
     assert!(review.contains("## `/etc/myapp/app.conf`"), "{review}");
     assert!(
-        review.contains("| 4 |") && review.contains("REDACTED_GENERICCREDENTIAL_<N>"),
+        review.contains("| 4 |") && review.contains("REDACTED_GITHUB_TOKEN_<N>"),
         "{review}"
     );
     assert!(!review.contains("DRIFTIFYFAKE"), "{review}");
@@ -837,7 +837,7 @@ fn test_commented_github_tokens_are_redacted_and_reviewed() {
     let config = snapshot.config.as_ref().unwrap();
     assert_eq!(
         config.files[0].content,
-        "[app]\nname = demo\n# github_pat = REDACTED_GENERICCREDENTIAL_1\n"
+        "[app]\nname = demo\n# github_pat = REDACTED_GITHUB_TOKEN_1\n"
     );
     let tokens = [hash, semicolon, slashes];
     let json = serde_json::to_string(&snapshot).unwrap();
@@ -1021,7 +1021,7 @@ fn test_github_tokens_in_url_pass_fields_are_redacted_everywhere() {
     let hosts_line = &snapshot.network.as_ref().unwrap().hosts_additions[0];
     assert_eq!(
         hosts_line,
-        "10.0.0.5 db.internal # deploy REDACTED_GENERICCREDENTIAL_1"
+        "10.0.0.5 db.internal # deploy REDACTED_GITHUB_TOKEN_1"
     );
     let manifest =
         &snapshot.non_rpm_software.as_ref().unwrap().items[0].manifest_files["package.json"];

@@ -10,6 +10,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 - **The first Ctrl-C always starts stopping `inspectah refine`**: while the server was busy with a change, such as saving it for a large tarball, the first Ctrl-C could do nothing and print nothing, and only a second one quit. The first now always prints "Shutting down" and refine stops within its usual limits.
 
+### Security
+- **More vendor credentials are redacted under any key**: GitLab, OpenShift, Vault, Slack and Artifactory tokens, Slack webhook URLs, JWTs, `Bearer` header values and age secret keys shipped in the snapshot and exported files unless a known key preceded them. They are now redacted, comments included, as are more AWS key IDs and values after `apikey`, `x-api-key`, `authToken`, `--token` and `--api-key`. The secrets review names each kind. Re-scan, and revoke any credential an earlier scan exported.
+
 ## [0.9.1-beta.4] - 2026-12-23
 
 ### Changed

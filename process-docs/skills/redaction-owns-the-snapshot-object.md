@@ -735,16 +735,37 @@ was quadratic too.
 ceiling.** A key-gated pattern misses a token under a key it does not
 know (`github_pat = ghp_...`), in a flag argument or in a URL query, so
 a vendor format whose prefix is distinctive gets its own key-free
-pattern, as AWS `AKIA` and GitHub's `gh?_` and `github_pat_` do. Write
+pattern, as AWS `AKIA` and GitHub's `gh?_` and `github_pat_` do. Add one
+through `vendor_credential(name, form)`, after the patterns the tests
+index by number, with the vendor page its format is from in the comment,
+or the comment says no page states it. Write
 the length as a floor: GitHub's installation tokens went from 40
 characters to about 520 (`ghs_APPID_JWT`, two dots, no checksum) in
 2026, and GitHub tells consumers not to assume a length. Do not gate a
 match on a vendor checksum: a token-like fake costs a placeholder, a
-real token missed ships. Under a known key the generic pattern's wider
-claim wins the overlap, so `token=ghp_...` reads `REDACTED_PASSWORD_1`;
-`test_github_tokens_are_redacted_by_prefix` pins both. A new vendor
-pattern reuses an existing `FindingKind` unless the schema bump a new
-variant needs is worth it on its own.
+real token missed ships.
+
+**A vendor credential has a wire name of its own, not a `FindingKind`.**
+A new variant needs a schema bump, and with it a re-scan. The name in
+`Reach::AnyHostText { credential }` goes through `SecretPattern::name()`
+into the finding's `pattern` string and the placeholder
+(`gitlab_token`, `REDACTED_GITLAB_TOKEN_1`), and the finding kind stays
+`GenericCredential`. The two must come from that one method: the review
+derives its "Replaced with" column from `pattern`. Under a known key the
+generic pattern's wider claim still wins the span, but
+`name_vendor_credentials` gives the span the vendor's name when it is that
+one credential and its quotes, so `token=ghp_...` reads
+`REDACTED_GITHUB_TOKEN_1`.
+
+**Build a fake vendor token from parts at run time.** GitHub's push
+protection blocks a push that holds a format-valid one, in a test as
+anywhere. `redaction_vendor_tokens_test.rs` has a table of them; a row
+there is checked in every kind of field.
+
+**Check a new pattern against stock files, not only saved scans.** A scan
+records changed and unowned files, so its tarball holds few stock ones.
+Run the old and the new `scan_content` over `/etc`, `/usr/lib` and
+`/usr/share` of the rhel-bootc 9 and 10 images and compare the findings.
 
 `SecretPattern::accept` exists for a condition the regex cannot state
 because the `regex` crate has no lookahead: the AWS pattern's check that

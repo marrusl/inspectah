@@ -629,15 +629,27 @@ Compose files get two passes. The compose scrubber rewrites credentials by its o
 | PEM private key | Full private key blocks (`-----BEGIN...-----END`), including RSA, EC, DSA and OpenSSH | Private keys |
 | PEM certificate | Full certificate blocks | Certificates |
 | Password hash | Modular crypt hashes (`$1$`, `$2b$`, `$5$`, `$6$`, `$y$`, and others) anywhere in content | `$6$rounds=...` |
-| Credential assignment | `password`, `secret`, `token`, `api_key` and similar keys followed by `=` or `:` and a value, or as a JSON key followed by a string | `db_password=...`, `"token": "..."` |
+| Credential assignment | `password`, `secret`, `token`, `api_key`, `apikey`, `x-api-key`, `authToken` and similar keys followed by `=` or `:` and a value, or as a JSON key followed by a string | `db_password=...`, `"token": "..."` |
+| Credential flag | The argument after a flag whose name ends in `token`, `authtoken`, `apikey`, `api-key` or `api_key`. A variable such as `$TOKEN` is left as written. | `--token ...`, `--api-key ...` |
 | Connection string | PostgreSQL, MongoDB and Redis URIs and JDBC URLs with a password | `mongodb://user:pass@host/db` |
-| Cloud and network keys | AWS access key IDs, WireGuard keys, Wi-Fi PSKs | `AKIA...` |
+| Cloud and network keys | AWS access key IDs (`AKIA`, `ASIA`, `ABIA`, `ACCA`, `A3T`), WireGuard keys, Wi-Fi PSKs | `AKIA...` |
 | GitHub token | A token by its prefix (`ghp_`, `gho_`, `ghu_`, `ghs_`, `ghr_`, `github_pat_`), under any key or none: a flag argument, a URL, an unknown key | `--token ghp_...` |
+| GitLab token | A token by its prefix (`glpat-`, `gldt-`, `glrt-`, `glptt-` and GitLab's other token prefixes), under any key or none. A personal access token prefix changed by an administrator is not recognized. | `glpat-...` |
+| OpenShift token | An OAuth token, under any key or none. An image digest (`sha256:`) is not one. | `sha256~...` |
+| Vault token | A service, batch or recovery token, under any key or none. Tokens from Vault 1.9 and earlier (`s.`, `b.`, `r.`) are found only under a known key. | `hvs....` |
+| Slack credential | A token by its prefix (`xoxb-`, `xoxp-`, `xoxe.`, `xapp-` and others), and the path of a webhook URL | `https://hooks.slack.com/services/...` |
+| Artifactory key | An API key or reference token, under any key or none | `AKCp...` |
+| age identity | An age secret key, under any key or none | `AGE-SECRET-KEY-1...` |
+| JSON Web Token | A signed token, under any key or none | `eyJ....eyJ....` |
+| Bearer token | The value after `Bearer` in an `Authorization` header, or after `Bearer` anywhere when it is 20 characters or more and holds a digit | `Authorization: Bearer ...` |
 
 ### Behaviors
 
 - **Comment-line filtering**: lines beginning with `#` are excluded from
   pattern matching to avoid false positives in commented-out configuration.
+  The vendor credentials in the table, from GitHub token to Bearer token,
+  are the exception: they are redacted in comments too, because commenting
+  a token out does not revoke it.
 - **False-positive filtering**: known non-sensitive values after
   `password:` or `passwd:` (NSS and PAM tokens such as `files`, `sss`,
   `required`, `pam_unix.so`) are filtered out before redaction. Files

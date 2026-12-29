@@ -48,7 +48,8 @@ pub(crate) struct SecretPattern {
     /// one dnf accepts is dropped. True only for the generic `key: value`
     /// pattern: a repo id may spell a credential key (a COPR id's
     /// `token:`), and its characters (letters, digits, `-_.:`) can hold no
-    /// match of any other pattern but the AWS key id, which stays live.
+    /// match of any other pattern but the AWS key id and the vendor tokens,
+    /// which stay live.
     pub spares_repo_id_headers: bool,
     /// The paths whose file format this pattern describes, when it
     /// describes only some: a match elsewhere, or in content with no
@@ -74,7 +75,29 @@ pub(crate) enum Reach {
     /// Every line, comment lines included: a bearer token found by its
     /// own prefix, with nothing around it to tell an example from a live
     /// value.
-    AnyHostText,
+    AnyHostText {
+        /// The wire name of the credential, such as `gitlab_token`: what a
+        /// finding's `pattern` and the placeholder say was found, where the
+        /// finding kind says only that it is a credential.
+        credential: &'static str,
+    },
+}
+
+impl SecretPattern {
+    /// The wire name of what this pattern finds, which its findings carry
+    /// as `pattern` and its placeholders as their kind.
+    pub(crate) fn name(&self) -> String {
+        match self.reach {
+            Reach::AnyHostText { credential } => credential.to_owned(),
+            Reach::DataLines => format!("{:?}", self.finding_kind).to_lowercase(),
+        }
+    }
+
+    /// Whether the pattern knows a credential by its own form, so it
+    /// reads any host text ([`Reach::AnyHostText`]).
+    pub(crate) fn reads_any_host_text(&self) -> bool {
+        matches!(self.reach, Reach::AnyHostText { .. })
+    }
 }
 
 /// Name of the capture group holding the secret itself.
@@ -99,7 +122,7 @@ fn is_aws_key_byte(b: u8) -> bool {
 /// on the kernel command line cannot drift apart.
 macro_rules! credential_keys {
     () => {
-        "password|passwd|db_password|secret|api_key|api_secret|token|credential|private_key|access_key|secret_key|auth_key|encryption_key|signing_key|master_key|service_key|authtok"
+        "password|passwd|db_password|secret|api_key|api_secret|token|credential|private_key|access_key|secret_key|auth_key|encryption_key|signing_key|master_key|service_key|authtok|apikey|api-key|authtoken"
     };
 }
 
@@ -193,8 +216,9 @@ pub(crate) static PATTERNS: LazyLock<Vec<SecretPattern>> = LazyLock::new(|| {
             remediation: "Remove password hash or use a secrets manager",
         },
         // Generic password/credential in key=value config.
-        // Covers password=, passwd=, db_password=, secret=, api_key=, token=,
-        // credential=, private_key=, access_key=, secret_key=, *_key= (compound
+        // Covers password=, passwd=, db_password=, secret=, api_key= (also
+        // apikey= and api-key=, so an `x-api-key:` header), token=, authToken=
+        // (npm's `_authToken=`), credential=, private_key=, access_key=, secret_key=, *_key= (compound
         // forms only, since bare "key=" is too broad for config files), and
         // SSSD's *_authtok= bind passwords (whose full value the SSSD
         // pattern below takes).
@@ -221,13 +245,20 @@ pub(crate) static PATTERNS: LazyLock<Vec<SecretPattern>> = LazyLock::new(|| {
             remediation:
                 "Use environment variables or a secrets manager instead of inline passwords",
         },
-        // AWS access key ID (AKIA...). The boundary character before the
+        // AWS access key ID. Prefixes from AWS's unique ID prefix table
+        // (docs.aws.amazon.com/IAM/latest/UserGuide/reference_identifiers.html):
+        // `AKIA` (access key), `ASIA` (temporary STS key), `ABIA` (STS
+        // service bearer token) and `ACCA` (context-specific credential).
+        // `A3T` and one more character is an older prefix no AWS page
+        // lists; AWS says prefixes vary with when an id was created. The
+        // 16 characters after the prefix are from observed ids: AWS
+        // publishes no length. The boundary character before the
         // key is context, not secret: replacing it ate the `=` before the
         // key. The boundary after it is checked by `accept`, not matched:
         // matching it consumed the separator the next key's match starts
         // on, so of `AKIA...\nAKIA...` only the first was found.
         SecretPattern {
-            regex: Regex::new(r"(?:^|[^A-Z0-9])(?P<secret>AKIA[0-9A-Z]{16})").unwrap(),
+            regex: Regex::new(r"(?:^|[^A-Z0-9])(?P<secret>(?:AKIA|ASIA|ABIA|ACCA|A3T[0-9A-Z])[0-9A-Z]{16})").unwrap(),
             accept: Some(|content, caps| {
                 caps.name(SECRET_GROUP).is_some_and(|key| {
                     !content.as_bytes().get(key.end()).is_some_and(|&b| is_aws_key_byte(b))
@@ -366,9 +397,11 @@ pub(crate) static PATTERNS: LazyLock<Vec<SecretPattern>> = LazyLock::new(|| {
         // above. This pattern is last, so it changes no other pattern's index
         // or its tie order.
         SecretPattern {
-            regex: Regex::new(
-                r#"(?i)(?:^|\b|_)(?:password|passwd|db_password|secret|api_key|api_secret|token|credential|private_key|access_key|secret_key|auth_key|encryption_key|signing_key|master_key|service_key|authtok)"[ \t]*:[ \t]*(?P<secret>"(?:[^"\\\r\n]|\\[^\r\n]?)+"?\S*)"#,
-            )
+            regex: Regex::new(concat!(
+                r"(?i)(?:^|\b|_)(?:",
+                credential_keys!(),
+                r#")"[ \t]*:[ \t]*(?P<secret>"(?:[^"\\\r\n]|\\[^\r\n]?)+"?\S*)"#
+            ))
             .unwrap(),
             finding_kind: FindingKind::Password,
             filter_nss_pam_tokens: true,
@@ -397,9 +430,11 @@ pub(crate) static PATTERNS: LazyLock<Vec<SecretPattern>> = LazyLock::new(|| {
         // This pattern is last, so it changes no other pattern's index or
         // its tie order.
         SecretPattern {
-            regex: Regex::new(
-                r#"(?i)(?:^|\b|_)(?:password|passwd|db_password|secret|api_key|api_secret|token|credential|private_key|access_key|secret_key|auth_key|encryption_key|signing_key|master_key|service_key|authtok)[ \t]*[=:][ \t]*(?P<secret>"(?:[^"\\\r\n]|\\[^\r\n]?)+"?\S*|'(?:[^'\r\n]|'')+'?\S*)"#,
-            )
+            regex: Regex::new(concat!(
+                r"(?i)(?:^|\b|_)(?:",
+                credential_keys!(),
+                r#")[ \t]*[=:][ \t]*(?P<secret>"(?:[^"\\\r\n]|\\[^\r\n]?)+"?\S*|'(?:[^'\r\n]|'')+'?\S*)"#
+            ))
             .unwrap(),
             finding_kind: FindingKind::Password,
             filter_nss_pam_tokens: true,
@@ -501,7 +536,9 @@ pub(crate) static PATTERNS: LazyLock<Vec<SecretPattern>> = LazyLock::new(|| {
             finding_kind: FindingKind::GenericCredential,
             filter_nss_pam_tokens: false,
             spares_repo_id_headers: false,
-            reach: Reach::AnyHostText,
+            reach: Reach::AnyHostText {
+                credential: "github_token",
+            },
             detection_method: DetectionMethod::Pattern,
             confidence: Confidence::High,
             remediation: "Revoke the GitHub token and supply a new one on the deployed host from a secrets manager",
@@ -581,8 +618,191 @@ pub(crate) static PATTERNS: LazyLock<Vec<SecretPattern>> = LazyLock::new(|| {
             paths: None,
             remediation: "Remove password hash or use a secrets manager",
         },
+        // A credential as the argument after a flag named for one:
+        // `--token x`, `--api-key x`, `--registry-token x`, and Go's
+        // single-dash `-token x`. With `=` the generic pattern reads it.
+        // The argument is taken as the quoted credential patterns take a
+        // value, and [`is_flag_value`] leaves out what is no value: the
+        // next flag, a shell or systemd expansion, a line continuation.
+        SecretPattern {
+            regex: Regex::new(
+                r#"(?i)(?:^|[^A-Za-z0-9_\-])--?(?:[a-z0-9_\-]*[_\-])?(?:token|authtoken|api[_\-]?key)[ \t]+(?P<secret>"(?:[^"\\\r\n]|\\[^\r\n]?)+"?\S*|'(?:[^'\r\n]|'')+'?\S*|\S+)"#,
+            )
+            .unwrap(),
+            finding_kind: FindingKind::Password,
+            filter_nss_pam_tokens: false,
+            spares_repo_id_headers: false,
+            reach: Reach::DataLines,
+            detection_method: DetectionMethod::Pattern,
+            confidence: Confidence::High,
+            accept: Some(is_flag_value),
+            paths: None,
+            remediation:
+                "Use environment variables or a secrets manager instead of inline passwords",
+        },
+        // GitLab tokens. Prefixes from GitLab's token prefix table
+        // (docs.gitlab.com/security/tokens), every row but the session
+        // cookie. The page gives no length. A classic body is 20
+        // characters or more; a routable one is
+        // `<payload>.<version>.<length><checksum>`
+        // (handbook.gitlab.com, "Cells: Routable Tokens"), so `.` is in
+        // the class. An instance's own prefix comes before `glpat-` with
+        // a `-` between (`example-glpat-...`), which is a boundary here;
+        // a personal access token prefix an administrator changed
+        // outright is not recognizable.
+        vendor_credential(
+            "gitlab_token",
+            r"gl(?:pat|oas|dt|rtr?|cbt|jsrt|ptt|ft|imt|agent|wt|soat|ffct|hcat)-[A-Za-z0-9_.\-]{20,}",
+        ),
+        // OpenShift OAuth tokens: `sha256~`, then the token as unpadded
+        // URL-safe base64. OpenShift's API reference (OAuthAccessToken)
+        // states the prefix and a 32-character minimum for a token's
+        // object name; its oauth-server mints 256 random bits, 43
+        // characters. An object name, the hash of a token, reads the same
+        // and is replaced too. An image digest is `sha256:`, never `~`.
+        vendor_credential("openshift_token", r"sha256~[A-Za-z0-9_\-]{32,}"),
+        // Vault service, batch and recovery tokens: `hvs.`, `hvb.` and
+        // `hvr.`, then "24 or more" characters
+        // (developer.hashicorp.com/vault/docs/concepts/tokens). The page
+        // does not state the alphabet; tokens are URL-safe base64, and one
+        // from a namespace ends in `.` and the namespace's id. The `s.`,
+        // `b.` and `r.` prefixes of Vault 1.9 and earlier are too common a
+        // text to match.
+        vendor_credential("vault_token", r"hv[sbr]\.[A-Za-z0-9_.\-]{24,}"),
+        // Slack tokens: `xoxb-`, `xoxp-`, `xapp-`, `xwfp-`, a rotating
+        // `xoxe.` before one (docs.slack.dev/authentication/tokens) and
+        // the refresh token `xoxe-` (docs.slack.dev, "Using token
+        // rotation"). Any `xox?-` is taken, as Slack has issued other
+        // letters. The floor is the shortest body the page shows, three
+        // short numbers and six characters. `%`, `+`, `/` and `=` are in the
+        // class for the `xoxd-` session cookie, no page of Slack's gives
+        // its format.
+        vendor_credential(
+            "slack_token",
+            r"(?:xoxe\.)?(?:xox[a-z]|xapp|xwfp)-[A-Za-z0-9%+/=_\-]{18,}",
+        ),
+        // A Slack webhook URL, whose path is the credential: Slack says
+        // the URL "contains a secret" (docs.slack.dev, "Sending messages
+        // using incoming webhooks"). The page shows
+        // `hooks.slack.com/services/T.../B.../...` and the same with no
+        // `services/`, so any path of three parts or more is taken whole
+        // and the host stays. GovSlack's domain is `slack-gov.com`. A
+        // slash may be escaped, as JSON allows.
+        SecretPattern {
+            regex: Regex::new(
+                r"(?i)hooks\.slack(?:-gov)?\.com\\?/(?P<secret>[a-z0-9_\-]+(?:\\?/[a-z0-9_\-]+){2,})",
+            )
+            .unwrap(),
+            ..vendor_credential("slack_webhook", "")
+        },
+        // Artifactory API keys, `AKCp` and 69 alphanumeric characters, and
+        // the reference tokens that replace them, `cmVmd` and 59
+        // (docs.jfrog.com/user-management/docs/identity-tokens). JFrog's
+        // access tokens are JWTs. Both prefixes are base64 text, so a run
+        // that goes on in base64's other characters is not a key.
+        SecretPattern {
+            accept: Some(|content, caps| {
+                caps.name(SECRET_GROUP).is_some_and(|key| {
+                    !content
+                        .as_bytes()
+                        .get(key.end())
+                        .is_some_and(|&b| matches!(b, b'_' | b'+' | b'='))
+                })
+            }),
+            ..vendor_credential(
+                "artifactory_key",
+                r"(?:AKCp[A-Za-z0-9]{69,}|cmVmd[A-Za-z0-9]{59,})",
+            )
+        },
+        // age identities (C2SP's age specification, c2sp.org/age): Bech32
+        // of 32 bytes, 58 characters after `AGE-SECRET-KEY-1`, or after
+        // `AGE-SECRET-KEY-PQ-1` for a post-quantum one, all upper case or
+        // all lower case.
+        vendor_credential(
+            "age_secret_key",
+            r"(?i:AGE-SECRET-KEY-(?:PQ-)?1[A-Z0-9]{58,})",
+        ),
+        // JSON Web Tokens: three base64url parts joined by `.` (RFC 7519).
+        // The first two are JSON objects, so each starts `eyJ`, base64 of
+        // `{"`; asking it of both is what keeps other dotted base64 out.
+        // An unsigned token, whose third part is empty, proves nothing and
+        // is left.
+        vendor_credential(
+            "jwt",
+            r"eyJ[A-Za-z0-9_\-]{10,}\.eyJ[A-Za-z0-9_\-]{4,}\.[A-Za-z0-9_\-]+",
+        ),
+        // The value of a `Bearer` header, `Bearer` and a token68 value
+        // (RFC 6750 section 2.1). After `Authorization` and a delimiter
+        // or quote (`Authorization: Bearer x`, nginx's and httpd's
+        // `Authorization "Bearer x"`) it is a token whatever it looks
+        // like; without that, [`is_bearer_value`] asks for more, since
+        // "bearer" is also a word in prose. The first character is one the
+        // RFC allows, so `Bearer $TOKEN` and `Bearer <token>` are left; the
+        // rest runs to whitespace, a quote or a backslash. Last, so a token
+        // of a vendor's form in a header is named for the vendor.
+        SecretPattern {
+            regex: Regex::new(
+                r#"(?i)(?:(?P<header>authorization[ \t\\]*["':=][^a-z0-9_\r\n]{0,8})|^|[^a-z0-9_])bearer(?:\\?[ \t])+(?P<secret>[a-z0-9\-._~+/][^\s"'\\]*)"#,
+            )
+            .unwrap(),
+            accept: Some(is_bearer_value),
+            ..vendor_credential("bearer_token", "")
+        },
     ]
 });
+
+/// A pattern for a credential known by its vendor's published form, `form`,
+/// under any key or none. The boundary before it is matched and is no part
+/// of the secret, as in the GitHub pattern. Each form is a prefix and a
+/// run with a length floor and no ceiling; a run whose class holds every
+/// character a token may go on in needs no check after it, since it takes
+/// them all.
+///
+/// The remediation is the wire key `provision`, never a sentence: the
+/// snapshot carries keys, and `secrets-review.md` says how to supply the
+/// value.
+fn vendor_credential(credential: &'static str, form: &str) -> SecretPattern {
+    SecretPattern {
+        regex: Regex::new(&format!(r"(?:^|[^A-Za-z0-9_])(?P<{SECRET_GROUP}>{form})"))
+            .expect("a vendor credential pattern compiles"),
+        finding_kind: FindingKind::GenericCredential,
+        filter_nss_pam_tokens: false,
+        spares_repo_id_headers: false,
+        reach: Reach::AnyHostText { credential },
+        detection_method: DetectionMethod::Pattern,
+        confidence: Confidence::High,
+        accept: None,
+        paths: None,
+        remediation: "provision",
+    }
+}
+
+/// Whether the argument after a credential flag is a value written in
+/// place. The next flag (`--token --verbose`), an expansion the shell or
+/// systemd makes there (`--token "$TOKEN"`, `--token $(cat f)`), which
+/// names where the value is, and a line continuation's `\` are not: a
+/// placeholder over one breaks a command that held no credential.
+fn is_flag_value(_content: &str, caps: &Captures<'_>) -> bool {
+    caps.name(SECRET_GROUP).is_some_and(|value| {
+        let value = value.as_str();
+        let bare = value.strip_prefix('"').unwrap_or(value);
+        !bare.starts_with(['-', '$', '`']) && value != "\\"
+    })
+}
+
+/// The shortest run after the word `Bearer`, with no `Authorization`
+/// before it, that reads as a token.
+const LONE_BEARER_MIN: usize = 20;
+
+/// Whether what follows `Bearer` is a token: anything in an
+/// `Authorization` header, else a run of [`LONE_BEARER_MIN`] characters
+/// or more with a digit in it, which prose after the word is not.
+fn is_bearer_value(_content: &str, caps: &Captures<'_>) -> bool {
+    caps.name("header").is_some()
+        || caps.name(SECRET_GROUP).is_some_and(|token| {
+            token.len() >= LONE_BEARER_MIN && token.as_str().bytes().any(|b| b.is_ascii_digit())
+        })
+}
 
 /// Every `$id$` hash format, matched anywhere.
 static PREFIXED_HASH: LazyLock<String> = LazyLock::new(|| hash_alternation(&[Detection::Anywhere]));

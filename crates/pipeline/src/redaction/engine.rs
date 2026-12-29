@@ -1014,7 +1014,15 @@ fn eligible_match(
 /// span, is never stitched from the pieces: stitching assumed each pair
 /// overlapped, and a bridge merged after the spans it joined broke that and
 /// panicked.
+///
+/// A kept span that is one vendor credential takes that credential's name
+/// ([`name_vendor_credentials`]); its bytes stay as merged.
 fn dedup_overlapping_matches(matches: &mut Vec<(usize, EligibleMatch)>) {
+    let vendor: Vec<(usize, Range<usize>)> = matches
+        .iter()
+        .filter(|(pat_idx, _)| PATTERNS[*pat_idx].reads_any_host_text())
+        .map(|(pat_idx, em)| (*pat_idx, em.start..em.end))
+        .collect();
     let mut by_priority: Vec<(usize, EligibleMatch)> = std::mem::take(matches);
     // Stable sort: equal keys keep input (pattern) order.
     by_priority.sort_by(|a, b| {
@@ -1057,7 +1065,31 @@ fn dedup_overlapping_matches(matches: &mut Vec<(usize, EligibleMatch)>) {
         kept.end = end;
         kept.claim = claim;
     }
+    name_vendor_credentials(matches, &vendor);
     matches.sort_by_key(|(_, em)| em.start);
+}
+
+/// How far a keyed pattern's secret can run past a credential that is its
+/// whole value: an opening quote before it, and a closing quote and a
+/// separator (`",`) after it.
+const VALUE_SYNTAX_BEFORE: usize = 1;
+const VALUE_SYNTAX_AFTER: usize = 2;
+
+/// Gives each kept span that is one vendor credential, but for the syntax
+/// around a value, the pattern that knows the credential. A keyed pattern
+/// claims more text, so it wins the span: `token = "glpat-..."` read as a
+/// password, and the review could not say which kind of credential to
+/// revoke. `vendor` holds every vendor match before the merge. A span that
+/// holds more than the credential keeps its winner's name.
+fn name_vendor_credentials(kept: &mut [(usize, EligibleMatch)], vendor: &[(usize, Range<usize>)]) {
+    for (pat_idx, em) in kept {
+        if let Some((vendor_idx, _)) = vendor.iter().find(|(_, credential)| {
+            (em.start..=em.start + VALUE_SYNTAX_BEFORE).contains(&credential.start)
+                && (credential.end..=credential.end + VALUE_SYNTAX_AFTER).contains(&em.end)
+        }) {
+            *pat_idx = *vendor_idx;
+        }
+    }
 }
 
 /// Build the replacement for a matched secret: the token for its text in
@@ -1107,7 +1139,7 @@ pub fn redact_string(content: &str) -> Cow<'_, str> {
     // Sort descending by offset so replacements don't invalidate earlier offsets
     all_matches.sort_by_key(|item| std::cmp::Reverse(item.1.start));
     for (pat_idx, em) in all_matches {
-        let kind_label = format!("{:?}", PATTERNS[pat_idx].finding_kind).to_lowercase();
+        let kind_label = PATTERNS[pat_idx].name();
         let replacement = build_replacement(&em, &result, &mut registry, &kind_label);
         result.replace_range(em.start..em.end, &replacement);
     }
@@ -1176,7 +1208,7 @@ fn redact_kernel_cmdline(cmdline: &str, registry: &mut CounterRegistry) -> Strin
 
     let mut content = cmdline.to_string();
     for (span, pat_idx) in merged.into_iter().rev() {
-        let kind_label = format!("{:?}", PATTERNS[pat_idx].finding_kind).to_lowercase();
+        let kind_label = PATTERNS[pat_idx].name();
         let token = registry.token_for(&kind_label, &cmdline[span.clone()]);
         content.replace_range(span, &token);
     }
@@ -2201,7 +2233,7 @@ fn bearer_token_edits(
     user_names: &[Range<usize>],
 ) -> Vec<PayloadEdit> {
     pattern_edits_of(content, source_path, registry, user_names, |pat| {
-        pat.reach == Reach::AnyHostText
+        pat.reads_any_host_text()
     })
 }
 
@@ -2232,7 +2264,7 @@ fn pattern_edits_of(
         .into_iter()
         .map(|(pat_idx, em)| {
             let pat = &PATTERNS[pat_idx];
-            let kind_label = format!("{:?}", pat.finding_kind).to_lowercase();
+            let kind_label = pat.name();
             PayloadEdit {
                 range: em.start..em.end,
                 text: build_replacement(&em, content, registry, &kind_label),
@@ -2569,7 +2601,7 @@ fn pattern_finding(pat: &SecretPattern, line_num: usize, path: &str) -> Redactio
         path: path.to_string(),
         source: "pattern".into(),
         kind: RedactionKind::Inline,
-        pattern: format!("{:?}", pat.finding_kind).to_lowercase(),
+        pattern: pat.name(),
         remediation: pat.remediation.to_string(),
         line: i32::try_from(line_num).ok(),
         replacement: None,
@@ -2826,7 +2858,7 @@ pub fn redact_payload(content: &str, path: &str) -> Option<(String, Vec<Redactio
         .iter()
         .map(|(idx, em)| {
             let pat = &PATTERNS[*idx];
-            let kind_label = format!("{:?}", pat.finding_kind).to_lowercase();
+            let kind_label = pat.name();
             PayloadEdit {
                 range: em.start..em.end,
                 text: build_replacement(em, content, &mut registry, &kind_label),
@@ -3614,8 +3646,7 @@ pub fn redact(snapshot: &mut InspectionSnapshot, _opts: &RedactOptions) {
                     all_matches.sort_by_key(|item| std::cmp::Reverse(item.1.start));
                     let registry = registry.begin_text();
                     for (pat_idx, em) in all_matches {
-                        let kind_label =
-                            format!("{:?}", PATTERNS[pat_idx].finding_kind).to_lowercase();
+                        let kind_label = PATTERNS[pat_idx].name();
                         let token = registry.token_for(&kind_label, em.secret(&content));
                         content.replace_range(em.start..em.end, &token);
                     }
@@ -6407,7 +6438,7 @@ baseurl = https://cdn.redhat.com
     /// each body is built from repeated characters.
     #[test]
     fn test_github_tokens_are_redacted_by_prefix() {
-        const TOKEN: &str = "REDACTED_GENERICCREDENTIAL";
+        const TOKEN: &str = "REDACTED_GITHUB_TOKEN";
         let classic = |prefix: &str, fill: &str| format!("{prefix}{}", fill.repeat(36));
         let ghp = classic("ghp_", "A");
         let gho = classic("gho_", "b");
@@ -6430,8 +6461,8 @@ baseurl = https://cdn.redhat.com
                 format!("github_pat = {TOKEN}_1"),
             ),
             (format!("GH_AUTH={fine}"), format!("GH_AUTH={TOKEN}_1")),
-            // A flag argument on a unit's command line. With `=` the
-            // generic pattern reads `token=` as a key, and its token wins.
+            // A flag argument on a unit's command line, after a space or
+            // an `=`.
             (
                 format!("ExecStart=/usr/bin/agent --token {gho} --verbose"),
                 format!("ExecStart=/usr/bin/agent --token {TOKEN}_1 --verbose"),
@@ -6442,7 +6473,7 @@ baseurl = https://cdn.redhat.com
             ),
             (
                 format!("ExecStart=/usr/bin/agent --token={ghu}"),
-                "ExecStart=/usr/bin/agent --token=REDACTED_PASSWORD_1".to_string(),
+                format!("ExecStart=/usr/bin/agent --token={TOKEN}_1"),
             ),
             // In a URL: a query value under an unknown key, and userinfo.
             (
@@ -6461,11 +6492,8 @@ baseurl = https://cdn.redhat.com
             (format!("{ghp},{ghp}"), format!("{TOKEN}_1,{TOKEN}_1")),
             // The stateless installation token is taken whole.
             (format!("APP={stateless} x"), format!("APP={TOKEN}_1 x")),
-            // Under a known key the generic pattern's token wins.
-            (
-                format!("token={ghp}"),
-                "token=REDACTED_PASSWORD_1".to_string(),
-            ),
+            // Under a known key it is still named for what it is.
+            (format!("token={ghp}"), format!("token={TOKEN}_1")),
             // Part of a longer name on either side: not a token.
             (format!("x{ghp}"), format!("x{ghp}")),
             (format!("my_{ghp}"), format!("my_{ghp}")),
@@ -6497,7 +6525,7 @@ baseurl = https://cdn.redhat.com
     /// beside it stays exempt.
     #[test]
     fn test_github_tokens_on_comment_lines_are_redacted() {
-        const TOKEN: &str = "REDACTED_GENERICCREDENTIAL";
+        const TOKEN: &str = "REDACTED_GITHUB_TOKEN";
         let ghp = format!("ghp_{}", "A".repeat(36));
         let gho = format!("gho_{}", "b".repeat(36));
         // (path, content, redacted content, finding lines)
@@ -9452,12 +9480,12 @@ baseurl = https://cdn.redhat.com
             // two as flag arguments on one line.
             (
                 "github_pat = ghp_FAKEaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-                "github_pat = REDACTED_GENERICCREDENTIAL_1",
+                "github_pat = REDACTED_GITHUB_TOKEN_1",
                 &["FAKEaaaa"],
             ),
             (
                 "ExecStart=/usr/bin/agent --token ghp_FAKEaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa --mirror-token gho_FAKEbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-                "ExecStart=/usr/bin/agent --token REDACTED_GENERICCREDENTIAL_2 --mirror-token REDACTED_GENERICCREDENTIAL_1",
+                "ExecStart=/usr/bin/agent --token REDACTED_GITHUB_TOKEN_2 --mirror-token REDACTED_GITHUB_TOKEN_1",
                 &["FAKEaaaa", "FAKEbbbb"],
             ),
         ];
