@@ -1150,7 +1150,12 @@ fn what_is_no_credential_after_a_flag_is_left_alone() {
         "ExecStart=/usr/bin/podman run \\\n  --name web \\\n  --secret mysecret \\\n  quay.io/team/app",
         "podman run -d --secret mysecret,type=env,target=DB_PW quay.io/team/app",
         "podman build --secret id=token,src=/run/token .",
+        "sh -c \"podman run --secret mysecret quay.io/team/app\"",
+        "docker service create --name web --secret mysecret web",
+        // Known limit: this one is the program's own.
+        "podman run quay.io/team/app --secret appsecret",
         "PodmanArgs=--secret mysecret",
+        "$PODMAN run --secret id=token,src=/run/token web",
         // A switch, and a flag that takes a key's id.
         "systemctl --no-ask-password restart web",
         "cryptsetup open --test-passphrase /dev/sdb1",
@@ -1209,10 +1214,45 @@ fn a_flag_keeps_its_command_when_its_credential_goes() {
             "exec:--token REDACTED_PASSWORD_1 -v",
             "password",
         ),
-        // After the image, `--secret` is the program's own.
+        // `--secret` is podman's only in a podman command.
         (
-            "podman run --rm quay.io/team/app --secret hunter2 -v".to_string(),
-            "podman run --rm quay.io/team/app --secret REDACTED_PASSWORD_1 -v",
+            "agent --secret hunter2 -v".to_string(),
+            "agent --secret REDACTED_PASSWORD_1 -v",
+            "password",
+        ),
+        (
+            "agent --secret hunter2,x=y -v".to_string(),
+            "agent --secret REDACTED_PASSWORD_1 -v",
+            "password",
+        ),
+        (
+            "podman run x; agent --secret hunter2".to_string(),
+            "podman run x; agent --secret REDACTED_PASSWORD_1",
+            "password",
+        ),
+        (
+            "podman pull x && agent --secret hunter2".to_string(),
+            "podman pull x && agent --secret REDACTED_PASSWORD_1",
+            "password",
+        ),
+        (
+            "podman ps | agent --secret hunter2".to_string(),
+            "podman ps | agent --secret REDACTED_PASSWORD_1",
+            "password",
+        ),
+        (
+            "podman pull x\nagent --secret hunter2".to_string(),
+            "podman pull x\nagent --secret REDACTED_PASSWORD_1",
+            "password",
+        ),
+        (
+            "/opt/docker/agent --user=docker --secret hunter2".to_string(),
+            "/opt/docker/agent --user=docker --secret REDACTED_PASSWORD_1",
+            "password",
+        ),
+        (
+            "podman login --app-secret=hunter2".to_string(),
+            "podman login --app-secret=REDACTED_PASSWORD_1",
             "password",
         ),
         (

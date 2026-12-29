@@ -1,4 +1,3 @@
-use super::podman_secret;
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use inspectah_collect::password_hash::{Detection, hash_alternation, is_password_hash};
@@ -878,7 +877,7 @@ fn vendor_credential(credential: &'static str, form: &str) -> SecretPattern {
 /// Nor is what follows a flag that takes no credential
 /// ([`takes_no_credential`]), text that stands for a value
 /// ([`stands_for_a_value`]), the name of a podman secret
-/// ([`podman_secret::is_reference`]) or a hash that a hash pattern
+/// ([`is_podman_secret`]) or a hash that a hash pattern
 /// replaces ([`is_left_to_a_hash_pattern`]).
 fn is_flag_value(content: &str, caps: &Captures<'_>) -> bool {
     let (Some(flag), Some(value)) = (caps.name(FLAG_GROUP), caps.name(SECRET_GROUP)) else {
@@ -899,9 +898,76 @@ fn is_flag_value(content: &str, caps: &Captures<'_>) -> bool {
     !text.starts_with('-')
         && !takes_no_credential(content, flag.range(), text)
         && !stands_for_a_value(flag.as_str(), text)
-        && !(flag.as_str() == "--secret"
-            && podman_secret::is_reference(content, flag.start(), text))
+        && !(flag.as_str() == SECRET_FLAG && is_podman_secret(content, flag.start(), text))
         && !is_left_to_a_hash_pattern(content, value.range())
+}
+
+/// The flag that names a stored secret in a podman command, and takes the
+/// secret itself in most others.
+const SECRET_FLAG: &str = "--secret";
+
+/// The options podman and buildah read in a `--secret` argument
+/// (podman-run(1), podman-build(1)).
+const PODMAN_SECRET_OPTIONS: &[&str] = &[
+    "id", "src", "source", "env", "type", "target", "uid", "gid", "mode",
+];
+
+/// The programs that read `--secret` as podman does.
+const PODMAN_PROGRAMS: &[&str] = &["podman", "docker", "buildah"];
+
+/// The quadlet key whose value is options for podman.
+const QUADLET_PODMAN_ARGS: &str = "PodmanArgs=";
+
+/// How far back from a `--secret` its command is looked for, so a long
+/// line of them is read in bounded time.
+const COMMAND_MAX: usize = 4096;
+
+/// Whether `value`, the argument of a [`SECRET_FLAG`] at `flag` in
+/// `content`, names a secret podman holds or reads, and so is no
+/// credential: it has podman's options in it (`id=token,src=/run/token`,
+/// `db,type=env`), or it is a bare name in a podman command or a quadlet's
+/// `PodmanArgs=`.
+///
+/// A podman command is one with the program's name as a word before the
+/// flag. Known limit: podman's options are not told from the arguments of
+/// the program in the container, so that program's own secret ships from
+/// `podman run IMAGE --secret x`, and from `podman exec` alike.
+fn is_podman_secret(content: &str, flag: usize, value: &str) -> bool {
+    let is_option = |part: &str| {
+        part.split_once('=')
+            .is_some_and(|(key, _)| PODMAN_SECRET_OPTIONS.contains(&key))
+    };
+    let value = value.trim_matches(['\\', '"', '\'']);
+    if let Some((name, options)) = value.split_once(',') {
+        return (!name.contains('=') || is_option(name)) && options.split(',').all(is_option);
+    }
+    let line = joined_line_before(content, flag);
+    // A `;`, `&` or `|` ends a command, in quotes too: too short a command
+    // costs a placeholder.
+    let command = line.rsplit([';', '&', '|']).next().unwrap_or(line);
+    is_option(value)
+        || line.trim_start().starts_with(QUADLET_PODMAN_ARGS)
+        || command
+            .split(|c: char| c.is_whitespace() || "\"'`(".contains(c))
+            .filter(|word| !word.starts_with('-'))
+            .filter_map(|word| word.rsplit(['/', '=']).next())
+            .any(|name| PODMAN_PROGRAMS.contains(&name))
+}
+
+/// The text before `at` on its line and the lines that `\` joins to it, no
+/// more than [`COMMAND_MAX`] bytes.
+fn joined_line_before(content: &str, at: usize) -> &str {
+    let from = content.ceil_char_boundary(at.saturating_sub(COMMAND_MAX));
+    let text = &content[from..at];
+    let start = text
+        .match_indices('\n')
+        .rev()
+        .find(|(newline, _)| {
+            let line = &text[..*newline];
+            !line.strip_suffix('\r').unwrap_or(line).ends_with('\\')
+        })
+        .map_or(0, |(newline, _)| newline + 1);
+    &text[start..]
 }
 
 /// Flags that end in a credential word and take something else:
@@ -1203,12 +1269,6 @@ fn is_crypted_kickstart_password(content: &str, caps: &Captures<'_>) -> bool {
     line.comment_start
         .is_none_or(|comment| secret.end() - whole.start() <= comment)
         && line.args.iter().any(|arg| arg == "--iscrypted")
-}
-
-/// The words of a shell command, near enough for one read to find its
-/// options: split and unquoted as [`kickstart_line`] does it.
-pub(super) fn shell_words(command: &str) -> Vec<String> {
-    kickstart_line(command).args
 }
 
 /// One kickstart line as [`kickstart_line`] reads it.

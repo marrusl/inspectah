@@ -658,9 +658,11 @@ Compose files get two passes. The compose scrubber rewrites credentials by its o
   sentence (`--password is required`). A switch that turns a credential
   off, such as `--no-ask-password`, has none. A podman `--secret` stays
   when it has podman's options in it (`id=token,src=...`,
-  `db,type=env`), or is a bare name among the options of `podman run` or
-  `podman create` or in a quadlet's `PodmanArgs=`: it names a secret podman
-  holds. After the image, and for any other program, `--secret` is
+  `db,type=env`), or is a bare name after the word `podman`, `docker` or
+  `buildah` in the same command or in a quadlet's `PodmanArgs=`: it names a
+  secret podman holds. For any other program `--secret` is redacted. Known
+  limit: the program in the container is not told from podman, so its own
+  secret in `podman run IMAGE --secret ...` or `podman exec` is not
   redacted. `--secret=db` and a quadlet's `Secret=db` are redacted too,
   although they name a secret: put the name back before a build.
 - **False-positive filtering**: known non-sensitive values after

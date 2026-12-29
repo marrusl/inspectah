@@ -770,10 +770,11 @@ too. What follows can also be the next flag, a usage text's
 name of a podman secret, and `is_flag_value` leaves those. Each exception
 is there for text that stock files or units hold; add one only with such
 text, since it is a way for a credential to ship. podman's `--secret`
-(`redaction/podman_secret.rs`) is left by its options, or by its place
-before the image of a `podman run`: a rule on the flag alone would ship
-the `--secret` of the program in the container. When the command cannot
-be followed, the argument is redacted. A hash after `--password` is left
+(`is_podman_secret`) is left by its options, or by `podman`, `docker` or
+`buildah` as a word before it in the same command. That ships the
+`--secret` of a program in the container (`podman run IMAGE --secret x`),
+an accepted limit: telling the two apart takes a copy of podman's option
+list, which goes stale with each release. A hash after `--password` is left
 to the hash patterns, which name it a hash and keep its quotes.
 
 **A login under an ordinary word is found by what it decodes to.** `auth`
