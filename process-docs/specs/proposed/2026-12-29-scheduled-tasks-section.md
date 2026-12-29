@@ -136,12 +136,14 @@ COPY config/usr/lib/tmpfiles.d/inspectah-crontabs.conf /usr/lib/tmpfiles.d/
 and this `inspectah-crontabs.conf`:
 
 ```
+d /var/spool/cron 0700 root root -
 C /var/spool/cron/alice 0600 root root - /usr/share/inspectah/crontabs/alice
 C /var/spool/cron/bob 0600 root root - /usr/share/inspectah/crontabs/bob
 ```
 
 A host with none, or with every one switched off, gets no line, no file and no directory, and no section unless it has local timers or at jobs.
 
+- **Directory:** the `d` line comes first. Without it, a `C` line creates a missing `/var/spool/cron` as `0755`, and only newer cronie packages set `0700` themselves.
 - **Owner:** always `root`. Cron refuses a crontab owned by the wrong uid, so the user's uid is never written.
 - **Mode:** each file under `crontabs/` is staged at `0600`, because `0644` would let every user on the machine read it. The stager's default for generated files is `0644`, so this must be set. The export archive and the snapshot in it also hold the text, and their permissions do not change here.
 - **Where it is written:** after `write_config_tree`, beside `write_users_tmpfiles`, in both export paths. The files then add no `COPY config/usr/ /usr/`.

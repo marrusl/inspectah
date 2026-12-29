@@ -113,7 +113,8 @@ fn both_exports_carry_each_crontab_byte_for_byte_at_0600() {
         assert!(!containerfile.contains("COPY config/usr/ "), "{name}");
         assert_eq!(
             text(&tree, TMPFILES_CONF),
-            "C /var/spool/cron/alice 0600 root root - /usr/share/inspectah/crontabs/alice\n\
+            "d /var/spool/cron 0700 root root -\n\
+             C /var/spool/cron/alice 0600 root root - /usr/share/inspectah/crontabs/alice\n\
              C /var/spool/cron/bob 0600 root root - /usr/share/inspectah/crontabs/bob\n",
             "{name}"
         );
@@ -178,7 +179,12 @@ fn a_crontab_that_is_not_carried_says_why_in_both_exports() {
             .filter(|f| f.starts_with(CRONTABS_DIR))
             .collect();
         assert_eq!(staged, [&format!("{CRONTABS_DIR}/root")], "{name}");
-        assert_eq!(text(&tree, TMPFILES_CONF).lines().count(), 1, "{name}");
+        assert_eq!(
+            text(&tree, TMPFILES_CONF),
+            "d /var/spool/cron 0700 root root -\n\
+             C /var/spool/cron/root 0600 root root - /usr/share/inspectah/crontabs/root\n",
+            "{name}"
+        );
     }
 }
 

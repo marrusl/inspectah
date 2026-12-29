@@ -22,6 +22,9 @@ const IMAGE_DIR: &str = "/usr/share/inspectah/crontabs";
 const TMPFILES_CONF: &str = "/usr/lib/tmpfiles.d/inspectah-crontabs.conf";
 /// Where cron reads personal crontabs.
 const SPOOL_DIR: &str = "/var/spool/cron";
+/// The mode cronie gives the spool directory. A `C` line makes a missing
+/// parent `0755`, and not every cronie has a `tmpfiles.d` file that sets it.
+const SPOOL_DIR_MODE: u32 = 0o700;
 /// The mode of a crontab, staged and on the machine. At `0644` every user
 /// of the machine could read the image's copy, passwords included.
 const CRONTAB_MODE: u32 = 0o600;
@@ -161,7 +164,8 @@ pub fn write_crontabs(snap: &InspectionSnapshot, out: &Path) -> std::io::Result<
     }
     let staged = |image_path: &str| out.join(format!("config{image_path}"));
     std::fs::create_dir_all(staged(IMAGE_DIR))?;
-    let mut conf = String::new();
+    // First, so the directory has its mode before anything is copied in.
+    let mut conf = format!("d {SPOOL_DIR} {SPOOL_DIR_MODE:04o} root root -\n");
     for (user, text) in &plan.carried {
         let image_path = format!("{IMAGE_DIR}/{user}");
         let mut file = std::fs::OpenOptions::new()
@@ -238,7 +242,8 @@ mod tests {
             .join("config/usr/lib/tmpfiles.d/inspectah-crontabs.conf");
         assert_eq!(
             std::fs::read_to_string(conf).unwrap(),
-            "C /var/spool/cron/alice 0600 root root - /usr/share/inspectah/crontabs/alice\n\
+            "d /var/spool/cron 0700 root root -\n\
+             C /var/spool/cron/alice 0600 root root - /usr/share/inspectah/crontabs/alice\n\
              C /var/spool/cron/bob 0600 root root - /usr/share/inspectah/crontabs/bob\n"
         );
         let crontabs = dir.path().join("config/usr/share/inspectah/crontabs");
