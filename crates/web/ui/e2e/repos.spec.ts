@@ -374,7 +374,7 @@ test.describe("Repo disagreement (position 29)", () => {
   // next gives back what the scan decided. The views are the router's
   // answers to the same two ops (`repo-epel-single-host`), whose test also
   // compares every package and the Containerfile text.
-  test("EPEL on a default scan is on; one click turns it off, the next restores it", async ({
+  test("EPEL on a default scan is on; one press turns it off, the next restores it", async ({
     page,
   }) => {
     await mockSequence(
@@ -435,16 +435,20 @@ test.describe("Repo disagreement (position 29)", () => {
     expect(before.packages).toHaveLength(4);
     await expectNoViolations();
 
-    await epel.click({ force: true });
+    // By keyboard: the answer redraws the row, and focus stays on it.
+    await epel.focus();
+    await page.keyboard.press("Space");
     await expect(epel).not.toBeChecked();
+    await expect(epel).toBeFocused();
     await expect(epel).toHaveAccessibleName(
       `epel: ${ON_LABEL}, repo files 0 of 2 carried, excluded in refine`,
     );
     await expect(containerfile).not.toContainText("certbot");
     await expectNoViolations();
 
-    await epel.click({ force: true });
+    await page.keyboard.press("Space");
     await expect(epel).toBeChecked();
+    await expect(epel).toBeFocused();
     await expect(epel).toHaveAccessibleName(`epel: ${ON_LABEL}`);
     await expect(containerfile).toContainText("certbot");
     expect(await shown()).toEqual(before);

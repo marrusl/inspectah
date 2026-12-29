@@ -318,8 +318,28 @@ export function RepoBar({
     );
   }, [repoFilter, repos, announce]);
 
+  // A switch is disabled while its request is in flight, which drops its
+  // focus to the body. Give it back once the request settles, only if
+  // nothing else has taken focus meanwhile.
+  const repoBarRef = useRef<HTMLDivElement>(null);
+  const toggledRef = useRef<{ sectionId: string; inFlight: boolean } | null>(null);
+  useEffect(() => {
+    const toggled = toggledRef.current;
+    if (!toggled) return;
+    if (pendingKeys?.has(toggled.sectionId)) {
+      toggled.inFlight = true;
+      return;
+    }
+    if (!toggled.inFlight) return;
+    toggledRef.current = null;
+    if (document.activeElement !== document.body) return;
+    repoBarRef.current
+      ?.querySelector<HTMLElement>(`#${CSS.escape(`repo-toggle-${toggled.sectionId}`)}`)
+      ?.focus();
+  }, [pendingKeys]);
+
   return (
-    <div className="inspectah-repo-bar" data-testid="repo-bar">
+    <div className="inspectah-repo-bar" data-testid="repo-bar" ref={repoBarRef}>
       <div className="inspectah-repo-bar__label" id={listLabelId}>
         Repositories
       </div>
@@ -405,7 +425,13 @@ export function RepoBar({
                     }
                     isChecked={isChecked}
                     isDisabled={pendingKeys?.has(repo.section_id)}
-                    onChange={() => onToggle(repo.section_id, !isChecked)}
+                    onChange={() => {
+                      toggledRef.current = {
+                        sectionId: repo.section_id,
+                        inFlight: false,
+                      };
+                      onToggle(repo.section_id, !isChecked);
+                    }}
                     isReversed
                   />
                 )}

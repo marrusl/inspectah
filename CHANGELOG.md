@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 - **A repository's switch says whether the image has it**: in Packages, a repository with dependencies, such as EPEL on a default scan, read as off though its files were carried, and the first click wrote every dependency into `dnf install`. The switch is now on, one click turns the repository off, and the next restores its selection. Its label reads "3 packages, plus 9 dependencies".
+- **A repository's switch keeps keyboard focus**: in Packages, pressing Space on a repository's switch dropped focus from it while refine applied the change, so the next key press went elsewhere. Focus now returns to the switch.
 - **The first Ctrl-C always starts stopping `inspectah refine`**: while the server was busy with a change, such as saving it for a large tarball, the first Ctrl-C could do nothing and print nothing, and only a second one quit. The first now always prints "Shutting down" and refine stops within its usual limits.
 
 ### Security
