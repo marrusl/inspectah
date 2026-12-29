@@ -100,6 +100,13 @@ impl SecretPattern {
     pub(crate) fn reads_any_host_text(&self) -> bool {
         matches!(self.reach, Reach::AnyHostText { .. })
     }
+
+    /// Whether the pattern finds a flag's argument ([`credential_flag`]).
+    pub(crate) fn reads_a_flag(&self) -> bool {
+        self.regex
+            .capture_names()
+            .any(|name| name == Some(FLAG_GROUP))
+    }
 }
 
 /// Name of the capture group holding the secret itself.

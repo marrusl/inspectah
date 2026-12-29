@@ -2244,21 +2244,6 @@ fn pattern_edits(
     pattern_edits_of(content, source_path, registry, user_names, |_| true)
 }
 
-/// [`pattern_edits`] for the bearer token patterns alone, those that
-/// read any host text ([`Reach::AnyHostText`]): what a field that takes
-/// the URL pass instead of the pattern pass is also searched for
-/// ([`redact_urls_and_tokens`]).
-fn bearer_token_edits(
-    content: &str,
-    source_path: &str,
-    registry: &mut CounterRegistry,
-    user_names: &[Range<usize>],
-) -> Vec<PayloadEdit> {
-    pattern_edits_of(content, source_path, registry, user_names, |pat| {
-        pat.reads_any_host_text()
-    })
-}
-
 /// [`pattern_edits`] over the patterns `select` keeps, each keeping its
 /// index in `PATTERNS` so overlaps resolve as they do over all of them.
 fn pattern_edits_of(
@@ -2805,8 +2790,9 @@ fn redact_url_credentials(content: &mut String, source_path: &str) -> Vec<Redact
 }
 
 /// The URL pass over one field of host text, in place: mask its URL
-/// credentials ([`url_credential_edits`]) and replace its bearer tokens
-/// ([`bearer_token_edits`]), and return their findings. For a field
+/// credentials ([`url_credential_edits`]) and replace its bearer tokens,
+/// what the patterns that read any host text find
+/// ([`Reach::AnyHostText`]), and return their findings. For a field
 /// whose format the keyed patterns would misread (a manifest, a mount
 /// option list, a proxy line, an `/etc/hosts` line), or which a
 /// dedicated pass has already scrubbed for them. A bearer token is a
@@ -2819,25 +2805,44 @@ fn redact_urls_and_tokens(
     source_path: &str,
     registry: &mut CounterRegistry,
 ) -> Vec<RedactionFinding> {
-    redact_scrubbed_urls_and_tokens(content, source_path, registry, &[])
+    redact_urls_and(content, source_path, registry, &[], |pat| {
+        pat.reads_any_host_text()
+    })
 }
 
-/// [`redact_urls_and_tokens`] over a field a dedicated scrubber has
-/// already rewritten earlier in the same pass, writing its user
-/// information placeholder at each of `written`, which the URL maskers
-/// skip ([`url_credential_edits`]).
-fn redact_scrubbed_urls_and_tokens(
+/// [`redact_urls_and_tokens`] over a manifest that [`scrub_manifest_auth`]
+/// has already rewritten, writing its user information placeholder at each
+/// of `written`, which the URL maskers skip ([`url_credential_edits`]). A
+/// credential after a flag is replaced too, since a `package.json` script
+/// is a command. The key patterns are not used: `"token"` or `password`
+/// there can be a dependency's name.
+fn redact_scrubbed_manifest(
     content: &mut String,
     source_path: &str,
     registry: &mut CounterRegistry,
     written: &[Range<usize>],
 ) -> Vec<RedactionFinding> {
+    redact_urls_and(content, source_path, registry, written, |pat| {
+        pat.reads_any_host_text() || pat.reads_a_flag()
+    })
+}
+
+/// Mask the URL credentials in `content`, but for the placeholders at
+/// `written`, and replace what the patterns `select` keeps find.
+fn redact_urls_and(
+    content: &mut String,
+    source_path: &str,
+    registry: &mut CounterRegistry,
+    written: &[Range<usize>],
+    select: fn(&SecretPattern) -> bool,
+) -> Vec<RedactionFinding> {
     let (url_edits, mut findings) = url_credential_edits(content, source_path, written);
-    let mut edits = bearer_token_edits(
+    let mut edits = pattern_edits_of(
         content,
         source_path,
         registry,
         &user_name_ranges(&url_edits),
+        select,
     );
     edits.extend(url_edits);
     if !edits.is_empty() {
@@ -3612,9 +3617,10 @@ pub fn redact(snapshot: &mut InspectionSnapshot, _opts: &RedactOptions) {
                 // (`widget @ https://u:pw@host/w.whl`,
                 // `"git+https://u:pw@host/w.git"`) is under none of them.
                 // What they wrote is theirs, already reported. A bearer
-                // token under any key (`"github_pat": "ghp_..."`, an npm
-                // script's flag) is replaced in place too.
-                all_findings.extend(redact_scrubbed_urls_and_tokens(
+                // token under any key (`"github_pat": "ghp_..."`) and a
+                // credential after a flag in an npm script are replaced in
+                // place too.
+                all_findings.extend(redact_scrubbed_manifest(
                     content,
                     &manifest_path,
                     &mut registry,

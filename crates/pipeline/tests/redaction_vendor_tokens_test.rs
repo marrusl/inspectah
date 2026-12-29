@@ -1594,3 +1594,134 @@ fn a_secret_key_elsewhere_is_redacted() {
         assert_eq!(names, ["password"], "{path}: {before}");
     }
 }
+
+/// A credential after a flag in a project's manifest, which no key pattern
+/// reads: it reaches neither the snapshot nor an exported file, the rest of
+/// the manifest is as written, and a JSON one still parses. A script with
+/// no credential, and a key the generic pattern would take, are left alone.
+#[test]
+fn a_manifest_flag_loses_its_credential_alone() {
+    let package = r#"{
+  "name": "web",
+  "scripts": {
+    "login": "az login --username APP --password CEDAR9 --tenant T",
+    "last": "agent --password CEDAR9",
+    "quoted": "agent --password \"CEDAR9 MAPLE9\" && agent --token 'CEDAR9 MAPLE9'",
+    "escaped": "agent --password CEDAR9\\ MAPLE9",
+    "asks": "agent --password $PW && agent --no-password db",
+    "test": "jest"
+  },
+  "config": { "password": "from-the-vault", "token": "x" }
+}
+"#;
+    let package_after = r#"{
+  "name": "web",
+  "scripts": {
+    "login": "az login --username APP --password REDACTED_PASSWORD_4 --tenant T",
+    "last": "agent --password REDACTED_PASSWORD_4",
+    "quoted": "agent --password REDACTED_PASSWORD_3 && agent --token REDACTED_PASSWORD_2",
+    "escaped": "agent --password REDACTED_PASSWORD_1",
+    "asks": "agent --password $PW && agent --no-password db",
+    "test": "jest"
+  },
+  "config": { "password": "from-the-vault", "token": "x" }
+}
+"#;
+    let compact = |text: &str| {
+        text.lines()
+            .map(str::trim_start)
+            .collect::<Vec<_>>()
+            .concat()
+    };
+    let lock = r#"{"lockfileVersion":3,"packages":{"":{"x":"agent --password CEDAR9"}}}"#;
+    let project = |path: &str, method: &str, files: &[(&str, String)]| NonRpmItem {
+        path: path.into(),
+        name: "web".into(),
+        method: method.into(),
+        confidence: "high".into(),
+        disposition: Disposition::included(),
+        manifest_files: files
+            .iter()
+            .map(|(name, text)| (name.to_string(), text.clone()))
+            .collect(),
+        ..Default::default()
+    };
+    let mut snapshot = InspectionSnapshot::new();
+    snapshot.non_rpm_software = Some(NonRpmSoftwareSection {
+        items: vec![
+            project(
+                "opt/web",
+                "npm lockfile",
+                &[
+                    ("package.json", package.into()),
+                    ("package-lock.json", lock.into()),
+                ],
+            ),
+            project(
+                "opt/compact",
+                "npm lockfile",
+                &[
+                    ("package.json", compact(package)),
+                    ("package-lock.json", lock.into()),
+                ],
+            ),
+            project(
+                "opt/no-lock",
+                "npm manifest",
+                &[("package.json", package.into())],
+            ),
+            project(
+                "opt/ruby",
+                "gem lockfile",
+                &[
+                    ("Gemfile", "system 'agent --password CEDAR9'\n".into()),
+                    ("Gemfile.lock", "GEM\n  agent --password CEDAR9\n".into()),
+                ],
+            ),
+            project(
+                "opt/venv",
+                "python venv",
+                &[(
+                    "requirements.txt",
+                    "x==1 --global-option=\"--password CEDAR9\"\n".into(),
+                )],
+            ),
+        ],
+        env_files: Vec::new(),
+    });
+    redact(&mut snapshot, &RedactOptions::default());
+    let left = survivors(&snapshot, &["CEDAR9".to_string(), "MAPLE9".to_string()]);
+    assert!(left.is_empty(), "{left:#?}");
+    let items = &snapshot.non_rpm_software.as_ref().unwrap().items;
+    let text = |item: usize, name: &str| items[item].manifest_files[name].as_str();
+    assert_eq!(text(0, "package.json"), package_after);
+    assert_eq!(text(1, "package.json"), compact(package_after));
+    assert_eq!(text(2, "package.json"), package_after);
+    assert_eq!(
+        text(0, "package-lock.json"),
+        lock.replace("CEDAR9", "REDACTED_PASSWORD_1")
+    );
+    assert_eq!(
+        text(3, "Gemfile"),
+        "system 'agent --password REDACTED_PASSWORD_1'\n"
+    );
+    assert_eq!(
+        text(3, "Gemfile.lock"),
+        "GEM\n  agent --password REDACTED_PASSWORD_1\n"
+    );
+    assert_eq!(
+        text(4, "requirements.txt"),
+        "x==1 --global-option=\"--password REDACTED_PASSWORD_1\"\n"
+    );
+    for item in &items[..3] {
+        for (name, text) in &item.manifest_files {
+            serde_json::from_str::<serde_json::Value>(text)
+                .unwrap_or_else(|e| panic!("{}/{name}: {e}: {text}", item.path));
+        }
+    }
+    let staged = exported(&snapshot)
+        .into_iter()
+        .filter(|(path, text)| path.ends_with("package.json") && text == package_after)
+        .count();
+    assert_eq!(staged, 1, "the staged package.json is the redacted one");
+}
