@@ -198,18 +198,23 @@ tests take seconds.
 `crates/pipeline/tests/users_build_test.rs` render a users block and
 build it `FROM` a real `rhel-bootc` base with podman, then check the
 users, groups and homes in the image. They need podman, a
-`registry.redhat.io` login, and for the two `httpd` cases a build that
-reaches the RHEL repos, which needs entitled repo access.
+`registry.redhat.io` login, and for the two `httpd` cases,
+`b1_missing_name_occupied_gid` and `b1_same_name_different_gid`, a base
+whose builds can install `httpd`.
 
-CI runs the four cases that need no subscription, `b1_positive_one_user`,
-`b1_positive_four_users`, `keys_create` and `keys_existing_file`:
-`.github/workflows/users-build.yml` builds them on the newest RHEL 9 and
-RHEL 10 `rhel-bootc` bases, on x86_64, every week and on a push to `main`
-that changes the users renderer or these tests. The two `httpd` cases,
-`b1_missing_name_occupied_gid` and `b1_same_name_different_gid`, still need
-a hand run on both bases before a release. The workflow names every ignored
-case in the file, as run or not run, and fails when a name is missing or
-extra, so add a new case to one of its two lists.
+CI runs all six: `.github/workflows/users-build.yml` builds them on the
+newest RHEL 9 and RHEL 10 `rhel-bootc` bases, on x86_64, every week and on
+a push to `main` that changes the users renderer or these tests. The two
+`httpd` cases run there on a copy of the base with Red Hat's public UBI
+BaseOS and AppStream repos added, which need no subscription. The
+workflow names every ignored case in the file and fails when a name is
+missing or extra, so add a new case to `on_base`, or to
+`on_base_with_ubi` if it installs packages.
+
+CI does not prove an install from the entitled RHEL repos. So before a
+release the two `httpd` cases still run on both bases against those
+repos, as part of the real-host run. Real-host runs use a real
+subscription; GitHub never gets one (Mark Russell, 2026-12-28).
 
 The Mac's podman
 machine has no entitlement of its own: on 2026-12-18 `dnf` inside it got 403

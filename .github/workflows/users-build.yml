@@ -3,7 +3,7 @@ name: Users block builds
 # Builds rendered users blocks on real rhel-bootc bases, with the ignored
 # cases in crates/pipeline/tests/users_build_test.rs. Kept apart from
 # rust-ci.yml, which gates merges and releases: this job needs a registry
-# login, and a change in the base image can turn it red.
+# login, and a change in the base image or a UBI outage can turn it red.
 
 on:
   schedule:
@@ -83,28 +83,51 @@ jobs:
       # name every ignored case in the file, and nothing else, before any
       # case runs.
       - name: Build the users block
+        env:
+          BASE_NAME: ${{ matrix.base }}
         run: |
           set -euo pipefail
-          run=(
+          on_base=(
             b1_positive_one_user
             b1_positive_four_users
             keys_create
             keys_existing_file
           )
-          # These install httpd from the RHEL repos, which needs a
-          # subscription. They run by hand before a release.
-          not_run=(
+          # These install httpd, and the base has no repos of its own.
+          on_base_with_ubi=(
             b1_missing_name_occupied_gid
             b1_same_name_different_gid
           )
 
           test=(cargo test --locked -p inspectah-pipeline --test integration)
-          listed=$(printf '%s\n' "${run[@]}" "${not_run[@]}" | sort)
+          listed=$(printf '%s\n' "${on_base[@]}" "${on_base_with_ubi[@]}" | sort)
           found=$("${test[@]}" users_build_test:: -- --ignored --list |
             sed -n 's/^users_build_test::\(.*\): test$/\1/p' | sort)
           if ! diff <(echo "$listed") <(echo "$found"); then
-            echo "::error::The ignored cases in users_build_test.rs (>) differ from the lists in users-build.yml (<). Add each new case to run, or to not_run if it needs a subscription"
+            echo "::error::The ignored cases in users_build_test.rs (>) differ from the lists in users-build.yml (<). Add each new case to on_base, or to on_base_with_ubi if it installs packages"
             exit 1
           fi
 
-          "${test[@]}" -- --ignored --exact --test-threads=1 "${run[@]/#/users_build_test::}"
+          "${test[@]}" -- --ignored --exact --test-threads=1 "${on_base[@]/#/users_build_test::}"
+
+          # Red Hat's public UBI repos need no subscription. The URLs are
+          # those in the UBI images' own ubi.repo.
+          major=${BASE_NAME#rhel}
+          ubi=https://cdn-ubi.redhat.com/content/public/ubi/dist/ubi$major/$major
+          key=file:///etc/pki/rpm-gpg/RPM-GPG-KEY-redhat-release
+          context=$(mktemp -d)
+          for repo in baseos appstream; do
+            printf '%s\n' "[ubi-$repo]" "name=UBI $major $repo" \
+              "baseurl=$ubi/\$basearch/$repo/os" enabled=1 gpgcheck=1 "gpgkey=$key"
+          done > "$context/ubi.repo"
+          with_ubi=localhost/$BASE_NAME-bootc-with-ubi
+          printf '%s\n' "FROM $INSPECTAH_BUILD_TEST_BASE" 'COPY ubi.repo /etc/yum.repos.d/' |
+            podman build --pull=never -t "$with_ubi" -f - "$context"
+
+          # Try the install alone first, so a UBI outage is reported as one.
+          if ! podman run --rm "$with_ubi" dnf -y install httpd; then
+            echo "::error::httpd did not install from the UBI repos (cdn-ubi.redhat.com), so the cases that need it did not run. No users block was involved"
+            exit 1
+          fi
+          INSPECTAH_BUILD_TEST_BASE=$with_ubi \
+            "${test[@]}" -- --ignored --exact --test-threads=1 "${on_base_with_ubi[@]/#/users_build_test::}"
