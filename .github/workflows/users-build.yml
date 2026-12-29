@@ -45,8 +45,10 @@ jobs:
           persist-credentials: false
 
       # The login goes to its own auth file, which is removed when the step
-      # ends, whether or not the pull worked. No later step has a login or
-      # gets the secrets.
+      # ends, whether or not the pull worked. Later steps get neither the
+      # login nor the secrets in their environment. That does not keep the
+      # token from malicious code running later on this runner, so the
+      # secrets must be for a registry service account that can only pull.
       - name: Pull the base image
         env:
           REGISTRY_USERNAME: ${{ secrets.REDHAT_REGISTRY_USERNAME }}
