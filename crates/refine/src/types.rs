@@ -441,16 +441,19 @@ pub struct RefineStats {
 /// A repo section's effective member counts (§ 3.2): the projected
 /// `packages_added` entries whose `source_repo` resolves to the section
 /// (`Exact`/`Resolved` attribution), that are actionable, and that are not
-/// locked -- computed before any display filter. `unlisted` is how many of
-/// those effective members are absent from the filtered `view.packages`.
+/// locked -- computed before any display filter. `listed` is how many of
+/// them the filtered `view.packages` holds, and `dependencies` how many of
+/// the others are dependencies that dnf installs with what needs them. A
+/// member that is neither, one nothing included needs for example, is in
+/// `member_count` only: the view lists it under what is not carried.
 /// One definition, computed once per [`RefinedView`] and read through
-/// [`crate::session::RefineSession::repo_effective`] by both the repo
-/// no-op rule and `RepoGroupInfo`'s counts, so the two can never diverge.
+/// [`crate::session::RefineSession::repo_effective`].
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RepoEffective {
     pub member_count: usize,
-    pub included: usize,
-    pub unlisted: usize,
+    pub listed: usize,
+    pub listed_included: usize,
+    pub dependencies: usize,
 }
 
 /// What a repo's switch decides (§ 5.2 of the repo ownership spec).
@@ -481,6 +484,15 @@ pub struct RepoState {
     pub carriage_count: usize,
     /// Of those, how many the projected snapshot includes.
     pub carriage_included: usize,
+}
+
+impl RepoState {
+    /// Whether the repo is in the image, which is what its switch reads:
+    /// kept, with every file and key the export can copy for it included.
+    /// Its packages play no part.
+    pub fn carried(&self) -> bool {
+        self.kept && self.carriage_included == self.carriage_count
+    }
 }
 
 impl Default for RepoState {

@@ -587,7 +587,8 @@ fn a_repoless_disabled_repo_package_has_a_row_that_takes_an_upload() {
 
             assert!(!openh264_included(&session), "{case}: behind the gate");
             assert!(openh264_row_offers_upload(&session), "{case}: no row");
-            assert_eq!(session.repo_effective(&repo).unlisted, 0, "{case}");
+            let counts = session.repo_effective(&repo);
+            assert_eq!(counts.listed, counts.member_count, "{case}");
 
             let rpm = openh264_rpm();
             let filename = rpm.filename();
@@ -673,7 +674,8 @@ fn a_repoless_package_on_a_redacted_lost_repo_has_a_row_that_takes_an_upload() {
     assert!(!openh264_included(&session), "excluded by default");
     assert!(openh264_row_offers_upload(&session), "no row");
     let repo = inspectah_core::types::repo::RepoId::new(REPO_ID);
-    assert_eq!(session.repo_effective(&repo).unlisted, 0);
+    let counts = session.repo_effective(&repo);
+    assert_eq!(counts.listed, counts.member_count);
 
     stage_openh264_upload(&mut session);
     assert!(

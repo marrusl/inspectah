@@ -759,16 +759,20 @@ before that guard shipped can replay a toggle on an advisory config path.
 `edited` only on rows it changes; a locked or informational row is never
 changed. That covers every `SetInclude` arm, the unit's drop-in cascade,
 the group switch, the cron job's generated units, the repo cascade and
-the repo's owned files and keys. The group switch and the repo cascade
-go through `cascade_include`, which is `edit_include` except that a
-`warn` row they would include is left as it is. A repo's include
+the repo's owned files and keys. The group switch goes through
+`cascade_include`, which is `edit_include` except that a `warn` row it
+would include is left as it is. A repo's include
 restores what its exclude found (decision 56): `exclude_repo_packages`
 remembers each decided member's disposition before and after the
 exclude, in a `RepoMemory` local to the replay and never stored, and
 `include_repo_packages` sets back each member whose disposition is still
 the one the exclude left, unless it was included at `warn`. A second
-exclude while one is in effect keeps the first memory; a repo with none
-includes every member. Undo, redo, reset and resume need no rule: the
+exclude while one is in effect keeps the first memory. A repo with none
+was off when the session opened: its include returns each member to the
+scan's default, so it includes only a member an earlier session excluded
+(`operator_excluded`), never one with a default reason, a dependency among
+them. A repo's switch is on when `RepoState::carried` holds, whatever its
+packages' state, and an include of a carried repo is refused. Undo, redo, reset and resume need no rule: the
 memory is rebuilt from the active timeline. **Do not write `from_bool` or a
 constructor for an operator op.** It overwrites an advisory wholesale,
 loses a machine-state row's member and its level, and clears `edited`,

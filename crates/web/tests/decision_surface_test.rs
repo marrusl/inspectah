@@ -607,8 +607,8 @@ fn cases() -> Vec<Case> {
             before: true,
             pin_before: |v, e| {
                 let repo = repo_group(v, VENDOR_REPO);
-                assert_eq!(repo["effective_member_count"], json!(2));
-                assert_eq!(repo["effective_included"], json!(2));
+                assert_eq!(repo["listed_count"], json!(2));
+                assert_eq!(repo["listed_included"], json!(2));
                 assert_eq!(repo["kept"], json!(true));
                 assert_eq!(
                     e.active_install_list(),
@@ -618,9 +618,9 @@ fn cases() -> Vec<Case> {
             },
             pin_after: |v, e| {
                 let repo = repo_group(v, VENDOR_REPO);
-                assert_eq!(repo["effective_member_count"], json!(2));
+                assert_eq!(repo["listed_count"], json!(2));
                 assert_eq!(
-                    repo["effective_included"],
+                    repo["listed_included"],
                     json!(0),
                     "the exclusion cascades to both members"
                 );
@@ -666,7 +666,7 @@ fn cases() -> Vec<Case> {
             },
             pin_after: |v, e| {
                 let repo = repo_group(v, VENDOR_REPO);
-                assert_eq!(repo["effective_included"], json!(2));
+                assert_eq!(repo["listed_included"], json!(2));
                 assert_eq!(repo["kept"], json!(true));
                 assert_eq!(
                     e.active_install_list(),

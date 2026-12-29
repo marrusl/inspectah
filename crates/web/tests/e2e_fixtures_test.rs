@@ -515,20 +515,23 @@ async fn groups_preset_and_its_ops() {
     );
 }
 
-/// The vendor repo kept while its two packages are excluded; the repo
-/// switch includes them; undo; redo.
+/// The vendor repo kept while its two packages are excluded by hand; the
+/// repo switch turns it off; undo; redo.
 #[tokio::test]
 async fn vendor_repo_kept_with_members_excluded() {
     const DIR: &str = "sequences/repo-disagree-single-host";
-    let app = app(e2e_presets::vendor_repo(false));
+    let app = app(e2e_presets::vendor_repo());
+    for name in ["vendor-agent", "vendor-tools"] {
+        op(&app, set_include(package(name), false)).await;
+    }
     record(
         &format!("{DIR}/00-enabled-all-excluded.json"),
         view(&app).await,
         None,
     );
-    op(&app, set_include(repo("vendor"), true)).await;
+    op(&app, set_include(repo("vendor"), false)).await;
     record(
-        &format!("{DIR}/01-after-include-all.json"),
+        &format!("{DIR}/01-after-exclude.json"),
         view(&app).await,
         None,
     );
@@ -543,7 +546,7 @@ async fn vendor_repo_kept_with_members_excluded() {
 #[tokio::test]
 async fn vendor_repo_excluded_with_members_included() {
     const DIR: &str = "sequences/repo-disagree-single-host";
-    let app = app(e2e_presets::vendor_repo(true));
+    let app = app(e2e_presets::vendor_repo());
     op(&app, set_include(repo("vendor"), false)).await;
     for name in ["vendor-agent", "vendor-tools"] {
         op(&app, set_include(package(name), true)).await;
@@ -572,7 +575,7 @@ async fn vendor_repo_excluded_with_members_included() {
 #[tokio::test]
 async fn vendor_repo_restores_a_mixed_selection() {
     const DIR: &str = "sequences/repo-restore-single-host";
-    let app = app(e2e_presets::vendor_repo(true));
+    let app = app(e2e_presets::vendor_repo());
     op(&app, set_include(package("vendor-tools"), false)).await;
     op(&app, set_include(repo("vendor"), false)).await;
     record(
@@ -590,6 +593,63 @@ async fn vendor_repo_restores_a_mixed_selection() {
     record(&format!("{DIR}/02-after-undo.json"), view(&app).await, None);
     step(&app, "/api/redo").await;
     record(&format!("{DIR}/03-after-redo.json"), view(&app).await, None);
+}
+
+/// EPEL on a default scan, turned off and on again. It is on at load with
+/// its dependencies left to dnf, and the two ops give back every package's
+/// state and the same Containerfile.
+#[tokio::test]
+async fn epel_turned_off_and_on_restores_the_scan() {
+    const DIR: &str = "sequences/repo-epel-single-host";
+    let counts = |view: &Value| {
+        let row = view["repo_groups"]
+            .as_array()
+            .expect("repo_groups")
+            .iter()
+            .find(|r| r["section_id"] == "epel")
+            .expect("the epel row")
+            .clone();
+        [
+            "kept",
+            "listed_count",
+            "listed_included",
+            "dependency_count",
+            "carriage_count",
+            "carriage_included",
+        ]
+        .map(|key| row[key].clone())
+    };
+    let app = app(e2e_presets::epel_host());
+    let scanned = view(&app).await;
+    assert_eq!(
+        json!(counts(&scanned)),
+        json!([true, 3, 3, e2e_presets::EPEL_DEPENDENCIES.len(), 2, 2])
+    );
+    record(&format!("{DIR}/00-scanned.json"), scanned.clone(), None);
+
+    op(&app, set_include(repo("epel"), false)).await;
+    let off = view(&app).await;
+    assert_eq!(
+        json!(counts(&off)),
+        json!([false, 3, 0, e2e_presets::EPEL_DEPENDENCIES.len(), 2, 0])
+    );
+    record(&format!("{DIR}/01-after-exclude.json"), off, None);
+
+    op(&app, set_include(repo("epel"), true)).await;
+    let on = view(&app).await;
+    for key in ["packages", "repo_groups", "containerfile_preview"] {
+        assert!(!scanned[key].is_null(), "{key}");
+        assert_eq!(on[key], scanned[key], "{key}");
+    }
+    let containerfile = on["containerfile_preview"].as_str().expect("a preview");
+    assert!(containerfile.contains("    certbot \\"), "{containerfile}");
+    for name in e2e_presets::EPEL_DEPENDENCIES {
+        assert!(
+            !containerfile.contains(&format!("    {name} ")),
+            "{name}: {containerfile}"
+        );
+    }
+    record(&format!("{DIR}/02-after-include.json"), on, None);
 }
 
 /// The fleet merge stamps the wall clock into `merged_at`, which the
@@ -1473,7 +1533,7 @@ async fn a_compose_option_the_view_offers_is_selectable() {
 }
 
 /// The fleet's `vendor` repo kept while its two packages, on two of three
-/// hosts, are excluded; the repo switch includes them; undo; redo.
+/// hosts, are excluded; the repo switch turns it off; undo; redo.
 #[tokio::test]
 async fn aggregate_vendor_repo_kept_with_members_excluded() {
     const DIR: &str = "sequences/repo-disagree";
@@ -1483,9 +1543,9 @@ async fn aggregate_vendor_repo_kept_with_members_excluded() {
         aggregate_view(&app).await,
         None,
     );
-    op(&app, set_include(repo("vendor"), true)).await;
+    op(&app, set_include(repo("vendor"), false)).await;
     record(
-        &format!("{DIR}/01-after-include-all.json"),
+        &format!("{DIR}/01-after-exclude.json"),
         aggregate_view(&app).await,
         None,
     );

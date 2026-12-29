@@ -317,9 +317,8 @@ pub fn with_groups() -> InspectionSnapshot {
 }
 
 /// The repo-disagreement presets: a RHEL 9.4 host with a verified
-/// third-party `vendor` repo with two packages, included at scan when
-/// `included`, else excluded.
-pub fn vendor_repo(included: bool) -> InspectionSnapshot {
+/// third-party `vendor` repo with two packages, included at scan.
+pub fn vendor_repo() -> InspectionSnapshot {
     let mut snap = InspectionSnapshot::new();
     snap.os_release = Some(base_release());
     snap.baseline = BaselineData {
@@ -333,10 +332,7 @@ pub fn vendor_repo(included: bool) -> InspectionSnapshot {
         locale: Default::default(),
         selinux: Default::default(),
     };
-    let member = |name: &str| PackageEntry {
-        disposition: Disposition::from_bool(included),
-        ..package(name, "1.0", "1", "vendor")
-    };
+    let member = |name: &str| package(name, "1.0", "1", "vendor");
     snap.rpm = Some(RpmSection {
         packages_added: vec![member("vendor-agent"), member("vendor-tools")],
         repo_files: vec![RepoFile {
@@ -349,6 +345,61 @@ pub fn vendor_repo(included: bool) -> InspectionSnapshot {
     });
     snap
 }
+
+/// A host with EPEL as a scan decides it: `certbot`, `htop` and
+/// `python3-certbot-nginx`, installed by name from `epel`, what they pull in
+/// from there, and `nginx` from AppStream.
+pub fn epel_host() -> InspectionSnapshot {
+    const LEAVES: [&str; 3] = ["certbot", "htop", "python3-certbot-nginx"];
+    const KEY: &str = "/etc/pki/rpm-gpg/RPM-GPG-KEY-EPEL-9";
+    let id = |name: &str| format!("{name}.x86_64");
+    let mut snap = vendor_repo();
+    let rpm = snap.rpm.as_mut().expect("rpm");
+    rpm.packages_added = LEAVES
+        .iter()
+        .chain(&EPEL_DEPENDENCIES)
+        .map(|name| package(name, "1.0", "1.el9", "epel"))
+        .chain([package("nginx", "1.20.1", "16.el9_4", APPSTREAM)])
+        .collect();
+    rpm.leaf_packages = Some(LEAVES.iter().chain(&["nginx"]).map(|n| id(n)).collect());
+    rpm.auto_packages = Some(EPEL_DEPENDENCIES.map(id).into());
+    rpm.leaf_dep_tree = json!({
+        "certbot.x86_64": EPEL_DEPENDENCIES.map(id),
+        "htop.x86_64": [],
+        "nginx.x86_64": [],
+        "python3-certbot-nginx.x86_64": EPEL_DEPENDENCIES.map(id),
+    });
+    rpm.repo_files = vec![RepoFile {
+        path: "/etc/yum.repos.d/epel.repo".into(),
+        content: format!(
+            "[epel]\nname=Extra Packages for Enterprise Linux 9\n\
+             metalink=https://example.invalid/epel\nenabled=1\ngpgcheck=1\n\
+             gpgkey=file://{KEY}\n"
+        ),
+        ..Default::default()
+    }];
+    rpm.gpg_keys = vec![RepoFile {
+        path: KEY.into(),
+        content: "-----BEGIN PGP PUBLIC KEY BLOCK-----\n\nmQINBGE3\n\
+                  -----END PGP PUBLIC KEY BLOCK-----\n"
+            .into(),
+        ..Default::default()
+    }];
+    crate::scanned(snap)
+}
+
+/// What [`epel_host`]'s packages from `epel` pull in from there.
+pub const EPEL_DEPENDENCIES: [&str; 9] = [
+    "python3-acme",
+    "python3-certbot",
+    "python3-configargparse",
+    "python3-josepy",
+    "python3-parsedatetime",
+    "python3-pyOpenSSL",
+    "python3-pyrfc3339",
+    "python3-zope-component",
+    "python3-zope-interface",
+];
 
 /// A stock RHEL host's units (run R4 in
 /// `process-docs/skills/real-host-validation-runs.md`): the default target
@@ -635,7 +686,7 @@ pub fn vendor_repo_hosts(on_every_host: bool) -> Vec<InspectionSnapshot> {
         .iter()
         .enumerate()
         .map(|(i, (name, _, _))| {
-            let mut snap = vendor_repo(true);
+            let mut snap = vendor_repo();
             let host = fleet_host(name);
             snap.meta = host.meta;
             snap.os_release = host.os_release;

@@ -1,0 +1,413 @@
+{
+  "autosave": {
+    "state": "none"
+  },
+  "baseline_summary": {
+    "baseline_count": 0,
+    "image_digest": "sha256:test",
+    "image_ref": "registry.redhat.io/rhel9/rhel-bootc:latest",
+    "review_count": 0,
+    "strategy": "os-release",
+    "user_added_count": 4
+  },
+  "batch_exclude_targets": {
+    "config": 0,
+    "containers": 0,
+    "identity": 0,
+    "kernel_boot": 0,
+    "language_packages": 0,
+    "non_rpm_software": 0,
+    "packages": 13,
+    "packages-group": 13,
+    "scheduled_tasks": 0,
+    "selinux": 0,
+    "services-scheduling": 0,
+    "software": 0,
+    "system-config": 0,
+    "system_tuning": 0,
+    "units": 0,
+    "unmanaged_files": 0,
+    "users_groups": 0
+  },
+  "config_files": [],
+  "containerfile_preview": "FROM registry.redhat.io/rhel9/rhel-bootc:latest\n# Checked against RHEL 9.4 (digest sha256:test). latest moves to each new RHEL\n# 9 minor release. verify-base.sh, after the packages, stops the build if the\n# base no longer has what this file relies on, and notes a different release.\n\n# === Packages (1) ===\nCOPY verify-base.sh /tmp/verify-base.sh\nRUN dnf install -y \\\n    nginx \\\n    && dnf clean all \\\n    && rm -rf \\\n        /var/cache/dnf \\\n        /var/lib/dnf/history* \\\n        /var/lib/rhsm \\\n        /var/log/dnf* \\\n        /var/log/hawkey.log \\\n        /var/log/rhsm \\\n    && bash /tmp/verify-base.sh && rm /tmp/verify-base.sh\n\n# Not carried: not user-installed on the source host, and nothing this image installs needs it (9)\n#   9 packages with no enabled unit and no changed files, listed in audit-report.md\n\n# === Validate bootc compatibility ===\nRUN bootc container lint\n",
+  "credentials_in_image": {
+    "hashes": false,
+    "keys": false
+  },
+  "declined_generated": [],
+  "flatpaks": [],
+  "generated_timers": [],
+  "generation": 1,
+  "has_unmanaged_scan": false,
+  "image_users_without_login": [],
+  "kernel_arguments": [],
+  "local_user_delivery": "provisioning",
+  "machine_state": [],
+  "machine_state_notices": [],
+  "machine_state_steps": [],
+  "manual_links": [],
+  "mount_findings": [],
+  "not_carried_notice": null,
+  "not_carried_packages": [
+    {
+      "changed_files": false,
+      "display_name": "python3-acme",
+      "enabled_units": [],
+      "item_id": {
+        "key": {
+          "arch": "x86_64",
+          "name": "python3-acme"
+        },
+        "kind": "Package"
+      },
+      "notable": false,
+      "owns_enabled_unit": false,
+      "source_repo": "epel"
+    },
+    {
+      "changed_files": false,
+      "display_name": "python3-certbot",
+      "enabled_units": [],
+      "item_id": {
+        "key": {
+          "arch": "x86_64",
+          "name": "python3-certbot"
+        },
+        "kind": "Package"
+      },
+      "notable": false,
+      "owns_enabled_unit": false,
+      "source_repo": "epel"
+    },
+    {
+      "changed_files": false,
+      "display_name": "python3-configargparse",
+      "enabled_units": [],
+      "item_id": {
+        "key": {
+          "arch": "x86_64",
+          "name": "python3-configargparse"
+        },
+        "kind": "Package"
+      },
+      "notable": false,
+      "owns_enabled_unit": false,
+      "source_repo": "epel"
+    },
+    {
+      "changed_files": false,
+      "display_name": "python3-josepy",
+      "enabled_units": [],
+      "item_id": {
+        "key": {
+          "arch": "x86_64",
+          "name": "python3-josepy"
+        },
+        "kind": "Package"
+      },
+      "notable": false,
+      "owns_enabled_unit": false,
+      "source_repo": "epel"
+    },
+    {
+      "changed_files": false,
+      "display_name": "python3-parsedatetime",
+      "enabled_units": [],
+      "item_id": {
+        "key": {
+          "arch": "x86_64",
+          "name": "python3-parsedatetime"
+        },
+        "kind": "Package"
+      },
+      "notable": false,
+      "owns_enabled_unit": false,
+      "source_repo": "epel"
+    },
+    {
+      "changed_files": false,
+      "display_name": "python3-pyOpenSSL",
+      "enabled_units": [],
+      "item_id": {
+        "key": {
+          "arch": "x86_64",
+          "name": "python3-pyOpenSSL"
+        },
+        "kind": "Package"
+      },
+      "notable": false,
+      "owns_enabled_unit": false,
+      "source_repo": "epel"
+    },
+    {
+      "changed_files": false,
+      "display_name": "python3-pyrfc3339",
+      "enabled_units": [],
+      "item_id": {
+        "key": {
+          "arch": "x86_64",
+          "name": "python3-pyrfc3339"
+        },
+        "kind": "Package"
+      },
+      "notable": false,
+      "owns_enabled_unit": false,
+      "source_repo": "epel"
+    },
+    {
+      "changed_files": false,
+      "display_name": "python3-zope-component",
+      "enabled_units": [],
+      "item_id": {
+        "key": {
+          "arch": "x86_64",
+          "name": "python3-zope-component"
+        },
+        "kind": "Package"
+      },
+      "notable": false,
+      "owns_enabled_unit": false,
+      "source_repo": "epel"
+    },
+    {
+      "changed_files": false,
+      "display_name": "python3-zope-interface",
+      "enabled_units": [],
+      "item_id": {
+        "key": {
+          "arch": "x86_64",
+          "name": "python3-zope-interface"
+        },
+        "kind": "Package"
+      },
+      "notable": false,
+      "owns_enabled_unit": false,
+      "source_repo": "epel"
+    }
+  ],
+  "package_groups": [],
+  "packages": [
+    {
+      "advisories": [],
+      "entry": {
+        "aggregate": null,
+        "arch": "x86_64",
+        "disposition": {
+          "edited": true,
+          "include": false,
+          "kind": "decided"
+        },
+        "epoch": "0",
+        "name": "certbot",
+        "release": "1.el9",
+        "repo_attribution": {
+          "kind": "unrecorded"
+        },
+        "source_repo": "epel",
+        "state": "added",
+        "version": "1.0"
+      },
+      "level": "plain",
+      "triage": {
+        "primary_reason": "package_user_added",
+        "triage": {
+          "mode": "single_host",
+          "site": null
+        }
+      }
+    },
+    {
+      "advisories": [],
+      "entry": {
+        "aggregate": null,
+        "arch": "x86_64",
+        "disposition": {
+          "edited": true,
+          "include": false,
+          "kind": "decided"
+        },
+        "epoch": "0",
+        "name": "htop",
+        "release": "1.el9",
+        "repo_attribution": {
+          "kind": "unrecorded"
+        },
+        "source_repo": "epel",
+        "state": "added",
+        "version": "1.0"
+      },
+      "level": "plain",
+      "triage": {
+        "primary_reason": "package_user_added",
+        "triage": {
+          "mode": "single_host",
+          "site": null
+        }
+      }
+    },
+    {
+      "advisories": [],
+      "entry": {
+        "aggregate": null,
+        "arch": "x86_64",
+        "disposition": {
+          "edited": true,
+          "include": false,
+          "kind": "decided"
+        },
+        "epoch": "0",
+        "name": "python3-certbot-nginx",
+        "release": "1.el9",
+        "repo_attribution": {
+          "kind": "unrecorded"
+        },
+        "source_repo": "epel",
+        "state": "added",
+        "version": "1.0"
+      },
+      "level": "plain",
+      "triage": {
+        "primary_reason": "package_user_added",
+        "triage": {
+          "mode": "single_host",
+          "site": null
+        }
+      }
+    },
+    {
+      "advisories": [],
+      "entry": {
+        "aggregate": null,
+        "arch": "x86_64",
+        "disposition": {
+          "edited": false,
+          "include": true,
+          "kind": "decided"
+        },
+        "epoch": "0",
+        "name": "nginx",
+        "release": "16.el9_4",
+        "repo_attribution": {
+          "kind": "unrecorded"
+        },
+        "source_repo": "rhel-9-for-x86_64-appstream-rpms",
+        "state": "added",
+        "version": "1.20.1"
+      },
+      "level": "plain",
+      "triage": {
+        "primary_reason": "package_user_added",
+        "triage": {
+          "mode": "single_host",
+          "site": null
+        }
+      }
+    }
+  ],
+  "quadlets": [],
+  "repo_groups": [
+    {
+      "carriage_count": 0,
+      "carriage_included": 0,
+      "control": "none",
+      "dependency_count": 0,
+      "is_distro": true,
+      "kept": true,
+      "listed_count": 1,
+      "listed_included": 1,
+      "owns": [],
+      "package_count": 1,
+      "provenance": "stale",
+      "section_id": "rhel-9-for-x86_64-appstream-rpms",
+      "tier": "distro"
+    },
+    {
+      "carriage_count": 2,
+      "carriage_included": 0,
+      "control": "full",
+      "dependency_count": 9,
+      "is_distro": false,
+      "kept": false,
+      "listed_count": 3,
+      "listed_included": 0,
+      "owns": [
+        "/etc/pki/rpm-gpg/RPM-GPG-KEY-EPEL-9",
+        "/etc/yum.repos.d/epel.repo"
+      ],
+      "package_count": 3,
+      "provenance": "verified",
+      "section_id": "epel",
+      "tier": "third_party"
+    }
+  ],
+  "repo_owned": [
+    {
+      "destination": "/etc/pki/rpm-gpg/RPM-GPG-KEY-EPEL-9",
+      "export": {
+        "state": "not_shipped"
+      },
+      "kind": "gpg_key",
+      "owners": [
+        {
+          "control": "full",
+          "kept": false,
+          "section_id": "epel"
+        }
+      ],
+      "recorded_paths": [
+        "/etc/pki/rpm-gpg/RPM-GPG-KEY-EPEL-9"
+      ]
+    },
+    {
+      "destination": "/etc/yum.repos.d/epel.repo",
+      "export": {
+        "state": "not_shipped"
+      },
+      "kind": "repo_file",
+      "owners": [
+        {
+          "control": "full",
+          "kept": false,
+          "section_id": "epel"
+        }
+      ],
+      "recorded_paths": [
+        "/etc/yum.repos.d/epel.repo"
+      ]
+    }
+  ],
+  "session_is_sensitive": false,
+  "stats": {
+    "can_redo": false,
+    "can_undo": true,
+    "needs_review_count": 0,
+    "ops_applied": 1,
+    "sections": [
+      {
+        "excluded": 3,
+        "included": 1,
+        "informational": 0,
+        "kind": "package",
+        "total": 4
+      },
+      {
+        "excluded": 0,
+        "included": 0,
+        "informational": 0,
+        "kind": "config",
+        "total": 0
+      }
+    ]
+  },
+  "sysctl": {
+    "reason": "",
+    "state": "unavailable"
+  },
+  "tuned": [],
+  "undetermined_installs": [],
+  "unit_dropins": [],
+  "unit_states": [],
+  "users_groups_decisions": [],
+  "version_changes": []
+}

@@ -524,7 +524,7 @@ fn a_duplicate_repo_id_takes_dnfs_definition_in_either_file_order() {
         "[r]\nbaseurl=http://example.invalid/r\ngpgkey=file:///etc/pki/rpm-gpg/RPM-GPG-KEY-r\n";
     const UNKEYED_MISSING: &str =
         "[r]\nbaseurl=http://example.invalid/r\ngpgkey=file:///etc/pki/rpm-gpg/RPM-GPG-KEY-gone\n";
-    // `(what, a.repo, b.repo, provenance, toggle accepted)`.
+    // `(what, a.repo, b.repo, provenance, full control)`.
     let cases = [
         (
             "a enabled, b disabled",
@@ -598,29 +598,12 @@ fn a_duplicate_repo_id_takes_dnfs_definition_in_either_file_order() {
                 ["/etc/yum.repos.d/a.repo", "/etc/yum.repos.d/b.repo"],
                 "{what}, {order}: both files stay in the inventory"
             );
-            // The package starts included, so it is excluded first: then
-            // including the repo is a real change and reaches the
-            // provenance gate.
-            let mut session = RefineSession::new(scanned(snap));
-            session
-                .apply(RefinementOp::SetInclude {
-                    item_id: ItemId::Package {
-                        name: "tool".into(),
-                        arch: "x86_64".into(),
-                    },
-                    include: false,
-                    acknowledged: false,
-                })
-                .expect("the package is excluded");
-            let toggled = session.apply(RefinementOp::SetInclude {
-                item_id: ItemId::Repo { path: "r".into() },
-                include: true,
-                acknowledged: false,
-            });
+            // The switch reaches the packages only by the winning definition.
+            let session = RefineSession::new(scanned(snap));
             assert_eq!(
-                toggled.is_ok(),
+                session.repo_state("r").control == RepoControl::Full,
                 toggles,
-                "{what}, {order}: toggle {toggled:?}"
+                "{what}, {order}: control"
             );
         }
     }

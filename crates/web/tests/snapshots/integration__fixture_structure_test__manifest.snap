@@ -208,7 +208,7 @@ expression: value
       "category": "body",
       "schema": "ViewResponse"
     },
-    "sequences/repo-disagree-single-host/01-after-include-all.json": {
+    "sequences/repo-disagree-single-host/01-after-exclude.json": {
       "category": "body",
       "schema": "ViewResponse"
     },
@@ -240,7 +240,7 @@ expression: value
       "category": "body",
       "schema": "AggregateViewResponse"
     },
-    "sequences/repo-disagree/01-after-include-all.json": {
+    "sequences/repo-disagree/01-after-exclude.json": {
       "category": "body",
       "schema": "AggregateViewResponse"
     },
@@ -267,6 +267,18 @@ expression: value
     "sequences/repo-disagree/13-after-redo.json": {
       "category": "body",
       "schema": "AggregateViewResponse"
+    },
+    "sequences/repo-epel-single-host/00-scanned.json": {
+      "category": "body",
+      "schema": "ViewResponse"
+    },
+    "sequences/repo-epel-single-host/01-after-exclude.json": {
+      "category": "body",
+      "schema": "ViewResponse"
+    },
+    "sequences/repo-epel-single-host/02-after-include.json": {
+      "category": "body",
+      "schema": "ViewResponse"
     },
     "sequences/repo-restore-single-host/00-excluded-mixed.json": {
       "category": "body",

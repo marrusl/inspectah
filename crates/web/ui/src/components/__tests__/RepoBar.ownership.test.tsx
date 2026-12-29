@@ -44,7 +44,7 @@ describe("Repositories rows from the recorded scan", () => {
     // custom: a full switch, members and files.
     expect(
       within(row("custom")).getByRole("switch", {
-        name: "custom: 2 of 2 packages included",
+        name: "custom: 2 packages",
       }),
     ).toBeChecked();
     // a: no members, files only.
@@ -151,7 +151,7 @@ describe("Repositories rows after excluding custom, a and baseos", () => {
     renderBody(excluded);
     expect(
       within(row("custom")).getByRole("switch", {
-        name: "custom: 2 packages excluded, repo files 0 of 2 carried, excluded in refine",
+        name: "custom: 2 packages, repo files 0 of 2 carried, excluded in refine",
       }),
     ).not.toBeChecked();
     expect(

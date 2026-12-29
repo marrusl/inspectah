@@ -11,9 +11,9 @@ const mockRepos: RepoGroupInfo[] = [
     is_distro: true,
     tier: "distro",
     package_count: 12,
-    effective_member_count: 12,
-    effective_included: 12,
-    effective_unlisted: 0,
+    listed_count: 12,
+    listed_included: 12,
+    dependency_count: 0,
     control: "none",
     kept: true,
     carriage_count: 0,
@@ -26,9 +26,9 @@ const mockRepos: RepoGroupInfo[] = [
     is_distro: true,
     tier: "distro",
     package_count: 28,
-    effective_member_count: 28,
-    effective_included: 28,
-    effective_unlisted: 0,
+    listed_count: 28,
+    listed_included: 28,
+    dependency_count: 0,
     control: "none",
     kept: true,
     carriage_count: 0,
@@ -41,9 +41,9 @@ const mockRepos: RepoGroupInfo[] = [
     is_distro: false,
     tier: "official_optional",
     package_count: 4,
-    effective_member_count: 4,
-    effective_included: 4,
-    effective_unlisted: 0,
+    listed_count: 4,
+    listed_included: 4,
+    dependency_count: 0,
     control: "full",
     kept: true,
     carriage_count: 0,
@@ -56,9 +56,9 @@ const mockRepos: RepoGroupInfo[] = [
     is_distro: false,
     tier: "third_party",
     package_count: 8,
-    effective_member_count: 8,
-    effective_included: 8,
-    effective_unlisted: 0,
+    listed_count: 8,
+    listed_included: 8,
+    dependency_count: 0,
     control: "full",
     kept: true,
     carriage_count: 0,
@@ -75,9 +75,9 @@ function repo(overrides: Partial<RepoGroupInfo>): RepoGroupInfo {
     is_distro: false,
     tier: "third_party",
     package_count: 2,
-    effective_member_count: 2,
-    effective_included: 1,
-    effective_unlisted: 0,
+    listed_count: 2,
+    listed_included: 1,
+    dependency_count: 0,
     control: "full",
     kept: true,
     carriage_count: 0,
@@ -115,7 +115,7 @@ describe("RepoBar", () => {
     expect(alwaysLabels).toHaveLength(2);
   });
 
-  // The two states where the decision and the effective counts disagree
+  // The two states where the decision and the packages disagree
   // (§ 3.2, position 29 of the refine-ui-fixup spec; § 5.5 of the repo
   // ownership spec): members all excluded by hand while the repo is kept,
   // and members all included while the repo is excluded.
@@ -126,9 +126,9 @@ describe("RepoBar", () => {
     carriage_count: 0,
     carriage_included: 0,
     owns: [],
-    effective_member_count: 2,
-    effective_included: 0,
-    effective_unlisted: 0,
+    listed_count: 2,
+    listed_included: 0,
+    dependency_count: 0,
   };
   const stateB: Partial<RepoGroupInfo> = {
     section_id: "vendor",
@@ -137,27 +137,28 @@ describe("RepoBar", () => {
     carriage_count: 0,
     carriage_included: 0,
     owns: [],
-    effective_member_count: 2,
-    effective_included: 2,
-    effective_unlisted: 0,
+    listed_count: 2,
+    listed_included: 2,
+    dependency_count: 0,
   };
 
-  it("reads the decision and the counts, and posts the direction the server accepts", () => {
+  it("reads the decision, and posts the direction the server accepts", () => {
     const onToggle = vi.fn();
     const { rerender } = render(
       <RepoBar repos={[repo(stateA)]} onToggle={onToggle} />,
     );
-    expect(screen.getByRole("switch")).not.toBeChecked();
-    expect(screen.getByText("2 packages excluded")).toBeInTheDocument();
+    // Kept, so on, whatever its packages' state: one click turns it off.
+    expect(screen.getByRole("switch")).toBeChecked();
+    expect(screen.getByText("0 of 2 packages")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("switch"));
-    expect(onToggle).toHaveBeenCalledWith("vendor", true);
+    expect(onToggle).toHaveBeenCalledWith("vendor", false);
 
     // Excluded in refine with its members put back by hand: the include
     // moves the decision, so it is what the switch posts.
     rerender(<RepoBar repos={[repo(stateB)]} onToggle={onToggle} />);
     expect(screen.getByRole("switch")).not.toBeChecked();
     expect(
-      screen.getByText("2 of 2 packages included, excluded in refine"),
+      screen.getByText("2 of 2 packages, excluded in refine"),
     ).toBeInTheDocument();
     fireEvent.click(screen.getByRole("switch"));
     expect(onToggle).toHaveBeenLastCalledWith("vendor", true);
@@ -173,27 +174,26 @@ describe("RepoBar", () => {
     expect(onToggle).toHaveBeenLastCalledWith("vendor", false);
   });
 
-  it("renders the not-listed clause and never the visible count", () => {
+  it("shows and speaks the listed packages, then the dependencies", () => {
     render(
       <RepoBar
         repos={[
           repo({
             ...stateA,
-            effective_included: 1,
-            effective_unlisted: 1,
-            package_count: 1,
+            listed_included: 2,
+            dependency_count: 9,
           }),
         ]}
         onToggle={vi.fn()}
       />,
     );
     expect(
-      screen.getByText("1 of 2 packages included, 1 not listed"),
+      screen.getByText("2 packages, plus 9 dependencies"),
     ).toBeInTheDocument();
-    expect(screen.getByRole("switch")).not.toBeChecked();
-    // package_count (1) never drives the row on its own -- the only "1"
-    // on screen is inside the composed count text asserted above.
-    expect(screen.queryByText("1")).not.toBeInTheDocument();
+    const control = screen.getByRole("switch", {
+      name: "vendor: 2 packages, plus 9 dependencies",
+    });
+    expect(control).toBeChecked();
   });
 
   it("gives two same-count repos distinguishable accessible names", () => {
@@ -205,8 +205,8 @@ describe("RepoBar", () => {
     render(
       <RepoBar
         repos={[
-          repo({ section_id: "epel", effective_included: 2 }),
-          repo({ section_id: "vendor", effective_included: 2 }),
+          repo({ section_id: "epel", listed_included: 2 }),
+          repo({ section_id: "vendor", listed_included: 2 }),
         ]}
         onToggle={vi.fn()}
       />,
@@ -217,7 +217,7 @@ describe("RepoBar", () => {
     // The count text added this phase stays in the accessible name.
     for (const el of [epelSwitch, vendorSwitch]) {
       expect(el).toHaveAccessibleName(
-        expect.stringContaining("2 of 2 packages included"),
+        expect.stringContaining("2 packages"),
       );
     }
   });
@@ -486,8 +486,8 @@ describe("RepoBar", () => {
             repo({
               provenance,
               control: "none",
-              effective_member_count: 2,
-              effective_included: 1,
+              listed_count: 2,
+              listed_included: 1,
             }),
           ]}
           onToggle={vi.fn()}
@@ -511,8 +511,8 @@ describe("RepoBar", () => {
           repo({
             provenance: "verified",
             control: "none",
-            effective_member_count: 0,
-            effective_included: 0,
+            listed_count: 0,
+            listed_included: 0,
           }),
         ]}
         onToggle={vi.fn()}
@@ -530,8 +530,8 @@ describe("RepoBar", () => {
         repos={[
           repo({
             provenance: "incomplete",
-            effective_member_count: 2,
-            effective_included: 2,
+            listed_count: 2,
+            listed_included: 2,
           }),
         ]}
         onToggle={vi.fn()}
@@ -553,8 +553,8 @@ describe("RepoBar", () => {
             provenance: "unknown",
             control: "none",
             package_count: 1,
-            effective_member_count: 0,
-            effective_included: 0,
+            listed_count: 0,
+            listed_included: 0,
           }),
         ]}
         onToggle={vi.fn()}
@@ -575,8 +575,8 @@ describe("RepoBar", () => {
             section_id: "@commandline",
             provenance: "unknown",
             control: "none",
-            effective_member_count: 0,
-            effective_included: 0,
+            listed_count: 0,
+            listed_included: 0,
           }),
         ]}
         onToggle={vi.fn()}
@@ -600,8 +600,8 @@ describe("RepoBar row names and descriptions", () => {
       section_id,
       provenance,
       control: "none",
-      effective_member_count: 0,
-      effective_included: 0,
+      listed_count: 0,
+      listed_included: 0,
     });
 
   function rows(onRepoFilterChange?: (id: string | null) => void) {
@@ -674,7 +674,7 @@ describe("RepoBar labels speak the row's name", () => {
   function renderUnnamed(onDismissFailure = vi.fn(), onToggle = vi.fn()) {
     render(
       <RepoBar
-        repos={[repo({ section_id: "", effective_included: 2, owns: [owned] })]}
+        repos={[repo({ section_id: "", listed_included: 2, owns: [owned] })]}
         failures={new Map([["", { kind: "failed", text: "The change was not saved: boom" }]])}
         onDismissFailure={onDismissFailure}
         onToggle={onToggle}

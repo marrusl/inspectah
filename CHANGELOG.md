@@ -9,8 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 - **Breaking: vendor tokens have finding names of their own**: a GitHub token's finding `pattern` is `github_token`, where it was `genericcredential`, and its placeholder `REDACTED_GITHUB_TOKEN_<N>`. A vendor token under a known key, such as `token=ghp_...`, is named for its vendor too, where it was `password`. Scripts that match the old names must change. Re-scan to get the new ones.
+- **Breaking: a repository's package counts are replaced in the refine API**: each `repo_groups` entry now sends `listed_count`, `listed_included` and `dependency_count` in place of `effective_member_count`, `effective_included` and `effective_unlisted`, and including a repository that is already carried is refused with 422. Scripts that read the old fields must read the new ones.
 
 ### Fixed
+- **A repository's switch says whether the image has it**: in Packages, a repository with dependencies, such as EPEL on a default scan, read as off though its files were carried, and the first click wrote every dependency into `dnf install`. The switch is now on, one click turns the repository off, and the next restores its selection. Its label reads "3 packages, plus 9 dependencies".
 - **The first Ctrl-C always starts stopping `inspectah refine`**: while the server was busy with a change, such as saving it for a large tarball, the first Ctrl-C could do nothing and print nothing, and only a second one quit. The first now always prints "Shutting down" and refine stops within its usual limits.
 
 ### Security

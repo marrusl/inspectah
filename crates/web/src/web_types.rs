@@ -237,15 +237,16 @@ pub struct RepoGroupInfo {
     pub tier: RepoTier,
     /// The visible count over `view.packages` (§ 3.2). Never the
     /// denominator of a control -- see the three fields below for that.
+    /// It holds locked packages too.
     pub package_count: usize,
-    /// In `packages_added`, actionable, and not locked (§ 3.2). The repo
-    /// control's effective member set.
-    pub effective_member_count: usize,
-    /// Of the effective members, those currently included.
-    pub effective_included: usize,
-    /// Of the effective members, those absent from `view.packages` after
-    /// its display filters.
-    pub effective_unlisted: usize,
+    /// The packages in `view.packages` that this repo's switch decides:
+    /// actionable and not locked (§ 3.2).
+    pub listed_count: usize,
+    /// Of those, the ones currently included.
+    pub listed_included: usize,
+    /// The dependencies from this repo that `view.packages` leaves out: dnf
+    /// installs each with what needs it, so none is named in the export.
+    pub dependency_count: usize,
     /// What the switch decides (§ 5.2 of the repo ownership spec). `none`
     /// renders no switch.
     pub control: RepoControl,

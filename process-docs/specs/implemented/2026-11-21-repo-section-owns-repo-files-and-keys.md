@@ -346,6 +346,8 @@ This is what makes a never-attributed repo reachable, such as `epel-cisco-openh2
 
 ### 5.5 The switch
 
+> Changed 2026-12-29 (Mark Russell): the switch is on whenever the repo is carried, `kept` with every carriable entry included, for a full control too; `membersAll` is gone. § 5.3's include rule follows: an include is refused exactly when the repo is carried, with `repo '<id>' is already kept, with its files and keys carried`.
+
 The switch shows when `control` is not `none`. Its state and direction:
 
 ```ts
@@ -591,6 +593,8 @@ A config row's `shadowed_by` gains the value `"repositories"` (`ConfigShadow` in
 The 422 `NoopTarget` texts change to § 5.3's.
 
 ### 7.2 The repo row
+
+> Changed 2026-12-29 (Mark Russell): a full control's count text is `3 packages, plus 9 dependencies`, the listed packages and then the dependencies the list leaves out, or `2 of 3 packages, ...` when some listed ones are excluded. `RepoGroupInfo` sends `listed_count`, `listed_included` and `dependency_count` in place of the three `effective_*` counts of § 7.1.
 
 - **Switch:** shown and driven by § 5.5, in both `RepoBar.tsx` and `RepoGroupHeader.tsx`. `canToggleRepo` and `showToggle` become `control !== "none"`. A distro or host-disabled row with `control: "carriage_only"` keeps its badge text (`always included`, `disabled on host`) and gains the switch for its files.
 - **Count text:** for a full control with members, as today, followed by `, repo files <i> of <n> carried` when `carriage_count` is not zero and `carriage_included` is less. With no members, or for a carriage-only control: `repo files <i> of <n> carried`. When `kept` is false, `excluded in refine` is appended. The `aria-label` keeps the section id first, as `7cc98658` requires. A `none` row keeps the `nothing to decide` text of the refine-ui-fixup spec, now `nothing to decide: no package to change and no file or key the export can carry`.

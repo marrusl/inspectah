@@ -2909,8 +2909,7 @@ async fn set_include_repo_state_b_accepted_and_refused() {
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
     assert_eq!(
         json["error"],
-        "nothing to change: repo 'vendor' is already kept, with its files and keys carried \
-         and every effective member included"
+        "nothing to change: repo 'vendor' is already kept, with its files and keys carried"
     );
     assert_eq!(
         ops_len(&app).await,
@@ -2968,8 +2967,7 @@ async fn set_include_repo_with_no_effective_member_returns_422_in_both_direction
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
     assert_eq!(
         json["error"],
-        "nothing to change: repo 'vendor' is already kept, with its files and keys carried \
-         and every effective member included"
+        "nothing to change: repo 'vendor' is already kept, with its files and keys carried"
     );
     assert_eq!(ops_len(&app).await, before, "a refused op must not record");
 
@@ -9396,7 +9394,7 @@ async fn acknowledgement_request_table() {
     // A repo cascade and a group switch that include: applied, the `warn`
     // row left unchanged and listed. Each excludes it with no
     // acknowledgement.
-    for (item_id, repo_off) in [
+    for (item_id, restores) in [
         (
             serde_json::json!({"kind": "Repo", "key": {"path": "vendor"}}),
             true,
@@ -9406,14 +9404,21 @@ async fn acknowledgement_request_table() {
             false,
         ),
     ] {
-        // The repo is off since the scan, so its include has no memory
-        // to restore and reaches every member.
-        let mut snap = ack_snapshot();
-        if repo_off {
-            snap.rpm.as_mut().unwrap().repo_files[0].disposition = Disposition::excluded();
-        }
-        let state = ack_state(snap);
+        let state = ack_state(ack_snapshot());
         let api = app(state.clone());
+        // The repo is turned off with both packages included, so its
+        // include restores them.
+        if restores {
+            for (id, include) in [
+                (ack_pkg(ACK_PLAIN_PKG), true),
+                (ack_pkg(ACK_WARN_PKG), true),
+                (item_id.clone(), false),
+            ] {
+                let (status, _) =
+                    post_json(&api, "/api/op", ack_set_include(id, include, true)).await;
+                assert_eq!(status, StatusCode::OK);
+            }
+        }
         let (status, body) = post_json(
             &api,
             "/api/op",
@@ -9763,53 +9768,49 @@ async fn api_op_refuses_batch_entry() {
     }
 }
 
-/// A repo cascade or a group switch whose only rows left to include are
-/// at `warn` is refused with those rows' identities, and changes neither
-/// a disposition nor the timeline (spec § 9.1).
+/// A group switch whose only rows left to include are at `warn` is refused
+/// with those rows' identities, and changes neither a disposition nor the
+/// timeline (spec § 9.1).
 #[tokio::test]
 async fn a_switch_that_would_leave_only_warn_rows_names_them() {
-    for item_id in [
-        serde_json::json!({"kind": "Group", "key": {"name": "tools"}}),
-        serde_json::json!({"kind": "Repo", "key": {"path": "vendor"}}),
-    ] {
-        let state = ack_state(ack_snapshot());
-        let api = app(state.clone());
-        // Include the plain member, so the `warn` one is all that is left.
-        let (status, _) = post_json(
-            &api,
-            "/api/op",
-            ack_set_include(ack_pkg(ACK_PLAIN_PKG), true, false),
-        )
-        .await;
-        assert_eq!(status, StatusCode::OK);
-        let before = ack_includes(&state);
-        let steps = ops_len(&api).await;
-        let (status, body) = post_json(
-            &api,
-            "/api/op",
-            ack_set_include(item_id.clone(), true, false),
-        )
-        .await;
-        assert_eq!(
-            status,
-            StatusCode::UNPROCESSABLE_ENTITY,
-            "{item_id}: {body}"
-        );
-        assert_eq!(
-            body,
-            serde_json::json!({
-                "error": "warn_rows_left_unchanged",
-                "item_ids": [ack_pkg(ACK_WARN_PKG)],
-            }),
-            "{item_id}"
-        );
-        assert_eq!(
-            ack_includes(&state),
-            before,
-            "{item_id}: no disposition moved"
-        );
-        assert_eq!(ops_len(&api).await, steps, "{item_id}: nothing recorded");
-    }
+    let item_id = serde_json::json!({"kind": "Group", "key": {"name": "tools"}});
+    let state = ack_state(ack_snapshot());
+    let api = app(state.clone());
+    // Include the plain member, so the `warn` one is all that is left.
+    let (status, _) = post_json(
+        &api,
+        "/api/op",
+        ack_set_include(ack_pkg(ACK_PLAIN_PKG), true, false),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let before = ack_includes(&state);
+    let steps = ops_len(&api).await;
+    let (status, body) = post_json(
+        &api,
+        "/api/op",
+        ack_set_include(item_id.clone(), true, false),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "{item_id}: {body}"
+    );
+    assert_eq!(
+        body,
+        serde_json::json!({
+            "error": "warn_rows_left_unchanged",
+            "item_ids": [ack_pkg(ACK_WARN_PKG)],
+        }),
+        "{item_id}"
+    );
+    assert_eq!(
+        ack_includes(&state),
+        before,
+        "{item_id}: no disposition moved"
+    );
+    assert_eq!(ops_len(&api).await, steps, "{item_id}: nothing recorded");
 }
 
 /// The table's rows that change no `warn` row's include or content and

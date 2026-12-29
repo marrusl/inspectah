@@ -61,33 +61,41 @@ export function hasRepoSwitch(repo: RepoGroupInfo): boolean {
 }
 
 /**
- * Whether the switch reads on (§ 5.5). The server never refuses the
- * direction it posts: checked posts exclude, which moves the decision;
- * unchecked posts include, which moves the decision, an excluded file or
- * key, or, for a full control, an excluded member. Both count terms are
- * zero-safe, so a repo with no members reads by its files alone.
+ * Whether the switch reads on (§ 5.5): the image carries the repo, which
+ * is kept with every file and key the export can copy for it. Its packages
+ * play no part. The server judges a repo op by the same rule
+ * (`RepoState::carried`) and never refuses the direction the switch posts:
+ * on posts exclude, which moves the decision; off posts include, which
+ * moves the decision or a left-out file or key.
  */
 export function repoSwitchChecked(repo: RepoGroupInfo): boolean {
-  const membersAll = repo.effective_included === repo.effective_member_count;
-  const carriageAll = repo.carriage_included === repo.carriage_count;
-  return (
-    repo.kept && carriageAll && (repo.control === "carriage_only" || membersAll)
-  );
+  return repo.kept && repo.carriage_included === repo.carriage_count;
 }
 
-/** "<N> of <M> packages included", or "<M> packages excluded", with the
- *  unlisted members after it. */
-function memberCountText(repo: RepoGroupInfo): string {
-  const { effective_included: included, effective_member_count: total } =
-    repo;
-  const noun = total === 1 ? "package" : "packages";
-  const base =
-    included === 0
-      ? `${total} ${noun} excluded`
-      : `${included} of ${total} ${noun} included`;
-  return repo.effective_unlisted > 0
-    ? `${base}, ${repo.effective_unlisted} not listed`
-    : base;
+function counted(n: number, one: string, many: string): string {
+  return `${n} ${n === 1 ? one : many}`;
+}
+
+/**
+ * "3 packages, plus 9 dependencies": the packages the list shows, then the
+ * dependencies dnf installs with them. When only some of the listed
+ * packages are included it reads "2 of 3 packages". A repo that is off
+ * with none of its packages included gives their number alone, since
+ * `excluded in refine` follows. Null with nothing to count.
+ */
+function memberCountText(repo: RepoGroupInfo): string | null {
+  const { listed_count: listed, listed_included: included } = repo;
+  const parts: string[] = [];
+  if (listed > 0) {
+    const packages = counted(listed, "package", "packages");
+    const plain = repo.kept ? included === listed : included === 0;
+    parts.push(plain ? packages : `${included} of ${packages}`);
+  }
+  if (repo.dependency_count > 0) {
+    const text = counted(repo.dependency_count, "dependency", "dependencies");
+    parts.push(listed > 0 ? `plus ${text}` : text);
+  }
+  return parts.length > 0 ? parts.join(", ") : null;
 }
 
 function carriageText(repo: RepoGroupInfo): string {
@@ -95,23 +103,21 @@ function carriageText(repo: RepoGroupInfo): string {
 }
 
 /**
- * The count text a switch row shows as its label (§ 7.2): members for a
- * full control that has some, with the files after them when some are
- * left out; the files alone with no members or for a carriage-only
+ * The count text a switch row shows as its label (§ 7.2): packages and
+ * dependencies for a full control that has some, with the files after them
+ * when some are left out; the files alone with none or for a carriage-only
  * control; and `excluded in refine` once the operator excluded the repo.
  */
 export function repoCountText(repo: RepoGroupInfo): string {
   const parts: string[] = [];
-  if (repo.control === "full" && repo.effective_member_count > 0) {
-    parts.push(memberCountText(repo));
-    if (
-      repo.carriage_count > 0 &&
-      repo.carriage_included < repo.carriage_count
-    ) {
-      parts.push(carriageText(repo));
-    }
-  } else {
-    parts.push(carriageText(repo));
+  const members = repo.control === "full" ? memberCountText(repo) : null;
+  if (members !== null) parts.push(members);
+  if (members === null || repo.carriage_included < repo.carriage_count) {
+    parts.push(
+      members === null && repo.control === "full" && repo.carriage_count === 0
+        ? "0 packages"
+        : carriageText(repo),
+    );
   }
   if (!repo.kept) parts.push("excluded in refine");
   return parts.join(", ");

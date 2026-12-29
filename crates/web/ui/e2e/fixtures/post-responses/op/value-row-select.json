@@ -259,11 +259,11 @@
       "carriage_count": 1,
       "carriage_included": 0,
       "control": "carriage_only",
-      "effective_included": 0,
-      "effective_member_count": 0,
-      "effective_unlisted": 0,
+      "dependency_count": 0,
       "is_distro": false,
       "kept": true,
+      "listed_count": 0,
+      "listed_included": 0,
       "owns": [
         "/etc/yum.repos.d/archive.repo"
       ],
@@ -276,11 +276,11 @@
       "carriage_count": 1,
       "carriage_included": 0,
       "control": "full",
-      "effective_included": 0,
-      "effective_member_count": 0,
-      "effective_unlisted": 0,
+      "dependency_count": 0,
       "is_distro": false,
       "kept": true,
+      "listed_count": 0,
+      "listed_included": 0,
       "owns": [
         "/etc/yum.repos.d/extra.repo"
       ],
@@ -293,11 +293,11 @@
       "carriage_count": 1,
       "carriage_included": 0,
       "control": "full",
-      "effective_included": 0,
-      "effective_member_count": 0,
-      "effective_unlisted": 0,
+      "dependency_count": 0,
       "is_distro": false,
       "kept": true,
+      "listed_count": 0,
+      "listed_included": 0,
       "owns": [
         "/etc/yum.repos.d/vendor.repo"
       ],

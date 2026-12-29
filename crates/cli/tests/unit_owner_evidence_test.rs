@@ -884,13 +884,13 @@ fn include_after_losing_vendor(snapshot: InspectionSnapshot, item_id: ItemId) ->
 /// `tuned`, from the enabled custom repo `tools`, owns the enabled
 /// `tuned.service` and recommends `dmidecode`, from the enabled custom
 /// repo `vendor`; `app` needs neither. With `vendor` excluded, `tuned` is
-/// held. The operator then includes `tuned` through its repository
-/// `tools`, or on a host where it is the member of the group `Tuning`,
-/// through that group, never by its own toggle. That inclusion stands as
-/// one by the package's toggle does: through the repo the install line is
-/// beta.6's, `app tuned`; through the group, the group install names it.
+/// held. The operator then includes `tuned` by its own toggle, and the
+/// install line is beta.6's, `app tuned`; or on a host where it is the
+/// member of the group `Tuning`, through that group, whose install names
+/// it. Turning its repository `tools` off and on again includes nothing:
+/// `tuned` is held as before.
 #[test]
-fn an_owner_included_through_its_repo_or_group_is_not_held() {
+fn an_owner_included_by_hand_is_not_held_and_its_repos_switch_restores_the_hold() {
     let host = || {
         base_host()
             .file("/etc/yum.repos.d/tools.repo", TOOLS_REPO)
@@ -917,18 +917,17 @@ fn an_owner_included_through_its_repo_or_group_is_not_held() {
         by_package.containerfile
     );
 
-    let by_repo = include_after_losing_vendor(
-        collected_with_repos(host(), TOOLS_ENABLED_REPOS),
-        ItemId::Repo {
-            path: "tools".into(),
-        },
-    );
-    assert_eq!(
-        by_repo.install_names(),
-        ["app", "tuned"],
-        "repo tools: the install line is beta.6's:\n{}",
-        by_repo.containerfile
-    );
+    // Turning `tools` off and on again restores what it had, a held
+    // `tuned` included: it is no include of `tuned` by the operator.
+    let mut session = RefineSession::new(as_scanned(collected_with_repos(
+        host(),
+        TOOLS_ENABLED_REPOS,
+    )));
+    set_repo(&mut session, "vendor", false);
+    let before = surfaces_of(&session).containerfile;
+    set_repo(&mut session, "tools", false);
+    set_repo(&mut session, "tools", true);
+    assert_eq!(surfaces_of(&session).containerfile, before);
 
     let by_group = include_after_losing_vendor(
         collected_with(host(), TOOLS_ENABLED_REPOS, with_tuning_group),

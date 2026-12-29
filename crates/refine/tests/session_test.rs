@@ -1846,33 +1846,24 @@ fn export_carries_repo_file(s: &RefineSession, basename: &str) -> bool {
 }
 
 #[test]
-fn repo_include_all_records_when_one_member_was_individually_excluded() {
-    // § 8.8 "Repo regression". Pre-task: `is_op_noop`'s `ItemId::Repo` arm
-    // read only `excluded_sections_at` (repo-exclusion history), which is
-    // empty here (no repo op has run) -- so `SetInclude(Repo, true)` below
-    // read as "already not excluded", `apply`'s idempotency shortcut
-    // returned `Ok(())` silently, and the timeline never grew: this
-    // assertion fails against pre-task code.
-    let mut s = verified_repo_session(); // two actionable unlocked members, no repo op yet
+fn a_carried_repo_refuses_an_include_whatever_its_packages() {
+    // The switch of a carried repo reads on, so it offers no include; one
+    // posted to the API directly gets the same answer and names nothing.
+    let mut s = verified_repo_session();
     s.apply(set_include_pkg("b.x86_64", false)).unwrap();
     let before = s.timeline_len();
-    s.apply(set_include_repo("vendor", true)).unwrap();
-    assert_eq!(s.timeline_len(), before + 1);
-    assert!(install_list(&s).contains(&"b.x86_64".to_string()));
-    assert!(
-        !s.pending_changes()
-            .repos_excluded()
-            .contains(&"vendor".to_string())
-    );
-    s.undo().unwrap();
-    assert!(!install_list(&s).contains(&"b.x86_64".to_string()));
-    s.redo().unwrap();
-    assert!(install_list(&s).contains(&"b.x86_64".to_string()));
-    // Both members are now included: a fresh include-all is a real no-op.
     assert!(matches!(
         s.apply(set_include_repo("vendor", true)),
-        Err(RefineError::NoopTarget(_))
+        Err(RefineError::NoopTarget(m)) if m.contains("already kept")
     ));
+    assert_eq!(s.timeline_len(), before);
+    assert_eq!(install_list(&s), ["a.x86_64"]);
+
+    // Off and on: what the operator had before, `b` still excluded.
+    s.apply(set_include_repo("vendor", false)).unwrap();
+    assert!(install_list(&s).is_empty());
+    s.apply(set_include_repo("vendor", true)).unwrap();
+    assert_eq!(install_list(&s), ["a.x86_64"]);
 }
 
 #[test]
@@ -1907,7 +1898,7 @@ fn history_and_members_disagree_in_both_directions() {
     b.apply(set_include_pkg("b.x86_64", true)).unwrap();
     b.apply(set_include_repo("vendor", true)).unwrap();
     assert!(export_carries_repo_file(&b, "vendor.repo"));
-    // Kept, carried, every member included: nothing left to include.
+    // Kept and carried: nothing left to include.
     assert!(matches!(
         b.apply(set_include_repo("vendor", true)),
         Err(RefineError::NoopTarget(m)) if m.contains("already kept")
@@ -1935,7 +1926,7 @@ fn a_repo_with_no_effective_member_still_decides_its_file() {
         assert!(matches!(
             s.apply(set_include_repo("vendor", true)),
             Err(RefineError::NoopTarget(m)) if m == "repo 'vendor' is already kept, with its \
-                files and keys carried and every effective member included"
+                files and keys carried"
         ));
         s.apply(set_include_repo("vendor", false)).unwrap();
         assert!(!export_carries_repo_file(&s, "vendor.repo"));
@@ -4806,9 +4797,8 @@ fn not_needed(include: bool, edited: bool) -> Disposition {
 }
 
 /// A `Verified` repo holding a plain package and a `warn` package, both
-/// excluded, and a group reaching both. `repo_kept` says whether the
-/// repo's file is included, so the repo is on.
-fn warn_repo_snapshot(repo_kept: bool, warn: Disposition) -> InspectionSnapshot {
+/// excluded, and a group reaching both.
+fn warn_repo_snapshot(warn: Disposition) -> InspectionSnapshot {
     let mut snap = InspectionSnapshot::new();
     snap.baseline = empty_baseline();
     let pkg = |name: &str, disposition: Disposition| PackageEntry {
@@ -4827,7 +4817,7 @@ fn warn_repo_snapshot(repo_kept: bool, warn: Disposition) -> InspectionSnapshot 
         repo_files: vec![RepoFile {
             path: "/etc/yum.repos.d/vendor.repo".into(),
             content: "[vendor]\nname=Vendor\nbaseurl=http://example.invalid/vendor\n".into(),
-            disposition: Disposition::from_bool(repo_kept),
+            disposition: Disposition::included(),
             ..Default::default()
         }],
         installed_groups: Some(vec![InstalledGroup {
@@ -4860,9 +4850,9 @@ fn include_op(item_id: ItemId, include: bool) -> RefinementOp {
     }
 }
 
-/// A repo cascade and a group switch that include leave a `warn` row
-/// unchanged and list it; each excludes one like any other row. A repo
-/// restore of a `warn` package remembered as included does the same.
+/// A group switch that includes leaves a `warn` row unchanged and lists it,
+/// as a repo restore of a `warn` package remembered as included does. Each
+/// switch excludes one like any other row.
 #[test]
 fn cascade_and_group_switch_leave_warn_rows_and_list_them() {
     let repo = || ItemId::Repo {
@@ -4880,22 +4870,15 @@ fn cascade_and_group_switch_leave_warn_rows_and_list_them() {
     );
     let cases: Vec<Case> = vec![
         (
-            "a repo off since the scan, turned on",
-            warn_repo_snapshot(false, unknown_provenance(false, false)),
-            vec![include_op(repo(), true)],
-            not_needed(true, true),
-            unknown_provenance(false, false),
-        ),
-        (
             "a group switch on",
-            warn_repo_snapshot(true, unknown_provenance(false, false)),
+            warn_repo_snapshot(unknown_provenance(false, false)),
             vec![include_op(group(), true)],
             not_needed(true, true),
             unknown_provenance(false, false),
         ),
         (
             "a repo restore of a warn package remembered as included",
-            warn_repo_snapshot(true, unknown_provenance(true, true)),
+            warn_repo_snapshot(unknown_provenance(true, true)),
             vec![include_op(repo(), false), include_op(repo(), true)],
             not_needed(false, false),
             unknown_provenance(false, true),
@@ -4921,8 +4904,7 @@ fn cascade_and_group_switch_leave_warn_rows_and_list_them() {
 
     // Each excludes an included `warn` row with no acknowledgement.
     for item_id in [repo(), group()] {
-        let mut session =
-            RefineSession::new(warn_repo_snapshot(true, unknown_provenance(true, true)));
+        let mut session = RefineSession::new(warn_repo_snapshot(unknown_provenance(true, true)));
         let outcome = session
             .apply_with_outcome(include_op(item_id.clone(), false))
             .unwrap_or_else(|e| panic!("{item_id:?}: {e}"));
@@ -4938,8 +4920,7 @@ fn cascade_and_group_switch_leave_warn_rows_and_list_them() {
     // nothing: refused with that member named, nothing recorded. The API
     // test `a_switch_that_would_leave_only_warn_rows_names_them` covers
     // the response body and the dispositions.
-    let mut session =
-        RefineSession::new(warn_repo_snapshot(true, unknown_provenance(false, false)));
+    let mut session = RefineSession::new(warn_repo_snapshot(unknown_provenance(false, false)));
     session.apply(include_op(group(), true)).unwrap();
     let before = session.timeline_len();
     let refused = session.apply(include_op(group(), true));
@@ -4959,7 +4940,7 @@ fn cascade_and_group_switch_leave_warn_rows_and_list_them() {
 #[test]
 fn replay_stops_at_recorded_include_batch() {
     use inspectah_refine::types::TimelineEntry;
-    let snap = warn_repo_snapshot(true, unknown_provenance(false, false));
+    let snap = warn_repo_snapshot(unknown_provenance(false, false));
     let dir = tempfile::tempdir().unwrap();
     let tarball = dir.path().join("t.tar.gz");
     write_tarball(&tarball, &snap);

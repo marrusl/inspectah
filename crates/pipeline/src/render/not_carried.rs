@@ -575,7 +575,7 @@ fn carried_by_default(holds: HashMap<String, Option<OwnerHold>>) -> HashSet<Stri
 /// The unit owners the install line names when they are included: those
 /// carried by default ([`default_carried_unit_owners`]), and those held
 /// only because a repo is lost in this export ([`OwnerHold::RepoExcluded`])
-/// that the operator included, through the package, its repo or a group.
+/// that the operator included, through the package or a group.
 ///
 /// An owner of the second kind is named on `operator`'s word alone, never
 /// on its disposition. The scan keeps an owner included when a leaf may

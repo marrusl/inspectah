@@ -365,12 +365,14 @@ test.describe("Aggregate mode", () => {
 
 // Position 29 (§ 3.2, § 6.3) in the aggregate mount, as § 5.5 of the repo
 // ownership spec amends it: the repo Switch reads the decision (`kept`) and
-// the effective counts, and activation posts the direction the server
+// the files it carries, and activation posts the direction the server
 // accepts through `handleAggregateRepoToggle`. The `repo-disagree`
 // fixtures are recorded from a three-host fleet's aggregate view
 // (`e2e_fixtures_test`), the same steps as e2e/repos.spec.ts takes on one
 // host.
 test.describe("Repo disagreement in aggregate mode (position 29)", () => {
+  const OFF = "2 packages, repo files 0 of 1 carried, excluded in refine";
+
   test.beforeEach(async ({ page }) => {
     await applyMockApi(page, "aggregate-3");
   });
@@ -379,7 +381,7 @@ test.describe("Repo disagreement in aggregate mode (position 29)", () => {
     await clearMocks(page);
   });
 
-  test("kept, members excluded, then included; undo and redo", async ({
+  test("kept, members excluded, then turned off; undo and redo", async ({
     page,
   }) => {
     await mockSequence(
@@ -387,7 +389,7 @@ test.describe("Repo disagreement in aggregate mode (position 29)", () => {
       "/api/aggregate/view",
       [
         "sequences/repo-disagree/00-enabled-all-excluded.json",
-        "sequences/repo-disagree/01-after-include-all.json",
+        "sequences/repo-disagree/01-after-exclude.json",
         "sequences/repo-disagree/02-after-undo.json",
         "sequences/repo-disagree/03-after-redo.json",
       ],
@@ -408,26 +410,26 @@ test.describe("Repo disagreement in aggregate mode (position 29)", () => {
 
     const vendorSwitch = page.locator("#repo-toggle-vendor");
     await expect(vendorSwitch).toBeVisible();
-    await expect(vendorSwitch).not.toBeChecked();
-    await expect(page.getByText("2 packages excluded")).toBeVisible();
+    await expect(vendorSwitch).toBeChecked();
+    await expect(page.getByText("0 of 2 packages", { exact: true })).toBeVisible();
 
     await vendorSwitch.click({ force: true });
-    await expect(vendorSwitch).toBeChecked();
-    await expect(page.getByText("2 of 2 packages included")).toBeVisible();
+    await expect(vendorSwitch).not.toBeChecked();
+    await expect(page.getByText(OFF)).toBeVisible();
     expect(opPayloads.at(-1)).toMatchObject({
       target: {
         item_id: { kind: "Repo", key: { path: "vendor" } },
-        include: true,
+        include: false,
       },
     });
 
     await page.getByRole("button", { name: "Undo" }).click();
-    await expect(vendorSwitch).not.toBeChecked();
-    await expect(page.getByText("2 packages excluded")).toBeVisible();
+    await expect(vendorSwitch).toBeChecked();
+    await expect(page.getByText("0 of 2 packages", { exact: true })).toBeVisible();
 
     await page.getByRole("button", { name: "Redo" }).click();
-    await expect(vendorSwitch).toBeChecked();
-    await expect(page.getByText("2 of 2 packages included")).toBeVisible();
+    await expect(vendorSwitch).not.toBeChecked();
+    await expect(page.getByText(OFF)).toBeVisible();
   });
 
   test("excluded in refine, members included by hand, then kept again; undo and redo", async ({
@@ -462,13 +464,13 @@ test.describe("Repo disagreement in aggregate mode (position 29)", () => {
     await expect(vendorSwitch).not.toBeChecked();
     await expect(
       page.getByText(
-        "2 of 2 packages included, repo files 0 of 1 carried, excluded in refine",
+        "2 of 2 packages, repo files 0 of 1 carried, excluded in refine",
       ),
     ).toBeVisible();
 
     await vendorSwitch.click({ force: true });
     await expect(vendorSwitch).toBeChecked();
-    await expect(page.getByText("2 of 2 packages included", { exact: true })).toBeVisible();
+    await expect(vendorSwitch).toHaveAccessibleName("vendor: 2 packages");
     expect(opPayloads.at(-1)).toMatchObject({
       target: {
         item_id: { kind: "Repo", key: { path: "vendor" } },
@@ -480,13 +482,13 @@ test.describe("Repo disagreement in aggregate mode (position 29)", () => {
     await expect(vendorSwitch).not.toBeChecked();
     await expect(
       page.getByText(
-        "2 of 2 packages included, repo files 0 of 1 carried, excluded in refine",
+        "2 of 2 packages, repo files 0 of 1 carried, excluded in refine",
       ),
     ).toBeVisible();
 
     await page.getByRole("button", { name: "Redo" }).click();
     await expect(vendorSwitch).toBeChecked();
-    await expect(page.getByText("2 of 2 packages included", { exact: true })).toBeVisible();
+    await expect(vendorSwitch).toHaveAccessibleName("vendor: 2 packages");
   });
 });
 

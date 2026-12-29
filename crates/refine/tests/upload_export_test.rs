@@ -1987,8 +1987,8 @@ fn a_locked_repo_file_the_toggle_leaves_out_is_not_named_in_the_demotion_fixme()
     };
     let mut h = Harness::with_snapshot(snap);
     h.set_include("vendor-release", "noarch", true);
-    // A member to re-include, so the toggle is not refused as a no-op.
-    h.set_include("bootstrap-tool", "x86_64", false);
+    // Off first, so the toggle below is not refused as a no-op.
+    set_include_bootstrap(&mut h, false);
 
     let (demoted, _) = h.export(None);
     let file = containerfile(&demoted);

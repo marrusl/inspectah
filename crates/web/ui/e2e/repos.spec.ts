@@ -126,15 +126,17 @@ test.describe("Repo surfaces on Packages page", () => {
 });
 
 // Position 29 (§ 3.2, § 6.3), as § 5.5 of the repo ownership spec amends
-// it: the repo Switch reads the decision (`kept`) and the effective counts,
+// it: the repo Switch reads the decision (`kept`) and the files it carries,
 // and activation posts the direction the server accepts. The
 // `repo-disagree-single-host` sequences, recorded from the router, start each case already in a state
 // where the decision and members disagree -- reachable through ordinary
 // per-package decisions -- and walk the Switch through an include, undo,
 // and redo.
-/** The vendor row's count text while refine excludes the repo. */
+/** The vendor row's count text once the repo is turned off. */
+const OFF = "2 packages, repo files 0 of 1 carried, excluded in refine";
+/** The same with both packages then included by hand. */
 const EXCLUDED_IN_REFINE =
-  "2 of 2 packages included, repo files 0 of 1 carried, excluded in refine";
+  "2 of 2 packages, repo files 0 of 1 carried, excluded in refine";
 
 test.describe("Repo disagreement (position 29)", () => {
   test.beforeEach(async ({ page }) => {
@@ -193,7 +195,7 @@ test.describe("Repo disagreement (position 29)", () => {
     });
   }
 
-  test("kept, members excluded, then included; undo and redo", async ({
+  test("kept, members excluded, then turned off; undo and redo", async ({
     page,
   }) => {
     await mockSequence(
@@ -201,7 +203,7 @@ test.describe("Repo disagreement (position 29)", () => {
       "/api/view",
       [
         "sequences/repo-disagree-single-host/00-enabled-all-excluded.json",
-        "sequences/repo-disagree-single-host/01-after-include-all.json",
+        "sequences/repo-disagree-single-host/01-after-exclude.json",
         "sequences/repo-disagree-single-host/02-after-undo.json",
         "sequences/repo-disagree-single-host/03-after-redo.json",
       ],
@@ -220,26 +222,26 @@ test.describe("Repo disagreement (position 29)", () => {
 
     const vendorSwitch = page.locator("#repo-toggle-vendor");
     await expect(vendorSwitch).toBeVisible();
-    await expect(vendorSwitch).not.toBeChecked();
-    await expect(page.getByText("2 packages excluded")).toBeVisible();
+    await expect(vendorSwitch).toBeChecked();
+    await expect(page.getByText("0 of 2 packages", { exact: true })).toBeVisible();
 
     await vendorSwitch.click({ force: true });
-    await expect(vendorSwitch).toBeChecked();
-    await expect(page.getByText("2 of 2 packages included")).toBeVisible();
+    await expect(vendorSwitch).not.toBeChecked();
+    await expect(page.getByText(OFF)).toBeVisible();
     expect(opPayloads.at(-1)).toMatchObject({
       target: {
         item_id: { kind: "Repo", key: { path: "vendor" } },
-        include: true,
+        include: false,
       },
     });
 
     await page.getByRole("button", { name: "Undo" }).click();
-    await expect(vendorSwitch).not.toBeChecked();
-    await expect(page.getByText("2 packages excluded")).toBeVisible();
+    await expect(vendorSwitch).toBeChecked();
+    await expect(page.getByText("0 of 2 packages", { exact: true })).toBeVisible();
 
     await page.getByRole("button", { name: "Redo" }).click();
-    await expect(vendorSwitch).toBeChecked();
-    await expect(page.getByText("2 of 2 packages included")).toBeVisible();
+    await expect(vendorSwitch).not.toBeChecked();
+    await expect(page.getByText(OFF)).toBeVisible();
   });
 
   test("excluded in refine, members included by hand, then kept again; undo and redo", async ({
@@ -279,7 +281,7 @@ test.describe("Repo disagreement (position 29)", () => {
 
     await vendorSwitch.click({ force: true });
     await expect(vendorSwitch).toBeChecked();
-    await expect(page.getByText("2 of 2 packages included", { exact: true })).toBeVisible();
+    await expect(vendorSwitch).toHaveAccessibleName("vendor: 2 packages");
     expect(opPayloads.at(-1)).toMatchObject({
       target: {
         item_id: { kind: "Repo", key: { path: "vendor" } },
@@ -295,15 +297,13 @@ test.describe("Repo disagreement (position 29)", () => {
 
     await page.getByRole("button", { name: "Redo" }).click();
     await expect(vendorSwitch).toBeChecked();
-    await expect(page.getByText("2 of 2 packages included", { exact: true })).toBeVisible();
+    await expect(vendorSwitch).toHaveAccessibleName("vendor: 2 packages");
   });
 
   // Decision 56: a repo excluded while its members held a mixed selection
   // is included again with that selection restored, not with every member
-  // included. The switch posts include (it reads off, since not every
-  // member is in), and the restored view keeps `vendor-tools` out, so the
-  // switch still reads off and the count says 1 of 2. Each view is the
-  // router's answer to the same ops (`repo-restore-single-host`).
+  // included: `vendor-tools` stays out and the count says 1 of 2. Each view
+  // is the router's answer to the same ops (`repo-restore-single-host`).
   test("excluded with a mixed selection, then included: the selection is restored; undo and redo", async ({
     page,
   }) => {
@@ -336,17 +336,16 @@ test.describe("Repo disagreement (position 29)", () => {
       await expect(vendorSwitch).not.toBeChecked();
       await expect(vendorSwitch).toHaveAttribute(
         "aria-label",
-        /^vendor: 2 packages excluded, .*excluded in refine$/,
+        /^vendor: 2 packages, .*excluded in refine$/,
       );
       await expect(statsBar.getByText(/Packages:\s*0 included \/ 2 excluded/)).toBeVisible();
     };
     const restored = async () => {
-      // Include-every-member would read "2 of 2" with the switch on.
       await expect(vendorSwitch).toHaveAttribute(
         "aria-label",
-        "vendor: 1 of 2 packages included",
+        "vendor: 1 of 2 packages",
       );
-      await expect(vendorSwitch).not.toBeChecked();
+      await expect(vendorSwitch).toBeChecked();
       await expect(statsBar.getByText(/Packages:\s*1 included \/ 1 excluded/)).toBeVisible();
       await expect(agent).toBeChecked();
       await expect(tools).not.toBeChecked();
@@ -368,5 +367,87 @@ test.describe("Repo disagreement (position 29)", () => {
     await page.getByRole("button", { name: "Redo" }).click();
     await restored();
     expect(opPayloads).toHaveLength(1);
+  });
+
+  // EPEL on a default scan: its dependencies are left to dnf, and the repo
+  // is in the image, so the switch is on. One click turns it off, and the
+  // next gives back what the scan decided. The views are the router's
+  // answers to the same two ops (`repo-epel-single-host`), whose test also
+  // compares every package and the Containerfile text.
+  test("EPEL on a default scan is on; one click turns it off, the next restores it", async ({
+    page,
+  }) => {
+    await mockSequence(
+      page,
+      "/api/view",
+      [
+        "sequences/repo-epel-single-host/00-scanned.json",
+        "sequences/repo-epel-single-host/01-after-exclude.json",
+        "sequences/repo-epel-single-host/02-after-include.json",
+      ],
+      { triggerOn: ["/api/op"] },
+    );
+    const directions: boolean[] = [];
+    page.on("request", (req) => {
+      if (req.method() === "POST" && req.url().includes("/api/op")) {
+        directions.push(req.postDataJSON().target.include);
+      }
+    });
+    await page.goto("/");
+    await sidebarLink(page.locator(".inspectah-layout__sidebar"), "Packages").click();
+
+    const epel = page.getByTestId("repo-bar-row-epel").getByRole("switch");
+    const bar = page.getByTestId("repo-bar");
+    const containerfile = page.locator(".inspectah-cf-panel--open");
+    const shown = async () => ({
+      // Without the lines the panel shows for a moment as removed.
+      containerfile: await containerfile
+        .locator(".inspectah-cf-panel__line:not([aria-hidden])")
+        .allTextContents(),
+      packages: await page
+        .locator('[data-testid^="package-row-"]')
+        .evaluateAll((rows) =>
+          rows.map((r) => [
+            r.getAttribute("data-testid"),
+            r.querySelector<HTMLInputElement>("input[type=checkbox]")?.checked,
+          ]),
+        ),
+    });
+    const expectNoViolations = async () => {
+      const results = await new AxeBuilder({ page })
+        .include('[data-testid="repo-bar"]')
+        .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"])
+        .analyze();
+      expect(
+        results.violations.flatMap((v) =>
+          v.nodes.map((n) => `${v.id}: ${n.target.join(" ")}: ${n.failureSummary}`),
+        ),
+      ).toEqual([]);
+    };
+
+    const ON_LABEL = "3 packages, plus 9 dependencies";
+    await expect(epel).toBeChecked();
+    await expect(epel).toHaveAccessibleName(`epel: ${ON_LABEL}`);
+    await expect(bar.getByText(ON_LABEL, { exact: true })).toBeVisible();
+    await expect(containerfile).toContainText("certbot");
+    const before = await shown();
+    expect(before.containerfile.join("")).not.toContain("python3-acme");
+    expect(before.packages).toHaveLength(4);
+    await expectNoViolations();
+
+    await epel.click({ force: true });
+    await expect(epel).not.toBeChecked();
+    await expect(epel).toHaveAccessibleName(
+      `epel: ${ON_LABEL}, repo files 0 of 2 carried, excluded in refine`,
+    );
+    await expect(containerfile).not.toContainText("certbot");
+    await expectNoViolations();
+
+    await epel.click({ force: true });
+    await expect(epel).toBeChecked();
+    await expect(epel).toHaveAccessibleName(`epel: ${ON_LABEL}`);
+    await expect(containerfile).toContainText("certbot");
+    expect(await shown()).toEqual(before);
+    expect(directions).toEqual([false, true]);
   });
 });

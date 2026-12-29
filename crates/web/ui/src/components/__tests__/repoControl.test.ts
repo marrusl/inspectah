@@ -29,9 +29,9 @@ function repo(overrides: Partial<RepoGroupInfo>): RepoGroupInfo {
     is_distro: false,
     tier: "third_party",
     package_count: 2,
-    effective_member_count: 2,
-    effective_included: 2,
-    effective_unlisted: 0,
+    listed_count: 2,
+    listed_included: 2,
+    dependency_count: 0,
     control: "full",
     kept: true,
     carriage_count: 2,
@@ -72,15 +72,15 @@ describe("the repo switch (spec § 5.5, T8)", () => {
     ["no control", { control: "none" }, false, false],
     [
       "zero members, kept, all carried",
-      { effective_member_count: 0, effective_included: 0 },
+      { listed_count: 0, listed_included: 0 },
       true,
       true,
     ],
     [
       "zero members, not kept, nothing carried",
       {
-        effective_member_count: 0,
-        effective_included: 0,
+        listed_count: 0,
+        listed_included: 0,
         kept: false,
         carriage_included: 0,
       },
@@ -90,8 +90,8 @@ describe("the repo switch (spec § 5.5, T8)", () => {
     [
       "zero members, not kept, a file kept by another repo",
       {
-        effective_member_count: 0,
-        effective_included: 0,
+        listed_count: 0,
+        listed_included: 0,
         kept: false,
         carriage_included: 1,
       },
@@ -111,16 +111,34 @@ describe("the repo switch (spec § 5.5, T8)", () => {
       false,
     ],
     [
-      "kept, a member excluded",
-      { effective_included: 1 },
+      "kept, a listed package excluded",
+      { listed_included: 1 },
       true,
-      false,
+      true,
+    ],
+    [
+      "kept, every listed package excluded",
+      { listed_included: 0 },
+      true,
+      true,
+    ],
+    [
+      "a default scan: kept, with dependencies left to dnf",
+      { dependency_count: 9 },
+      true,
+      true,
+    ],
+    [
+      "kept with no file or key to carry",
+      { carriage_count: 0, carriage_included: 0 },
+      true,
+      true,
     ],
     [
       "aggregate narrowing: kept, nothing carried, no members",
       {
-        effective_member_count: 0,
-        effective_included: 0,
+        listed_count: 0,
+        listed_included: 0,
         carriage_included: 0,
       },
       true,
@@ -132,8 +150,8 @@ describe("the repo switch (spec § 5.5, T8)", () => {
         control: "carriage_only",
         is_distro: true,
         tier: "distro",
-        effective_member_count: 10,
-        effective_included: 4,
+        listed_count: 10,
+        listed_included: 4,
       },
       true,
       true,
@@ -164,16 +182,17 @@ describe("the repo switch (spec § 5.5, T8)", () => {
     // A carriage-only distro row: excluded, its packages untouched.
     const baseos = recordedRow(excluded, "baseos");
     expect(baseos.control).toBe("carriage_only");
-    expect(baseos.effective_included).toBe(baseos.effective_member_count);
+    expect(baseos.listed_included).toBe(baseos.listed_count);
     expect(repoSwitchChecked(baseos)).toBe(false);
   });
 });
 
 /**
- * A stateful fake of the server's no-op rule (spec § 5.3): an op is
- * accepted when it moves a member, a file or key, or the decision.
- * Extends the refine-ui-fixup spec's test 12 fake with the decision and
- * the carriage.
+ * A stateful fake of the server's repo op: an include of a carried repo is
+ * refused, an exclude is accepted when it moves a member, a file or key, or
+ * the decision, and an include after an exclude puts back what the exclude
+ * found. Extends the refine-ui-fixup spec's test 12 fake with the decision
+ * and the carriage.
  */
 interface FakeRepo {
   control: RepoControl;
@@ -181,6 +200,8 @@ interface FakeRepo {
   members: boolean[];
   /** Locked members never move. */
   locked: boolean[];
+  /** The members an exclude found, until the next include. */
+  remembered?: boolean[];
   /** Each carriable entry, and whether another kept repo keeps it. */
   carriage: { included: boolean; keptElsewhere: boolean }[];
 }
@@ -190,8 +211,8 @@ function asRow(f: FakeRepo): RepoGroupInfo {
   return repo({
     control: f.control,
     kept: f.kept,
-    effective_member_count: effective.length,
-    effective_included: effective.filter(Boolean).length,
+    listed_count: effective.length,
+    listed_included: effective.filter(Boolean).length,
     carriage_count: f.carriage.length,
     carriage_included: f.carriage.filter((c) => c.included).length,
   });
@@ -200,6 +221,9 @@ function asRow(f: FakeRepo): RepoGroupInfo {
 /** Applies the op, or returns the 422 text the server would send. */
 function serverApply(f: FakeRepo, include: boolean): string | null {
   if (f.control === "none") return "nothing to decide";
+  if (include && f.kept && f.carriage.every((c) => c.included)) {
+    return "already kept";
+  }
   const before = JSON.stringify(f);
   const next: FakeRepo = structuredClone(f);
   next.kept = include;
@@ -207,11 +231,16 @@ function serverApply(f: FakeRepo, include: boolean): string | null {
     c.included = include || c.keptElsewhere;
   }
   if (next.control === "full") {
-    next.members = next.members.map((m, i) => (next.locked[i] ? m : include));
+    if (include) {
+      next.members = next.remembered ?? next.members;
+      delete next.remembered;
+    } else {
+      next.remembered ??= next.members;
+      next.members = next.members.map((m, i) => next.locked[i] && m);
+    }
   }
-  if (JSON.stringify(next) === before) {
-    return include ? "already kept" : "already excluded";
-  }
+  if (JSON.stringify(next) === before) return "already excluded";
+  delete f.remembered;
   Object.assign(f, next);
   return null;
 }
@@ -267,34 +296,80 @@ describe("a click sequence never posts a refused op (T8)", () => {
   });
 });
 
-describe("the count text (spec § 7.2)", () => {
-  it("uses the singular for a repo with one package", () => {
-    const one = { package_count: 1, effective_member_count: 1 };
-    expect(repoCountText(repo({ ...one, effective_included: 1, carriage_included: 2 }))).toBe(
-      "1 of 1 package included",
-    );
-    expect(repoCountText(repo({ ...one, effective_included: 0 }))).toBe(
-      "1 package excluded",
-    );
+describe("off and on again (T8)", () => {
+  it("gives a carried repo's row back as it was", () => {
+    for (const start of fakeStates()) {
+      const row = asRow(start);
+      if (!repoSwitchChecked(row)) continue;
+      const f = structuredClone(start);
+      serverApply(f, false);
+      expect(repoSwitchChecked(asRow(f)), JSON.stringify(start)).toBe(false);
+      serverApply(f, true);
+      expect(asRow(f), JSON.stringify(start)).toEqual(row);
+    }
   });
+});
 
-  it("names members, then files only when some are left out", () => {
-    expect(repoCountText(repo({}))).toBe("2 of 2 packages included");
-    expect(repoCountText(repo({ carriage_included: 1 }))).toBe(
-      "2 of 2 packages included, repo files 1 of 2 carried",
-    );
-    expect(
-      repoCountText(
-        repo({ effective_included: 0, carriage_included: 0, kept: false }),
-      ),
-    ).toBe("2 packages excluded, repo files 0 of 2 carried, excluded in refine");
-  });
+describe("the count text (spec § 7.2)", () => {
+  const off = { kept: false, listed_included: 0, carriage_included: 0 };
+  // listed, included, dependencies, and what else -> the label
+  const table: Array<[number, number, number, Partial<RepoGroupInfo>, string]> = [
+    [3, 3, 9, {}, "3 packages, plus 9 dependencies"],
+    [1, 1, 1, {}, "1 package, plus 1 dependency"],
+    [3, 3, 0, {}, "3 packages"],
+    [0, 0, 9, {}, "9 dependencies"],
+    [0, 0, 1, {}, "1 dependency"],
+    [3, 2, 9, {}, "2 of 3 packages, plus 9 dependencies"],
+    [3, 0, 9, {}, "0 of 3 packages, plus 9 dependencies"],
+    [1, 0, 0, {}, "0 of 1 package"],
+    [0, 0, 0, { carriage_count: 0, carriage_included: 0 }, "0 packages"],
+    [2, 2, 0, { carriage_included: 1 }, "2 packages, repo files 1 of 2 carried"],
+    [
+      3,
+      0,
+      9,
+      off,
+      "3 packages, plus 9 dependencies, repo files 0 of 2 carried, excluded in refine",
+    ],
+    [
+      3,
+      2,
+      9,
+      { ...off, listed_included: 2 },
+      "2 of 3 packages, plus 9 dependencies, repo files 0 of 2 carried, excluded in refine",
+    ],
+    [
+      2,
+      2,
+      0,
+      { ...off, carriage_count: 0, listed_included: 2 },
+      "2 of 2 packages, excluded in refine",
+    ],
+    [
+      3,
+      0,
+      9,
+      { ...off, carriage_count: 0 },
+      "3 packages, plus 9 dependencies, excluded in refine",
+    ],
+  ];
+
+  it.each(table)(
+    "%i listed, %i included, %i dependencies, %j",
+    (listed_count, listed_included, dependency_count, rest, text) => {
+      expect(
+        repoCountText(
+          repo({ listed_count, listed_included, dependency_count, ...rest }),
+        ),
+      ).toBe(text);
+    },
+  );
 
   it("names files alone with no members and for a carriage-only switch", () => {
     expect(
-      repoCountText(repo({ effective_member_count: 0, effective_included: 0 })),
+      repoCountText(repo({ listed_count: 0, listed_included: 0 })),
     ).toBe("repo files 2 of 2 carried");
-    expect(repoCountText(repo({ control: "carriage_only" }))).toBe(
+    expect(repoCountText(repo({ control: "carriage_only", dependency_count: 4 }))).toBe(
       "repo files 2 of 2 carried",
     );
     expect(repoCountText(recordedRow(excluded, "baseos"))).toBe(
@@ -495,12 +570,12 @@ describe("refusals", () => {
       repoFailure(
         new ApiError(422, {
           error:
-            "nothing to change: repo 'custom' is already kept, with its files and keys carried and every effective member included",
+            "nothing to change: repo 'custom' is already kept, with its files and keys carried",
         }),
       ),
     ).toEqual({
       kind: "nothing_to_change",
-      text: "Nothing to change: repo 'custom' is already kept, with its files and keys carried and every effective member included.",
+      text: "Nothing to change: repo 'custom' is already kept, with its files and keys carried.",
     });
     expect(repoFailure(new Error("boom"))).toEqual({
       kind: "failed",

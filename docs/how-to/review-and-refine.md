@@ -254,24 +254,34 @@ A repository has one of three kinds of switch, or none:
 | "installed outside any repo" | A pseudo repository or an empty repo id. The `@commandline` repository, for packages installed from a local file, is titled "Local / Manual installs". |
 | "nothing to decide: no package to change and no file or key the export can carry" | Every package is locked or informational, and there is no file or key to copy |
 
-A switch never touches a locked package. Its label counts what it decides:
+A switch never touches a locked package. Its label says what comes from
+the repository:
 
-- "N of M packages included", or "M packages excluded" when none is
-  included, for a full switch with packages. When the Packages view hides
-  some of them behind its display filters, the label adds ", K not listed".
-  When some of the repository's files and keys are left out, it adds
-  ", repo files I of N carried".
-- "repo files I of N carried" for a repository with no packages, and for a
-  files-and-keys switch.
+- "3 packages, plus 9 dependencies" for a full switch: the packages the
+  Packages view lists, then the dependencies it leaves out, which `dnf`
+  installs with the packages that need them. When you have excluded some of
+  the listed packages, it reads "2 of 3 packages, plus 9 dependencies". A
+  package the scan leaves out because nothing in the image needs it is not
+  counted.
+- "repo files I of N carried" after that when some of the repository's
+  files and keys are left out, and alone for a repository with no packages
+  or a files-and-keys switch.
 - ", excluded in refine" at the end once you have excluded the repository.
 
-The switch is on when the repository is not excluded, every file and key it
-can copy is copied, and, for a full switch, every one of its packages is
-included. Turning it off excludes the repository: a full switch excludes its
-packages, and both kinds leave out its `.repo` file and keys. Turning it on
-again restores the package selection the repository had when you turned it
-off, your earlier choices included, and includes its file and keys. A package
-you changed while the repository was off keeps your change.
+The switch is on when the image has the repository: you have not excluded
+it, and every file and key it can copy is copied. Excluding some or all of
+its packages does not turn it off. Turning it off excludes the repository: a
+full switch excludes its packages, and both kinds leave out its `.repo` file
+and keys. Turning it on again restores the package selection the repository
+had when you turned it off, your earlier choices included, and includes its
+file and keys. A package you changed while the repository was off keeps your
+change.
+
+A repository can also be off when you open the scan: in a fleet, when not
+every host has its file or key, or when you excluded it before exporting
+the tarball you opened. Turning it on then includes its file and keys and
+returns its packages to the scan's defaults, except those you changed since
+opening it. The switch never adds a dependency to `dnf install`.
 
 Under each line, the bar lists the files and keys the repository owns, by
 name, with what the export does with each. A file that is copied has no
@@ -311,8 +321,7 @@ of date:
 
 - "nothing to decide in '`<repo>`': no effective member and no file or key
   the export can carry"
-- "repo '`<repo>`' is already kept, with its files and keys carried and
-  every effective member included"
+- "repo '`<repo>`' is already kept, with its files and keys carried"
 - "repo '`<repo>`' is already excluded, with no effective member included
   and nothing more to drop"
 

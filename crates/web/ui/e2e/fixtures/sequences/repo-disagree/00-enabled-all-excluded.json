@@ -19,11 +19,11 @@
       "carriage_count": 1,
       "carriage_included": 1,
       "control": "full",
-      "effective_included": 0,
-      "effective_member_count": 2,
-      "effective_unlisted": 0,
+      "dependency_count": 0,
       "is_distro": false,
       "kept": true,
+      "listed_count": 2,
+      "listed_included": 0,
       "owns": [
         "/etc/yum.repos.d/vendor.repo"
       ],

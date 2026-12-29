@@ -10,9 +10,9 @@ const baseRepo: RepoGroupInfo = {
   is_distro: false,
   tier: "third_party",
   package_count: 5,
-  effective_member_count: 5,
-  effective_included: 2,
-  effective_unlisted: 0,
+  listed_count: 5,
+  listed_included: 2,
+  dependency_count: 0,
   control: "full",
   kept: true,
   carriage_count: 0,
@@ -120,11 +120,11 @@ describe("RepoGroup", () => {
       </RepoGroup>,
     );
     const toggle = screen.getByRole("switch", {
-      name: "epel: 2 of 5 packages included",
+      name: "epel: 2 of 5 packages",
     });
     await userEvent.click(toggle);
-    // Two of five members included: the switch reads off and posts include.
-    expect(onRepoToggle).toHaveBeenCalledWith("epel", true);
+    // Kept, so on, with two of five packages included: it posts exclude.
+    expect(onRepoToggle).toHaveBeenCalledWith("epel", false);
   });
 
   it("does not show toggle for distro repos", () => {
@@ -146,7 +146,7 @@ describe("RepoGroup", () => {
     const excludedRepo: RepoGroupInfo = {
       ...baseRepo,
       kept: false,
-      effective_included: 0,
+      listed_included: 0,
     };
     render(
       <RepoGroup repo={excludedRepo} defaultExpanded={false}>
@@ -156,7 +156,7 @@ describe("RepoGroup", () => {
     expect(screen.getByText("epel").style.textDecoration).toBe("");
     expect(
       screen.getByRole("switch", {
-        name: "epel: 5 packages excluded, excluded in refine",
+        name: "epel: 5 packages, excluded in refine",
       }),
     ).not.toBeChecked();
   });
@@ -250,8 +250,8 @@ describe("RepoGroup", () => {
           repo={repo({
             provenance,
             control: "none",
-            effective_member_count: 2,
-            effective_included: 1,
+            listed_count: 2,
+            listed_included: 1,
           })}
           defaultExpanded={true}
         >
@@ -277,8 +277,8 @@ describe("RepoGroup", () => {
         repo={repo({
           provenance: "verified",
           control: "none",
-          effective_member_count: 0,
-          effective_included: 0,
+          listed_count: 0,
+          listed_included: 0,
         })}
         defaultExpanded={true}
       >
@@ -296,8 +296,8 @@ describe("RepoGroup", () => {
       <RepoGroup
         repo={repo({
           provenance: "incomplete",
-          effective_member_count: 2,
-          effective_included: 2,
+          listed_count: 2,
+          listed_included: 2,
         })}
         defaultExpanded={true}
       >
@@ -317,8 +317,8 @@ describe("RepoGroup", () => {
           section_id: "",
           provenance: "unknown",
           control: "none",
-          effective_member_count: 0,
-          effective_included: 0,
+          listed_count: 0,
+          listed_included: 0,
         })}
         defaultExpanded={true}
       >
@@ -335,8 +335,8 @@ describe("RepoGroup", () => {
           section_id: "@commandline",
           provenance: "unknown",
           control: "none",
-          effective_member_count: 0,
-          effective_included: 0,
+          listed_count: 0,
+          listed_included: 0,
         })}
         defaultExpanded={true}
       >

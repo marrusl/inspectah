@@ -2,7 +2,7 @@
  * Covers § 8.12's phase 0 activation block for the aggregate mount, as the
  * repo ownership spec's § 5.5 amends it: the live RepoBar, mounted by
  * AggregateApp, reads the repo Switch from the decision (`kept`) and the
- * counts, and posts the direction they derive through
+ * carriage, and posts the direction they derive through
  * `handleAggregateRepoToggle`.
  *
  * Every view is a server recording (convergence spec § 9.4):
@@ -120,48 +120,53 @@ const INCLUDE_VENDOR = {
   },
 };
 
-describe("RepoBar's Switch in AggregateApp reads the decision and the members", () => {
+describe("RepoBar's Switch in AggregateApp reads the decision and the files it carries", () => {
   beforeEach(() => {
     for (const mock of [mockFetchAggregateView, mockApplyOp, mockUndo, mockRedo]) {
       mock.mockReset();
     }
   });
 
-  it("state (a): kept with both members excluded, then includes all, with undo/redo", async () => {
+  it("state (a): kept with both members excluded, then turned off, with undo/redo", async () => {
+    const KEPT = "0 of 2 packages";
+    const OFF = "2 packages, repo files 0 of 1 carried, excluded in refine";
     serveSequence([
       "00-enabled-all-excluded",
-      "01-after-include-all",
+      "01-after-exclude",
       "02-after-undo",
       "03-after-redo",
     ]);
     renderAggregateApp();
     await waitForContent();
 
-    // Kept, with no member included: the Switch is off.
-    expect(screen.getByRole("switch")).not.toBeChecked();
-    expect(screen.getByText("2 packages excluded")).toBeInTheDocument();
+    // Kept, with no member included: the Switch is on.
+    expect(screen.getByRole("switch")).toBeChecked();
+    expect(screen.getByText(KEPT)).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("switch"));
     await waitFor(() => expect(mockApplyOp).toHaveBeenCalledOnce());
-    expect(mockApplyOp.mock.calls[0][0]).toMatchObject(INCLUDE_VENDOR);
-    await waitFor(() => expect(screen.getByRole("switch")).toBeChecked());
-    expect(screen.getByText("2 of 2 packages included")).toBeInTheDocument();
+    expect(mockApplyOp.mock.calls[0][0]).toMatchObject({
+      op: "SetInclude",
+      target: { ...INCLUDE_VENDOR.target, include: false },
+    });
+    await waitFor(() => expect(screen.getByRole("switch")).not.toBeChecked());
+    expect(screen.getByText(OFF)).toBeInTheDocument();
 
     // Ctrl+Z restores the pre-repo-op state.
     await act(async () => {
       pressCtrlZ();
     });
     await waitFor(() => expect(mockUndo).toHaveBeenCalledOnce());
-    await waitFor(() => expect(screen.getByRole("switch")).not.toBeChecked());
-    expect(screen.getByText("2 packages excluded")).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole("switch")).toBeChecked());
+    expect(screen.getByText(KEPT)).toBeInTheDocument();
 
     // Ctrl+Shift+Z re-applies it.
     await act(async () => {
       pressCtrlShiftZ();
     });
     await waitFor(() => expect(mockRedo).toHaveBeenCalledOnce());
-    await waitFor(() => expect(screen.getByRole("switch")).toBeChecked());
-    expect(screen.getByText("2 of 2 packages included")).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole("switch")).not.toBeChecked());
+    expect(screen.getByText(OFF)).toBeInTheDocument();
   });
 
   // PackageList's `disabledRepos` split (`PackageList.tsx`) routes an
@@ -176,7 +181,7 @@ describe("RepoBar's Switch in AggregateApp reads the decision and the members", 
     expect(screen.getByRole("switch")).not.toBeChecked();
     expect(
       screen.getByText(
-        "2 of 2 packages included, repo files 0 of 1 carried, excluded in refine",
+        "2 of 2 packages, repo files 0 of 1 carried, excluded in refine",
       ),
     ).toBeInTheDocument();
     const zone = within(screen.getByTestId("excluded-zone"));
@@ -188,9 +193,7 @@ describe("RepoBar's Switch in AggregateApp reads the decision and the members", 
     await waitFor(() => expect(mockApplyOp).toHaveBeenCalledOnce());
     expect(mockApplyOp.mock.calls[0][0]).toMatchObject(INCLUDE_VENDOR);
     await waitFor(() => expect(screen.getByRole("switch")).toBeChecked());
-    expect(
-      screen.getByText("2 of 2 packages included", { exact: true }),
-    ).toBeInTheDocument();
+    expect(screen.getByRole("switch")).toHaveAccessibleName("vendor: 2 packages");
   });
 
   // The excluded zone gives each member the shared control in a fleet too
@@ -338,10 +341,11 @@ describe("RepoBar's Switch in AggregateApp reads the decision and the members", 
   // a later op's fetch can answer first. Whichever order they answer in,
   // the newer generation stays on screen.
   it("keeps the newer view when a refused op's recovery fetch answers last", async () => {
-    // Kept with both members included (generation 1), and the repo
-    // excluded in refine (generation 3).
-    const kept = step("01-after-include-all");
+    // The repo kept with both members included, then excluded in refine: a
+    // later generation.
+    const kept = step("11-after-include");
     const excluded = step("10-disabled-all-included");
+    excluded.generation = kept.generation + 1;
     expect(kept.generation).toBeLessThan(excluded.generation);
     mockFetchAggregateView.mockResolvedValueOnce(structuredClone(kept));
     renderAggregateApp();
@@ -383,7 +387,7 @@ describe("RepoBar's Switch in AggregateApp reads the decision and the members", 
     expect(screen.getByRole("switch")).not.toBeChecked();
     expect(
       screen.getByText(
-        "2 of 2 packages included, repo files 0 of 1 carried, excluded in refine",
+        "2 of 2 packages, repo files 0 of 1 carried, excluded in refine",
       ),
     ).toBeInTheDocument();
   });
@@ -498,7 +502,7 @@ describe("a fleet repo cascade that leaves warn packages says so (spec § 9.1)",
   }
 
   it("announces the rows an applied include left unchanged, as single-host does", async () => {
-    serveSequence(["00-enabled-all-excluded", "01-after-include-all"]);
+    serveSequence(["10-disabled-all-included", "11-after-include"]);
     // The recorded op answer with `left_unchanged` set by hand: no recorded
     // fleet produces one, since a fleet merges no package groups and the
     // presets' repo members are not repo-less, so no cascade there reaches
@@ -506,7 +510,7 @@ describe("a fleet repo cascade that leaves warn packages says so (spec § 9.1)",
     const left = [localtoolId()];
     mockApplyOp.mockImplementation(async () => {
       mockFetchAggregateView.mockImplementation(() =>
-        Promise.resolve(step("01-after-include-all")),
+        Promise.resolve(step("11-after-include")),
       );
       return { ...structuredClone(opResponseJson), left_unchanged: left };
     });
@@ -521,7 +525,7 @@ describe("a fleet repo cascade that leaves warn packages says so (spec § 9.1)",
   });
 
   it("announces the rows a refused include names", async () => {
-    serveSequence(["00-enabled-all-excluded"]);
+    serveSequence(["10-disabled-all-included"]);
     mockApplyOp.mockRejectedValue(
       new ApiError(422, {
         error: "warn_rows_left_unchanged",

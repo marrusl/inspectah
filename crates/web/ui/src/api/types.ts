@@ -662,13 +662,13 @@ export interface RepoGroupInfo {
   is_distro: boolean;
   tier: RepoTier;
   package_count: number;
-  /** In `packages_added`, actionable, and not locked. The repo control's
-   *  effective member set. */
-  effective_member_count: number;
-  /** Of the effective members, those currently included. */
-  effective_included: number;
-  /** Of the effective members, those absent from the visible package list. */
-  effective_unlisted: number;
+  /** The listed packages the switch decides: actionable and not locked. */
+  listed_count: number;
+  /** Of those, the ones currently included. */
+  listed_included: number;
+  /** The dependencies from this repo the list leaves out, which dnf
+   *  installs with what needs them. */
+  dependency_count: number;
   /** What the switch decides; `none` renders no switch. */
   control: RepoControl;
   /**

@@ -8,7 +8,7 @@
     "image_ref": "registry.redhat.io/rhel9/rhel-bootc:latest",
     "review_count": 0,
     "strategy": "os-release",
-    "user_added_count": 0
+    "user_added_count": 2
   },
   "batch_exclude_targets": {
     "config": 0,
@@ -38,7 +38,7 @@
   "declined_generated": [],
   "flatpaks": [],
   "generated_timers": [],
-  "generation": 0,
+  "generation": 2,
   "has_unmanaged_scan": false,
   "image_users_without_login": [],
   "kernel_arguments": [],
@@ -51,22 +51,81 @@
   "not_carried_notice": null,
   "not_carried_packages": [],
   "package_groups": [],
-  "packages": [],
+  "packages": [
+    {
+      "advisories": [],
+      "entry": {
+        "aggregate": null,
+        "arch": "x86_64",
+        "disposition": {
+          "edited": true,
+          "include": false,
+          "kind": "decided"
+        },
+        "epoch": "0",
+        "name": "vendor-agent",
+        "release": "1",
+        "repo_attribution": {
+          "kind": "unrecorded"
+        },
+        "source_repo": "vendor",
+        "state": "added",
+        "version": "1.0"
+      },
+      "level": "plain",
+      "triage": {
+        "primary_reason": "package_user_added",
+        "triage": {
+          "mode": "single_host",
+          "site": null
+        }
+      }
+    },
+    {
+      "advisories": [],
+      "entry": {
+        "aggregate": null,
+        "arch": "x86_64",
+        "disposition": {
+          "edited": true,
+          "include": false,
+          "kind": "decided"
+        },
+        "epoch": "0",
+        "name": "vendor-tools",
+        "release": "1",
+        "repo_attribution": {
+          "kind": "unrecorded"
+        },
+        "source_repo": "vendor",
+        "state": "added",
+        "version": "1.0"
+      },
+      "level": "plain",
+      "triage": {
+        "primary_reason": "package_user_added",
+        "triage": {
+          "mode": "single_host",
+          "site": null
+        }
+      }
+    }
+  ],
   "quadlets": [],
   "repo_groups": [
     {
       "carriage_count": 1,
       "carriage_included": 1,
       "control": "full",
-      "effective_included": 0,
-      "effective_member_count": 2,
-      "effective_unlisted": 2,
+      "dependency_count": 0,
       "is_distro": false,
       "kept": true,
+      "listed_count": 2,
+      "listed_included": 0,
       "owns": [
         "/etc/yum.repos.d/vendor.repo"
       ],
-      "package_count": 0,
+      "package_count": 2,
       "provenance": "verified",
       "section_id": "vendor",
       "tier": "third_party"
@@ -95,16 +154,16 @@
   "session_is_sensitive": false,
   "stats": {
     "can_redo": false,
-    "can_undo": false,
+    "can_undo": true,
     "needs_review_count": 0,
-    "ops_applied": 0,
+    "ops_applied": 2,
     "sections": [
       {
-        "excluded": 0,
+        "excluded": 2,
         "included": 0,
         "informational": 0,
         "kind": "package",
-        "total": 0
+        "total": 2
       },
       {
         "excluded": 0,

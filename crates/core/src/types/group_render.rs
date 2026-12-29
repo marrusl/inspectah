@@ -64,8 +64,8 @@ pub struct RenderContext {
 
 /// The `name.arch` ids of the packages the operator included in a refine
 /// session: those whose last include op that reaches them includes them,
-/// whether it names the package, a repo it is attributed to, or a group
-/// it is a member of.
+/// whether it names the package or a group it is a member of. A repo
+/// turned back on restores the ones it held and adds none.
 ///
 /// This is provenance, not disposition. A package can be included because
 /// the scan's defaults or refine's open-time defaults left it so; only

@@ -445,8 +445,8 @@ fn edit_include(disposition: &mut Disposition, include: bool) {
     }
 }
 
-/// Whether a cascade (a repo's or a group's) that sets `include` leaves
-/// `disposition` unchanged because the row is at `warn` and not included:
+/// Whether a group switch that sets `include` leaves `disposition`
+/// unchanged because the row is at `warn` and not included:
 /// a cascade never acknowledges (spec § 9.1, decision 33), so it includes
 /// no `warn` row, and it excludes one like any other row.
 fn cascade_leaves_warn(disposition: &Disposition, include: bool, fleet: bool) -> bool {
@@ -495,9 +495,9 @@ fn has_unknown_provenance(disposition: &Disposition) -> bool {
     )
 }
 
-/// What a repo cascade or a group switch writes on one package it
-/// reaches: [`edit_include`], except that a `warn` row it would include is
-/// left unchanged and its id pushed to `left`.
+/// What a group switch writes on one package it reaches: [`edit_include`],
+/// except that a `warn` row it would include is left unchanged and its id
+/// pushed to `left`.
 fn cascade_include(pkg: &mut PackageEntry, include: bool, fleet: bool, left: &mut Vec<ItemId>) {
     if cascade_leaves_warn(&pkg.disposition, include, fleet) {
         left.push(package_item(pkg));
@@ -510,27 +510,6 @@ fn package_item(pkg: &PackageEntry) -> ItemId {
     ItemId::Package {
         name: pkg.name.clone(),
         arch: pkg.arch.clone(),
-    }
-}
-
-/// The package half of the `ItemId::Repo` cascade (§ 3.2): set every
-/// package attributed to `repo` ([`package_attributed_to_repo`]) to
-/// `include` through [`cascade_include`]. A locked or informational package
-/// offers no decision and is outside both the effective-member counts
-/// (`group_state::is_effective_member`) and this cascade, so its
-/// disposition, an advisory included, is kept.
-fn cascade_repo_packages(
-    rpm: &mut RpmSection,
-    index: &RepoIndex,
-    repo: &str,
-    include: bool,
-    fleet: bool,
-    left: &mut Vec<ItemId>,
-) {
-    for pkg in &mut rpm.packages_added {
-        if package_attributed_to_repo(pkg, index, repo) {
-            cascade_include(pkg, include, fleet, left);
-        }
     }
 }
 
@@ -554,49 +533,50 @@ struct RememberedPackage {
 /// rule of their own.
 type RepoMemory = HashMap<String, Vec<RememberedPackage>>;
 
-/// The exclude half of the repo cascade with its memory: remember each
-/// decided package the cascade reaches, unless an earlier exclude of the
-/// same repo is still in effect, whose memory is kept; then exclude them.
+/// The package half of an exclude of `repo` (§ 3.2), with its memory:
+/// remember each decided package attributed to it
+/// ([`package_attributed_to_repo`]), unless an earlier exclude of the same
+/// repo is still in effect, whose memory is kept; then exclude them. A
+/// locked or informational package offers no decision and is outside both
+/// the effective-member counts (`group_state::is_effective_member`) and
+/// this cascade, so its disposition, an advisory included, is kept.
 fn exclude_repo_packages(
     rpm: &mut RpmSection,
     index: &RepoIndex,
     repo: &str,
-    fleet: bool,
     memory: &mut RepoMemory,
 ) {
-    let reached: Vec<usize> = rpm
-        .packages_added
-        .iter()
-        .enumerate()
-        .filter(|(_, p)| package_attributed_to_repo(p, index, repo) && p.disposition.is_decided())
-        .map(|(i, _)| i)
-        .collect();
-    let before: Vec<Disposition> = reached
-        .iter()
-        .map(|&i| rpm.packages_added[i].disposition.clone())
-        .collect();
-    cascade_repo_packages(rpm, index, repo, false, fleet, &mut Vec::new());
-    memory.entry(repo.to_owned()).or_insert_with(|| {
-        reached
-            .into_iter()
-            .zip(before)
-            .map(|(index, before)| RememberedPackage {
-                index,
-                before,
-                left: rpm.packages_added[index].disposition.clone(),
-            })
-            .collect()
-    });
+    let mut reached = Vec::new();
+    for (i, pkg) in rpm.packages_added.iter_mut().enumerate() {
+        if !package_attributed_to_repo(pkg, index, repo) || !pkg.disposition.is_decided() {
+            continue;
+        }
+        let before = pkg.disposition.clone();
+        edit_include(&mut pkg.disposition, false);
+        reached.push(RememberedPackage {
+            index: i,
+            before,
+            left: pkg.disposition.clone(),
+        });
+    }
+    memory.entry(repo.to_owned()).or_insert(reached);
 }
 
-/// The include half of the repo cascade: with a memory, set each
+/// The package half of an include of `repo`: with a memory, set each
 /// remembered package back to its disposition before the exclude, unless
 /// it changed while the repo was off; a `warn` package remembered as
 /// included is left unchanged and pushed to `left`, as every cascade
-/// leaves one. With none, include every member as
-/// [`cascade_repo_packages`] does. The memory is spent.
+/// leaves one. The memory is spent.
+///
+/// With none, the repo was off when `opened` was: a fleet's merge left its
+/// files out, or an earlier session excluded it. Each package goes back to
+/// the scan's default, unless this session changed it. Only a package an
+/// operator excluded differs from that default downward
+/// ([`operator_excluded`]), so no dependency the scan left out is ever
+/// included here.
 fn include_repo_packages(
     rpm: &mut RpmSection,
+    opened: &RpmSection,
     index: &RepoIndex,
     repo: &str,
     fleet: bool,
@@ -604,7 +584,14 @@ fn include_repo_packages(
     left: &mut Vec<ItemId>,
 ) {
     let Some(remembered) = memory.remove(repo) else {
-        cascade_repo_packages(rpm, index, repo, true, fleet, left);
+        for (pkg, opened) in rpm.packages_added.iter_mut().zip(&opened.packages_added) {
+            if package_attributed_to_repo(pkg, index, repo)
+                && pkg.disposition == opened.disposition
+                && operator_excluded(&pkg.disposition)
+            {
+                pkg.disposition = Disposition::included();
+            }
+        }
         return;
     };
     for r in remembered {
@@ -618,6 +605,50 @@ fn include_repo_packages(
         }
         pkg.disposition = r.before;
     }
+}
+
+/// Whether an operator excluded a row the defaults include: every default
+/// that excludes a row gives its reason, and an edit keeps it.
+fn operator_excluded(disposition: &Disposition) -> bool {
+    matches!(
+        disposition,
+        Disposition::Decided {
+            include: false,
+            reason: None,
+            edited: true,
+        }
+    )
+}
+
+/// Whether a package the view does not list is a dependency that dnf
+/// installs with what needs it. One the scan holds back for another
+/// reason, such as nothing included needing it, does not come along.
+fn is_unlisted_dependency(pkg: &PackageEntry) -> bool {
+    let Disposition::Decided {
+        include, reason, ..
+    } = &pkg.disposition
+    else {
+        return false;
+    };
+    match reason {
+        // Included, and left off the list as no leaf.
+        None => *include,
+        Some(DefaultReason::InstalledWith { .. }) => true,
+        // The hosts give different reasons, and none installed it by name.
+        Some(DefaultReason::NotIncludedOnEveryHost) => {
+            pkg.aggregate.as_ref().and_then(|a| a.explicit_on) == Some(0)
+        }
+        Some(_) => false,
+    }
+}
+
+/// Whether a package of the opened snapshot is included, or would be had
+/// no operator excluded it in an earlier session. A render names a
+/// dependency whose include differs from this, as one the operator chose,
+/// so a repo turned back on over a refined export names no dependency the
+/// scan left to dnf.
+fn included_when_scanned(disposition: &Disposition) -> bool {
+    disposition.is_included() || operator_excluded(disposition)
 }
 
 /// Every disposition a repo op can move: the packages, repo files and
@@ -1997,9 +2028,8 @@ impl RefineSession {
     /// once per `recompute_view` pass. A section absent from the map has no
     /// effective member -- the zero `RepoEffective` default is exactly that
     /// case, whether because no package is attributed to it or because
-    /// every attributed package is locked. The repo no-op rule
-    /// (`check_repo_noop`) and `RepoGroupInfo`'s counts both read this one
-    /// accessor, so they can never compute a different effective set.
+    /// every attributed package is locked. `RepoGroupInfo`'s counts on both
+    /// surfaces read this one accessor, so they never differ.
     pub fn repo_effective(&self, id: &RepoId) -> RepoEffective {
         self.view()
             .repo_effective
@@ -2894,7 +2924,7 @@ impl RefineSession {
                         .map(|p| {
                             (
                                 canonical_package_id(&p.name, &p.arch),
-                                p.disposition.is_included(),
+                                included_when_scanned(&p.disposition),
                             )
                         })
                         .collect()
@@ -3825,15 +3855,16 @@ impl RefineSession {
     }
 
     /// Refuses a repo `SetInclude` that changes nothing (§ 5.3 of the
-    /// repo ownership spec). The op is replayed: the timeline up to the
-    /// cursor with the op appended is projected, as `project_snapshot`
-    /// projects the timeline, and compared with the current projection.
-    /// The op is accepted when it moves an effective member, the
-    /// disposition of any `rpm.repo_files` or `rpm.gpg_keys` entry, or the
-    /// decision of a repo whose control is not `None`. Replaying is the
-    /// definition of what an op moves, so no second model of the cascade
-    /// and keeper rules can drift from them; members are read from the
-    /// projection, never from history (position 29).
+    /// repo ownership spec). A repo is on when it is carried
+    /// ([`RepoState::carried`]), as the UI's switch reads it, whatever its
+    /// packages' state: an include of one that is on is refused, and any
+    /// other include moves the decision, a file or a key. An exclude of a
+    /// kept repo moves the decision. An exclude of one already excluded is
+    /// replayed: the timeline up to the cursor with the op appended is
+    /// projected, as `project_snapshot` projects the timeline, and the op
+    /// is accepted when it moves an effective member or the disposition of
+    /// any `rpm.repo_files` or `rpm.gpg_keys` entry. Members are read from
+    /// the projection, never from history (position 29).
     fn check_repo_noop(&self, section_id: &str, include: bool) -> Result<(), RefineError> {
         let repo = self.repo_index.repo_identity(section_id);
         let state = self.repo_state(repo);
@@ -3843,7 +3874,17 @@ impl RefineSession {
                  the export can carry"
             )));
         }
-        if state.kept != include {
+        if include {
+            // Off either way: the include moves the decision, or a file or
+            // key the snapshot left out.
+            if !state.carried() {
+                return Ok(());
+            }
+            return Err(RefineError::NoopTarget(format!(
+                "repo '{section_id}' is already kept, with its files and keys carried"
+            )));
+        }
+        if state.kept {
             return Ok(());
         }
         let op = RefinementOp::SetInclude {
@@ -3853,28 +3894,15 @@ impl RefineSession {
             include,
             acknowledged: false,
         };
-        let mut left = Vec::new();
         if rpm_dispositions(&self.project_snapshot())
-            != rpm_dispositions(&self.project_ops_reporting(std::slice::from_ref(&op), &mut left))
+            != rpm_dispositions(&self.project_ops(std::slice::from_ref(&op)))
         {
             return Ok(());
         }
-        // Nothing moves but `warn` members the include leaves: refused
-        // with them listed, as a group switch is.
-        if !left.is_empty() {
-            return Err(RefineError::WarnRowsLeftUnchanged(left));
-        }
-        Err(RefineError::NoopTarget(if include {
-            format!(
-                "repo '{section_id}' is already kept, with its files and keys carried and every \
-                 effective member included"
-            )
-        } else {
-            format!(
-                "repo '{section_id}' is already excluded, with no effective member included and \
-                 nothing more to drop"
-            )
-        }))
+        Err(RefineError::NoopTarget(format!(
+            "repo '{section_id}' is already excluded, with no effective member included and \
+             nothing more to drop"
+        )))
     }
 
     /// Apply one repo op to `snap` (§ 6.1): a repo whose switch cascades
@@ -3908,11 +3936,10 @@ impl RefineSession {
             return;
         };
         if index.is_toggleable(repo) {
-            let fleet = self.is_fleet();
-            if include {
-                include_repo_packages(rpm, index, repo, fleet, memory, left);
-            } else {
-                exclude_repo_packages(rpm, index, repo, fleet, memory);
+            if !include {
+                exclude_repo_packages(rpm, index, repo, memory);
+            } else if let Some(opened) = self.original.rpm.as_ref() {
+                include_repo_packages(rpm, opened, index, repo, self.is_fleet(), memory, left);
             }
         }
         for (kind, list) in [
@@ -4615,9 +4642,11 @@ impl RefineSession {
 
     /// The `name.arch` ids of the packages the operator included
     /// explicitly: those whose last `SetInclude` in the active op stack
-    /// that reaches them includes them, whether it names the package, a
-    /// repo it is attributed to, or a group it is a member of. Each op
-    /// reaches the packages the projection applies it to.
+    /// that reaches them includes them, whether it names the package or a
+    /// group it is a member of. Turning a repo off clears its packages and
+    /// turning it on again brings back the ones it cleared, so it adds no
+    /// package the operator did not choose. Each op reaches the packages
+    /// the projection applies it to.
     fn packages_included_explicitly(&self) -> OperatorIncludes {
         self.packages_included_explicitly_with(&self.timeline[..self.cursor], &[])
     }
@@ -4643,6 +4672,8 @@ impl RefineSession {
         // Each repo op reaches the packages it reached in the projection's
         // replay: read under the repo index in force when it was made.
         let mut replay_index = ReplayRepoIndex::new(self);
+        // What each repo's exclude cleared, until its next include.
+        let mut cleared: HashMap<String, Vec<String>> = HashMap::new();
         {
             for op in timeline_ops.chain(extra) {
                 replay_index.observe(op);
@@ -4660,12 +4691,24 @@ impl RefineSession {
                         if !index.is_toggleable(repo) {
                             continue;
                         }
-                        rpm.packages_added
-                            .iter()
-                            .filter(|p| package_attributed_to_repo(p, index, repo))
-                            .filter(|p| p.disposition.is_decided())
-                            .map(id_of)
-                            .collect()
+                        if *include {
+                            cleared.remove(repo).unwrap_or_default()
+                        } else {
+                            let reached: Vec<String> = rpm
+                                .packages_added
+                                .iter()
+                                .filter(|p| package_attributed_to_repo(p, index, repo))
+                                .map(id_of)
+                                .collect();
+                            cleared.entry(repo.to_owned()).or_insert_with(|| {
+                                reached
+                                    .iter()
+                                    .filter(|id| included.contains(*id))
+                                    .cloned()
+                                    .collect()
+                            });
+                            reached
+                        }
                     }
                     ItemId::Group { name } => {
                         let members: Vec<String> = self
@@ -5168,7 +5211,7 @@ impl RefineSession {
                     .map(|pkg| {
                         (
                             (pkg.name.as_str(), pkg.arch.as_str()),
-                            pkg.disposition.is_included(),
+                            included_when_scanned(&pkg.disposition),
                         )
                     })
                     .collect()
@@ -5335,13 +5378,11 @@ impl RefineSession {
             })
             .unwrap_or_default();
 
-        // Repo effective-member counts (§ 3.2): one definition for both
-        // `check_repo_noop` and `RepoGroupInfo`'s counts (`build_repo_groups`),
-        // computed from the same `effective_packages` pool groups use above
-        // -- present, actionable, not locked, before any display filter.
-        // `unlisted` compares against `packages`, the filtered list the view
-        // actually shows, so a member hidden by the leaf/baseline filters
-        // still counts in `member_count` but not in what's "listed".
+        // Repo effective-member counts (§ 3.2), for each repo's control and
+        // `RepoGroupInfo`'s counts, computed from the same
+        // `effective_packages` pool groups use above -- present, actionable,
+        // not locked, before any display filter. `listed` compares against
+        // `packages`, the filtered list the view actually shows.
         let visible_ids: HashSet<String> = packages
             .iter()
             .map(|p| canonical_package_id(&p.entry.name, &p.entry.arch))
@@ -5349,6 +5390,11 @@ impl RefineSession {
         // Keyed by `RepoIndex::repo_identity`, the identity a repo toggle
         // reaches its packages by, so the counts and the cascade agree.
         let mut repo_effective: BTreeMap<String, RepoEffective> = BTreeMap::new();
+        let suppressed: HashSet<&String> = projected
+            .rpm
+            .iter()
+            .flat_map(|rpm| rpm.baseline_suppressed.iter().flatten())
+            .collect();
         for pkg in &effective_packages {
             if pkg.source_repo.is_empty() {
                 continue;
@@ -5357,11 +5403,14 @@ impl RefineSession {
                 .entry(self.repo_index.repo_identity(&pkg.source_repo).to_owned())
                 .or_default();
             entry.member_count += 1;
-            if pkg.disposition.is_included() {
-                entry.included += 1;
-            }
-            if !visible_ids.contains(&canonical_package_id(&pkg.name, &pkg.arch)) {
-                entry.unlisted += 1;
+            let id = canonical_package_id(&pkg.name, &pkg.arch);
+            if visible_ids.contains(&id) {
+                entry.listed += 1;
+                if pkg.disposition.is_included() {
+                    entry.listed_included += 1;
+                }
+            } else if !suppressed.contains(&id) && is_unlisted_dependency(pkg) {
+                entry.dependencies += 1;
             }
         }
 
@@ -8286,7 +8335,7 @@ mod tests {
 
     /// The `ItemId::Repo` cascade never moves a locked member, in either
     /// direction: a locked row offers no decision. Tested on
-    /// `cascade_repo_packages` directly.
+    /// `exclude_repo_packages` and `include_repo_packages` directly.
     #[test]
     fn repo_package_cascade_skips_locked_members_in_both_directions() {
         fn pkg(name: &str, locked: bool, included: bool) -> PackageEntry {
@@ -8315,7 +8364,8 @@ mod tests {
             ..Default::default()
         };
         let index = RepoIndex::build(&InspectionSnapshot::default());
-        cascade_repo_packages(&mut rpm, &index, "vendor", false, false, &mut Vec::new());
+        let mut memory = RepoMemory::new();
+        exclude_repo_packages(&mut rpm, &index, "vendor", &mut memory);
         assert!(
             rpm.packages_added[0].disposition.is_locked(),
             "exclude-all must not touch the locked member"
@@ -8325,22 +8375,29 @@ mod tests {
             "exclude-all must still exclude the unlocked member"
         );
 
-        // Include-all: both members start excluded. Against code without
-        // the guard, the locked member's disposition flips to included
-        // right alongside the unlocked one.
-        let mut rpm = RpmSection {
-            packages_added: vec![pkg("locked", true, false), pkg("free", false, false)],
-            ..Default::default()
-        };
-        cascade_repo_packages(&mut rpm, &index, "vendor", true, false, &mut Vec::new());
-        assert!(
-            rpm.packages_added[0].disposition.is_locked(),
-            "include-all must not touch the locked member"
-        );
-        assert!(
-            rpm.packages_added[1].disposition.is_included(),
-            "include-all must include the unlocked member"
-        );
+        // The include restores what the exclude found, here and with no
+        // memory of one.
+        for mut memory in [memory, RepoMemory::new()] {
+            let mut rpm = rpm.clone();
+            let opened = rpm.clone();
+            include_repo_packages(
+                &mut rpm,
+                &opened,
+                &index,
+                "vendor",
+                false,
+                &mut memory,
+                &mut Vec::new(),
+            );
+            assert!(
+                rpm.packages_added[0].disposition.is_locked(),
+                "the include must not touch the locked member"
+            );
+            assert!(
+                rpm.packages_added[1].disposition.is_included(),
+                "the include must include the unlocked member"
+            );
+        }
     }
 
     // ── Aggregate pre-filtered packages regression tests ──────────────────
@@ -12613,6 +12670,7 @@ mod operator_writes_with_reasons {
 mod repo_restore_tests {
     use super::*;
     use inspectah_core::defaults::reasons::DefaultReason;
+    use inspectah_core::types::aggregate::AggregatePrevalence;
     use inspectah_core::types::rpm::{InstalledGroup, PackageState, RepoFile};
 
     const REPO: &str = "vendor";
@@ -12858,7 +12916,7 @@ mod repo_restore_tests {
                 ],
             ),
             (
-                "a repo with no exclude in the active timeline includes every member",
+                "a repo off with no exclude in the active timeline returns to the scan's defaults",
                 |snap| {
                     let rpm = snap.rpm.as_mut().unwrap();
                     rpm.repo_files[0].disposition = Disposition::excluded();
@@ -12880,11 +12938,11 @@ mod repo_restore_tests {
                         decided(false, Some(DefaultReason::UnknownProvenance), false);
                 },
                 vec![set_repo(true)],
-                vec!["warnpkg"],
+                vec![],
                 vec![
-                    ("leaf", decided(true, None, true)),
-                    ("dep", decided(true, installed_with(), true)),
-                    ("opx", decided(true, None, true)),
+                    ("leaf", Disposition::included()),
+                    ("dep", decided(false, installed_with(), true)),
+                    ("opx", Disposition::included()),
                     ("info", Disposition::informational()),
                     (
                         "warnpkg",
@@ -13010,5 +13068,136 @@ mod repo_restore_tests {
 
         session.reset().unwrap();
         assert_eq!(at(&session), projection_of(&opened, &[]), "reset");
+    }
+
+    /// The label's dependency count holds only packages that come along.
+    #[test]
+    fn unlisted_dependencies_leave_out_what_stays_behind() {
+        let on_no_host = AggregatePrevalence {
+            explicit_on: Some(0),
+            ..Default::default()
+        };
+        let on_one_host = AggregatePrevalence {
+            explicit_on: Some(1),
+            ..Default::default()
+        };
+        let excluded = |reason| decided(false, reason, false);
+        for (disposition, aggregate, want) in [
+            (Disposition::included(), None, true),
+            (excluded(None), None, false),
+            (excluded(installed_with()), None, true),
+            (decided(false, installed_with(), true), None, true),
+            (excluded(Some(DefaultReason::NotNeeded)), None, false),
+            (
+                excluded(Some(DefaultReason::NotIncludedOnEveryHost)),
+                Some(on_no_host),
+                true,
+            ),
+            (
+                excluded(Some(DefaultReason::NotIncludedOnEveryHost)),
+                Some(on_one_host),
+                false,
+            ),
+        ] {
+            let case = format!("{disposition:?}, {aggregate:?}");
+            let entry = PackageEntry {
+                aggregate,
+                ..pkg("p", REPO, disposition)
+            };
+            assert_eq!(is_unlisted_dependency(&entry), want, "{case}");
+        }
+    }
+
+    /// A repo whose files the image has is on, whatever its packages'
+    /// state, so including it is refused and no dependency is included.
+    #[test]
+    fn including_a_carried_repo_is_refused() {
+        let mut session = RefineSession::new(restore_snapshot());
+        for ops in [vec![], vec![set_pkg("leaf", false), set_pkg("opx", false)]] {
+            for op in ops {
+                session.apply(op).unwrap();
+            }
+            let before = package_dispositions(&session.snapshot_projected());
+            match session.apply(set_repo(true)) {
+                Err(RefineError::NoopTarget(m)) => assert_eq!(
+                    m,
+                    "repo 'vendor' is already kept, with its files and keys carried"
+                ),
+                other => panic!("{other:?}"),
+            }
+            assert_eq!(package_dispositions(&session.snapshot_projected()), before);
+        }
+    }
+
+    /// The repo's file left out by the snapshot, as a fleet's merge leaves
+    /// out one that not every host has: turning the repo on carries the
+    /// file and keeps the choice the operator made while it was off.
+    #[test]
+    fn a_first_include_keeps_the_operators_choices() {
+        let mut snap = restore_snapshot();
+        snap.rpm.as_mut().unwrap().repo_files[0].disposition =
+            decided(false, Some(DefaultReason::NotOnEveryHost), false);
+        let mut session = RefineSession::new(snap);
+        for op in [
+            set_pkg("opx", false),
+            set_pkg("ownon", true),
+            set_repo(true),
+        ] {
+            session.apply(op).unwrap();
+        }
+        let projected = session.snapshot_projected();
+        assert!(
+            projected.rpm.as_ref().unwrap().repo_files[0]
+                .disposition
+                .is_included()
+        );
+        for (name, want) in [
+            ("leaf", Disposition::included()),
+            ("dep", decided(false, installed_with(), false)),
+            ("opx", decided(false, None, true)),
+            ("ownon", decided(true, Some(DefaultReason::NotNeeded), true)),
+        ] {
+            assert_eq!(disposition(&projected, name), want, "{name}");
+        }
+    }
+
+    /// A refined export with the repo off, opened again: nothing in the
+    /// session remembers the exclude. One include gives the packages the
+    /// scan's defaults and the install list the first session opened with,
+    /// through undo and redo too.
+    #[test]
+    fn a_first_include_on_a_reopened_export_restores_the_install_list() {
+        let mut snap = restore_snapshot();
+        {
+            let rpm = snap.rpm.as_mut().unwrap();
+            rpm.installed_groups = None;
+            // `pulled` is a dependency the scan leaves included: the
+            // install list leaves it to dnf.
+            rpm.packages_added
+                .push(pkg("pulled", REPO, Disposition::included()));
+            rpm.leaf_packages = Some(
+                ["leaf", "opx", "other", "warnpkg"]
+                    .map(|n| format!("{n}.x86_64"))
+                    .into(),
+            );
+            rpm.packages_added.retain(|p| p.name != "warnpkg");
+        }
+        let mut first = RefineSession::new(snap);
+        let opened = first.view().containerfile_preview.clone();
+        assert!(!opened.contains("pulled"), "{opened}");
+        first.apply(set_repo(false)).unwrap();
+
+        let mut second = RefineSession::new(first.snapshot_projected());
+        let off = second.view().containerfile_preview.clone();
+        assert!(!off.contains("    leaf"), "{off}");
+        second.apply(set_repo(true)).unwrap();
+        assert_eq!(second.view().containerfile_preview, opened);
+        second.undo().unwrap();
+        assert_eq!(second.view().containerfile_preview, off);
+        second.redo().unwrap();
+        assert_eq!(second.view().containerfile_preview, opened);
+        second.apply(set_repo(false)).unwrap();
+        second.apply(set_repo(true)).unwrap();
+        assert_eq!(second.view().containerfile_preview, opened);
     }
 }

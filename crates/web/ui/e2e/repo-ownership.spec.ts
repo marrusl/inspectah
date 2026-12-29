@@ -83,7 +83,7 @@ test.describe("Repositories", () => {
     const bar = page.getByTestId("repo-bar");
     const custom = bar.getByTestId("repo-bar-row-custom");
     await expect(
-      custom.getByRole("switch", { name: "custom: 2 of 2 packages included" }),
+      custom.getByRole("switch", { name: "custom: 2 packages" }),
     ).toBeChecked();
     const customRepo = custom.getByLabel("/etc/yum.repos.d/custom.repo: ships");
     await expect(customRepo.locator(".inspectah-repo-bar__owned-name")).toHaveText(

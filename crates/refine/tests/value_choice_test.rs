@@ -664,8 +664,8 @@ fn a_differing_file_context_rule_is_included_only_with_the_acknowledgement() {
     assert_eq!(rule.key(), Some(key.clone()));
     let id = ItemId::FcontextRule { key };
 
-    // A repo and a group whose packages are excluded, so both cascades
-    // include something.
+    // A repo turned off and a group whose packages are excluded, so both
+    // switches change something.
     let mut rpm = inspectah_refine_test_rpm();
     rpm.installed_groups = Some(vec![InstalledGroup {
         name: "Web Server".into(),
@@ -686,10 +686,14 @@ fn a_differing_file_context_rule_is_included_only_with_the_acknowledgement() {
     // The Containerfile preview's SELinux `RUN` holds the rule's command.
     let mut session = RefineSession::new(snap);
     let semanage = format!("semanage fcontext -a -t {X} '{SPEC}'");
+    let repo = ItemId::Repo {
+        path: "epel".into(),
+    };
+    session
+        .apply(set_include(repo.clone(), false, false))
+        .expect("the repo is turned off");
     for cascade in [
-        ItemId::Repo {
-            path: "epel".into(),
-        },
+        repo,
         ItemId::Group {
             name: "Web Server".into(),
         },

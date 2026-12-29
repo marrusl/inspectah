@@ -2,15 +2,16 @@
  * Covers § 8.12's phase 0 activation block for the single-host mount, as
  * the repo ownership spec's § 5.5 amends it: the live RepoBar, mounted by
  * MainContent, reads the repo Switch from the decision (`kept`) and the
- * counts, and posts the direction they derive, which the server never
+ * carriage, and posts the direction they derive, which the server never
  * refuses, through `handleRepoToggle`.
  *
  * Unlike MainContent.ungroup.test.tsx, `applyOp` here is a *stateful* fake,
  * not `vi.fn()`: a case asserting only that the op fired would not catch the
  * historical-direction bug this task fixes, since both the old and new code
  * call `applyOp` at least once. The fake applies the Repo arm of § 5.3 of
- * the repo ownership spec (move every effective member and set `kept` to
- * the posted direction; reject an op that moves neither with a 422) and an
+ * the repo ownership spec (exclude every member, or put back what the
+ * exclude found, and set `kept`; reject an include of a kept repo, and an
+ * exclude that moves nothing, with a 422) and an
  * accepted package-level `SetInclude` (moves its own member and the repo's
  * count, leaves `kept` alone), so the test can tell which direction the UI
  * actually posted and whether the server accepted it.
@@ -53,9 +54,9 @@ function makeVendorRepo(overrides: Partial<RepoGroupInfo> = {}): RepoGroupInfo {
     is_distro: false,
     tier: "third_party",
     package_count: 2,
-    effective_member_count: 2,
-    effective_included: 2,
-    effective_unlisted: 0,
+    listed_count: 2,
+    listed_included: 2,
+    dependency_count: 0,
     control: "full",
     kept: true,
     carriage_count: 0,
@@ -93,6 +94,8 @@ function makeFakeApi(initialView: ViewResponse) {
   const view: ViewResponse = structuredClone(initialView);
   const opsLog: RefinementOp[] = [];
   const calls: RefinementOp[] = [];
+  /** Whether each package was included when its repo was excluded. */
+  const before = new Map<string, boolean>();
 
   function findRepo(sectionId: string): RepoGroupInfo | undefined {
     return view.repo_groups.find((r) => r.section_id === sectionId);
@@ -109,8 +112,8 @@ function makeFakeApi(initialView: ViewResponse) {
       const repo = findRepo(item_id.key.path);
       if (!repo) throw new Error(`unknown repo: ${item_id.key.path}`);
       const alreadyHolds = include
-        ? repo.kept && repo.effective_included === repo.effective_member_count
-        : !repo.kept && repo.effective_included === 0;
+        ? repo.kept
+        : !repo.kept && repo.listed_included === 0;
       if (alreadyHolds) {
         throw new ApiError(422, {
           error: `nothing to change: ${item_id.key.path}`,
@@ -121,10 +124,21 @@ function makeFakeApi(initialView: ViewResponse) {
           pkg.entry.source_repo === repo.section_id &&
           pkg.entry.disposition.kind === "decided"
         ) {
-          pkg.entry.disposition = { kind: "decided", include, edited: true };
+          const id = pkg.entry.name;
+          if (!include) before.set(id, pkg.entry.disposition.include);
+          pkg.entry.disposition = {
+            kind: "decided",
+            include: include
+              ? pkg.entry.disposition.include || (before.get(id) ?? false)
+              : false,
+            edited: true,
+          };
         }
       }
-      repo.effective_included = include ? repo.effective_member_count : 0;
+      repo.listed_included = view.packages.filter(
+        (p) =>
+          p.entry.disposition.kind === "decided" && p.entry.disposition.include,
+      ).length;
       repo.kept = include;
       opsLog.push(op);
       return structuredClone(view);
@@ -142,7 +156,7 @@ function makeFakeApi(initialView: ViewResponse) {
       pkg.entry.disposition = { kind: "decided", include, edited: true };
       const repo = findRepo(pkg.entry.source_repo);
       if (repo && wasIncluded !== include) {
-        repo.effective_included += include ? 1 : -1;
+        repo.listed_included += include ? 1 : -1;
       }
       opsLog.push(op);
       return structuredClone(view);
@@ -212,8 +226,8 @@ async function includeExcludedZoneMember(nameArch: string) {
   });
 }
 
-describe("RepoBar's Switch in MainContent reads the decision and the members", () => {
-  it("state (a): kept with both members excluded, then includes all", async () => {
+describe("RepoBar's Switch in MainContent reads the decision and the files it carries", () => {
+  it("state (a): kept with a member excluded, then off and on again", async () => {
     const initialView = makeView(makeVendorRepo());
     const fake = makeFakeApi(initialView);
     vi.mocked(client.applyOp).mockImplementation(fake.applyOp);
@@ -223,31 +237,39 @@ describe("RepoBar's Switch in MainContent reads the decision and the members", (
       <Harness initialView={initialView} onMutationError={onMutationError} />,
     );
 
-    // Reach the state through the two mounted member rows, not fixture surgery.
-    await excludeMemberRow("a.x86_64");
+    // Reach the state through the mounted member row, not fixture surgery.
     await excludeMemberRow("b.x86_64");
     expect(fake.repo("vendor")).toMatchObject({
       kept: true,
-      effective_member_count: 2,
-      effective_included: 0,
+      listed_count: 2,
+      listed_included: 1,
     });
-    expect(screen.getByRole("switch")).not.toBeChecked();
-    expect(screen.getByText("2 packages excluded")).toBeInTheDocument();
+    const REPO = { kind: "Repo", key: { path: "vendor" } };
+    expect(screen.getByRole("switch")).toBeChecked();
+    expect(screen.getByText("1 of 2 packages")).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("switch"));
     await waitFor(() =>
       expect(fake.lastPayload()).toEqual({
         op: "SetInclude",
-        target: {
-          item_id: { kind: "Repo", key: { path: "vendor" } },
-          include: true,
-        },
+        target: { item_id: REPO, include: false },
       }),
     );
-    expect(onMutationError).not.toHaveBeenCalled();
-    expect(fake.opsLog()).toHaveLength(3); // two package ops, one repo op
+    await waitFor(() => expect(screen.getByRole("switch")).not.toBeChecked());
+    expect(screen.getByText("2 packages, excluded in refine")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("switch"));
+    await waitFor(() =>
+      expect(fake.lastPayload()).toEqual({
+        op: "SetInclude",
+        target: { item_id: REPO, include: true },
+      }),
+    );
     await waitFor(() => expect(screen.getByRole("switch")).toBeChecked());
-    expect(screen.getByText("2 of 2 packages included")).toBeInTheDocument();
+    expect(onMutationError).not.toHaveBeenCalled();
+    expect(fake.opsLog()).toHaveLength(3); // one package op, two repo ops
+    expect(screen.getByText("1 of 2 packages")).toBeInTheDocument();
+    expect(screen.getByRole("checkbox", { name: "b.x86_64" })).not.toBeChecked();
   });
 
   it("state (b): excluded with both members individually included, then kept again", async () => {
@@ -270,21 +292,21 @@ describe("RepoBar's Switch in MainContent reads the decision and the members", (
     await waitFor(() => expect(screen.getByRole("switch")).not.toBeChecked());
     expect(fake.repo("vendor")).toMatchObject({
       kept: false,
-      effective_included: 0,
+      listed_included: 0,
     });
 
     await includeExcludedZoneMember("a.x86_64");
     await includeExcludedZoneMember("b.x86_64");
     expect(fake.repo("vendor")).toMatchObject({
       kept: false,
-      effective_member_count: 2,
-      effective_included: 2,
+      listed_count: 2,
+      listed_included: 2,
     });
     // The decision is still excluded, so the switch reads off and says so,
     // and the include it posts moves the decision: the server accepts it.
     expect(screen.getByRole("switch")).not.toBeChecked();
     expect(
-      screen.getByText("2 of 2 packages included, excluded in refine"),
+      screen.getByText("2 of 2 packages, excluded in refine"),
     ).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("switch"));
@@ -300,10 +322,10 @@ describe("RepoBar's Switch in MainContent reads the decision and the members", (
     expect(onMutationError).not.toHaveBeenCalled();
     expect(fake.opsLog()).toHaveLength(4); // repo exclude, two member includes, repo include
     await waitFor(() => expect(screen.getByRole("switch")).toBeChecked());
-    expect(screen.getByText("2 of 2 packages included")).toBeInTheDocument();
+    expect(screen.getByRole("switch")).toHaveAccessibleName("vendor: 2 packages");
     expect(fake.repo("vendor")).toMatchObject({
       kept: true,
-      effective_included: 2,
+      listed_included: 2,
     });
   });
 
@@ -311,13 +333,13 @@ describe("RepoBar's Switch in MainContent reads the decision and the members", (
     // A stale view: the client thinks the repo is excluded, the server has
     // it kept with everything carried.
     const stale = makeView(
-      makeVendorRepo({ kept: false, effective_included: 0 }),
+      makeVendorRepo({ kept: false, listed_included: 0 }),
     );
     const fresh = makeView(makeVendorRepo());
     vi.mocked(client.applyOp).mockRejectedValue(
       new ApiError(422, {
         error:
-          "nothing to change: repo 'vendor' is already kept, with its files and keys carried and every effective member included",
+          "nothing to change: repo 'vendor' is already kept, with its files and keys carried",
       }),
     );
     vi.mocked(client.fetchView).mockResolvedValue(fresh);
@@ -329,7 +351,7 @@ describe("RepoBar's Switch in MainContent reads the decision and the members", (
 
     const notice = await screen.findByTestId("repo-failure-vendor");
     expect(notice).toHaveTextContent(
-      "Nothing to change: repo 'vendor' is already kept, with its files and keys carried and every effective member included.",
+      "Nothing to change: repo 'vendor' is already kept, with its files and keys carried.",
     );
     expect(notice.className).toMatch(/info/);
     await waitFor(() => expect(screen.getByRole("switch")).toBeChecked());

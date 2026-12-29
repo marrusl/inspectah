@@ -288,11 +288,11 @@ its default.
   Toggle each to excluded.
 - **Exclude the EPEL repository, then take `htop` back.** Four packages
   come from EPEL: `bat`, `fd-find`, `htop`, and `the_silver_searcher`.
-  The EPEL switch starts off, because only four of its eight packages are
-  included; the other four are dependencies the list hides. Click it once
-  to include all eight, then again to exclude all eight. `bat`, `fd-find`,
-  `htop`, and `the_silver_searcher` move to "From excluded repos". Then
-  include `htop` again, because you do want it on the host.
+  The EPEL switch starts on, and its label counts these four and the
+  dependencies `dnf` installs with them. Click it once to turn EPEL off.
+  `bat`, `fd-find`, `htop`, and `the_silver_searcher` move to "From
+  excluded repos". Then include `htop` again, because you do want it on
+  the host.
 
 `epel-release` is the one Investigate item. It is excluded by default and
 this tutorial leaves it that way. The EPEL `.repo` files still ship in

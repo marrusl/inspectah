@@ -97,8 +97,8 @@ pub fn build_web_view(session: &RefineSession) -> ViewResponse {
     let decisions = session.decisions();
 
     // Map repo groups from projection type to DTO. `RepoGroup` (the
-    // projection type `decisions.repo_groups` holds) has no effective-member
-    // concept of its own, so the three counts below come from
+    // projection type `decisions.repo_groups` holds) has no member counts
+    // of its own, so the three counts below come from
     // `session.repo_effective` directly -- the same § 3.2 source
     // `handlers::build_repo_groups` reads for the aggregate view, which
     // keeps those three fields from diverging between the two surfaces even
@@ -115,9 +115,9 @@ pub fn build_web_view(session: &RefineSession) -> ViewResponse {
                 is_distro: rg.is_distro,
                 tier: rg.tier,
                 package_count: rg.package_count,
-                effective_member_count: effective.member_count,
-                effective_included: effective.included,
-                effective_unlisted: effective.unlisted,
+                listed_count: effective.listed,
+                listed_included: effective.listed_included,
+                dependency_count: effective.dependencies,
                 control: rg.control,
                 kept: rg.kept,
                 carriage_count: rg.carriage_count,
@@ -3648,6 +3648,7 @@ mod tests {
     /// the hidden-dependency filter drops it from `view.packages`.
     fn repo_group_info_for(section_id: &str) -> RepoGroupInfo {
         use inspectah_core::baseline::BaselineData;
+        use inspectah_core::defaults::reasons::DefaultReason;
         use inspectah_core::types::rpm::{PackageEntry, PackageState, RepoFile, RpmSection};
 
         let mut snap = InspectionSnapshot::new();
@@ -3677,7 +3678,12 @@ mod tests {
                     arch: "x86_64".into(),
                     state: PackageState::Added,
                     source_repo: "vendor".into(),
-                    disposition: Disposition::excluded(),
+                    disposition: Disposition::decided(
+                        false,
+                        Some(DefaultReason::InstalledWith {
+                            parents: vec!["a".into()],
+                        }),
+                    ),
                     ..Default::default()
                 },
             ],
@@ -3700,23 +3706,18 @@ mod tests {
             .expect("repo present in view")
     }
 
-    /// Pre-task, `RepoGroupInfo` had no `effective_*` fields at all, so this
-    /// fails to compile against pre-task code -- the strongest form of
-    /// "fails before, passes after." What the old `package_count`-only
-    /// computation reports for "vendor" is 1 (the visible leaf only); the
-    /// effective set the control actually acts on is 2, with 1 included and
-    /// 1 unlisted, which `package_count` alone cannot distinguish.
+    /// The listed leaf, and the dependency the list leaves out.
     #[test]
-    fn repo_group_info_counts_the_effective_set_not_the_visible_one() {
+    fn repo_group_info_counts_listed_packages_and_dependencies_apart() {
         let rg = repo_group_info_for("vendor");
         assert_eq!(
             (
-                rg.effective_member_count,
-                rg.effective_included,
-                rg.effective_unlisted,
+                rg.listed_count,
+                rg.listed_included,
+                rg.dependency_count,
                 rg.package_count
             ),
-            (2, 1, 1, 1)
+            (1, 1, 1, 1)
         );
     }
 
@@ -3771,7 +3772,7 @@ mod tests {
         RefineSession::new(snap)
     }
 
-    /// `(enabled, effective_member_count, effective_included, effective_unlisted)`
+    /// `(kept, listed_count, listed_included, dependency_count)`
     /// for the "vendor" repo, read the same way the § 6.3 Switch does.
     fn repo_disagreement_state(session: &RefineSession) -> (bool, usize, usize, usize) {
         let rg = build_web_view(session)
@@ -3781,9 +3782,9 @@ mod tests {
             .expect("vendor repo present in view");
         (
             rg.kept,
-            rg.effective_member_count,
-            rg.effective_included,
-            rg.effective_unlisted,
+            rg.listed_count,
+            rg.listed_included,
+            rg.dependency_count,
         )
     }
 
@@ -3836,8 +3837,7 @@ mod tests {
     }
 
     /// § 8.8: the exact inputs the § 6.3 Switch reads, which § 8.12's
-    /// frontend fixtures copy verbatim. Pre-task, `RepoGroupInfo` had no
-    /// `effective_*` fields, so this fails to compile against pre-task code.
+    /// frontend fixtures copy verbatim.
     #[test]
     fn build_repo_groups_reports_the_two_disagreement_states() {
         assert_eq!(state_a(), (true, 2, 0, 0)); // enabled, M=2, N=0, K=0

@@ -25,7 +25,8 @@ differs from what the router returns. It records
 and `view-units-kitchen-sink.json`;
 `post-responses/{op,undo,redo,user-password}/success.json` (with
 `_status`); the `exclude-undo-redo`, `group-exclude`, `group-ungroup`,
-`local-user-delivery`, `repo-disagree-single-host` and
+`local-user-delivery`, `repo-disagree-single-host`,
+`repo-epel-single-host` and
 `units-exclude-tmp-mount` sequences; and every Vitest units fixture
 (`kitchen-sink`, `planted`, `stock10` and `stock9.units.json`, the six unit
 fields of a recorded view). After a deliberate change, re-record and read
