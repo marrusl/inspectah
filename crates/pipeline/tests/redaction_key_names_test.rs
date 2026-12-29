@@ -201,6 +201,83 @@ fn a_name_that_does_not_end_in_a_credential_word_is_left_alone() {
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
+/// A camelCase name can end in a credential word and be a switch, or hold
+/// the name of a Kubernetes Secret. Neither is a credential.
+#[test]
+fn a_switch_or_a_secret_s_name_under_a_camel_case_name_is_left_alone() {
+    let mut failures = failures(unchanged(&[
+        (YAML, "spec:\n  automountServiceAccountToken: false\n  x: 1"),
+        (
+            YAML,
+            "auth:\n  usePassword: true\n  existingSecret: redis-auth",
+        ),
+        (YAML, "usePassword: true # a switch"),
+        (YAML, "usePassword: \"true\""),
+        (YAML, "usePassword: 'false'"),
+        (YAML, "redis: {usePassword: false, usePassword: true}"),
+        (CONF, "usePassword = true"),
+        (CONF, "usePassword = false # a switch"),
+        (CONF, "existingSecret = redis-auth # a name"),
+        (SCRIPT, "helm install x --set auth.usePassword=true"),
+        (SCRIPT, "helm install x --set \"auth.usePassword=true\""),
+        (
+            SCRIPT,
+            "helm install x --set auth.existingSecret=redis-auth",
+        ),
+        (YAML, "existingSecret: \"redis-auth\""),
+        (YAML, "existingSecret: \"\""),
+        (YAML, "existingSecret: 'redis-auth'"),
+        (YAML, "existingSecretKey: redis-password"),
+        (YAML, "imagePullSecret: registry-login"),
+        (YAML, "certificatesSecret: postgresql-tls"),
+        (YAML, "tlsSecret: example.com-tls"),
+        (YAML, "envFromSecret: grafana-env"),
+        (
+            JSON,
+            r#"{"automountServiceAccountToken": false, "usePassword": "true", "x": 1}"#,
+        ),
+        (
+            JSON,
+            r#"{"usePassword":"true","existingSecret":"redis-auth"}"#,
+        ),
+        (JSON, "{\n  \"existingSecret\": \"redis-auth\"\n}"),
+    ]));
+    failures.extend(self::failures(table(&[
+        // A credential after one is still found.
+        (
+            JSON,
+            r#"{"usePassword":"true","existingSecret":"x","dbPassword":"CEDAR9"}"#,
+            r#"{"usePassword":"true","existingSecret":"x","dbPassword":@"#,
+        ),
+        (
+            SCRIPT,
+            "helm install x --set existingSecret=x,dbPassword=CEDAR9",
+            "helm install x --set existingSecret=x,dbPassword=@",
+        ),
+        // Any other value or name is one.
+        (YAML, "dbPassword: trueCEDAR9", "dbPassword: @"),
+        (YAML, "dbPassword: \"true CEDAR9\"", "dbPassword: @"),
+        (CONF, "dbPassword = true CEDAR9", "dbPassword = @"),
+        (YAML, "clientSecret: redis-auth", "clientSecret: @"),
+        (YAML, "sharedSecret: redis-auth", "sharedSecret: @"),
+        (YAML, "jwtSecret: redis-auth", "jwtSecret: @"),
+        // The snake_case names take any value, as before.
+        (YAML, "db_password: true", "db_password: @"),
+        (YAML, "password: false", "password: @"),
+    ])));
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// The text that two exceptions leave is a credential under any other name.
+#[test]
+fn an_exception_for_one_name_does_not_cover_another() {
+    let failures = failures(table(&[
+        (CONF, "password = A challenge password", "password = @"),
+        (SCRIPT, "task_passphrase=CEDAR9", "task_passphrase=@"),
+    ]));
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
 /// A reference and a placeholder under the new names do what they do under
 /// `password`: a key's value is replaced whatever it is.
 #[test]
@@ -334,7 +411,24 @@ fn a_wireguard_key_is_named_for_what_it_is() {
         let (text, names) = redacted("/etc/wireguard/wg0.conf", &format!("{line}{key}"));
         assert_eq!(text, format!("{line}REDACTED_WIREGUARDKEY_1"));
         assert_eq!(names, ["wireguardkey"], "{line}");
+        for comment in [" # a note", "\t#", "# a note"] {
+            let (text, names) = redacted(
+                "/etc/wireguard/wg0.conf",
+                &format!("{line}{key}{comment}\nx = 1"),
+            );
+            assert_eq!(
+                text,
+                format!("{line}REDACTED_WIREGUARDKEY_1{comment}\nx = 1")
+            );
+            assert_eq!(names, ["wireguardkey"], "{line}{comment}");
+        }
     }
+    // What is no comment goes with the key.
+    let (text, _) = redacted(
+        "/etc/wireguard/wg0.conf",
+        &format!("PrivateKey = {key} CEDAR9"),
+    );
+    assert_eq!(text, format!("PrivateKey = {PW}"));
 }
 
 /// The stock files and saved command outputs among the fixtures hold no

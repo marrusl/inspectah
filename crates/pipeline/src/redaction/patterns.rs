@@ -160,7 +160,7 @@ macro_rules! credential_keys {
 ///   `ClientSecret`, `accessKey`), read by their capitals, so the `passwd`
 ///   of `chpasswd` is none. `Credential` is not one of them: systemd's
 ///   `LoadCredential=` and `ImportCredential=` name a file or a credential
-///   held elsewhere.
+///   held elsewhere. A match of this kind is in [`CAMEL_CASE_GROUP`].
 macro_rules! credential_key {
     () => {
         concat!(
@@ -168,11 +168,15 @@ macro_rules! credential_key {
             credential_keys!(),
             r"|(?-i:(?:api|access|secret|auth|private|encryption|signing|master|service)Key)",
             r")|_pass",
-            r"|(?-i:Password|Passwd|Passphrase|Secret|Token",
-            r"|(?:Api|Access|Secret|Auth|Private|Encryption|Signing|Master|Service)Key))"
+            r"|(?P<camel>(?-i:Password|Passwd|Passphrase|Secret|Token",
+            r"|(?:Api|Access|Secret|Auth|Private|Encryption|Signing|Master|Service)Key)))"
         )
     };
 }
+
+/// Name of the capture group holding the word of a [`credential_key`] that
+/// ends a camelCase name.
+const CAMEL_CASE_GROUP: &str = "camel";
 
 /// The generic `key=value` credential pattern's source; see its entry in
 /// [`PATTERNS`].
@@ -523,7 +527,7 @@ pub(crate) static PATTERNS: LazyLock<Vec<SecretPattern>> = LazyLock::new(|| {
             reach: Reach::DataLines,
             detection_method: DetectionMethod::Pattern,
             confidence: Confidence::High,
-            accept: None,
+            accept: Some(is_no_other_value),
             paths: None,
             remediation:
                 "Use environment variables or a secrets manager instead of inline passwords",
@@ -1272,8 +1276,8 @@ fn is_left_to_the_flag_pattern(content: &str, caps: &Captures<'_>) -> bool {
             })
 }
 
-/// The prompt that the stock `openssl.cnf` gives `challengePassword`.
-const OPENSSL_CHALLENGE_PROMPT: &str = "A challenge password";
+/// The key that the stock `openssl.cnf` gives a prompt, and the prompt.
+const OPENSSL_CHALLENGE: (&str, &str) = ("challengePassword", "A challenge password");
 
 /// A switch in dracut's scripts (`ask_passphrase=1`), not a passphrase.
 const ASK_PASSPHRASE: &str = "ask_passphrase";
@@ -1281,27 +1285,66 @@ const ASK_PASSPHRASE: &str = "ask_passphrase";
 /// The length of a WireGuard key in base64, its padding included.
 const WIREGUARD_KEY_LEN: usize = 44;
 
+/// The camelCase names in Helm charts and Kubernetes manifests that hold
+/// the name of a Secret, or of a key in one, and end in a credential word.
+/// `clientSecret`, `pullSecret` and `secretKey` are not here: they hold the
+/// credential itself as often.
+const SECRET_NAME_KEYS: &[&str] = &[
+    "existingSecret",
+    "existingSecretKey",
+    "imagePullSecret",
+    "certificatesSecret",
+    "tlsSecret",
+    "envFromSecret",
+];
+
+/// The value of a switch, quoted or not, and what a list, a string or a
+/// comment puts after it. A quoted one ends at its quote, so the next member
+/// of a JSON object may follow.
+static SWITCH_VALUE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r#"^(?:(?:"(?:true|false)"|'(?:true|false)')(?:[,;)\]}].*)?|(?:true|false)[,;)\]}"']*)(?:[ \t]+[#;].*)?$"#,
+    )
+    .expect("the switch value pattern compiles")
+});
+
 /// Whether the value under a credential key is neither another pattern's
-/// (a WireGuard key, which keeps its own name) nor text known to be no
-/// credential: [`OPENSSL_CHALLENGE_PROMPT`] or the value of
-/// [`ASK_PASSPHRASE`]. It reads no further than the match and the prompt,
-/// so a line of many keys is not read again for each.
+/// (a WireGuard key, which keeps its own name, and the comment after it)
+/// nor text known to be no credential: [`OPENSSL_CHALLENGE`], the value of
+/// [`ASK_PASSPHRASE`], or under a camelCase name a switch's
+/// (`usePassword: true`) or a Secret's name ([`SECRET_NAME_KEYS`]). It reads
+/// no further than the key, the match and the prompt, so a line of many keys
+/// is not read again for each.
 fn is_no_other_value(content: &str, caps: &Captures<'_>) -> bool {
     let (Some(whole), Some(value)) = (caps.get(0), caps.name(SECRET_GROUP)) else {
         return false;
     };
-    let is_wireguard_key = value.len() == WIREGUARD_KEY_LEN
-        && WIREGUARD_KEY
-            .captures(whole.as_str())
-            .is_some_and(|key| &key[SECRET_GROUP] == value.as_str());
-    let is_prompt = content[value.start()..]
-        .strip_prefix(OPENSSL_CHALLENGE_PROMPT)
-        .is_some_and(|rest| {
+    let is_wireguard_key = value
+        .as_str()
+        .split_at_checked(WIREGUARD_KEY_LEN)
+        .is_some_and(|(key, rest)| {
             let rest = rest.trim_start_matches([' ', '\t']);
-            rest.is_empty() || rest.starts_with(['\r', '\n'])
+            (rest.is_empty() || rest.starts_with('#'))
+                && WIREGUARD_KEY
+                    .captures(whole.as_str())
+                    .is_some_and(|found| &found[SECRET_GROUP] == key)
         });
-    let key = content[..value.start()].trim_end_matches([' ', '\t', '=', ':']);
-    !is_wireguard_key && !is_prompt && !key.ends_with(ASK_PASSPHRASE)
+    let before = content[..value.start()].trim_end_matches([' ', '\t', '=', ':', '"']);
+    let name = before
+        .trim_end_matches(|c: char| c.is_ascii_alphanumeric() || c == '_')
+        .len();
+    let name = &before[name..];
+    let (challenge, prompt) = OPENSSL_CHALLENGE;
+    let is_prompt = name == challenge
+        && content[value.start()..]
+            .strip_prefix(prompt)
+            .is_some_and(|rest| {
+                let rest = rest.trim_start_matches([' ', '\t']);
+                rest.is_empty() || rest.starts_with(['\r', '\n'])
+            });
+    let is_setting = caps.name(CAMEL_CASE_GROUP).is_some()
+        && (SECRET_NAME_KEYS.contains(&name) || SWITCH_VALUE.is_match(value.as_str()));
+    !is_wireguard_key && !is_prompt && !is_setting && name != ASK_PASSPHRASE
 }
 
 /// The quadlet types with a `Secret=` key (podman-systemd.unit(5)).

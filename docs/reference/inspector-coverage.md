@@ -654,9 +654,18 @@ Compose files get two passes. The compose scrubber rewrites credentials by its o
   a token out does not revoke it.
 - **Key names left as written**: the credential word must end the name, so
   `passwordFile`, `secretName`, `tokenUrl` and `accessKeyId` are not
-  credentials. `PWD`, `OLDPWD` and `bypass` are not either. Known limits:
-  other abbreviations, such as `dbPass`, `DB_PWD` or a bare `pass`, are not
-  recognized.
+  credentials. `PWD`, `OLDPWD` and `bypass` are not either. Under a
+  camelCase name, `true` and `false` stay (`usePassword: true`,
+  `automountServiceAccountToken: false`), and so does the value of
+  `existingSecret`, `existingSecretKey`, `imagePullSecret`,
+  `certificatesSecret`, `tlsSecret` and `envFromSecret`, which name a
+  Kubernetes Secret or a key in one. Known limits:
+  - Other abbreviations, such as `dbPass`, `DB_PWD` or a bare `pass`, are
+    not recognized.
+  - Any other setting under such a name is replaced: a number or `yes`, a
+    Secret's name under `pullSecret` or `secretKey`, which can hold the
+    credential itself, and the path in `SecureBootPrivateKey=` in
+    `uki.conf`.
 - **Flags left as written**: the argument of a credential flag stays when
   it is a variable such as `$TOKEN`, an unquoted word that starts with `-`
   (it reads as the next flag), a slot in a template or usage text

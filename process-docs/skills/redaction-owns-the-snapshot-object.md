@@ -770,9 +770,14 @@ sudo's `NOPASSWD:` and cloud-init's `chpasswd:` are none. Stock text uses
 some of the names for other things, and each exception is for one of these:
 systemd's `LoadCredential=` names a file (`Credential` is no camelCase
 word), `openssl.cnf` has `challengePassword = A challenge password`, a
-prompt (`is_no_other_value`), and dracut's scripts have `ask_passphrase=1`.
+prompt, and dracut's scripts have `ask_passphrase=1`. Kubernetes and Helm
+files have camelCase switches (`automountServiceAccountToken: false`) and
+names of Secrets (`existingSecret: redis-auth`), where a placeholder breaks
+the manifest. `is_no_other_value` leaves all of these but the first, so
+every pattern built on `credential_key!` must have it in its `accept`.
 WireGuard's `PrivateKey` is a camelCase name too, and the generic pattern
-wins ties, so that match gives way or the finding loses its name. A name
+wins ties, so that match gives way, with a comment after the key or not, or
+the finding loses its name and the line its comment. A name
 added to `credential_keys!` that is also a flag's (`passphrase`) must leave
 the flag to the flag pattern, or `--passphrase=$PW` loses its variable.
 
