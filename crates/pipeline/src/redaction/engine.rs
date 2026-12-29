@@ -6732,9 +6732,9 @@ baseurl = https://cdn.redhat.com
     }
 
     /// Where a value ends follows the file's format. A quoted Wi-Fi PSK is
-    /// taken whole. In an INI-style file a credential key that opens its
-    /// line has the rest of the line as its value, as the INI readers
-    /// read it; in a format whose values end at whitespace (a command, a
+    /// taken whole. In an INI-style file or a crontab a credential key that
+    /// opens its line has the rest of the line as its value, as the INI
+    /// readers and cron read it; in a format whose values end at whitespace (a command, a
     /// shell file) it does not, so the fields after it stay.
     #[test]
     fn test_value_boundaries_follow_the_format() {
@@ -6764,6 +6764,26 @@ baseurl = https://cdn.redhat.com
                 "API_TOKEN=alpha bravo\n",
                 &["alpha", "bravo"],
             ),
+            (
+                "/etc/cron.d/backup",
+                "PASSWORD=alpha bravo\n",
+                &["alpha", "bravo"],
+            ),
+            (
+                "/etc/cron.d/backup.rpmsave",
+                "PASSWORD=alpha bravo\n",
+                &["alpha", "bravo"],
+            ),
+            (
+                "/etc/crontab",
+                "MAILTO=root\n  DB_PASSWORD = \"alpha\" bravo\n",
+                &["alpha", "bravo"],
+            ),
+            (
+                "/var/spool/cron/alice",
+                "PASSWORD=alpha bravo\n",
+                &["alpha", "bravo"],
+            ),
         ];
         for (path, input, secrets) in whole {
             let mut snap = config_snapshot(path, input);
@@ -6780,6 +6800,18 @@ baseurl = https://cdn.redhat.com
         let kept: &[(&str, &str, &str, &str)] = &[
             (
                 "/etc/cron.d/backup",
+                "0 2 * * * root DB_PASSWORD=alpha /usr/bin/backup --full\n",
+                "alpha",
+                "/usr/bin/backup --full",
+            ),
+            (
+                "/var/spool/cron/alice",
+                "@daily DB_PASSWORD=alpha /usr/bin/backup --full\n",
+                "alpha",
+                "/usr/bin/backup --full",
+            ),
+            (
+                "/etc/cron.daily/backup",
                 "DB_PASSWORD=alpha /usr/bin/backup --full\n",
                 "alpha",
                 "/usr/bin/backup --full",

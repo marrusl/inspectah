@@ -588,8 +588,8 @@ pub(crate) static PATTERNS: LazyLock<Vec<SecretPattern>> = LazyLock::new(|| {
             paths: None,
             remediation: "Provision the SSSD bind password on the deployed host instead of carrying it",
         },
-        // A credential key that opens its line in an INI-style file
-        // ([`value_runs_to_line_end`]): the value is the rest of the line,
+        // A credential key that opens its line in an INI-style file or a
+        // crontab ([`value_runs_to_line_end`]): the value is the rest of the line,
         // as those files' readers read it, so `password=alpha bravo`
         // loses `bravo` too, where the generic pattern's `\S+` stopped at
         // the space. Only where the format says so: in a command, a shell
@@ -1963,8 +1963,22 @@ const LINE_VALUE_SUFFIXES: &[&str] = &[
 /// lists sources.
 const NOT_LINE_VALUE_FILE_NAMES: &[&str] = &["nsswitch.conf"];
 
+/// The system crontab.
+const SYSTEM_CRONTAB: &str = "/etc/crontab";
+/// The directories whose files cron reads as crontabs: the system's, and
+/// the personal ones, each named for its user.
+const CRONTAB_DIRS: &[&str] = &["/etc/cron.d/", "/var/spool/cron/"];
+
+/// Whether cron reads the file at `path`, a host path with its leading
+/// `/`, as a crontab. Cron takes a variable's value to the end of its line.
+/// A job line opens with its schedule, so no key opens it.
+fn is_crontab(path: &str) -> bool {
+    path == SYSTEM_CRONTAB || CRONTAB_DIRS.iter().any(|dir| path.starts_with(dir))
+}
+
 /// Whether an assignment that opens a line in the file at `path` takes the
-/// rest of the line as its value: an INI-style file by its name. rpm's
+/// rest of the line as its value: a crontab ([`is_crontab`]), or an
+/// INI-style file by its name. rpm's
 /// copy of a file (`app.ini.rpmsave`, [`rpm_backup_base`]) is in the
 /// file's format, so it is read by the file's name: by its own, it got
 /// only the generic pattern, which stops a value at whitespace and
@@ -1972,8 +1986,9 @@ const NOT_LINE_VALUE_FILE_NAMES: &[&str] = &["nsswitch.conf"];
 pub(crate) fn value_runs_to_line_end(path: &str) -> bool {
     let path = rpm_backup_base(path).unwrap_or(path);
     let name = path.rsplit('/').next().unwrap_or(path);
-    LINE_VALUE_SUFFIXES.iter().any(|s| name.ends_with(s))
-        && !NOT_LINE_VALUE_FILE_NAMES.contains(&name)
+    is_crontab(path)
+        || LINE_VALUE_SUFFIXES.iter().any(|s| name.ends_with(s))
+            && !NOT_LINE_VALUE_FILE_NAMES.contains(&name)
 }
 
 /// Shadow line classification result.

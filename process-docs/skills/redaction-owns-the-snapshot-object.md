@@ -676,7 +676,13 @@ from `password=alpha bravo`. The last pattern takes a credential key
 that opens its line to the end of the line, and only in a file whose
 name says INI (`value_runs_to_line_end`: `.ini`, `.cnf`, `.cfg`, `.conf`,
 `.repo`, `.properties`, `.nmconnection`, `.env`; not `nsswitch.conf`,
-whose `passwd:` names a database). A pattern that describes one format
+whose `passwd:` names a database) or that cron reads as a crontab
+(`/etc/crontab`, `/etc/cron.d/*`, `/var/spool/cron/*`): cron gives a
+variable the rest of its line, and a job line opens with its schedule, so
+its command keeps what follows a value. The crontab test wants the host
+path with its leading `/`: a job's command scanned alone, under a path
+that lost the slash, still ends a value at whitespace, as it must. A
+pattern that describes one format
 sets `SecretPattern::paths`, and `eligible_match` checks it, so the
 bounded search and its unbounded reference agree. Never widen a value to
 the line's end where whitespace ends it: a command
