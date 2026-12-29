@@ -361,7 +361,7 @@ function DropInRow({
             data-testid={`shadow-badge-dropin-${di.path}`}
           >
             <Label color="orange" isCompact>
-              Replaces package unit
+              Replaces vendor unit
             </Label>
           </div>
         )}

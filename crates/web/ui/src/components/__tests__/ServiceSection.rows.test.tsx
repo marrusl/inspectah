@@ -171,7 +171,7 @@ describe("U13: no Non-Default State badge (§ 6.6 item 3)", () => {
       ).getByText("Drop-in"),
     ).toBeInTheDocument();
     const shadow = screen.getByTestId("dropin-item-/etc/systemd/system/sshd.service");
-    expect(badgeCells(shadow).map((cell) => cell.textContent)).toEqual(["Replaces package unit"]);
+    expect(badgeCells(shadow).map((cell) => cell.textContent)).toEqual(["Replaces vendor unit"]);
   });
 });
 

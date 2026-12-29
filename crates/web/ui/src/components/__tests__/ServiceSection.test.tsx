@@ -496,13 +496,13 @@ describe("ServiceSection full shadow on the drop-in row", () => {
     );
 
     const shadowRow = screen.getByTestId(`dropin-item-${SHADOW_PATH}`);
-    expect(within(shadowRow).getByText("Replaces package unit")).toBeInTheDocument();
+    expect(within(shadowRow).getByText("Replaces vendor unit")).toBeInTheDocument();
     expect(
       within(shadowRow).getByTestId(`shadow-rationale-dropin-${SHADOW_PATH}`),
     ).toHaveTextContent(catalogSentence({ key: "full_shadow" }));
 
     const plainRow = screen.getByTestId(`dropin-item-${PLAIN_PATH}`);
-    expect(within(plainRow).queryByText("Replaces package unit")).toBeNull();
+    expect(within(plainRow).queryByText("Replaces vendor unit")).toBeNull();
     expect(
       within(plainRow).queryByTestId(`shadow-rationale-dropin-${PLAIN_PATH}`),
     ).toBeNull();
@@ -521,7 +521,7 @@ describe("ServiceSection full shadow on the drop-in row", () => {
     const row = within(orphans).getByTestId(`dropin-item-${SHADOW_PATH}`);
     expect(
       within(row).getByTestId(`shadow-badge-dropin-${SHADOW_PATH}`),
-    ).toHaveTextContent("Replaces package unit");
+    ).toHaveTextContent("Replaces vendor unit");
     expect(screen.queryByTestId("service-item-sshd.service")).toBeNull();
   });
 
@@ -583,7 +583,7 @@ describe("ServiceSection full shadow on the drop-in row", () => {
       .getAllByRole("gridcell")
       .map((b) => b.textContent);
     const triageIdx = badgeTexts.indexOf("No package");
-    const shadowIdx = badgeTexts.indexOf("Replaces package unit");
+    const shadowIdx = badgeTexts.indexOf("Replaces vendor unit");
     expect(triageIdx).toBeGreaterThanOrEqual(0);
     expect(triageIdx).toBeLessThan(shadowIdx);
   });
@@ -606,7 +606,7 @@ describe("ServiceSection full shadow on the drop-in row", () => {
     const badgeTexts = within(row)
       .getAllByRole("gridcell")
       .map((b) => b.textContent);
-    const shadowIdx = badgeTexts.indexOf("Replaces package unit");
+    const shadowIdx = badgeTexts.indexOf("Replaces vendor unit");
     const lockedIdx = badgeTexts.indexOf("Incompatible service");
     expect(shadowIdx).toBeGreaterThanOrEqual(0);
     expect(shadowIdx).toBeLessThan(lockedIdx);

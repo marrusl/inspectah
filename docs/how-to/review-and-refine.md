@@ -192,8 +192,8 @@ exclude it. The groups and rows work as follows:
   `[Install]` cannot be relied on reads "install settings in" and its
   files. The lines under the row give the cause. A mount unit's row shows its kind, a link to its file and its
   comment lines, and no label.
-- **Drop-ins and files.** A full unit file that replaces the package's
-  shows "Replaces package unit", and a drop-in with an `[Install]` section
+- **Drop-ins and files.** A full unit file that replaces the vendor's
+  shows "Replaces vendor unit", and a drop-in with an `[Install]` section
   shows "Changes what starts it". A drop-in's badge reads "Unit excluded"
   while its unit is excluded. A configuration file or drop-in that the export
   does not write, because another file claims the same path, shows why

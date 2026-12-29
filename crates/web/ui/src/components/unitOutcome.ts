@@ -600,7 +600,7 @@ export interface DropInRowPresentation {
   triageBadge: RowLabel | null;
   /** One of the parent unit's install drop-ins: the "Changes what starts it" badge. */
   installDropIn: boolean;
-  /** A full shadow: the "Replaces package unit" badge. */
+  /** A full shadow: the "Replaces vendor unit" badge. */
   fullShadow: boolean;
   /** A full shadow's advisory sentence, from the catalog, under the row. */
   shadowRationale: string | null;

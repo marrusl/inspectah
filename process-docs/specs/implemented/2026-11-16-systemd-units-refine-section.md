@@ -471,7 +471,7 @@ default target, drop-ins or reported rows.
    `triage.primary_reason` is `service_non_default_state` shows no triage
    badge. Any other reason renders as today (`badgeTextForTriage`, same
    colour), so "No package" stays. Drop-in badges read "Drop-in",
-   "Changes what starts it" and "Replaces package unit"; a full shadow
+   "Changes what starts it" and "Replaces vendor unit"; a full shadow
    shows the last without "Drop-in" beside it.
 4. **One reason per row.** When a row has `declined`, `declined.text` is
    shown and `attention_reason` is not. Without `declined`, an unlocked
@@ -624,7 +624,7 @@ v Services 11  (5 not carried)
   Other drop-ins
   The units these belong to have no row in this group.
   sshd.service
-      |- [x] /etc/systemd/system/sshd.service  [Replaces package unit]
+      |- [x] /etc/systemd/system/sshd.service  [Replaces vendor unit]
 v Sockets 6
   [x] cockpit.socket (cockpit-ws)  disabled  preset: enable
   ...
@@ -1081,7 +1081,7 @@ Requirements, each proved by a test in § 10:
 - The section id `units`, the group slug `services-scheduling`, the
   batch toggle and its menu text are unchanged.
 - The section heading is "Systemd units", with no shadow-override count:
-  a full shadow has its own orange "Replaces package unit" label on its row.
+  a full shadow has its own orange "Replaces vendor unit" label on its row.
 - The sidebar's decision count for `units` is unchanged: unit rows,
   drop-ins and the target; reported rows have no toggle and are not
   counted.
@@ -1128,7 +1128,7 @@ crate and are referenced, not restated (`declined.text`,
 `not_applied`, and the labels "Other drop-ins", "The units these belong
 to have no row in this group.", "Switched together with:", "Needs
 configuration:", "Keeps data in:", "Not in the export:", "Instance of",
-"Replaces package unit", "Changes what starts it", "Drop-in", "No
+"Replaces vendor unit", "Changes what starts it", "Drop-in", "No
 package").
 
 | # | String | Where it shows |
