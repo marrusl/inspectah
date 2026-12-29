@@ -151,14 +151,14 @@ other hardware. Operator choices such as `rd.break` and
 
 ### Data under `/var`
 
-inspectah does not plan or carry data under `/var`. A new deployment starts
-with a `/var` that holds nothing from the source host, and image updates do
-not change `/var` after that. Move application data under `/var`, such as
-databases and service state, separately. The README, the HTML report and the
-audit report each say so.
+inspectah does not plan or carry data under `/var`, except personal
+crontabs. A new deployment starts with a `/var` that holds nothing else from
+the source host, and image updates do not change `/var` after that. Move
+application data under `/var`, such as databases and service state,
+separately. The README, the HTML report and the audit report each say so.
 
-Personal crontabs are the exception: the image holds them under `/usr`, and a
-`tmpfiles.d` line copies each to `/var/spool/cron` at boot.
+The image holds personal crontabs under `/usr`, and a `tmpfiles.d` line copies
+each to `/var/spool/cron` at boot.
 
 ### Systemd unit state
 

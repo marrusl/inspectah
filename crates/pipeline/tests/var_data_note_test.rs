@@ -1,5 +1,5 @@
-//! The `/var` data note: inspectah plans nothing under `/var`, and the
-//! generated README, the audit report and the HTML report's Storage
+//! The `/var` data note: inspectah plans nothing under `/var` but
+//! personal crontabs, and the generated README, the audit report and the HTML report's Storage
 //! section each say so in the same words.
 
 use inspectah_core::snapshot::InspectionSnapshot;
@@ -8,15 +8,16 @@ use inspectah_core::types::storage::StorageSection;
 use inspectah_pipeline::render::{audit, readme, report};
 
 /// The note in Markdown, as the README and the audit report write it.
-const NOTE_MARKDOWN: &str = "inspectah does not plan or carry data under `/var`. A new \
-     deployment starts with a `/var` that holds nothing from this host, and image updates do \
-     not change `/var` after that. Move application data under `/var`, such as databases and \
+const NOTE_MARKDOWN: &str = "inspectah does not plan or carry data under `/var`, \
+     except personal crontabs. A new deployment starts with a `/var` that holds nothing else \
+     from this host, and image updates do not change `/var` after that. Move application data under `/var`, such as databases and \
      service state, separately.";
 
 /// The note as the HTML report writes it: code spans as `<code>`, and
 /// `/` as the autoescape writes it.
-const NOTE_HTML: &str = "inspectah does not plan or carry data under <code>&#x2f;var</code>. \
-     A new deployment starts with a <code>&#x2f;var</code> that holds nothing from this host, \
+const NOTE_HTML: &str = "inspectah does not plan or carry data under <code>&#x2f;var</code>, \
+     except personal crontabs. A new deployment starts with a <code>&#x2f;var</code> that \
+     holds nothing else from this host, \
      and image updates do not change <code>&#x2f;var</code> after that. Move application data \
      under <code>&#x2f;var</code>, such as databases and service state, separately.";
 

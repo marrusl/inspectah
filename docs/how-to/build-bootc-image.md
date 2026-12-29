@@ -315,11 +315,11 @@ SELinux Local fcontext Equivalence
 /var/srv = /srv
 ```
 
-**Data under `/var`.** inspectah does not plan or carry data under `/var`.
-A new deployment starts with a `/var` that holds nothing from the source host,
-and image updates do not change `/var` after that. Move application data under
-`/var`, such as databases and service state, separately. The generated README
-says so under "Build and deploy".
+**Data under `/var`.** inspectah does not plan or carry data under `/var`,
+except personal crontabs. A new deployment starts with a `/var` that holds
+nothing else from the source host, and image updates do not change `/var`
+after that. Move application data under `/var`, such as databases and service
+state, separately. The generated README says so under "Build and deploy".
 
 ### Check the base image
 

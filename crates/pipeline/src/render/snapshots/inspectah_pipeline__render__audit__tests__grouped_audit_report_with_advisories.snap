@@ -43,7 +43,7 @@ Sysctl explanation unavailable: (empty). Sysctl files are still carried as Confi
 
 ### Storage
 
-inspectah does not plan or carry data under `/var`. A new deployment starts with a `/var` that holds nothing from this host, and image updates do not change `/var` after that. Move application data under `/var`, such as databases and service state, separately.
+inspectah does not plan or carry data under `/var`, except personal crontabs. A new deployment starts with a `/var` that holds nothing else from this host, and image updates do not change `/var` after that. Move application data under `/var`, such as databases and service state, separately.
 
 ## Carried File Ownership
 

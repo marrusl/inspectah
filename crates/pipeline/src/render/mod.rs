@@ -64,9 +64,9 @@ use std::path::Path;
 /// What the export says about data under `/var`, in Markdown: the
 /// generated README, the audit report and the HTML report's Storage
 /// section each carry it, rendering the code spans as their format does.
-pub(crate) const VAR_DATA_NOTE: &str = "inspectah does not plan or carry data under `/var`. \
-     A new deployment starts with a `/var` that holds nothing from this host, and image \
-     updates do not change `/var` after that. Move application data under `/var`, such as \
+pub(crate) const VAR_DATA_NOTE: &str = "inspectah does not plan or carry data under `/var`, \
+     except personal crontabs. A new deployment starts with a `/var` that holds nothing else \
+     from this host, and image updates do not change `/var` after that. Move application data under `/var`, such as \
      databases and service state, separately.";
 
 /// The `schema/` member's path under an export root.
