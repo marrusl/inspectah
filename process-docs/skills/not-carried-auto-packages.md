@@ -752,16 +752,18 @@ rest is a disclosure, not a plain count, because each of its rows keeps
 its Include; it is collapsed by default and renders its rows only while
 open, since a fleet-sized rest runs to hundreds. The component reads
 `notable` and never decides it. A `reveal` (the Export dialog's "See all
-N not-carried packages" link) opens the rest too, so "all" holds.
+N not-carried packages" link) opens the rest too, so "all" holds. So does
+a `revealItemId` that names one of its rows and no row of the package list.
 
-An included row leaves the list at the refetch, and its focused Include
-goes with it, so the component moves focus on: the next Include in the
+An included row leaves the list with the view its request answers with,
+and its focused Include goes with it, so the component moves focus on: the next Include in the
 same list, else the previous one, else the rest toggle, else the group
 toggle, else the packages heading once the group is gone. Chromium also
 drops focus to the body when it disables the pending Include, so when
 the request settles the component gives focus back to that Include,
-which is all a failed request does. Both steps act only while focus is
-on the body, so an operator who moved on keeps their place. jsdom does
+which is all a failed request does. Any focus elsewhere while the request
+runs cancels both steps (`useFocusReturn`), so an operator who moved on
+keeps their place. jsdom does
 not blur a button it disables, and its `blur()` ignores a disabled one,
 so the Vitest cases blur the Include before the pending render.
 

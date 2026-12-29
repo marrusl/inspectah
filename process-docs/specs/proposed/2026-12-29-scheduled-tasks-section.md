@@ -112,9 +112,9 @@ If one of that user's jobs is `@reboot`, the line goes on: "An `@reboot` job run
 | Local timer, enabled | Copied to the image and enabled. |
 | From packages, one line for the group | These come with packages. The image has a task when it has the task's package. -> Packages |
 
-For a local timer the first match wins. The plan declines an enable when, for example, the operator excluded the timer's `.service` file. A timer file that replaces a package's timer has its switch in Systemd units, so its "left out" text names and links to that section, and adds "The package may still provide its own version."
+For a local timer the first match wins. The plan declines an enable when, for example, the operator excluded the timer's `.service` file. A timer file that replaces a package's timer has its switch in Systemd units, so its "left out" text names and links to that section, and adds "The package may still provide its own version." When such a file is copied, the timer keeps what the package's preset gives it, so with no unit row it reads "Copied to the image and enabled." if the preset enables it.
 
-**Files cron ignores.** crond skips some names in `/etc/cron.d`, such as `*.rpmsave`. The collector stops listing them as cron files. They keep their Configuration Files row.
+**Files cron ignores.** crond skips some names in `/etc/cron.d`, such as `*.rpmsave`. The collector stops listing them as cron files. A file whose name ends in `~` or starts with `#` keeps its Configuration Files row. An unowned `.rpmsave`, `.rpmnew` or `.rpmorig` file has none, unless a removed package left it.
 
 ## 4. Carrying personal crontabs
 

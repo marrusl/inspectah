@@ -281,6 +281,17 @@ is sent empty. It is recorded at the same four endpoints as
 serve it whole. The `/var` rows are in `row-families`.
 `fixture_round_trip_test` round-trips every recording too.
 
+**The Scheduled Tasks sessions** are built in
+`crates/web/tests/scheduled_hosts.rs` from the RHEL 10 scan in
+`testdata/fixtures/gate-b`. `scheduled-rhel10` is that host without the
+sections the page does not use, recorded also after `cronie` is excluded
+and after local users are created in the image, each then undone.
+`scheduled-kinds` has every kind of row a single host can show, a cron file
+and a crontab of seven jobs, and a masked `crond.service` whose unit row
+starts excluded, so including it (`-crond-masked.op.json`) makes nothing
+run any cron job. `ScheduledTasksPage.test.tsx`,
+`e2e/scheduled-tasks.spec.ts` and `e2e/focus-return.spec.ts` serve them.
+
 The `kernel-arguments` session is recorded after each op its rows send
 (`kernel-arguments-nosmt-excluded`, `-edited` and `-discarded`, each an
 `.op.json`) and through Undo, Redo and reset (`-undone`, `-redone` and
@@ -322,9 +333,9 @@ the page keeps showing the first and the test reads stale rows.
 `single-host/sections-units-kitchen-sink.json`, the sections body of one
 refine session over a driftify kitchen-sink scan of a real host, cut to
 `units` and `scheduled_tasks`. Its `myapp-report.timer` row is the unit
-row the view holds. It was recorded before `scheduled_tasks` had groups, so
-its rows are in the section's `items`; take the next one from a current
-build. Rules for taking or changing a real-host body:
+row the view holds. It was recorded before `scheduled_tasks` had groups, and
+its rows were put in groups by hand, with no jobs on the cron rows; take the
+next one from a current build. Rules for taking or changing a real-host body:
 
 - Check the body before committing, and leave out every row that names an
   account of the scanned machine. In a sections body these are an `at` job

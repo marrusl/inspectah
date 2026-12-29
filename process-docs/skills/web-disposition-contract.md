@@ -297,7 +297,8 @@ file's and a local timer's, so theirs are in the view: `cron_files[]`, and
 from what computes the export: `crontab_fate`, `staged_writes`, and the
 unit plan's `planned`, `declined` and `package_is_absent`. Do not read the
 snapshot's rows for something one of those says, or the page and the
-Containerfile disagree. `crates/web/tests/scheduled_outcome_test.rs` holds
+Containerfile disagree. The page joins the two in `components/scheduledTasks.ts` (`taskRow`),
+which also names each row's links. `crates/web/tests/scheduled_outcome_test.rs` holds
 each outcome to the rendered export. A cron row's jobs do not change, so
 they are on its section row; the view holds none of a crontab's text. A
 cron file that comes with its package and has no Configuration Files row
@@ -320,6 +321,13 @@ target row by comparing each `data-testid` as a string
 item id: ids are host data, and a unit name can hold a literal backslash
 (`backup\x2djob.timer`), which a selector reads as an escape, so the link
 opens the section and focuses nothing.
+
+A package or a user has its own branch: `packages:<name.arch>` finds the
+package's row, else its row under Not carried, and `users:<name>` the
+user's card. The row must be on the page in the render that sets the
+reveal: a collapsed group opens itself (`MachineStateGroup`,
+`NotCarriedGroup`, "From packages"), and `MainContent` drops a repository
+filter that could hide a package.
 
 The `units` section is the exception: it finds its row by `data-unit-key`
 (section 1c), and `REVEAL_TESTID_PREFIXES` does not apply to it. The

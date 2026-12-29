@@ -48,7 +48,17 @@ runGuarded(key, () =>
   view in the same render the guard releases in and never replaces a newer
   generation. Refetching instead leaves the control enabled at its old
   value until the fetch lands, and for good if it fails. So pass
-  `onViewUpdate` only a view the server sent.
+  `onViewUpdate` only a view the server sent. App's own handlers do the
+  same: every op, Undo, Redo, reset, Exclude all and pin publishes its
+  answer (`AnsweredView.app.test.tsx`). Only an RPM upload or removal
+  refetches, because it answers with a generation and no view.
+- **Give focus back with `useFocusReturn`.** Disabling the control for its
+  request drops its focus to the body. The hook returns it on settle only
+  if no other element took focus while the request ran, even one that let
+  it go: a check of `document.activeElement` on settle cannot tell. A
+  group can share one for all its rows (`NotCarriedGroup`,
+  `MachineStateGroup`). Test it in `e2e/focus-return.spec.ts`, since
+  jsdom does not drop a disabled control's focus.
 - **Put the success and error handling inside the request.** The key is
   released in a `finally` after them, on success and on failure, so the
   control re-enables for a retry. If the request factory throws instead of

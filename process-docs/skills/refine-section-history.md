@@ -1,6 +1,6 @@
 ---
 name: refine-section-history
-description: The refine UI records every section change in the URL's hash through `useSectionHistory`, with no router; a section id `/api/groups` does not list (`configs`, `compose`) must be in App's `SECTION_ALIASES` or Back and pasted URLs send it to Packages; section focus targets a focusable row that shows, else a heading naming the section (Mount points takes its heading first), each number key is a request of its own (counted, so a key for the section already open still expands its group) and retries focusing its link until the group shows it, giving way to newer focus, and focus waits while a modal is open (`useModalFocusFallback`); a dialog that opens over another needs `useModalStacking` until PatternFly react-core 6.7; and Vitest's setup resets the URL before each test because the apps read their first section from it.
+description: The refine UI records every section change in the URL's hash through `useSectionHistory`, with no router; a section id `/api/groups` does not list (`configs`, `compose`) must be in App's `SECTION_ALIASES` or Back and pasted URLs send it to Packages; section focus targets a focusable row that shows, else a heading naming the section (Mount points and Scheduled Tasks take their heading first), each number key is a request of its own (counted, so a key for the section already open still expands its group) and retries focusing its link until the group shows it, giving way to newer focus, and focus waits while a modal is open (`useModalFocusFallback`); a dialog that opens over another needs `useModalStacking` until PatternFly react-core 6.7; and Vitest's setup resets the URL before each test because the apps read their first section from it.
 ---
 
 # Section history lives in the hash
@@ -36,10 +36,10 @@ render.
 ## Focus after a section change
 
 Both apps move focus to the section's first reviewable row, else a
-focusable heading. Mount points (`storage`) focuses its `h2` first
-(`HEADING_FOCUS_SECTIONS` in `MainContent.tsx`, which gives that
-heading `tabIndex={-1}`), so a screen reader hears
-the name and the intro line before the rows. A number key leaves focus
+focusable heading. Mount points (`storage`) and Scheduled Tasks
+(`scheduled_tasks`) focus their `h2` first (`HEADING_FOCUS_SECTIONS` in
+`MainContent.tsx`, which gives that heading `tabIndex={-1}`), so a
+screen reader hears the name and the intro line before the rows. A number key leaves focus
 on the section's sidebar link instead (`focusActiveNavItem` in
 `components/navFocus.ts`). Each number key is a request of its own: App
 counts them (`numberKeyJumps`), and the count is a dependency of the
@@ -84,7 +84,9 @@ example, does not move focus: it belongs to the dialog.
 `useModalFocusFallback` runs the section focus when the last modal closes
 and PatternFly's focus return found nothing to return to (the element
 that had focus left with its section). Where that element is still in
-the page, PatternFly's return stands. A new section focus path goes
+the page, PatternFly's return stands, and where a control is to get focus
+back once its request settles (`isFocusReturnAwaited` in
+`useFocusReturn.ts`), the fallback leaves focus on the body for it. A new section focus path goes
 through the same function, so it gets the deferral and the fallback too.
 
 ## Stacked dialogs

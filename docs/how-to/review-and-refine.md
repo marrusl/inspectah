@@ -580,6 +580,19 @@ hosts hold to choose from; see [Aggregation](aggregation.md).
 
 ## Review scheduled tasks
 
+Scheduled Tasks lists the host's cron jobs, at jobs and local timers. Each
+row says what the image does with the task, and links to the row that
+decides it, if there is one. The text changes with every choice you make in refine.
+
+- **Nothing runs it**: the cron file is copied, but the image lacks cron or
+  does not enable it. The link opens the row to change.
+- **Not carried**: the task does not reach the image, and its row says why.
+- **A user created when the machine is provisioned**: cron skips that user's
+  jobs until the user exists.
+
+"From packages" holds the tasks that come with packages. It is closed until
+you open it.
+
 Cron jobs stay in cron. To leave one out of the image:
 
 - **A personal crontab** (`/var/spool/cron/<user>`): turn off its switch
