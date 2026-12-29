@@ -762,6 +762,20 @@ protection blocks a push that holds a format-valid one, in a test as
 anywhere. `redaction_vendor_tokens_test.rs` has a table of them; a row
 there is checked in every kind of field.
 
+**A flag's name does not say that a credential follows.** The flag
+pattern (`CREDENTIAL_FLAG`) takes its names from `credential_keys!`
+through `flag_credential_keys!`, so a key added there is read as a flag
+too. What follows can also be the next flag, a usage text's
+`PASSWORD`, a sentence, a PAM control (`-password optional ...`), or the
+name of a podman secret, and `is_flag_value` leaves those. Each exception
+is there for text that stock files or units hold; add one only with such
+text, since it is a way for a credential to ship. podman's `--secret`
+(`redaction/podman_secret.rs`) is left by its options, or by its place
+before the image of a `podman run`: a rule on the flag alone would ship
+the `--secret` of the program in the container. When the command cannot
+be followed, the argument is redacted. A hash after `--password` is left
+to the hash patterns, which name it a hash and keep its quotes.
+
 **A form is a credential's text, not one writer's spelling of it.** The
 first version of these patterns missed a JWT whose JSON was indented, a
 webhook URL with a port, a quoted value starting with `-`, and cut a

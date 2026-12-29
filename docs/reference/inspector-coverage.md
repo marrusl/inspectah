@@ -630,7 +630,7 @@ Compose files get two passes. The compose scrubber rewrites credentials by its o
 | PEM certificate | Full certificate blocks | Certificates |
 | Password hash | Modular crypt hashes (`$1$`, `$2b$`, `$5$`, `$6$`, `$y$`, and others) anywhere in content | `$6$rounds=...` |
 | Credential assignment | `password`, `secret`, `token`, `api_key`, `apikey`, `x-api-key`, `authToken` and similar keys followed by `=` or `:` and a value, or as a JSON key followed by a string | `db_password=...`, `"token": "..."` |
-| Credential flag | The argument after a flag whose name ends in `token`, `authtoken`, `apikey`, `api-key` or `api_key`. A variable such as `$TOKEN` is left as written, and so is an unquoted argument that starts with `-`, which reads as the next flag. | `--token ...`, `--api-key ...` |
+| Credential flag | The argument after a flag whose name ends in `password`, `passwd`, `passphrase`, `secret`, `token`, `authtoken`, `apikey`, `api-key`, `api-secret`, `access-key`, `secret-key` or `auth-key`, with `-` or `_` between the words, on one line or as the next string of a list. See "Flags left as written" below for what is no credential there. | `--password ...`, `--client-secret ...`, `"--token", "..."` |
 | Connection string | PostgreSQL, MongoDB and Redis URIs and JDBC URLs with a password | `mongodb://user:pass@host/db` |
 | Cloud and network keys | AWS access key IDs (`AKIA`, `ASIA`, `ABIA`, `ACCA`, `A3T`), WireGuard keys, Wi-Fi PSKs | `AKIA...` |
 | GitHub token | A token by its prefix (`ghp_`, `gho_`, `ghu_`, `ghs_`, `ghr_`, `github_pat_`), under any key or none: a flag argument, a URL, an unknown key | `--token ghp_...` |
@@ -650,6 +650,18 @@ Compose files get two passes. The compose scrubber rewrites credentials by its o
   The vendor credentials in the table, from GitHub token to Bearer token,
   are the exception: they are redacted in comments too, because commenting
   a token out does not revoke it.
+- **Flags left as written**: the argument of a credential flag stays when
+  it is a variable such as `$TOKEN`, an unquoted word that starts with `-`
+  (it reads as the next flag), a slot in a template or usage text
+  (`{{ pw }}`, `<password>`, `--password PASSWORD`), or a word of a
+  sentence (`--password is required`). A switch that turns a credential
+  off, such as `--no-ask-password`, has none. A podman `--secret` stays
+  when it has podman's options in it (`id=token,src=...`,
+  `db,type=env`), or is a bare name among the options of `podman run` or
+  `podman create` or in a quadlet's `PodmanArgs=`: it names a secret podman
+  holds. After the image, and for any other program, `--secret` is
+  redacted. `--secret=db` and a quadlet's `Secret=db` are redacted too,
+  although they name a secret: put the name back before a build.
 - **False-positive filtering**: known non-sensitive values after
   `password:` or `passwd:` (NSS and PAM tokens such as `files`, `sss`,
   `required`, `pam_unix.so`) are filtered out before redaction. Files

@@ -954,3 +954,222 @@ fn keyed_credentials_of_mixed_kinds_each_get_their_own_name() {
         assert!(line.starts_with(&token), "{line}");
     }
 }
+
+/// The value after a flag named for a credential, in each kind of field
+/// that holds a command: none of it reaches the snapshot, the review or an
+/// exported file.
+#[test]
+fn no_value_after_a_credential_flag_survives() {
+    let mut failures = Vec::new();
+    for flag in [
+        "--password",
+        "--db-password",
+        "--db_password",
+        "-password",
+        "--passwd",
+        "--secret",
+        "--app-secret",
+        "--client-secret",
+        "--api-secret",
+        "--secret-key",
+        "--secret_key",
+        "--access-key",
+        "--auth-key",
+        "--passphrase",
+        "--key-passphrase",
+    ] {
+        let mut fragments = Vec::new();
+        let mut plant = |field: &str| {
+            let (head, tail) = (format!("{field}HEAD7"), format!("{field}TAIL7"));
+            let value = format!("'{head} {tail}'");
+            fragments.extend([head, tail]);
+            format!("{flag} {value} --verbose")
+        };
+        let file = |path: &str, content: String| ConfigFileEntry {
+            path: path.into(),
+            content,
+            disposition: Disposition::included(),
+            ..Default::default()
+        };
+        let mut snapshot = InspectionSnapshot::new();
+        snapshot.config = Some(ConfigSection {
+            withheld: Vec::new(),
+            files: vec![
+                file(
+                    "/etc/systemd/system/agent.service",
+                    format!("[Service]\nExecStart=/usr/bin/agent {}\n", plant("UNIT")),
+                ),
+                file(
+                    "/etc/cron.d/agent",
+                    format!("0 3 * * * root /usr/bin/agent {}\n", plant("CRONFILE")),
+                ),
+                file(
+                    "/etc/profile.d/agent.sh",
+                    format!("#!/bin/sh\n/usr/bin/agent {}\n", plant("SCRIPT")),
+                ),
+            ],
+        });
+        let cron = format!("/usr/bin/agent {}", plant("CRON"));
+        snapshot.scheduled_tasks = Some(ScheduledTaskSection {
+            generated_timer_units: vec![GeneratedTimerUnit {
+                name: "cron-agent".into(),
+                service_content: format!("[Service]\nExecStart={cron}\n"),
+                command: cron,
+                source_path: "etc/cron.d/agent".into(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        });
+        snapshot.containers = Some(ContainerSection {
+            quadlet_units: vec![QuadletUnit {
+                path: "/etc/containers/systemd/web.container".into(),
+                name: "web.container".into(),
+                content: format!("[Container]\nExec=run {}\n", plant("QUADLET")),
+                disposition: Disposition::included(),
+                ..Default::default()
+            }],
+            compose_files: vec![ComposeFile {
+                path: "/opt/stack/compose.yaml".into(),
+                raw_content: Some(format!(
+                    "services:\n  web:\n    command: agent {}\n",
+                    plant("COMPOSE")
+                )),
+                ..Default::default()
+            }],
+            ..Default::default()
+        });
+        snapshot.users_groups = Some(UserGroupSection {
+            sudoers_rules: vec![format!(
+                "deploy ALL=(ALL) NOPASSWD: /usr/bin/agent {}",
+                plant("SUDOERS")
+            )],
+            ..Default::default()
+        });
+        let before = serde_json::to_string(&snapshot).unwrap();
+        for fragment in &fragments {
+            assert!(
+                before.contains(fragment.as_str()),
+                "never planted {fragment}"
+            );
+        }
+        redact(&mut snapshot, &RedactOptions::default());
+        for left in survivors(&snapshot, &fragments) {
+            failures.push(format!("{flag}: {left}"));
+        }
+        let unit = &snapshot.config.as_ref().unwrap().files[0].content;
+        let want =
+            format!("[Service]\nExecStart=/usr/bin/agent {flag} REDACTED_PASSWORD_1 --verbose\n");
+        if *unit != want {
+            failures.push(format!("{flag}: the unit reads {unit:?}"));
+        }
+    }
+    assert!(failures.is_empty(), "{failures:#?}");
+}
+
+/// Text after a flag that ends in a credential word and is no credential:
+/// a file, a podman secret's name, a slot in a template or usage text, a
+/// sentence, shell and PAM syntax. It is exported byte for byte with no
+/// finding.
+#[test]
+fn what_is_no_credential_after_a_flag_is_left_alone() {
+    for text in [
+        "ExecStart=/usr/bin/agent --password-file /etc/agent/pw",
+        "ExecStart=/usr/bin/agent --password-stdin",
+        "ExecStart=/usr/bin/chromium --password-store basic",
+        // podman's `--secret` names a secret it holds.
+        "ExecStart=/usr/bin/podman run --rm --secret mysecret quay.io/team/app",
+        "ExecStart=/usr/bin/podman run \\\n  --name web \\\n  --secret mysecret \\\n  quay.io/team/app",
+        "podman run -d --secret mysecret,type=env,target=DB_PW quay.io/team/app",
+        "podman build --secret id=token,src=/run/token .",
+        "PodmanArgs=--secret mysecret",
+        // A switch, and a flag that takes a key's id.
+        "systemctl --no-ask-password restart web",
+        "cryptsetup open --test-passphrase /dev/sdb1",
+        "gpg --batch --export-secret-key 0123ABCD",
+        // The value is filled in elsewhere.
+        "agent --password \"$PW\"",
+        "agent --password {{ agent_pw }}",
+        "agent --password {agent_pw}",
+        "usage: agent [--password <password>] [--db-password DB_PASSWORD]",
+        "  --password PASSWORD  the password",
+        // A sentence.
+        "echo \"error: --password is required\"",
+        "echo \"use the --password option.\"",
+        // Shell syntax, and a PAM rule whose module may be missing.
+        "  --user | --password | --port)",
+        "agent --password > /var/log/agent.log",
+        "-password   optional   pam_gnome_keyring.so use_authtok",
+        "-password   [success=1 default=ignore]   pam_x.so",
+        // The next flag in a list.
+        "args: [\"--password\", \"--verbose\"]",
+        // The credential word is no flag's end, or no flag.
+        "${prompt:-Password for the disk}",
+    ] {
+        let text = format!("{text}\n");
+        assert_eq!(
+            redacted("/etc/myapp/start.sh", &text),
+            (text.clone(), Vec::new())
+        );
+    }
+}
+
+/// The text left around a flag's credential, and the name of its finding.
+/// A password hash keeps the name and the quotes its own pattern gives it.
+#[test]
+fn a_flag_keeps_its_command_when_its_credential_goes() {
+    let des = ["Xy7GAadn", "WeZqE"].concat();
+    let sha512 = ["$6", "saltsalt", "HASHHASHHASH"].join("$");
+    for (input, want, name) in [
+        (
+            "agent --password hunter2 --port 80".to_string(),
+            "agent --password REDACTED_PASSWORD_1 --port 80",
+            "password",
+        ),
+        (
+            "agent --passphrase=hunter2 --port 80".to_string(),
+            "agent --passphrase=REDACTED_PASSWORD_1 --port 80",
+            "password",
+        ),
+        (
+            "command: [\"agent\", \"--password\", \"hunter2\", \"-v\"]".to_string(),
+            "command: [\"agent\", \"--password\", REDACTED_PASSWORD_1 \"-v\"]",
+            "password",
+        ),
+        (
+            "exec:--token hunter2 -v".to_string(),
+            "exec:--token REDACTED_PASSWORD_1 -v",
+            "password",
+        ),
+        // After the image, `--secret` is the program's own.
+        (
+            "podman run --rm quay.io/team/app --secret hunter2 -v".to_string(),
+            "podman run --rm quay.io/team/app --secret REDACTED_PASSWORD_1 -v",
+            "password",
+        ),
+        (
+            "user --name=alice --password hunter2 --plaintext".to_string(),
+            "user --name=alice --password REDACTED_PASSWORD_1 --plaintext",
+            "password",
+        ),
+        (
+            format!("user --name=alice --iscrypted --password '{des}' --lock"),
+            "user --name=alice --iscrypted --password 'REDACTED_PASSWORDHASH_1' --lock",
+            "passwordhash",
+        ),
+        (
+            format!("useradd --password '{sha512}' alice"),
+            "useradd --password 'REDACTED_PASSWORDHASH_1' alice",
+            "passwordhash",
+        ),
+        // Outside kickstart nothing says a word is a hash.
+        (
+            format!("agent --password {des} -v"),
+            "agent --password REDACTED_PASSWORD_1 -v",
+            "password",
+        ),
+    ] {
+        let (text, names) = redacted("/etc/myapp/start.sh", &input);
+        assert_eq!(text, want, "{input}");
+        assert_eq!(names, [name], "{input}");
+    }
+}

@@ -1,3 +1,4 @@
+use super::podman_secret;
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use inspectah_collect::password_hash::{Detection, hash_alternation, is_password_hash};
@@ -118,13 +119,27 @@ fn is_aws_key_byte(b: u8) -> bool {
     b.is_ascii_uppercase() || b.is_ascii_digit()
 }
 
+/// The credential key names that are also command-line flags taking the
+/// credential itself as their argument, for the flag pattern
+/// ([`CREDENTIAL_FLAG`]). The names [`credential_keys`] adds to them are
+/// left out there: `--private-key`, `--signing-key` and the like take a
+/// file or a key's id.
+macro_rules! flag_credential_keys {
+    () => {
+        "password|passwd|db_password|secret|api_key|api_secret|token|access_key|secret_key|auth_key|apikey|api-key|authtoken"
+    };
+}
+
 /// The key names the generic credential pattern ([`GENERIC_CREDENTIAL`])
 /// and the credential name test ([`is_credential_name`]) share, as a regex
 /// alternation, so what is detected in a file and what is detected by name
 /// on the kernel command line cannot drift apart.
 macro_rules! credential_keys {
     () => {
-        "password|passwd|db_password|secret|api_key|api_secret|token|credential|private_key|access_key|secret_key|auth_key|encryption_key|signing_key|master_key|service_key|authtok|apikey|api-key|authtoken"
+        concat!(
+            flag_credential_keys!(),
+            "|credential|private_key|encryption_key|signing_key|master_key|service_key|authtok"
+        )
     };
 }
 
@@ -135,6 +150,26 @@ const GENERIC_CREDENTIAL: &str = concat!(
     credential_keys!(),
     r")[ \t]*[=:][ \t]*(?P<secret>\S+)"
 );
+
+/// The credential flag pattern's source; see its entry in [`PATTERNS`]. The
+/// flag ends in one of [`flag_credential_keys`], each `_` of which a flag
+/// may write as `-`, or in `passphrase`, which is no key of the generic
+/// pattern: dracut's `ask_passphrase=1` is a setting.
+static CREDENTIAL_FLAG: LazyLock<String> = LazyLock::new(|| {
+    let keys = flag_credential_keys!().replace('_', r"[_\-]");
+    format!(
+        r#"(?i)(?:^|[^A-Za-z0-9_\-])(?P<{FLAG_GROUP}>--?(?:[a-z0-9_\-]*[_\-])?(?:{keys}|passphrase))(?:[ \t]+|=|(?P<{LIST_GROUP}>\\*["'][ \t]*,[ \t]*))(?P<{SECRET_GROUP}>\\+"(?:[^"\\\r\n]|\\+[^"\\\r\n])+(?:\\*")?\S*|"(?:[^"\\\r\n]|\\[^\r\n]?)+"?\S*|'(?:[^'\r\n]|'')+'?\S*|\S+)"#
+    )
+});
+
+/// Name of the capture group holding the flag of [`CREDENTIAL_FLAG`], its
+/// dashes included.
+const FLAG_GROUP: &str = "flag";
+
+/// Name of the capture group holding what is between a flag and its
+/// argument in a list of quoted words (`["--token", "x"]`), where that is
+/// how [`CREDENTIAL_FLAG`] found them.
+const LIST_GROUP: &str = "list";
 
 /// A name that ends in a credential key, at the boundary
 /// [`GENERIC_CREDENTIAL`] requires before one.
@@ -621,18 +656,15 @@ pub(crate) static PATTERNS: LazyLock<Vec<SecretPattern>> = LazyLock::new(|| {
             remediation: "Remove password hash or use a secrets manager",
         },
         // A credential as the argument after a flag named for one:
-        // `--token x`, `--api-key x`, `--registry-token x`, and Go's
-        // single-dash `-token x`. With `=` the generic pattern reads it.
-        // The argument is taken as the quoted credential patterns take a
-        // value, and to its closing `\"` when it is quoted inside a quoted
-        // command (`sh -c "agent --token \"x y\""`). [`is_flag_value`]
-        // leaves out what is no value: the next flag, a shell or systemd
-        // expansion, an empty string, a line continuation.
+        // `--password x`, `--api-key x`, `--registry-token x`, Go's
+        // single-dash `-token x`, and the two as neighbors in a list
+        // (`["--token", "x"]`). With `=` the generic pattern reads all but
+        // `--passphrase=`. The argument is taken as the quoted credential
+        // patterns take a value, and to its closing `\"` when it is quoted
+        // inside a quoted command (`sh -c "agent --token \"x y\""`).
+        // [`is_flag_value`] leaves out what is no value.
         SecretPattern {
-            regex: Regex::new(
-                r#"(?i)(?:^|[^A-Za-z0-9_\-])--?(?:[a-z0-9_\-]*[_\-])?(?:token|authtoken|api[_\-]?key)[ \t]+(?P<secret>\\+"(?:[^"\\\r\n]|\\+[^"\\\r\n])+(?:\\*")?\S*|"(?:[^"\\\r\n]|\\[^\r\n]?)+"?\S*|'(?:[^'\r\n]|'')+'?\S*|\S+)"#,
-            )
-            .unwrap(),
+            regex: Regex::new(&CREDENTIAL_FLAG).unwrap(),
             finding_kind: FindingKind::Password,
             filter_nss_pam_tokens: false,
             spares_repo_id_headers: false,
@@ -803,18 +835,150 @@ fn vendor_credential(credential: &'static str, form: &str) -> SecretPattern {
 /// `\` are not: a placeholder over one breaks a command that held no
 /// credential. Only a bare word is the next flag: a quoted one is a value
 /// whatever it starts with, and base64url credentials can start with `-`.
+/// In a list every word is quoted, so there a `-` does start a flag.
 /// A `$` or backtick right after a backslash is a character of the value,
 /// not an expansion. That also masks a reference deferred to an inner
 /// shell (`\"\$TOKEN\"`), which is accepted: a missed credential ships,
 /// while a false match costs a placeholder.
-fn is_flag_value(_content: &str, caps: &Captures<'_>) -> bool {
-    caps.name(SECRET_GROUP).is_some_and(|value| {
-        let value = value.as_str();
-        // Single quotes stay on: the shell expands nothing in them.
-        let unquoted = value.trim_start_matches(['\\', '"']);
-        let opening = &value[..value.len() - unquoted.len()];
-        let expands = unquoted.starts_with(['$', '`']) && !opening.ends_with('\\');
-        !value.starts_with('-') && !expands && !value.trim_matches(['\\', '"', '\'']).is_empty()
+///
+/// Nor is what follows a flag that takes no credential
+/// ([`takes_no_credential`]), text that stands for a value
+/// ([`stands_for_a_value`]), the name of a podman secret
+/// ([`podman_secret::is_reference`]) or a hash that a hash pattern
+/// replaces ([`is_left_to_a_hash_pattern`]).
+fn is_flag_value(content: &str, caps: &Captures<'_>) -> bool {
+    let (Some(flag), Some(value)) = (caps.name(FLAG_GROUP), caps.name(SECRET_GROUP)) else {
+        return false;
+    };
+    let text = value.as_str();
+    // Single quotes stay on: the shell expands nothing in them.
+    let unquoted = text.trim_start_matches(['\\', '"']);
+    let opening = &text[..text.len() - unquoted.len()];
+    let expands = unquoted.starts_with(['$', '`']) && !opening.ends_with('\\');
+    let bare = text.trim_start_matches(['\\', '"', '\'']);
+    if expands || bare.trim_end_matches(['\\', '"', '\'']).is_empty() {
+        return false;
+    }
+    if caps.name(LIST_GROUP).is_some() {
+        return bare.len() < text.len() && !bare.starts_with('-');
+    }
+    !text.starts_with('-')
+        && !takes_no_credential(content, flag.range(), text)
+        && !stands_for_a_value(flag.as_str(), text)
+        && !(flag.as_str() == "--secret"
+            && podman_secret::is_reference(content, flag.start(), text))
+        && !is_left_to_a_hash_pattern(content, value.range())
+}
+
+/// Flags that end in a credential word and take something else:
+/// cryptsetup's `--test-passphrase`, a switch, and the gpg commands that
+/// take a key's id.
+const OTHER_FLAGS: &[&str] = &[
+    "--test-passphrase",
+    "--delete-secret-key",
+    "--export-secret-key",
+    "--list-secret-key",
+];
+
+/// The words that open a switch turning a credential off
+/// (`systemctl --no-ask-password`, `createuser --no-password`).
+const OFF_PREFIXES: &[&str] = &["--no-", "--without-"];
+
+/// PAM's control words (pam.conf(5)); a control can be a `[...]` list too.
+const PAM_CONTROLS: &[&str] = &[
+    "required",
+    "requisite",
+    "sufficient",
+    "optional",
+    "include",
+    "substack",
+];
+
+/// Whether the word `flag` covers in `content` is no flag that takes a
+/// credential: one of [`OTHER_FLAGS`], one that starts with an
+/// [`OFF_PREFIXES`] word, or no flag at all but the default of a shell
+/// variable (`${prompt:-Password for x}`) or the type of a PAM rule whose
+/// module may be missing (`-password optional pam_x.so`).
+fn takes_no_credential(content: &str, flag: Range<usize>, value: &str) -> bool {
+    let name = &content[flag.clone()];
+    let before = content[..flag.start].bytes().next_back();
+    let opens_line = matches!(before, None | Some(b'\n'));
+    let is_shell_default = before == Some(b':') && !name.starts_with("--");
+    is_shell_default
+        || OTHER_FLAGS.contains(&name)
+        || OFF_PREFIXES.iter().any(|off| name.starts_with(off))
+        || (name == "-password"
+            && opens_line
+            && (value.starts_with('[') || PAM_CONTROLS.contains(&value)))
+}
+
+/// Words that follow an option's name in a sentence (`the --password
+/// option`, `--password is required`), as a script's messages have them.
+const PROSE_WORDS: &[&str] = &[
+    "and", "are", "as", "can", "does", "for", "if", "in", "is", "may", "must", "of", "on",
+    "option", "or", "to", "was", "when", "will", "with",
+];
+
+/// Whether `value`, a bare word after `flag`, stands for a value or is
+/// other text: punctuation alone, which is shell syntax or a mask
+/// (`--password | --user)`, `--password ***`); a template's or a usage
+/// text's slot (`{{ pw }}`, `{pw}`, `<password>`); the flag's own name in
+/// upper case, as usage text spells its argument (`--db-password
+/// PASSWORD`); or one of [`PROSE_WORDS`].
+fn stands_for_a_value(flag: &str, value: &str) -> bool {
+    let word = value.trim_end_matches([']', ')', ',', '.', ';', ':', '"', '\'']);
+    let is_own_name = || {
+        let word = word.replace('_', "-");
+        let name = flag.to_ascii_uppercase().replace('_', "-");
+        word == "PASS"
+            || name
+                .strip_suffix(&word)
+                .is_some_and(|rest| rest.ends_with('-'))
+    };
+    value.bytes().all(|b| b"|&;<>()#:=*".contains(&b))
+        || value.starts_with("{{")
+        || (word.starts_with('<') && word.ends_with('>'))
+        || (word.starts_with('{') && word.ends_with('}'))
+        || is_own_name()
+        || PROSE_WORDS.contains(&word)
+}
+
+/// A password hash with a `$id$` prefix and nothing else.
+static WHOLE_PREFIXED_HASH: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(&format!("^{}$", *PREFIXED_HASH)).expect("the whole hash pattern compiles")
+});
+
+/// The kickstart `user` pattern ([`KICKSTART_USER_HASH`]), compiled.
+static KICKSTART_USER_HASH_RE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(&KICKSTART_USER_HASH).expect("the kickstart user pattern compiles")
+});
+
+/// Whether the flag argument at `value` is a password hash that is its own
+/// pattern's to judge, so the finding names a hash and the quotes around it
+/// stay: one with a `$id$` prefix, or the one that the kickstart `user`
+/// pattern finds on a line with `--iscrypted`, which it replaces or, in a
+/// comment, leaves.
+fn is_left_to_a_hash_pattern(content: &str, value: Range<usize>) -> bool {
+    let unquoted = content[value.clone()].trim_start_matches(['"', '\'']);
+    // Kickstart's hash ends at a quote or a comment.
+    let hash = unquoted.split(['"', '\'', '#']).next().unwrap_or(unquoted);
+    if !is_password_hash(hash) {
+        return false;
+    }
+    if hash.starts_with('$') {
+        return hash.len() == unquoted.trim_end_matches(['"', '\'']).len()
+            && WHOLE_PREFIXED_HASH.is_match(hash);
+    }
+    let start = content[..value.start].rfind('\n').map_or(0, |at| at + 1);
+    let line = &content[start..];
+    let line = line.split('\n').next().unwrap_or(line);
+    KICKSTART_USER_HASH_RE.captures(line).is_some_and(|caps| {
+        caps.name(SECRET_GROUP)
+            .is_some_and(|secret| value.contains(&(start + secret.start())))
+            && kickstart_line(line)
+                .args
+                .iter()
+                .any(|arg| arg == "--iscrypted")
     })
 }
 
@@ -952,6 +1116,12 @@ fn is_crypted_kickstart_password(content: &str, caps: &Captures<'_>) -> bool {
     line.comment_start
         .is_none_or(|comment| secret.end() - whole.start() <= comment)
         && line.args.iter().any(|arg| arg == "--iscrypted")
+}
+
+/// The words of a shell command, near enough for one read to find its
+/// options: split and unquoted as [`kickstart_line`] does it.
+pub(super) fn shell_words(command: &str) -> Vec<String> {
+    kickstart_line(command).args
 }
 
 /// One kickstart line as [`kickstart_line`] reads it.
