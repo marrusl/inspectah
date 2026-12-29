@@ -642,13 +642,16 @@ fn is_unlisted_dependency(pkg: &PackageEntry) -> bool {
     }
 }
 
-/// Whether a package of the opened snapshot is included, or would be had
-/// no operator excluded it in an earlier session. A render names a
-/// dependency whose include differs from this, as one the operator chose,
-/// so a repo turned back on over a refined export names no dependency the
-/// scan left to dnf.
-fn included_when_scanned(disposition: &Disposition) -> bool {
-    disposition.is_included() || operator_excluded(disposition)
+/// The include a package of the opened snapshot is compared with. The view
+/// lists and a render names a dependency whose include differs from it, as
+/// one the operator chose. One an earlier session excluded counts as
+/// included, as the scan left it, so a repo turned back on over a refined
+/// export names no dependency the scan left to dnf; unless the operator
+/// included it in this session (`explicit`), when it is named.
+fn opened_include(pkg: &PackageEntry, explicit: &OperatorIncludes) -> bool {
+    pkg.disposition.is_included()
+        || (operator_excluded(&pkg.disposition)
+            && !explicit.contains(&canonical_package_id(&pkg.name, &pkg.arch)))
 }
 
 /// Every disposition a repo op can move: the packages, repo files and
@@ -2911,6 +2914,7 @@ impl RefineSession {
         // The lock check before an export is written (spec § 9.1).
         let projected = self.project_snapshot();
         check_locks(&projected).map_err(RefineError::LocksContradicted)?;
+        let explicit = self.packages_included_explicitly();
 
         Ok(ExportPlan {
             projected,
@@ -2924,7 +2928,7 @@ impl RefineSession {
                         .map(|p| {
                             (
                                 canonical_package_id(&p.name, &p.arch),
-                                included_when_scanned(&p.disposition),
+                                opened_include(p, &explicit),
                             )
                         })
                         .collect()
@@ -5201,6 +5205,7 @@ impl RefineSession {
             })
             .unwrap_or_default();
 
+        let explicit = self.packages_included_explicitly();
         let original_package_includes: HashMap<(&str, &str), bool> = self
             .original
             .rpm
@@ -5211,7 +5216,7 @@ impl RefineSession {
                     .map(|pkg| {
                         (
                             (pkg.name.as_str(), pkg.arch.as_str()),
-                            included_when_scanned(&pkg.disposition),
+                            opened_include(pkg, &explicit),
                         )
                     })
                     .collect()
@@ -5294,7 +5299,7 @@ impl RefineSession {
                 let unit_owners = named_unit_owners_with_parses(
                     &projected,
                     &verified,
-                    &self.packages_included_explicitly(),
+                    &explicit,
                     &self.repo_parses,
                 );
 
@@ -5503,7 +5508,7 @@ impl RefineSession {
         self.cached_render_context = Some(RenderContext {
             group_states,
             verified_uploads: verified,
-            operator_includes: self.packages_included_explicitly(),
+            operator_includes: explicit,
             excluded_repos: self.excluded_sections_at(&projected).into_iter().collect(),
         });
 
@@ -13199,5 +13204,104 @@ mod repo_restore_tests {
         second.apply(set_repo(false)).unwrap();
         second.apply(set_repo(true)).unwrap();
         assert_eq!(second.view().containerfile_preview, opened);
+    }
+    /// The Containerfile of the export `session` writes.
+    fn exported_containerfile(session: &RefineSession) -> String {
+        use std::io::Read;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("export.tar.gz");
+        session
+            .export_plan(session.generation())
+            .unwrap()
+            .render(&path)
+            .unwrap();
+        let file = std::fs::File::open(&path).unwrap();
+        let mut archive = tar::Archive::new(flate2::read::GzDecoder::new(file));
+        for entry in archive.entries().unwrap() {
+            let mut entry = entry.unwrap();
+            if entry.path().unwrap().ends_with("Containerfile") {
+                let mut text = String::new();
+                entry.read_to_string(&mut text).unwrap();
+                return text;
+            }
+        }
+        panic!("the export holds a Containerfile");
+    }
+
+    /// `pulled` is a dependency the scan leaves included and to dnf. One
+    /// session excludes it, by its own switch, its group's or its repo's,
+    /// and exports. Over that export, an include the operator makes of the
+    /// package or its group lists it and names it, in the preview and the
+    /// export, and the repo's switch alone never names it.
+    #[test]
+    fn an_operators_include_on_a_reopened_export_is_named() {
+        let mut snap = restore_snapshot();
+        let rpm = snap.rpm.as_mut().unwrap();
+        rpm.packages_added = vec![
+            pkg("leaf", REPO, Disposition::included()),
+            pkg("pulled", REPO, Disposition::included()),
+        ];
+        rpm.leaf_packages = Some(vec!["leaf.x86_64".into()]);
+        rpm.installed_groups = Some(vec![InstalledGroup {
+            name: "tools".into(),
+            members: vec!["pulled".into()],
+            // Not proved complete, so its members are named one by one.
+            ..Default::default()
+        }]);
+
+        let own = |include| set_pkg("pulled", include);
+        let cases: Vec<(&str, Vec<RefinementOp>, Vec<RefinementOp>, bool)> = vec![
+            ("its own switch", vec![own(false)], vec![own(true)], true),
+            (
+                "its group's switch",
+                vec![set_group(false)],
+                vec![set_group(true)],
+                true,
+            ),
+            (
+                "its own switch, the repo off",
+                vec![set_repo(false)],
+                vec![own(true), set_repo(true)],
+                true,
+            ),
+            (
+                "its own switch, then the repo off and on",
+                vec![own(false)],
+                vec![own(true), set_repo(false), set_repo(true)],
+                true,
+            ),
+            (
+                "the repo's switch alone",
+                vec![set_repo(false)],
+                vec![set_repo(true)],
+                false,
+            ),
+        ];
+        for (name, before, after, named) in cases {
+            let mut first = RefineSession::new(snap.clone());
+            for op in before {
+                first.apply(op).unwrap();
+            }
+            let mut session = RefineSession::new(first.snapshot_projected());
+            for op in after {
+                session.apply(op).unwrap();
+            }
+            let view = session.view();
+            let listed = view.packages.iter().any(|p| p.entry.name == "pulled");
+            assert_eq!(listed, named, "{name}: listed");
+            let line = "    pulled \\";
+            assert_eq!(
+                view.containerfile_preview.contains(line),
+                named,
+                "{name}: preview:\n{}",
+                view.containerfile_preview
+            );
+            let exported = exported_containerfile(&session);
+            assert_eq!(
+                exported.contains(line),
+                named,
+                "{name}: export:\n{exported}"
+            );
+        }
     }
 }

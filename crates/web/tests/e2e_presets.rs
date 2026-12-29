@@ -707,6 +707,15 @@ pub fn vendor_repo_hosts(on_every_host: bool) -> Vec<InspectionSnapshot> {
         .collect()
 }
 
+/// Two leaves of the `vendor` repo on every host, whose third host has no
+/// `vendor.repo`: the fleet carries the packages and leaves out the file.
+pub fn vendor_repo_file_missing_hosts() -> Vec<InspectionSnapshot> {
+    let mut hosts = vendor_repo_hosts(true);
+    let last = hosts.last_mut().expect("a host");
+    last.rpm.as_mut().expect("rpm").repo_files.clear();
+    hosts
+}
+
 /// The digest the fleet's unmanaged files ship, the same on every host.
 const SERVER_DIGEST: &str = "5f0c3c1a9b7e2d4f6a8c0e1b3d5f7a9c2e4b6d8f0a1c3e5b7d9f1a3c5e7b9d0f";
 const VAR_DIGEST: &str = "8e2a4c6e8a0c2e4a6c8e0a2c4e6a8c0e2a4c6e8a0c2e4a6c8e0a2c4e6a8c0e2a";

@@ -19,7 +19,9 @@ use std::sync::{Arc, Mutex};
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use http_body_util::BodyExt;
+use inspectah_core::defaults::reasons::DefaultReason;
 use inspectah_core::snapshot::InspectionSnapshot;
+use inspectah_core::types::Disposition;
 use inspectah_core::types::users::LocalUserDelivery;
 use inspectah_refine::session::RefineSession;
 use inspectah_refine::types::{ItemId, RefinementOp, TimelineEntry, ViewDirective};
@@ -1561,6 +1563,66 @@ async fn aggregate_vendor_repo_kept_with_members_excluded() {
         aggregate_view(&app).await,
         None,
     );
+}
+
+/// A fleet whose third host has no `vendor.repo`: the merge leaves the
+/// file out, so the repo is off with nothing remembered. The first include
+/// carries the file and moves no package's state or reason.
+#[tokio::test]
+async fn a_fleet_repo_file_missing_on_a_host_is_carried_by_the_first_include() {
+    let mut hosts = e2e_presets::vendor_repo_file_missing_hosts();
+    // A package from the repo on two hosts, so one row has a default
+    // reason.
+    for host in &mut hosts[..2] {
+        let rpm = host.rpm.as_mut().expect("rpm");
+        let mut partial = rpm.packages_added[0].clone();
+        partial.name = "vendor-partial".into();
+        rpm.packages_added.push(partial);
+        rpm.leaf_packages
+            .as_mut()
+            .expect("leaves")
+            .push("vendor-partial.x86_64".into());
+    }
+    let state = Arc::new(AppState {
+        session: Arc::new(Mutex::new(RefineSession::new(fleet(hosts)))),
+    });
+    let app = inspectah_web::router(state.clone(), "http://localhost:8642")
+        .layer(axum::middleware::map_request(with_loopback_host));
+    let read = || {
+        let session = state.session.lock().unwrap();
+        let rpm = session.snapshot_projected().rpm.expect("rpm");
+        let packages: Vec<_> = rpm
+            .packages_added
+            .iter()
+            .map(|p| (p.name.clone(), p.disposition.clone()))
+            .collect();
+        (
+            session.repo_state("vendor"),
+            rpm.repo_files[0].disposition.clone(),
+            packages,
+        )
+    };
+
+    let (state_before, file, packages) = read();
+    assert!(
+        state_before.kept && !state_before.carried(),
+        "{state_before:?}"
+    );
+    assert!(!file.is_included(), "{file:?}");
+    let default_of = |name: &str| {
+        let (_, disposition) = packages.iter().find(|(n, _)| n == name).expect("a row");
+        disposition.clone()
+    };
+    assert_eq!(
+        default_of("vendor-partial"),
+        Disposition::decided(false, Some(DefaultReason::NotOnEveryHost))
+    );
+
+    op(&app, set_include(repo("vendor"), true)).await;
+    let (state_after, file, after) = read();
+    assert!(state_after.carried(), "{state_after:?}");
+    assert!(file.is_included(), "{file:?}");
+    assert_eq!(after, packages, "no package moved");
 }
 
 /// The fleet's `vendor` repo excluded in refine while its two packages,

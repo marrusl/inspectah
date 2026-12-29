@@ -849,8 +849,8 @@ fn with_tuning_group(exec: MockExecutor) -> MockExecutor {
 /// The refine export after the operator includes `dmidecode`, so the
 /// `vendor` toggle has a member, then excludes `vendor` and the config
 /// entry that would still stage `vendor.repo`, then includes `item_id`.
-/// Asserts `tuned` is held before that last step, and listed as included
-/// after it.
+/// Asserts `tuned` is held before that last step, listed as included after
+/// it, and exported the same once `tools` is turned off and on.
 fn include_after_losing_vendor(snapshot: InspectionSnapshot, item_id: ItemId) -> Surfaces {
     let via = format!("{item_id:?}");
     let mut session = RefineSession::new(as_scanned(snapshot));
@@ -878,7 +878,16 @@ fn include_after_losing_vendor(snapshot: InspectionSnapshot, item_id: ItemId) ->
         .find(|p| p.entry.name == "tuned")
         .unwrap_or_else(|| panic!("{via}: tuned is in the package list"));
     assert!(shown.entry.disposition.is_included(), "{via}: {shown:?}");
-    surfaces_of(&session)
+    let included = surfaces_of(&session);
+    // The include outlasts `tuned`'s own repo turned off and on again.
+    set_repo(&mut session, "tools", false);
+    set_repo(&mut session, "tools", true);
+    assert_eq!(
+        surfaces_of(&session).containerfile,
+        included.containerfile,
+        "{via}: tools off and on"
+    );
+    included
 }
 
 /// `tuned`, from the enabled custom repo `tools`, owns the enabled
