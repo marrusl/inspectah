@@ -1,240 +1,268 @@
-# Scheduled Tasks: Lead with the Cron-to-Timer Choice
+# Scheduled Tasks: Say What the Image Does with Each Task
 
 | Field | Value |
 |---|---|
 | Date | 2026-12-29 |
-| Status | Proposed. One question is open (§ 9). |
+| Status | Proposed. The parts in § 5 wait for a real-host test. |
 | Release | 0.9.1-beta.5 (Mark Russell, 2026-12-29) |
-| Decision it implements | Scheduled Tasks is a decision surface that leads with the cron-to-timer choice, not a reference listing (Mark Russell, 2026-11-18). |
-| Scope | The single-host refine page, the fields it needs, and "Exclude all" for this section. The fleet page and the HTML report are out of scope. |
-| Evidence | **Read:** code at `aaa94833f`. **Seen:** saved scans and exports of RHEL 9, RHEL 10 and Fedora 44 hosts from 2026-12-21 (schema 42), and two earlier image build logs. **Inferred** claims are marked. The page was not opened in a browser. |
+| Decision it implements | inspectah does not convert cron jobs to systemd timers, by default or on request. The jobs stay in cron (Mark Russell, 2026-12-29). |
+| Scope | The single-host refine page, carrying personal crontabs, and removing the conversion everywhere. The layout of the fleet page and of the HTML report is out of scope. |
+| Evidence | **Measured:** images built from RHEL 9 and RHEL 10 hosts, booted as containers. **Read:** code at `7e5ccdf80`. **Seen:** the RHEL 10 fixture `testdata/fixtures/gate-b/rhel10-single.json`. **Inferred** claims are marked. The page was not opened in a browser. |
 
-## 1. Problem
+## 1. What the page is for
 
-The page is one flat list: cron files, timers, at jobs, then the timers made from cron (`project_ref_scheduled_tasks`). On the RHEL 10 scan that is 28 rows: 6 cron files, 17 timers (15 from packages), 1 at job and 4 generated timers. The four checkboxes come last, about 20 rows from the cron files they belong to, and no row says what the image will do.
+The page answers one question for each task on this host: **what happens to it in the image?** Today it is a flat list of cron files, timers and at jobs, more than half of them from packages, and no row answers that.
+
+**Why there is no conversion.** Cron is installed and running in the built image, so a cron file copied there already works: it ran every valid job tested, as the right user. A timer made from the same file ran the job a second time, always as root.
+
+**What the operator can decide.** A cron file under `/etc` has its include switch in Configuration Files, and a timer has its rows there and in Systemd units. This page links to them and does not repeat them. The exception is a **personal crontab** (`/var/spool/cron/<user>`), which has no row anywhere else, so its switch is here.
 
 ## 2. The page
 
-Text mock-up with the RHEL 10 rows, using the default recommended in § 9, after the operator checked `backup-daily`. `[>]` expands the row.
+The RHEL 10 fixture's rows. `[on]` is a switch, `->` is a link.
 
 ```
 Scheduled Tasks                                                            h2
-Choose which of this host's cron jobs become systemd timers in the image,
-and see what happens to its other scheduled tasks.
+What happens to this host's scheduled tasks in the image. Cron jobs stay in
+cron. To leave out a cron file, exclude it in Configuration Files.
 
 CRON JOBS                                                                  h3
-This image has cron, so cron runs the cron files copied to it.
-
-/etc/cron.d/backup-daily                       See in Configuration Files
-Copied to the image, where cron runs it.
-  [x] Convert to a timer   0 2 * * *   /usr/local/bin/backup.sh >> /v...  [>]
-      (Runs twice) Cron and cron-backup-daily.timer both run this job.
-      Leave out the cron file, or clear this box.
-      [Leave out the cron file]
-
-/etc/crontab                                   See in Configuration Files
-Copied to the image, where cron runs it.
-  [ ] Convert to a timer   30 2 * * *  /usr/bin/logrotate /etc/logrot...  [>]
-      Not converted. Cron runs this job.
-
-/etc/cron.daily/cleanup.sh                     See in Configuration Files
-Copied to the image, where cron runs it.
-  [ ] Convert to a timer   @daily      /etc/cron.daily/cleanup.sh         [>]
-      Not converted. Cron runs this job.
-
-/var/spool/cron/appuser
-Not copied. User crontabs are not carried to the image.
-  [x] Convert to a timer   */15 * * * *  /opt/myapp/scripts/health-ch...  [>]
-      Becomes cron-appuser.timer.
+/etc/cron.d/backup-daily                          -> Configuration Files
+  Copied to the image, where cron runs it as it does on this host.
+    0 2 * * *      root      /usr/local/bin/backup.sh >> /var/log/...
+/etc/crontab                                      -> Configuration Files
+  Copied to the image, where cron runs it as it does on this host.
+    30 2 * * *     root      /usr/bin/logrotate /etc/logrotate.conf
+/etc/cron.daily/cleanup.sh             daily      -> Configuration Files
+  Copied to the image, where cron runs it as it does on this host.
+/var/spool/cron/appuser                                             [on]
+  Written to the image as /etc/cron.d/crontab-appuser.
+  Runs as appuser. That user is created when the machine is provisioned,
+  and cron skips these jobs until then.           -> Users & Groups
+    */15 * * * *   appuser   /opt/myapp/scripts/health-check.sh
 
 AT JOBS                                                                    h3
-touch /tmp/driftify-at-probe     queued by admin                          [>]
-      (Manual step) Not carried. If the image still needs this job, write a
-      systemd timer for it. The Containerfile lists the command in a FIXME.
+touch /tmp/driftify-at-probe           queued by opsadmin
+  (Not carried) If the image still needs this job, add it to cron or write
+  a systemd timer. The Containerfile lists the command in a FIXME.
 
 LOCAL TIMERS                                                               h3
-driftify-backup.timer   *-*-* 03:00:00         See in Configuration Files [>]
-      Copied to the image, not enabled. It was not enabled on this host.
-myapp-report.timer      daily                  See in Configuration Files [>]
-      Copied to the image and enabled.            See in Systemd units
+myapp-report.timer                     daily      -> Configuration Files
+  Copied to the image and enabled.                -> Systemd units
+driftify-backup.timer                  03:00      -> Configuration Files
+  Copied to the image, not enabled. It was not enabled on this host.
 
 > From packages  17                                             h3, collapsed
 ```
 
-### 2.1 Groups
+**Groups,** in this order. A group with no rows is not shown.
 
-In this order. A group with no rows is not shown.
+| Group (subsection id) | Holds |
+|---|---|
+| Cron jobs (`cron`) | Every cron file and personal crontab that is not in "From packages" |
+| At jobs (`at`) | At jobs |
+| Local timers (`local_timers`) | Timers whose `source` is `local` |
+| From packages (`from_packages`) | Timers whose `source` is `vendor`, and package-owned cron files with no Configuration Files row (`0hourly`, `0anacron`, an unedited `crontab`). Collapsed, with a count. |
 
-| Group (subsection id) | Holds | Open |
-|---|---|---|
-| Cron jobs (`cron`) | Every cron file not in "From packages", each with its jobs under it | Yes |
-| At jobs (`at`) | At jobs | Yes |
-| Local timers (`local_timers`) | Timers whose `source` is `local` | Yes |
-| From packages (`from_packages`) | Timers whose `source` is `vendor`, and cron files a package owns that have no job and no Configuration Files row (`0hourly`, `0anacron`, an untouched `crontab`) | **Collapsed**, with a count |
-
-### 2.2 A cron file and its jobs are one block
-
-The file line says what happens to the file. Each job in it is a nested line with its own checkbox. A file with one job uses the same two lines, so there is one layout to learn.
-
-- **Several jobs in one file:** one nested line per job, each converted on its own.
-- **A job that could not be converted:** the job keeps its place and says what to do (§ 3.2).
-- **A cron file excluded in Configuration Files:** the block stays and the file line says so. Its jobs can still become timers, which is how a job moves from cron to a timer.
-- **Stock cron files:** "From packages". A package-owned file the host changed has a Configuration Files row, so it stays in Cron jobs.
-
-The checkbox carries the visible words "Convert to a timer". Today it is a bare box beside a unit name. Expanding a job shows the generated timer and service text, so the operator can check the conversion before exporting.
+**Job lines** show the schedule, user and command as the file has them. A file with more than five shows five and a "Show N more" button. A script directory row shows its period instead.
 
 ## 3. What each row says
 
-(Label) is a compact outline PatternFly `Label`, orange, used only where the operator has something to do. Everything else is plain text.
+(Label) is a compact outline PatternFly `Label`. "Not carried" is grey, as in Systemd units (`unitOutcome.ts`). The other two are orange, because the operator has something to fix. Everything else is plain text.
 
-### 3.1 Cron file
+### 3.1 Cron files and personal crontabs
 
-| Case | Text |
-|---|---|
-| Copied, image has cron | Copied to the image, where cron runs it. |
-| Copied, image has no cron | Copied to the image, but nothing runs it there. Only a timer runs its jobs. |
-| Excluded | Not copied. It is excluded in Configuration Files. |
-| User crontab | Not copied. User crontabs are not carried to the image. |
-| Package-owned, no job offered (added to the line above) | A package owns this file, so its jobs are not offered as timers. |
-| No job in a file no package owns (added) | No job was found in this file. |
-
-### 3.2 Cron job
-
-The first match wins. A generated unit the export declines keeps the server's existing declined text, ahead of this table.
+The first match wins.
 
 | Case | Text |
 |---|---|
-| Unchecked, cron runs the file | Not converted. Cron runs this job. |
-| Unchecked, otherwise | Not converted. Nothing runs this job in the image. |
-| No command found | (Manual step) No command was found for this job, so `{unit}` does nothing. Set `ExecStart=` in `{service_file}` after you export. |
-| Schedule not converted | (Manual step) The schedule `{cron_expr}` could not be converted, so `{unit}` runs daily at 02:00. Correct `OnCalendar=` in `{timer_file}` after you export. |
-| Its script is excluded | (Will fail) `{unit}` runs `{path}`, which is excluded in Configuration Files. Include that file, or clear this box. |
-| Cron also runs it, from `cron.d` or `crontab`, every job in the file is checked | (Runs twice) Cron and `{unit}` both run this job. Leave out the cron file, or clear this box. |
-| Cron also runs it, but other jobs in the file are unchecked | (Runs twice) Cron and `{unit}` both run this job. Clear this box, or convert every job in the file and leave the file out. |
-| Cron also runs it, from `cron.hourly` to `cron.monthly` | (Runs twice) Cron and `{unit}` both run this script. Clear this box. |
-| `@reboot` | Becomes `{unit}`, which runs once at every boot. |
-| Converted | Becomes `{unit}`. |
+| Cron file left out or withheld | Left out. See its row in Configuration Files. |
+| Cron file the scan did not collect | (Not carried) The scan could not collect this file. |
+| Personal crontab switched off | Left out. Turn this on to carry its jobs. |
+| Personal crontab that cannot be carried | (Not carried) plus one reason from § 4 |
+| Copied, but `cronie` is not in the image | (Nothing runs it) It is copied, but the image does not install `cronie`. |
+| Copied, but `crond.service` is disabled or masked | (Nothing runs it) It is copied, but `crond.service` is not enabled in the image. |
+| Cron file, copied | Copied to the image, where cron runs it as it does on this host. |
+| Personal crontab, written | Written to the image as `{path}`. |
 
-"Leave out the cron file" is a secondary small button. It sends the existing `SetInclude` on that file's `Config` item with `include: false`, so Configuration Files shows the same decision and Undo reverses it. It is not offered for a script directory, because the timer runs that script.
+A "Nothing runs it" row links to the `cronie` row in Packages or the `crond.service` row in Systemd units, when there is one.
 
-### 3.3 Other rows
+**The job's user.** Cron skips a job whose user does not exist, and by default the export creates local users at provisioning, not in the image. A row that cron runs gets one more line for each local user its jobs name, in `cron.d` files as well as personal crontabs:
+
+| Local user | Text |
+|---|---|
+| Created at provisioning | Runs as `{user}`. That user is created when the machine is provisioned, and cron skips these jobs until then. |
+| Created in the image | No line. |
+| Left out in Users & Groups | (Needs a user) Runs as `{user}`, which is left out in Users & Groups, so cron skips these jobs. |
+
+### 3.2 Other rows
 
 | Row | Text |
 |---|---|
-| At job | (Manual step) Not carried. If the image still needs this job, write a systemd timer for it. The Containerfile lists the command in a FIXME. |
+| At job | (Not carried) If the image still needs this job, add it to cron or write a systemd timer. The Containerfile lists the command in a FIXME. |
 | Local timer, enabled | Copied to the image and enabled. |
 | Local timer, not enabled on the host | Copied to the image, not enabled. It was not enabled on this host. |
 | Local timer, unit row excluded | Copied to the image, not enabled. It is excluded in Systemd units. |
-| Local timer, file excluded | Not copied. Its file is excluded in Configuration Files. |
-| From packages (one line for the group, not per row) | These come with packages, so the image has each one whose package it has. Nothing to choose here. |
+| Local timer, file left out | Left out. See its row in Configuration Files. |
+| From packages, one line for the group | These come with packages. The image has each one whose package it has. |
 
-The line under the Cron jobs heading is one of two: "This image has cron, so cron runs the cron files copied to it." or "This image has no cron, so a job runs there only if it becomes a timer."
+**Files cron ignores.** crond skips some names in `/etc/cron.d`, such as `*.rpmsave`. The collector stops listing them as cron files. They keep their Configuration Files row. A script in `cron.daily` that is not executable gets no text of its own: it is copied with its mode, so it is skipped in the image as it is on the host.
 
-## 4. Does cron run in the image?
+## 4. Carrying personal crontabs
 
-**What the evidence shows for RHEL.** The base package lists in the RHEL 9 and RHEL 10 scans have no `cronie`, but both exported Containerfiles install it. Two saved build logs (RHEL 9, 2026-12-07; RHEL 10, 2026-12-14) show the build enabling `crond.service`, copying `/etc`, and enabling the timers converted from the same cron files. What is not measured is a booted image running a job.
+`/var/spool/cron/appuser` becomes `/etc/cron.d/crontab-appuser`, included by default.
 
-**This is a product bug, not a wording question.** If crond runs those files, every converted `cron.d`, `crontab` and `cron.daily` job runs twice in a default RHEL export: `backup-daily` at 02:00 from cron and at 02:00 from its timer. User crontabs are not copied, so they run once.
+- **Rewrite:** the user's name goes after the schedule (five fields, or one `@` word) on each job line. Variables, comments and blank lines stay as they are. The first line is `# From /var/spool/cron/appuser`.
+- **Mode:** `root:root`, `0600`. The original is private to its user, and a world-readable copy would expose it.
+- **Secrets:** the content goes through the same redaction as a configuration file, and the secrets list names the source path.
+- **All or nothing:** the file is written whole or not carried.
 
-**Handling.** The server works out `cron_in_image` for the export as it stands: `cronie` is in the base or among the packages the export may install, and the export does not leave `crond.service` disabled or masked.
+| Reason | Text after "Not carried" |
+|---|---|
+| `unreadable` | The scan could not read this crontab. |
+| `line_not_understood` | Line {line} could not be read as a job. Add these jobs to a file in `/etc/cron.d`, with `{user}` after each schedule. |
+| `name_taken` | This host already has `{path}`. Add these jobs to it, with `{user}` after each schedule. |
+| `hosts_differ` (fleet only) | The hosts have different crontabs for `{user}`. |
 
-- **The check confirms cron runs:** build the page as designed. With the default in § 9, a job runs twice only if the operator checks its box and leaves the file in, and the row then says so.
-- **The check finds cron does not run:** `cron_in_image` is false for that case. The "has cron" and "Runs twice" texts and the button never appear, and jobs start checked as today. Layout, groups and fields do not change. The Fedora 44 scan is already this case: neither the host nor its base has `cronie`.
+**Containerfile.** A carried crontab adds nothing: the file arrives with the existing `COPY` of `/etc`. One that is not carried gets one line under Scheduled Tasks, so that someone who never opens refine sees it: `# FIXME: the crontab of appuser is not carried: line 4 could not be read as a job`. One the operator switched off gets no line. The local timer comments and the at job FIXME stay, with "Convert to systemd timers or cron" changed to "Add to cron or write a systemd timer".
 
-## 5. Conversion defects this page would hide
+## 5. What depends on the real-host test
 
-Found while reading the converter (`crates/collect/src/inspectors/scheduled.rs`). "Becomes `{unit}`" is only honest once the first three are fixed, so they should land before the page.
+Everything that can change with the result is here.
 
-1. **Several jobs in one file: only the last is exported.** Every job in a file gets the same unit name (`cron-<file>`), and the last write wins (`configtree.rs`, rule 5). The others are lost without a message. *Fix:* a unique name per job (`cron-backup-daily`, `cron-backup-daily-2`), unique across sources too.
-2. **The job's user is dropped.** The generated service has no `User=`, so `appuser`'s crontab job runs as root in the image. *Fix:* record the user and write `User=`.
-3. **The command is not run by a shell.** `ExecStart=/usr/local/bin/backup.sh >> /var/log/myapp/backup.log 2>&1` passes `>>` and `2>&1` to the script as arguments. Two of the four RHEL 10 jobs have this. `PATH=` and `SHELL=` lines in the cron file are dropped too. *Fix:* run it through the shell, carry those variables, and escape `%` and `$` for systemd.
-4. **Inferred, needs a check:** `*/15` becomes `OnCalendar=*-*-* *:*/15:00`, which systemd may reject; the usual form has a start value, as in `*:00/15`. Run `systemd-analyze calendar` on it during the real-host check.
+| The test must show | If it does not |
+|---|---|
+| A rewritten file runs each job as its user, with the same `HOME`, shell and variables, at mode `0600` and with SELinux enforcing | § 4 is not built. Every personal crontab is "Not carried" with the text below, its switch is not drawn, and the Containerfile line is `# FIXME: the crontab of appuser is not carried`. |
+| A job whose user is created after crond has started begins to run without a restart | "and cron skips these jobs until then" becomes "and cron skips these jobs until then. Restart `crond.service` after the user is created." |
 
-If 2 or 3 slips, the converted row must carry one of these instead of "Becomes `{unit}`.":
-
-- (Manual step) This job ran as `{user}`, but `{unit}` runs it as root. Add `User={user}` to `{service_file}` after you export.
-- (Manual step) This command needs a shell, and `{unit}` runs it without one. Change `ExecStart=` in `{service_file}` after you export.
-
-Defect 1 has no fallback text: without unique names the jobs have no separate checkboxes.
+**Fallback text:** (Not carried) Personal crontabs do not reach the image. To keep these jobs, add a file to `/etc/cron.d` with `{user}` after the schedule on each job line.
 
 ## 6. Existing behavior
 
-| Behavior | After this change |
+| Behavior | On this page |
 |---|---|
-| Checkbox | Same `SetInclude { GeneratedTimer }`, pending guard and failure message. |
-| Undo, redo | Unchanged. No new op. |
-| Sidebar count | Same rule: the number of checkboxes. 4 on the RHEL scans, 3 on Fedora. |
-| Section search | None on this page today, and none added. `/` still does nothing visible here. |
-| Global search | Every row stays searchable, labelled with its group. A cron file's title becomes its full path. A result in "From packages" opens the group in the same render, as `MachineStateGroup` does, because `App` opens only `attention-group-` ancestors. |
-| Deep links | `#scheduled_tasks` and all row ids (`cron:`, `timer:`, `at:`, `generated:`) are unchanged. |
-| Exclude all | **Changed.** It stops sending `CronJob` exclusions and clears only the checkboxes. Today it also excludes each cron job, and the row then says "include the cron job to carry this unit", but the single-host page has no control that does that, so only Undo recovers. Cron files are still copied either way; Configuration Files owns them. |
+| Place in the sidebar | Unchanged: Services & Scheduling. |
+| Sidebar count | Same rule, the number of switches: one per personal crontab that can be carried, 1 on the RHEL 10 fixture. With none it is 0, which marks the section as needing no decision. |
+| Exclude all | Switches off the personal crontabs and nothing else. With none, the menu is not offered, by the existing `batch_exclude_targets` rule. |
+| Undo, redo | The switch sends `SetInclude` on `CronJob`, through `usePendingGuard`. The op is refused for any path that is not a personal crontab. |
+| Global search | Every row, by path, user, schedule or command. A result in "From packages" opens the group in the same render, as `MachineStateGroup` does. |
+| Deep links | `#scheduled_tasks` and the `cron:`, `timer:`, `timer-instance:` and `at:` row ids are unchanged. |
+| Links out | "Configuration Files" opens and focuses that file's row (`navigateToConfig`). No link when there is no row. |
+| Empty page | The existing empty state. With only package rows, the intro and the collapsed group. |
 
-**Links out.** "See in Configuration Files" opens and focuses that file's row, through the page's existing `navigateToConfig`. A file with no row there has no link. The timer's link to Systemd units stays, where the unit has a row.
+## 7. Keyboard, screen reader and layout
 
-## 7. Small cases
+- **On opening the section,** focus goes to the `h2` (add `scheduled_tasks` to `HEADING_FOCUS_SECTIONS`).
+- **Tab order** is reading order: each row's switch, links, then "Show N more". Rows are `tabIndex={-1}`, for reveal only. Collapsed rows are `hidden`.
+- **Headings and lists:** `h2`, then one `h3` per group. Each group is a list named by its heading, and each file's jobs are a list named "Jobs in {path}". "From packages" is an `h3` holding a button with `aria-expanded` and `aria-controls`.
+- **Switch:** `DispositionControl`, named "Carry {path}" and described by the row's outcome text. Links name their row, for example "/etc/crontab in Configuration Files". DOM ids come from row indexes, not host text.
+- **After a change,** one polite live region says the new outcome with its path. Nothing is announced on load.
+- **Focus after the switch's request settles** goes back to the switch, but only if no other element took focus while the request ran. `RepoBar` already works this way.
+- **The same rule for two existing groups.** `NotCarriedGroup` checks only where focus is when the request settles, and `MachineStateGroup` does not check at all, so either can take focus from an operator who has moved on. Fix both with this page: any focus elsewhere while the request runs cancels the return, and in `NotCarriedGroup` also the move to the next row.
+- **After "Show N more",** focus goes to the first newly shown job line.
+- **Narrow desktop widths:** commands wrap and are never cut off; the mock-up shortens one to fit. Links wrap under the path.
+- **PatternFly:** `Content`, `Label`, `Button`, `Switch`, and the existing `inspectah-context-*` classes. No new tokens.
 
-| Case | Page |
+## 8. Data the page needs
+
+`/api/snapshot/sections` is fetched once, and `/api/view` comes back after every op, so anything an op can change goes in the view.
+
+| Where | Field |
 |---|---|
-| No cron jobs | No Cron jobs group. Intro: "This host has no cron jobs to convert. This page shows what happens to its other scheduled tasks." |
-| Only package timers | That intro, and "From packages", still collapsed. |
-| Only an at job | That intro, At jobs, and "From packages" if it has rows. |
-| Nothing at all | The existing empty state. |
+| Snapshot, `CronJob` (schema bump) | `jobs[]`: `schedule`, `user`, `command`, redacted. For a personal crontab also `user` and the redacted `content`, or a typed reason it cannot be carried. |
+| Sections, `scheduled_tasks` | The four subsections of § 2, ids only. Cron rows add `jobs`, `period`, `config_path` when a config row exists. |
+| View, `cron_files[]` | `path`, `outcome` (one kind per row of § 3.1, with its `path`, `line` or `user` fields) and `users[]` (`name`, `provisioned` or `left_out`). A personal crontab adds `disposition`, `level`, `advisories`. |
+| View, `local_timers[]` | Row id and `outcome`: `enabled`, `not_enabled_on_host`, `unit_excluded`, `left_out`. |
 
-## 8. Keyboard, screen reader and layout
+The server works out each outcome from the export as it stands: the stager's writes, `export_installs` and the base package list for `cronie`, the unit plan for `crond.service`, and the user rows with their delivery. Outcomes are tagged enums in `crates/core`, with their sentences in both copies of `en.json`. The intro, group names and group line go in `sectionText.ts`.
 
-- **On opening the section,** focus goes to the `h2` (add `scheduled_tasks` to `HEADING_FOCUS_SECTIONS`), so a screen reader reads the name and then the intro.
-- **Tab order** is reading order: file link, then per job the checkbox, "Leave out the cron file" if shown, and expand. Rows stay `tabIndex={-1}`, for reveal only. Collapsed rows are `hidden` and out of the order.
-- **Headings:** `h2`, then one `h3` per group. "From packages" is an `h3` holding a button with `aria-expanded` and `aria-controls`.
-- **Lists:** each group is a list named by its heading. A cron file is a list item holding a list named "Jobs in /etc/cron.d/backup-daily".
-- **Checkbox name:** "Convert to a timer: 0 2 * * *, /usr/local/bin/backup.sh, from /etc/cron.d/backup-daily". `aria-describedby` points to the outcome text. The expand button and the links name their row too. DOM ids come from row indexes, never host text.
-- **After a change,** one polite live region in the section says the new outcome, for example "Runs twice. Cron and cron-backup-daily.timer both run this job." Nothing is announced on load.
-- **Focus after "Leave out the cron file":** the button goes away, so focus moves to that job's checkbox.
-- **Narrow desktop widths:** schedule and command wrap under the checkbox label, and the link wraps under the path. Commands wrap and are not cut off; the mock-up shortens them only to fit.
-- **PatternFly:** `Content`, `Label`, `Button`, `HelperText`, and the existing `inspectah-context-*` and `inspectah-unit-note` classes. No new tokens.
+## 9. Removing the conversion
 
-## 9. Open question: which runner is the default?
+Found by searching the tree for the types, fields, ops, reason, comments and generated names. Paths are under `crates/` unless they start elsewhere.
 
-When cron runs in the image, should a job in a copied cron file start **unconverted**?
+### 9.1 What goes
 
-**Recommendation: yes.** The job runs once, as the same user, through the same shell, and the operator opts in to a timer. User crontabs, and every job in an image without cron, still start checked, because otherwise nothing would run them.
+**collect**
+- `src/inspectors/scheduled.rs`: `cron_to_on_calendar` and its helpers, `make_timer_service`, `make_reboot_advisory`, `period_schedule`, and every push to `generated_timer_units`. `parse_cron_entries` stays, filling `jobs`.
+- `tests/scheduled_test.rs`
 
-**Strongest case against:** it converts fewer jobs by default, and timers are the usual direction for image-based hosts. The alternative is to keep converting by default and have the export leave out a cron file once all its jobs are converted. That needs a new "left out because it was converted" state in Configuration Files, does not work for `cron.daily` scripts (the timer needs the file), and makes the defects in § 5 the default result. If the real-host check shows cron does not run, the question goes away.
+**core**
+- `src/types/scheduled.rs`: `GeneratedTimerUnit`, `ScheduledTaskSection::generated_timer_units`
+- `src/defaults/reasons.rs`, `src/defaults/rules.rs`, `src/catalog/en.json`, `src/catalog/tests.rs`: `CronJobExcluded` and its catalog entry
+- `src/aggregate/facts.rs`, `src/aggregate/merge.rs`: `RowKind::GeneratedTimer` and the merge
+- `tests/aggregate_merge_test.rs`, `tests/disposition_test.rs`
 
-## 10. Data the page needs
+**pipeline**
+- `src/defaults/reconcile.rs` (the whole file), `src/defaults/mod.rs`, `src/defaults/fleet.rs`, `src/orchestrate.rs`: `exclude_timers_of_excluded_cron_jobs`
+- `src/render/configtree.rs`: `StagedFileKind::GeneratedUnit`, the cron half of `generated_unit_groups`, and the rule for two cron units of one name
+- `src/render/unit_plan.rs`: `GeneratedSource::Cron`, `UnitPlan::scheduled`, the cron half of `plan_generated`
+- `src/render/containerfile.rs`: the section's `COPY config/etc/systemd/system/`, "Converted from cron", the `@reboot` comment, the enables, `refused_generated_name_fixme`
+- `src/render/audit.rs`: generated units in the timer count, the `@reboot` warning
+- `src/render/report.rs`, `src/render/report_data.rs`, `templates/report/scheduled.html`: the Generated Timer Units table, its rows and its share of the count
+- `src/render/secrets.rs`, `src/redaction/engine.rs`: the `generated:` path prefix and the scan of generated unit text. The command scan moves to `jobs`.
+- `src/render/mod.rs`, `src/render/tarball.rs`, `src/render/ownership.rs`: the field inventory, tests and a comment
+- `tests/`: `configtree_single_source_test.rs`, `decide_fleet_test.rs`, `instruction_injection_test.rs`, `no_guard_invariant_test.rs`, `redaction_2c_surfaces_test.rs`, `redaction_vendor_tokens_test.rs`, `smoke_render_2c.rs`, `unit_plan_test.rs`
 
-`/api/snapshot/sections` is fetched once, while `/api/view` comes back after every op. Anything an op can change therefore goes in the view.
+**refine**
+- `src/types.rs`: `ItemId::GeneratedTimer`
+- `src/session.rs`: `validate_generated_timer`, the op's apply arm, the cron job's cascade to its units, the reconcile call. `validate_cron_job` changes to accept personal crontabs only.
+- `src/projection/types.rs`, `decisions.rs`, `reference.rs`: `GeneratedTimerView`, the scheduled variant of `GeneratedRowView`, `ScheduledSource::GeneratedTimer`, and the views and rows built from them
+- `tests/`: `autosave_test.rs`, `serde_test.rs`, `session_test.rs`
 
-| Where | Field | Source |
-|---|---|---|
-| Snapshot, `GeneratedTimerUnit` | `user` | New; the collector drops it today (§ 5). Schema bump. |
-| Sections, `scheduled_tasks` | Rows in the four subsections of § 2.1, ids only | Rearranged. Uses `source`, `rpm_owned` and the config rows, all in the snapshot. |
-| Sections, job row | `cron_file` (path), `command`, `cron_expr`; `detail` is the unit text | In the snapshot. |
-| Sections, cron file and local timer rows | `config_path` when a config row exists; `rpm_owned` on cron files | In the snapshot. |
-| View | `cron_in_image: bool` | New, computed from `export_installs`, the base package list and the unit plan. |
-| View, `cron_files[]` | `path`, `outcome`: `runs`, `inert`, `excluded`, `user_crontab` | New, computed. |
-| View, `generated_timers[]` | `outcome`, one kind per row of § 3.2, with its `unit`, `cron_expr`, `path` or file fields | New on an existing DTO. |
-| View, `local_timers[]` | row id, `outcome`: `enabled`, `not_enabled_on_host`, `unit_excluded`, `not_copied` | New; close to the split the Containerfile comments already make. |
-| Defaults | An excluded-by-default reason, `cron_runs_job` | New, only if § 9 is yes. |
+**web**
+- `src/web_types.rs`, `src/adapter.rs`: `GeneratedTimerDto`, `generated_timers`, `ContextItem::generated_timer`, the `generated:` row ids
+- `src/handlers.rs`: both scheduled loops in `batch_exclude_ops`. One over personal crontabs replaces them.
+- `src/aggregate_handlers.rs`: the include control on fleet cron rows that are not personal crontabs. It would change nothing.
+- `tests/`: `aggregate_api_test.rs`, `api_test.rs`, `contract_snapshots.rs`, `decision_surface_test.rs`, `fixture_round_trip_test.rs`, `row_families.rs`, `system_tuning_fixtures_test.rs`, `units_presets.rs`
 
-Outcomes are tagged enums in `crates/core`, with their sentences in both copies of `en.json`. The intro, group names and group lines belong to React and go in `sectionText.ts`, beside the Mount points text.
+**web/ui** (under `crates/web/ui/src/`)
+- `api/types.ts`, `catalog/en.json`, `components/Sidebar.tsx`, `components/aggregate/AggregateItemRow.tsx`, `App.tsx` (a comment)
+- `components/MainContent.tsx`: `scheduledDeclined`, the generated failure state, `controlFor` and `declinedFor`
+- `test-utils/emptyView.ts`, `test-utils/recordedRows.ts`
+- Delete `__tests__/GeneratedTimerControl.test.tsx`. Edit the tests that use the type or a mock `generated_timers`: `ScheduledRowIds`, `noSystemdTimerItemId`, `App.routing`, `client`, `useMutation`, `useView`, `DecisionSections`, `EmptyStates`, `ExportDialog`, `FocusAndNavigation`, `MainContent.config-advisories`, `MainContent.declined-generated`, `MainContent.not-carried`, `MainContent.shadowed-configs`, `PendingGuards`, `ServiceSection`, `Sidebar`, `TunedSection`.
 
-**Order of work:** (1) the § 5 converter fixes and the real-host check, (2) this page in one round: DTO fields, a `ScheduledTasksSection` component, tests, and the "Exclude all" change.
+**cli**
+- `src/commands/scan.rs` (a comment)
+- `tests/decide_host_test.rs`, `tests/staged_writes_parity_test.rs`, `tests/units_scan_test.rs`, `tests/support/unit_hosts.rs`
 
-## 11. Cut, and later
+**Fixtures:** 83 recorded files hold the removed fields: 15 snapshots in `web/tests/snapshots/`, 42 files in `web/ui/e2e/fixtures/`, 25 in `web/ui/src/__tests__/fixtures/system-tuning/`, and `testdata/fixtures/gate-b/rhel10-single.json`. Also the Gate B Containerfile snapshot in `pipeline/tests/snapshots/`, which names the four timers, and `catalog-render.json` in `web/ui/src/__tests__/fixtures/contract/`, which holds the removed reason. Most hold only an empty `generated_timers`. Re-record what the tests write; `e2e-fixtures-are-hand-maintained.md` says which are edited by hand.
 
-**Cut:** the owning package on each "From packages" row (it needs a new lookup to say "nothing to choose here"); a checkbox for a whole file (rare, and the jobs are one click each); a report of cron lines the parser skips, such as a leading `-`; cron's either-day rule when both day fields are set, which systemd reads as both.
+**Docs**
+- User docs: `docs/explanation/migration-model.md` (a cron job becoming a timer is no longer a decision), `docs/reference/inspector-coverage.md`, `docs/reference/snapshot-schema.md`, `docs/reference/triage-classification.md`
+- Skills in `process-docs/skills/`: `carried-file-ownership.md`, `codebase-layout.md`, `containerfile-value-quoting.md`, `e2e-fixtures-are-hand-maintained.md`, `etc-systemd-system-ownership.md`, `index.md`, `redaction-owns-the-snapshot-object.md`, `scan-defaults.md`, `service-omission-model.md`, `unit-state-correctness.md`, `web-disposition-contract.md` (§ 1b), `web-ui-direct-request-guard.md`
 
-**Later:** section search on this page; the same grouping in the HTML report.
+### 9.2 What must keep working
 
-**Fleet:** computing outcomes on the server and grouping by cron file path should help the fleet page reuse this. One thing makes it harder: the fleet merges generated timers by name, so numbered names (§ 5 item 1) can pair different jobs when hosts list them in a different order. The fleet work should match on file, schedule and command.
+- Cron files are still listed, and still copied by their Configuration Files rows. No `/etc` cron file changes in the export.
+- `flatpak-provision.service` is also a generated unit. `GeneratedNameCollision`, `generated_declined`, `GeneratedSource::FlatpakProvisioning` and `declined_generated` stay for it, and it is still copied before it is enabled.
+- A local timer's file, enable and comments, and its link to its unit row.
+- Secrets in cron commands are still found and redacted.
+- Older snapshots and saved sessions are not converted. The schema version goes up, and the changelog has one entry: `**Breaking:** cron jobs are no longer converted to systemd timers`, saying that they stay in cron, that personal crontabs now go to `/etc/cron.d`, and to re-scan.
 
-## 12. Acceptance
+### 9.3 Order
 
-1. On the RHEL 10 scan the page shows 4 cron file blocks with 4 checkboxes, 1 at job, 2 local timers, and a collapsed "From packages" with 17 rows.
-2. Checking `backup-daily` shows "Runs twice". "Leave out the cron file" clears it, the file line reads "Not copied.", and one Undo brings the warning back.
-3. Excluding `cronie` in Packages changes the unconverted jobs to "Nothing runs this job in the image." without a reload.
-4. Excluding `/etc/cron.daily/cleanup.sh` while its timer is checked shows "Will fail".
-5. A `cron.d` file with three jobs shows three checkboxes and exports three timers.
-6. After "Exclude all", every checkbox is clear and can be checked again.
-7. Global search for `fstrim` opens "From packages" and focuses the row.
-8. The page passes axe, and a keyboard-only pass follows § 8.
+1. **Removal and personal crontabs, in one landing.** Today only the generated timer carries a personal crontab's jobs, so removing it alone would drop them without a word. If the test in § 5 fails, this landing carries the "Not carried" row and Containerfile line instead.
+2. **The page,** with the focus fix in the two existing groups.
+
+Both go in 0.9.1-beta.5.
+
+## 10. Acceptance
+
+1. An export of the RHEL 10 fixture has no `cron-*` unit file, no `Converted from cron` line, and `etc/cron.d/crontab-appuser` whose job line reads `*/15 * * * * appuser ...`.
+2. On a booted image built from a RHEL 9 and a RHEL 10 host, a job in `cron.d` and one in a personal crontab each run once per scheduled time, as their own user.
+3. A personal crontab with `PATH=`, a comment, an `@daily` job and a `*/15` job keeps all four lines, and only the job lines gain the user.
+4. A personal crontab with one line that is not a job is absent from the export, and both the page and the Containerfile name the line.
+5. A password in a personal crontab's command appears nowhere in the export, the snapshot or `/api/view`.
+6. On the RHEL 10 fixture the page shows 4 cron rows with 1 switch, 2 local timers and a collapsed "From packages" with 17 rows. The sidebar count is 1.
+7. Excluding `cronie` in Packages changes all 4 cron rows to "Nothing runs it" without a reload, and one Undo changes them back.
+8. Leaving `appuser` out in Users & Groups shows "Needs a user" on its row. Creating local users in the image removes the line.
+9. "Exclude all" switches off the personal crontab and no Configuration Files row. On a host with no personal crontab the menu is not offered.
+10. Press a switch on this page, in Not carried and in Machine state, then move focus elsewhere before the request settles: focus stays where it was moved.
+11. Global search for `fstrim` opens "From packages" and focuses the row.
+12. The page passes axe, and a keyboard-only pass follows § 7.
+13. A host with Flatpaks and no cron jobs still copies and enables `flatpak-provision.service`.
+14. A search of `crates/` for `GeneratedTimer`, `generated_timer`, `cron_job_excluded` and `cron_to_on_calendar` finds nothing.
+
+## 11. Later
+
+Section search on this page, the same grouping in the HTML report, and outcomes on the fleet page.
