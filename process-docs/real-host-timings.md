@@ -179,13 +179,13 @@ rows. How to take a time and what each row needs is in
 | 2026-12-21 | `a152a925f` | release, aarch64 musl | RHEL 9.8, aarch64, 4 vCPU, 8 GB | `refine operation` | 0.09 | `SetInclude` of `python3-psutil`; 0.11 with the build at `c860f6b52`. An RPM upload (`dos2unix`) took 0.10 and including it 0.11. |
 | 2026-12-21 | `a152a925f` | release, aarch64 musl | RHEL 10.2, aarch64, 4 vCPU, 8 GB | `export download` | 0.18 | Untouched export, `x-ack-sensitive: true`. |
 | 2026-12-21 | `a152a925f` | release, aarch64 musl | RHEL 9.8, aarch64, 4 vCPU, 8 GB | `export download` | 0.21 | Untouched export; 0.22 with the build at `c860f6b52`. |
-| 2026-12-29 | `9ac1540d0` | release, aarch64 musl | RHEL 9.8, aarch64, 4 vCPU, 8 GB | `scan` | 73 | No drift profile; six hand-planted personal crontabs, one `/etc/cron.d` file and one `/etc/cron.daily` script. First scan after a revert, so it includes pulling `rhel9/rhel-bootc:latest`. Printed `Inspected in 8s`. |
-| 2026-12-29 | `9ac1540d0` | release, aarch64 musl | RHEL 10.2, aarch64, 4 vCPU, 8 GB | `scan` | 60 | Same, pulling `rhel10/rhel-bootc:latest`. Printed `Inspected in 8s`. |
-| 2026-12-29 | `9ac1540d0` | release, aarch64 musl | RHEL 9.8, aarch64, 4 vCPU, 8 GB | `scan` | 24 | Third scan, crontabs changed, base image in root's storage. Printed `Inspected in 11s`. The second took 18. |
-| 2026-12-29 | `9ac1540d0` | release, aarch64 musl | RHEL 10.2, aarch64, 4 vCPU, 8 GB | `scan` | 25 | Same. Printed `Inspected in 12s`. The second took 19. |
-| 2026-12-29 | `9ac1540d0` | release, aarch64 musl | RHEL 9.8, aarch64, 4 vCPU, 8 GB | `export download` | 0.17 | Export of the first scan, after one op that sets user delivery to Image. |
-| 2026-12-29 | `9ac1540d0` | release, aarch64 musl | RHEL 10.2, aarch64, 4 vCPU, 8 GB | `export download` | 0.12 | Same. |
-| 2026-12-29 | `9ac1540d0` | release, aarch64 musl | RHEL 9.8, aarch64, 4 vCPU, 8 GB | `podman build` | 155 | That export, as root. The image adds `cronie` with `dnf`. The export of the third scan took 166. |
-| 2026-12-29 | `9ac1540d0` | release, aarch64 musl | RHEL 10.2, aarch64, 4 vCPU, 8 GB | `podman build` | 112 | Same, with two account ids edited because the 10.3 base gives them to other accounts. The export of the third scan took 121. |
-| 2026-12-29 | `9ac1540d0` | release, aarch64 musl | RHEL 9.8, aarch64, 4 vCPU, 8 GB | `to-existing-root` | 42 | `bootc install to-existing-root` of the first image. |
-| 2026-12-29 | `9ac1540d0` | release, aarch64 musl | RHEL 10.2, aarch64, 4 vCPU, 8 GB | `to-existing-root` | 21 | Same. |
+| 2026-12-29 | `9ac1540d0` | release, aarch64 musl | RHEL 9.8, aarch64, 4 vCPU, 9 GB | `scan` | 73 | No drift profile; six hand-planted personal crontabs, one `/etc/cron.d` file and one `/etc/cron.daily` script. First scan after a revert, so it includes pulling `rhel9/rhel-bootc:latest`. Printed `Inspected in 8s`. |
+| 2026-12-29 | `9ac1540d0` | release, aarch64 musl | RHEL 10.2, aarch64, 4 vCPU, 9 GB | `scan` | 60 | Same, pulling `rhel10/rhel-bootc:latest`. Printed `Inspected in 8s`. |
+| 2026-12-29 | `9ac1540d0` | release, aarch64 musl | RHEL 9.8, aarch64, 4 vCPU, 9 GB | `scan` | 24 | Third scan, crontabs changed, base image in root's storage. Printed `Inspected in 11s`. The second took 18. |
+| 2026-12-29 | `9ac1540d0` | release, aarch64 musl | RHEL 10.2, aarch64, 4 vCPU, 9 GB | `scan` | 25 | Same. Printed `Inspected in 12s`. The second took 19. |
+| 2026-12-29 | `9ac1540d0` | release, aarch64 musl | RHEL 9.8, aarch64, 4 vCPU, 9 GB | `export download` | 0.17 | Export of the first scan, after one op that sets user delivery to Image. |
+| 2026-12-29 | `9ac1540d0` | release, aarch64 musl | RHEL 10.2, aarch64, 4 vCPU, 9 GB | `export download` | 0.12 | Same. |
+| 2026-12-29 | `9ac1540d0` | release, aarch64 musl | RHEL 9.8, aarch64, 4 vCPU, 9 GB | `podman build` | 155 | That export, as root. The image adds `cronie` with `dnf`. The export of the third scan took 166. |
+| 2026-12-29 | `9ac1540d0` | release, aarch64 musl | RHEL 10.2, aarch64, 4 vCPU, 9 GB | `podman build` | 112 | Same, with two account ids edited because the 10.3 base gives them to other accounts. The export of the third scan took 121. |
+| 2026-12-29 | `9ac1540d0` | release, aarch64 musl | RHEL 9.8, aarch64, 4 vCPU, 9 GB | `to-existing-root` | 42 | `bootc install to-existing-root` of the first image. |
+| 2026-12-29 | `9ac1540d0` | release, aarch64 musl | RHEL 10.2, aarch64, 4 vCPU, 9 GB | `to-existing-root` | 21 | Same. |
