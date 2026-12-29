@@ -190,8 +190,8 @@ exclude it. The groups and rows work as follows:
   and shows "Not carried", or "Only the vendor unit names it" when the
   source host's files for the unit leave that link out. A unit whose
   `[Install]` cannot be relied on reads "install settings in" and its
-  files. The lines under the row give the cause. A mount unit's row shows its kind, a link to its file and its
-  comment lines, and no label.
+  files. The lines under the row give the cause. A mount unit's row shows its
+  kind, a link to its file and its comment lines, and no label.
 - **Drop-ins and files.** A full unit file that replaces the vendor's
   shows "Replaces vendor unit", and a drop-in with an `[Install]` section
   shows "Changes what starts it". A drop-in's badge reads "Unit excluded"
