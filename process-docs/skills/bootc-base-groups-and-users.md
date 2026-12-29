@@ -312,6 +312,18 @@ account: the plan joins an account to the package that creates it
 Ask the plan; do not re-derive which groups exist from the snapshot, and
 do not assume a base group from its name.
 
+## A tmpfiles.d `C` line makes a missing parent `0755` and resets the file
+
+Measured with `systemd-tmpfiles` on RHEL 9.8 and 10.2:
+
+- A `C` line creates a missing parent directory as `0755 root root`. Put a
+  `d` line with the right mode first. The image can hide a missing one:
+  newer cronie packages set `/var/spool/cron` to `0700` in their own
+  `tmpfiles.d` file.
+- When the target exists its content is kept, but its owner and mode are
+  set to the line's again at every boot. On a `C` line the create-only
+  form (`:0600 :root :root`) does not prevent that.
+
 ## The `Image` blueprint leaves out the gid of each user the image creates
 
 Under `Image` the users block has already created every user the plan
