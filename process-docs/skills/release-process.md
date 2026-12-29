@@ -743,10 +743,10 @@ If the tap is already at the release by then, the re-run stops at
   used to work" without that qualifier, since the pipeline now has to
   build something considerably heavier than it did then.
 
-- **Third-party actions are pinned to commit SHAs** in all four
-  workflows (`release.yml`, `rust-ci.yml`, `build-binary.yml` and
-  `package-release.yml`), with the release the SHA came from in a
-  trailing comment (`# v4.4.0`). A major tag such as
+- **Third-party actions are pinned to commit SHAs** in all five
+  workflows (`release.yml`, `rust-ci.yml`, `build-binary.yml`,
+  `package-release.yml` and `users-build.yml`), with the release the SHA
+  came from in a trailing comment (`# v4.4.0`). A major tag such as
   `v4` can be moved to new code by the action's owner, or by whoever
   compromises it, without any change here, and these workflows hold the
   release's write access and the tap token. To move one, resolve the

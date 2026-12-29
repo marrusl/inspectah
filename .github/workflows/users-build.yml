@@ -1,0 +1,100 @@
+name: Users block builds
+
+# Builds rendered users blocks on real rhel-bootc bases, with the ignored
+# cases in crates/pipeline/tests/users_build_test.rs. Kept apart from
+# rust-ci.yml, which gates merges and releases: this job needs a registry
+# login, and a change in the base image can turn it red.
+
+on:
+  schedule:
+    - cron: '23 6 * * 1'
+  workflow_dispatch:
+  # No pull_request trigger: this job holds a secret and the repo is public.
+  # The weekly run covers whatever this path list misses.
+  push:
+    branches: [main]
+    paths:
+      - 'crates/pipeline/src/render/**'
+      - 'crates/collect/src/inspectors/users.rs'
+      - 'crates/core/src/types/users.rs'
+      - 'crates/pipeline/tests/users_build_test.rs'
+      # The snapshot helpers the build cases use, and their fixtures.
+      - 'crates/pipeline/tests/users_render_test.rs'
+      - 'testdata/fixtures/users-block/**'
+      - '.github/workflows/users-build.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  users-build:
+    name: Users block on ${{ matrix.base }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        base: [rhel9, rhel10]
+    env:
+      # The floating tag, so the weekly run also tests each new base. The
+      # pull step logs the release and digest it got.
+      INSPECTAH_BUILD_TEST_BASE: registry.redhat.io/${{ matrix.base }}/rhel-bootc:latest
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+
+      # Logs out once the base is local, so the login is gone before any
+      # code from this repo or its dependencies runs.
+      - name: Pull the base image
+        env:
+          REGISTRY_USERNAME: ${{ secrets.REDHAT_REGISTRY_USERNAME }}
+          REGISTRY_TOKEN: ${{ secrets.REDHAT_REGISTRY_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [ -z "$REGISTRY_USERNAME" ] || [ -z "$REGISTRY_TOKEN" ]; then
+            echo "::error::Set the repository secrets REDHAT_REGISTRY_USERNAME and REDHAT_REGISTRY_TOKEN to a registry.redhat.io registry service account"
+            exit 1
+          fi
+          printf '%s' "$REGISTRY_TOKEN" |
+            podman login --username "$REGISTRY_USERNAME" --password-stdin registry.redhat.io
+          podman pull --quiet "$INSPECTAH_BUILD_TEST_BASE"
+          podman logout registry.redhat.io
+
+          podman --version
+          podman image inspect --format '{{.Architecture}} {{.Digest}}' "$INSPECTAH_BUILD_TEST_BASE"
+          podman run --rm "$INSPECTAH_BUILD_TEST_BASE" \
+            sh -c 'cat /etc/redhat-release && rpm -q bootc shadow-utils systemd'
+
+      - name: Install Rust toolchain
+        run: rustup toolchain install && rustup show active-toolchain
+
+      # A test filter that matches nothing passes, so the two lists must
+      # name every ignored case in the file, and nothing else, before any
+      # case runs.
+      - name: Build the users block
+        run: |
+          set -euo pipefail
+          run=(
+            b1_positive_one_user
+            b1_positive_four_users
+            keys_create
+            keys_existing_file
+          )
+          # These install httpd from the RHEL repos, which needs a
+          # subscription. They run by hand before a release.
+          not_run=(
+            b1_missing_name_occupied_gid
+            b1_same_name_different_gid
+          )
+
+          test=(cargo test --locked -p inspectah-pipeline --test integration)
+          listed=$(printf '%s\n' "${run[@]}" "${not_run[@]}" | sort)
+          found=$("${test[@]}" users_build_test:: -- --ignored --list |
+            sed -n 's/^users_build_test::\(.*\): test$/\1/p' | sort)
+          if ! diff <(echo "$listed") <(echo "$found"); then
+            echo "::error::The ignored cases in users_build_test.rs (>) differ from the lists in users-build.yml (<). Add each new case to run, or to not_run if it needs a subscription"
+            exit 1
+          fi
+
+          "${test[@]}" -- --ignored --exact --test-threads=1 "${run[@]/#/users_build_test::}"
