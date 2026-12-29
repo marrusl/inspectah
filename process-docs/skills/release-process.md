@@ -184,7 +184,9 @@ The workflow checks what shipped, not what was intended:
 Something in the run touched the artifacts after the build legs uploaded
 them. Find out what before going on, and do not work around it by hand.
 
-Every check fails the run with an `::error::` line saying what was wrong.
+A failed check stops the run with an `::error::` line saying what was
+wrong. A command that fails on its own, such as `sort` or the binary being
+run, can also stop the run, without that line.
 Nothing is staged on a workstation any more, so the old trap of a skipped
 copy leaving the previous release's binary under the right name cannot
 happen.

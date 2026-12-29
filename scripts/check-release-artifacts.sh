@@ -12,7 +12,8 @@
 # is not a regular file. An expected line that is not a full digest and a
 # plain name fails too: a build leg that reported no digest leaves one.
 #
-# Failures print an `::error::` line and exit 1.
+# A failed check prints an `::error::` line and exits 1. A tool that fails
+# on its own, such as `sort`, can also stop the run, without that line.
 # Written for bash 3.2 (macOS /bin/bash).
 set -euo pipefail
 export LC_ALL=C
