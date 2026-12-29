@@ -1361,11 +1361,11 @@ const SECRET_NAME_KEYS: &[&str] = &[
 ];
 
 /// The value of a switch, quoted or not, and what a list, a string or a
-/// comment puts after it. A quoted one ends at its quote, so the next member
-/// of a JSON object may follow.
+/// comment puts after it. A quoted one ends at its quote and a bare one at a
+/// separator, so the next member of an object or a list may follow.
 static SWITCH_VALUE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
-        r#"^(?:(?:"(?:true|false)"|'(?:true|false)')(?:[,;)\]}].*)?|(?:true|false)[,;)\]}"']*)(?:[ \t]+[#;].*)?$"#,
+        r#"^(?:(?:"(?:true|false)"|'(?:true|false)')(?:[,;)\]}].*)?|(?:true|false)[,;)\]}"']*(?:[,;].*)?)(?:[ \t]+[#;].*)?$"#,
     )
     .expect("the switch value pattern compiles")
 });

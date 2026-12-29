@@ -673,7 +673,10 @@ Compose files get two passes. The compose scrubber rewrites credentials by its o
   a command, as in `sh -c "DB_PASSWORD=x agent --run"`, and only the first
   word is redacted. Known limits:
   - In a list on one line or in JSON (`["DB_PASSWORD=two words"]`), the
-    words after the first stay.
+    words after the first stay. So they do after `export`,
+    `declare` or `env` when an earlier quoted assignment holds a space
+    (`export "X=two words" "DB_PASSWORD=..."`), and after `env` with an
+    option (`env -i`).
   - A YAML list item that is a command starting with such an assignment is
     replaced to its closing quote, unless the item before it is `-c`.
   - A value of one word loses its closing quote.

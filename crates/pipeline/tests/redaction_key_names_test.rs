@@ -220,6 +220,14 @@ fn a_switch_or_a_secret_s_name_under_a_camel_case_name_is_left_alone() {
         (CONF, "existingSecret = redis-auth # a name"),
         (SCRIPT, "helm install x --set auth.usePassword=true"),
         (SCRIPT, "helm install x --set \"auth.usePassword=true\""),
+        // What follows it on the line can touch it.
+        (
+            SCRIPT,
+            "helm install x --set auth.usePassword=true,replicaCount=2",
+        ),
+        (YAML, "redis: {usePassword: false,replicas: 2}"),
+        (YAML, "x: {redis: {usePassword: false},replicas: 2}"),
+        (SCRIPT, "usePassword=true;replicas=2"),
         (
             SCRIPT,
             "helm install x --set auth.existingSecret=redis-auth",
@@ -254,8 +262,36 @@ fn a_switch_or_a_secret_s_name_under_a_camel_case_name_is_left_alone() {
             "helm install x --set existingSecret=x,dbPassword=CEDAR9",
             "helm install x --set existingSecret=x,dbPassword=@",
         ),
+        (
+            SCRIPT,
+            "helm install x --set existingSecret=redis-auth,auth.password=FAKE_CEDAR9",
+            "helm install x --set existingSecret=redis-auth,auth.password=@",
+        ),
+        (
+            SCRIPT,
+            "helm install x --set auth.usePassword=true,auth.password=FAKE_CEDAR9",
+            "helm install x --set auth.usePassword=true,auth.password=@",
+        ),
+        (
+            SCRIPT,
+            "helm install x --set auth.password=FAKE_CEDAR9,auth.usePassword=true",
+            "helm install x --set auth.password=@",
+        ),
+        (
+            YAML,
+            "{usePassword: true,password: FAKE_CEDAR9}",
+            "{usePassword: true,password: @",
+        ),
+        (
+            SCRIPT,
+            "usePassword=true;dbPassword=FAKE_CEDAR9",
+            "usePassword=true;dbPassword=@",
+        ),
         // Any other value or name is one.
         (YAML, "dbPassword: trueCEDAR9", "dbPassword: @"),
+        (CONF, "dbPassword = trueword", "dbPassword = @"),
+        (CONF, "dbPassword = true-x", "dbPassword = @"),
+        (CONF, "dbPassword = true.x", "dbPassword = @"),
         (YAML, "dbPassword: \"true CEDAR9\"", "dbPassword: @"),
         (CONF, "dbPassword = true CEDAR9", "dbPassword = @"),
         (YAML, "clientSecret: redis-auth", "clientSecret: @"),
