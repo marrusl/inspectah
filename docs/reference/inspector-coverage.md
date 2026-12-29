@@ -696,9 +696,17 @@ Compose files get two passes. The compose scrubber rewrites credentials by its o
   - In a unit's `ExecStart=`, an unquoted value after a space that starts
     with `&&` or `||` stays as it is.
 
-  One limit is the other way: a single `;`, `&` or `|` in an unquoted
-  argument is read as part of the password, as it is in a unit's
-  `ExecStart=`, so `--password x;ls` loses `;ls` in a shell script.
+  Known limits the other way, where text that is no password is replaced
+  too:
+  - A single `;`, `&` or `|` in an unquoted argument is read as part of the
+    password, as it is in a unit's `ExecStart=`, so `--password x;ls` loses
+    `;ls` in a shell script.
+  - A variable joined to the string with the flag is lost in
+    `"--password=" + pw` and in `ssh host 'agent --password '"$PW"' -v'`.
+  - `echo "use --password ">&2` loses its closing quote and `>&2`.
+  - In a script held on one line of JSON, an escaped line break (`\n`) does
+    not end the argument, so the first word or string of the next line is
+    lost.
 - **Manifests**: a language-package manifest is searched for registry URLs,
   the vendor credentials in the table and credential flags, so the password
   in a `package.json` script is redacted. Its other keys, such as
