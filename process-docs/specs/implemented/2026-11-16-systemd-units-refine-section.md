@@ -510,10 +510,11 @@ default target, drop-ins or reported rows.
     shown as a phrase before the parent: `wants` → "wanted by",
     `requires` → "required by", `upholds` → "upheld by", `alias` → "also
     named", `also` → "switched together with". A compact grey outline
-    label in the badge cell gives the outcome (§ 7 string 18); the lines
-    give the cause. An undetermined-install row reads "install settings
-    in" before its files, never its reason, which would read as a
-    statement about the files. Advisory lines are shown without their `#`
+    label in the badge cell gives the outcome, or the cause for a link or
+    pair only the vendor unit names (§ 7 string 18); the lines give the
+    cause. An undetermined-install row reads "install settings in" before
+    its files, never its reason, which would read as a statement about
+    the files. Advisory lines are shown without their `#`
     and the word that opens them. `Not in the export:` is unchanged.
 13. **A locked row's badge never prints a slug** (§ 9.3).
 14. **Dimmed rows keep full strength where it counts.** A locked row
@@ -1149,7 +1150,7 @@ package").
 | 15 | `Not carried` | Outcome label, whatever `declined.renders` is |
 | 16 | `preset: {default_state}` | State against preset (was `(preset: {default_state})`) |
 | 17 | `wanted by` / `required by` / `upheld by` / `also named` / `switched together with` | A link's relation, by `relation` |
-| 18 | `Not carried`; `Extra link` for a link with cause `vendor_install_only`, and `Only the package pairs them` for that cause with relation `also`. While `not_applied` holds a path, the row's one line does not give the cause, so `host_install_only` reads `Not carried: only this host's files name it` and an undetermined install `Not carried: install settings not understood`. A mount finding has none | A reported row's label |
+| 18 | `Not carried`; `Only the vendor unit names it` for a link with cause `vendor_install_only`, since an exported file can replace that link in the image, and `Vendor unit pairs them, the host's does not` for that cause with relation `also`. While `not_applied` holds a path, the row's one line does not give the cause, so `host_install_only` reads `Not carried: only this host's files name it` and an undetermined install `Not carried: install settings not understood`. A mount finding has none | A reported row's label |
 | 19 | `Showing all {n} rows.` | Live region, filter All (`row` when n = 1). In strings 19 to 22, n is the number of rows shown, orphan drop-ins included (§ 6.4 Announcement), so under All it can exceed the bar's All count |
 | 20 | `Showing {n} rows that are not carried.` (`1 row that is not carried` when n = 1) | Live region |
 | 21 | `Showing {n} carried rows.` (`1 carried row`) | Live region |

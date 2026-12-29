@@ -295,7 +295,7 @@ describe("U20: reported rows rendered (§ 6.6 items 11, 12, strings 17, 18)", ()
     partial_install: "Not carried",
     host_device: "Not carried",
     host_install_only: "Not carried",
-    vendor_install_only: "Extra link",
+    vendor_install_only: "Only the vendor unit names it",
     undetermined: "Not carried",
   };
 

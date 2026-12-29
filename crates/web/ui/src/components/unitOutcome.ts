@@ -383,11 +383,17 @@ function leavesOutFiles(row: { not_applied?: string[] }): boolean {
  * § 7 string 18, a link row's label. The row's lines give the cause, so the
  * label gives the outcome. When an install file is left out, one line about
  * that file takes the place of the row's own, so the label keeps the cause.
+ *
+ * A link only the vendor unit names always gets its cause: the image can have
+ * the link, or an exported file in its place.
  */
 export function linkLabel(link: Pick<ManualLinkView, "cause" | "relation" | "not_applied">): string {
   if (link.cause === "vendor_install_only") {
-    // The image has what the host lacks. A name in Also= is not a link.
-    return link.relation === "also" ? "Only the package pairs them" : "Extra link";
+    // Only the parent's own unit was compared, and a host file of the other
+    // unit can still name the parent in Also=, so the pair is not "only" here.
+    return link.relation === "also"
+      ? "Vendor unit pairs them, the host's does not"
+      : "Only the vendor unit names it";
   }
   if (link.cause === "host_install_only" && leavesOutFiles(link)) {
     return `${NOT_CARRIED}: only this host's files name it`;

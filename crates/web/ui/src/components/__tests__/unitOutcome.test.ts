@@ -291,13 +291,13 @@ describe("U20: reported rows and their labels (§ 6.6 items 2, 11, 12)", () => {
     [{ undetermined: { reason: "upheld_by" } }, "upholds", undefined, "Not carried"],
     ["host_install_only", "wants", undefined, "Not carried"],
     ["host_install_only", "also", undefined, "Not carried"],
-    ["vendor_install_only", "wants", undefined, "Extra link"],
+    ["vendor_install_only", "wants", undefined, "Only the vendor unit names it"],
     // A name in Also= is a pairing, not a link.
-    ["vendor_install_only", "also", undefined, "Only the package pairs them"],
+    ["vendor_install_only", "also", undefined, "Vendor unit pairs them, the host's does not"],
     // The line in place of the row's own names only the file left out, so the label keeps the cause.
     ["host_install_only", "wants", FILE, "Not carried: only this host's files name it"],
-    ["vendor_install_only", "wants", FILE, "Extra link"],
-    ["vendor_install_only", "also", FILE, "Only the package pairs them"],
+    ["vendor_install_only", "wants", FILE, "Only the vendor unit names it"],
+    ["vendor_install_only", "also", FILE, "Vendor unit pairs them, the host's does not"],
     // An empty list is no file left out.
     ["host_install_only", "wants", [], "Not carried"],
   ])("labels a %j link, relation %s, files left out %j, with string 18", (cause, relation, not_applied, expected) => {

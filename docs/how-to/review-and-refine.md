@@ -187,10 +187,10 @@ exclude it. The groups and rows work as follows:
   and a mount unit's row links to its unit file's Configuration Files
   row.
   A link row reads, for example, "wanted by" or "upheld by" its parent,
-  and shows "Not carried", or "Extra link" when the image has a link the
-  source host does not. A unit whose `[Install]` cannot be relied on reads
-  "install settings in" and its files. The lines under the row give the
-  cause. A mount unit's row shows its kind, a link to its file and its
+  and shows "Not carried", or "Only the vendor unit names it" when the
+  source host's files for the unit leave that link out. A unit whose
+  `[Install]` cannot be relied on reads "install settings in" and its
+  files. The lines under the row give the cause. A mount unit's row shows its kind, a link to its file and its
   comment lines, and no label.
 - **Drop-ins and files.** A full unit file that replaces the package's
   shows "Replaces package unit", and a drop-in with an `[Install]` section

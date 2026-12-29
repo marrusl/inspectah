@@ -245,6 +245,27 @@ describe("ServiceSection: hand-made links", () => {
     expect(described[1]).toContain(ADD);
   });
 
+  it.each<[string, Partial<ManualLinkView>]>([
+    [
+      "an exported file replaces the link in the image",
+      {
+        relation: "alias",
+        parent: "compat.service",
+        advisories: [
+          "# Advisory: compat.service, a link to app.service, is not on the source host: app.service's files under /etc/systemd/system do not name it, and the package's unit does. The image was linked from the package's unit, so it has this link.",
+          "#   The export copies a file to /etc/systemd/system/compat.service, which replaces this link in the image, so no line removes it.",
+        ],
+      },
+    ],
+    ["an install file is left out of the export", { advisories: [OMITTED_LINE], not_applied: [ADD] }],
+  ])("labels a vendor-only link by its cause, not by what the image has, when %s", (_case, overrides) => {
+    const link = makeLink({ unit: "app.service", cause: "vendor_install_only", ...overrides });
+    render(<ServiceSection {...baseProps} manualLinks={[link]} />);
+    const row = linkRow(link);
+    expect(within(row).getByText("Only the vendor unit names it")).toBeInTheDocument();
+    expect(within(row).queryByText(/extra link/i)).toBeNull();
+  });
+
   it("gives two links a test id each when their names hold dashes", () => {
     // Joined with "-", both triples read wants-a.service-b.service-c.service.
     const first = makeLink({ parent: "a.service", unit: "b.service-c.service" });
