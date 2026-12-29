@@ -151,6 +151,33 @@ This prevents accidental export of credentials. The long form
 The acknowledge flag is only needed when `--preserve` or `--no-redaction`
 is used. A standard scan (with default redaction) does not require it.
 
+### How an export is marked
+
+An export made from a scan that kept secrets says so:
+
+| Scan | File name and top directory | Banner |
+|------|-----------------------------|--------|
+| Default | No marker | None |
+| `--preserve` | No marker | "Sensitive", naming the kinds of data kept |
+| `--no-redaction` | `-UNREDACTED` at the end, as in `rhel9-20261229-143000Z-UNREDACTED.tar.gz` | "UNREDACTED" |
+
+The banner is at the top of `README.md`, `audit-report.html`,
+`audit-report.md` and `secrets-review.md`. An
+[aggregate](aggregation.md#sensitive-data-acknowledgment) with at least one
+such host is marked the same way, and so is a refine export of either, which
+holds only the last two files.
+
+An export with no marker is no promise that it is clean:
+
+- A path you give with `-o` is written exactly as you typed it, and a file
+  can be renamed later. The top directory inside keeps `-UNREDACTED`, and the
+  command says when the name you gave is not marked.
+- An export from a `--preserve` scan has only the banner.
+- The JSON that `scan --inspect-only` and `aggregate --json-only` write has
+  neither.
+- Redaction works by pattern and can miss a secret. Review an export before
+  you share it.
+
 ### Combining sensitive data flags
 
 A common pattern for environments where you need full-fidelity user data:

@@ -32,6 +32,8 @@ dropped). But boolean flags propagate with `any()` semantics:
 `sensitive_snapshot`, `preserved_credentials`, `preserved_ssh_keys`,
 `preserved_subscription`. Check these booleans, not `redaction_state`,
 on aggregate snapshots. See `crates/core/src/aggregate/mod.rs` line ~125.
+For "was redaction skipped", call `InspectionSnapshot::is_unredacted()`,
+which reads both `redaction_state` and `redaction_skipped`.
 
 ### 2b. A fleet's `meta` names no host
 

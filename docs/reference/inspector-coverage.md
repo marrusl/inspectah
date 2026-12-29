@@ -689,6 +689,7 @@ After the pass, the snapshot carries one of these states:
 |:------|:--------|
 | `FullyRedacted` | Every finding was resolved by redaction, or there were none. |
 | `PartiallyRedacted` | At least one finding is unresolved, with a count and the hints. |
-| `SensitiveRetained` | You kept sensitive data on purpose (`--preserve` or `--no-redaction`). |
+| `SensitiveRetained` | You kept sensitive data on purpose (`--preserve`). |
+| `Raw` | Redaction did not run (`--no-redaction`). |
 
 A finding is unresolved when its confidence is below High. An unresolved scrubber finding downgrades the snapshot to `PartiallyRedacted`. For example, when a language-package manifest line matches a credential-bearing key but the scrubber cannot locate the value, the line is reported as a low-confidence finding with its line number rather than passed as clean. Review those lines by hand before sharing the export.

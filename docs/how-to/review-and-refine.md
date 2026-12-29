@@ -677,7 +677,8 @@ The redaction state records how complete the scrubbing was:
   a scrubber matched by key but could not parse is reported this way, with
   its line number, instead of being passed as clean.
 - **Sensitive retained**: You kept sensitive data on purpose with
-  `--preserve` or `--no-redaction`.
+  `--preserve`.
+- **Raw**: The scan ran with `--no-redaction`, so nothing was scrubbed.
 
 Review unresolved lines by hand before you share the export.
 
@@ -702,6 +703,15 @@ inside unpacks to `inspectah-<hostname>-refined/`, which contains:
 - The refined Containerfile reflecting all your include/exclude decisions
 - Updated scan data with your triage overrides applied
 - The audit report
+
+When the scan ran with `--no-redaction`, the file name and the directory end
+in `-refined-UNREDACTED` instead, and the audit report and secrets review open
+with a banner. After a `--preserve` scan they open with a banner naming the
+kinds of data kept, whatever you changed in refine, and the name stays as
+above. An unmarked export is no promise that it is clean: a rename drops the
+suffix, a `--preserve` export has only the banner, and redaction can miss a
+secret. See
+[How an export is marked](customize-output.md#how-an-export-is-marked).
 
 When the export leaves out packages that own a unit enabled on the
 source host, the dialog says so before you download, in a collapsed

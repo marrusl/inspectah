@@ -210,6 +210,20 @@ Without the flag, the aggregate command exits with an error listing which
 sensitive data types are present and instructing you to re-run with
 `--ack-sensitive`.
 
+When at least one host was scanned with `--no-redaction`, the aggregate's
+file name and top directory end in `-UNREDACTED`, as in
+`aggregate-scans-20261229-143000Z-UNREDACTED.tar.gz`, its reports open with a
+banner, and the command prints a line that says so. A name you give with
+`--output-file` is kept as you typed it; only the top directory inside is
+marked. When a host was scanned with `--preserve`, the reports open with a
+banner naming the kinds of data kept, and the name does not change. An
+aggregate made from a marked aggregate is marked too.
+
+An unmarked aggregate is no promise that it is clean: `--output-file` or a
+rename drops the suffix, `--json-only` output has no marker, and redaction
+can miss a secret. See
+[How an export is marked](customize-output.md#how-an-export-is-marked).
+
 ### Subscription merging
 
 When multiple hosts have subscription data, the aggregate command selects the
@@ -374,7 +388,8 @@ leaves them as they were and lists them.
 The Export button saves the file under the name the server sends,
 `inspectah-<label>-refined.tar.gz`, as for a single host. A direct
 `POST /api/tarball` names the file the same way, in its
-`Content-Disposition` header. The export stages `unmanaged/` from the aggregate
+`Content-Disposition` header. For an aggregate with an unredacted host the name
+ends in `-refined-UNREDACTED.tar.gz`. The export stages `unmanaged/` from the aggregate
 tarball's payload store, writing only the selected version of each included
 path, and carries the store under `aggregate/unmanaged/`, so a re-opened
 export can still select another version. It carries the aggregate's

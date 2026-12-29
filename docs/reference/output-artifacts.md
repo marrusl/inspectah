@@ -33,6 +33,15 @@ before 0.9.0-beta.8 used the scanning host's local time and no `Z`.
 The tarball wraps a single prefix directory with the same name as the stamp.
 Naming is produced by `get_output_stamp()` in `render/tarball.rs`.
 
+A scan run with `--no-redaction` adds `-UNREDACTED` to both, before
+`.tar.gz`. A path given with `-o` is written as given, and only the prefix
+directory is marked. The README, both audit reports and the secrets review
+open with a banner after `--no-redaction` or `--preserve`. A tarball with no
+marker is no promise that it is clean: `-o` or a rename drops the suffix, a
+`--preserve` tarball has only the banner, `--inspect-only` and `--json-only`
+JSON has neither, and redaction works by pattern and can miss a secret. See
+[How an export is marked](../how-to/customize-output.md#how-an-export-is-marked).
+
 ### Tarball rules and limits
 
 `inspectah build`, `inspectah refine` and `inspectah aggregate` read a
@@ -333,7 +342,9 @@ aggregate-<YYYYMMDD>-<HHMMSS>Z.tar.gz
 These patterns are schematic: they have placeholders, so there is nothing to
 capture. The first is for a directory input, whose name is the label: a real
 name is `aggregate-scans-20261104-234031.tar.gz`. The second is for tarball
-arguments, which give no label to add.
+arguments, which give no label to add. When at least one host was scanned with
+`--no-redaction`, `-UNREDACTED` is added before `.tar.gz` and to the top
+directory, `--output-dir` included. `--output-file` is written as given.
 
 ### Artifacts
 
@@ -384,7 +395,9 @@ The Export button saves the file under the name the server sends,
 `inspectah-<hostname>-refined.tar.gz`. The archive
 wraps a single prefix directory named `inspectah-<hostname>-refined/`, for
 example `inspectah-rhel9-refined/`. A direct `POST /api/tarball` names the
-file `inspectah-<hostname>-refined.tar.gz` instead.
+file `inspectah-<hostname>-refined.tar.gz` instead. When the scan, or any host
+of an aggregate, was not redacted, the file and the directory both end in
+`-refined-UNREDACTED`.
 
 ### Always-written artifacts
 
