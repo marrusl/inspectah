@@ -335,6 +335,8 @@ test.describe("Systemd units section", () => {
 
     await expect(tmpMount).toBeFocused();
     await expect(tmpMount.getByRole("checkbox")).not.toBeChecked();
+    // The body sends target_needs_unit for it; the excluded row does not show it.
+    await expect(tmpMount.getByTestId("disposition-advisories")).toHaveCount(0);
     const after = await shownRowIds();
     const atAfter = after.indexOf("service-item-tmp.mount");
     expect(atAfter).toBe(at);

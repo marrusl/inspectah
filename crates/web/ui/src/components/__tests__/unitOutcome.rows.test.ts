@@ -115,9 +115,22 @@ describe("a unit row's triage badge (§ 6.6 item 3)", () => {
   });
 });
 
-/** Two carry advisories a unit row can send, by wire key. */
+/** Carry advisories a unit row can send, by wire key. */
+const NEEDS_UNIT = { key: "target_needs_unit", action: "mask" };
 const ALSO_OFF = { key: "also_member_off" };
 const READS_UNKNOWN = { key: "instance_reads_unknown" };
+
+describe("notes about a command the row would not get", () => {
+  it("drops both notes from an excluded row and keeps its others", () => {
+    const row = unit({ ...decidedRow(false), advisories: [ALSO_OFF, NEEDS_UNIT, READS_UNKNOWN] });
+    expect(unitRowPresentation(row, ctx()).advisories).toEqual([READS_UNKNOWN]);
+  });
+
+  it("keeps both on an included, carried row", () => {
+    const row = unit({ ...decidedRow(true), advisories: [ALSO_OFF, NEEDS_UNIT] });
+    expect(unitRowPresentation(row, ctx()).advisories).toEqual([ALSO_OFF, NEEDS_UNIT]);
+  });
+});
 
 describe("one reason per row (§ 6.6 item 4)", () => {
   it("hands the control no advisory on a declined row, which shows its declined text", () => {

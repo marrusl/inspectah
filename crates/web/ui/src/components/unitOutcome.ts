@@ -450,6 +450,13 @@ export function outcomeLabel(declined: DeclinedView): RowLabel {
 /** The triage reason a unit row shows no badge for (§ 6.6 item 3). */
 const NON_DEFAULT_STATE_REASON = "service_non_default_state";
 
+/**
+ * Advisories that say why the export would not write the row's command. The
+ * plan declines every included row that has one, so on an excluded row they
+ * would be a new note about a command the row no longer asks for.
+ */
+const INCLUDED_ONLY_ADVISORIES: ReadonlySet<string> = new Set(["also_member_off", "target_needs_unit"]);
+
 /** A row's triage badge as other sections draw it: none at the routine level. */
 function triageBadge(triage: TriageTag): RowLabel | null {
   const level = triageBucketToAttention(triage);
@@ -493,7 +500,8 @@ export interface UnitRowPresentation {
   outcome: RowLabel | null;
   /**
    * The advisories the row's disposition control lists: never on a
-   * declined or locked row (§ 6.6 item 4).
+   * declined or locked row (§ 6.6 item 4), and on an excluded row none
+   * about a command it does not get.
    */
   advisories: CarryAdvisory[];
   /** The word in parentheses: the package, else the fragment word (§ 6.6 item 9). */
@@ -523,7 +531,10 @@ export function unitRowPresentation(row: ServiceDecisionDto, context: UnitRowCon
     triageBadge:
       locked || row.triage.primary_reason === NON_DEFAULT_STATE_REASON ? null : triageBadge(row.triage),
     outcome: row.declined ? outcomeLabel(row.declined) : null,
-    advisories: locked || row.declined ? [] : row.advisories,
+    advisories:
+      locked || row.declined
+        ? []
+        : row.advisories.filter((a) => isIncluded(row.disposition) || !INCLUDED_ONLY_ADVISORIES.has(a.key)),
     packageWord: row.owning_package ?? row.fragment,
     kindChip: context.groupId === "other_units" ? row.kind : null,
     alsoMembers: (row.also ?? []).map((m) => {
