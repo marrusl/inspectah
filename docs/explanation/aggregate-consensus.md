@@ -181,6 +181,10 @@ picker (cron jobs, timers, module streams, version locks, flatpaks, SELinux
 port labels): the most common payload wins, and the row says how many hosts
 have it.
 
+A personal crontab is the exception, since its jobs would run on every machine
+built from the image. It is carried only when every host that has one for the
+user has the same text. Otherwise none is, and the Containerfile says why.
+
 ### Values: the default target and the tuned profile
 
 The default target and the active tuned profile take the value the most

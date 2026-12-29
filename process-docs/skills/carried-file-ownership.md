@@ -45,7 +45,9 @@ The plan covers exactly what the render carries:
   account.
 
 Generated content (cron units, the flatpak service, the kargs file) gets
-no entry and keeps `0644 root:root`. A symlink is never planned: the plan
+no entry and keeps `0644 root:root`. The crontabs staged under
+`config/usr/share/inspectah/crontabs/` have no entry either, and are
+staged `0600` by their own writer. A symlink is never planned: the plan
 has no symlink kind, so no link is a `chown` or `chmod` operand.
 
 ## Resolver order, per subject

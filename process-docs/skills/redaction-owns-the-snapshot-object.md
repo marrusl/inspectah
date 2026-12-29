@@ -1217,6 +1217,11 @@ plan: a local timer's file is a config entry or a drop-in row, scrubbed
 by those passes. `timer_content` and `service_content` remain on
 `generated_timer_units` only.
 
+`scheduled_tasks.cron_jobs[].crontab`, a personal crontab's text, was
+scrubbed from the day it was added, under `/var/spool/cron/<user>`: both
+exports stage it into the image. A cron file under `/etc` holds no text
+on its row; its config entry does.
+
 The sysctl section (`kernel_boot.sysctl`) was classified when it was
 added, not found later: `SysctlSection.runtime` values,
 `SysctlFileBody::Read.content` and `link_target`, and
