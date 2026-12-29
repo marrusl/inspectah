@@ -68,7 +68,7 @@ driftify-backup.timer                  03:00      -> Configuration Files
 
 ## 3. What each row says
 
-(Label) is a compact outline PatternFly `Label`. "Not carried" is grey, as in Systemd units (`unitOutcome.ts`). The other two are orange, because the operator has something to fix. Everything else is plain text.
+(Label) is a compact outline PatternFly `Label`. "Not carried" is grey, as in Systemd units (`unitOutcome.ts`). "Nothing runs it" is orange, because the operator can fix it. Everything else is plain text.
 
 ### 3.1 Cron files and personal crontabs
 
@@ -87,13 +87,11 @@ The first match wins.
 
 A "Nothing runs it" row links to the `cronie` row in Packages or the `crond.service` row in Systemd units, when there is one.
 
-**The job's user.** Cron skips a job whose user does not exist, and by default the export creates local users at provisioning, not in the image. A row that cron runs gets one more line for each local user its jobs name, in `cron.d` files as well as personal crontabs:
+**The job's user.** Cron skips a job whose user does not exist, and by default the export creates local users at provisioning, not in the image. While Users & Groups creates local users at provisioning, a row that cron runs gets one more line for each user its jobs name that the export creates, in `cron.d` files as well as personal crontabs:
 
-| Local user | Text |
-|---|---|
-| Created at provisioning | Runs as `{user}`. That user is created when the machine is provisioned, and cron skips these jobs until then. |
-| Created in the image | No line. |
-| Left out in Users & Groups | (Needs a user) Runs as `{user}`, which is left out in Users & Groups, so cron skips these jobs. |
+> Runs as `{user}`. That user is created when the machine is provisioned, and cron skips these jobs until then.
+
+It links to Users & Groups. When local users are created in the image, the line is not shown. There is no "left out" case: on a single host no local user can be left out.
 
 ### 3.2 Other rows
 
@@ -171,10 +169,10 @@ Everything that can change with the result is here.
 |---|---|
 | Snapshot, `CronJob` (schema bump) | `jobs[]`: `schedule`, `user`, `command`, redacted. For a personal crontab also `user` and the redacted `content`, or a typed reason it cannot be carried. |
 | Sections, `scheduled_tasks` | The four subsections of § 2, ids only. Cron rows add `jobs`, `period`, `config_path` when a config row exists. |
-| View, `cron_files[]` | `path`, `outcome` (one kind per row of § 3.1, with its `path`, `line` or `user` fields) and `users[]` (`name`, `provisioned` or `left_out`). A personal crontab adds `disposition`, `level`, `advisories`. |
+| View, `cron_files[]` | `path`, `outcome` (one kind per row of § 3.1, with its `path`, `line` or `user` fields) and `provisioned_users[]` (names). A personal crontab adds `disposition`, `level`, `advisories`. |
 | View, `local_timers[]` | Row id and `outcome`: `enabled`, `not_enabled_on_host`, `unit_excluded`, `left_out`. |
 
-The server works out each outcome from the export as it stands: the stager's writes, `export_installs` and the base package list for `cronie`, the unit plan for `crond.service`, and the user rows with their delivery. Outcomes are tagged enums in `crates/core`, with their sentences in both copies of `en.json`. The intro, group names and group line go in `sectionText.ts`.
+The server works out each outcome from the export as it stands: the stager's writes, `export_installs` and the base package list for `cronie`, the unit plan for `crond.service`, and the local users with their delivery. Outcomes are tagged enums in `crates/core`, with their sentences in both copies of `en.json`. The intro, group names and group line go in `sectionText.ts`.
 
 ## 9. Removing the conversion
 
@@ -255,7 +253,7 @@ Both go in 0.9.1-beta.5.
 5. A password in a personal crontab's command appears nowhere in the export, the snapshot or `/api/view`.
 6. On the RHEL 10 fixture the page shows 4 cron rows with 1 switch, 2 local timers and a collapsed "From packages" with 17 rows. The sidebar count is 1.
 7. Excluding `cronie` in Packages changes all 4 cron rows to "Nothing runs it" without a reload, and one Undo changes them back.
-8. Leaving `appuser` out in Users & Groups shows "Needs a user" on its row. Creating local users in the image removes the line.
+8. Choosing to create local users in the image, in Users & Groups, removes the "Runs as `appuser`" line without a reload. Undo brings it back.
 9. "Exclude all" switches off the personal crontab and no Configuration Files row. On a host with no personal crontab the menu is not offered.
 10. Press a switch on this page, in Not carried and in Machine state, then move focus elsewhere before the request settles: focus stays where it was moved.
 11. Global search for `fstrim` opens "From packages" and focuses the row.
