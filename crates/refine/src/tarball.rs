@@ -45,32 +45,35 @@ pub fn snapshot_from_tarball_with_limits(
 }
 
 fn validate_provenance(snap: &InspectionSnapshot) -> Result<(), RefineError> {
+    if let Some(warning) = provenance_warning(snap) {
+        eprintln!("warning: {warning}");
+    }
+    Ok(())
+}
+
+/// What opening `snap` warns about its redaction; `None` when redaction
+/// ran, or for a fleet with no host recorded as unredacted.
+fn provenance_warning(snap: &InspectionSnapshot) -> Option<&'static str> {
+    if snap.is_unredacted() {
+        return Some(if snap.aggregate_meta.is_some() {
+            "at least one host in this fleet was scanned with --no-redaction. \
+             Sensitive data may be present."
+        } else {
+            "snapshot was scanned with --no-redaction. Sensitive data may be present."
+        });
+    }
     match &snap.redaction_state {
         Some(RedactionState::FullyRedacted { .. })
         | Some(RedactionState::PartiallyRedacted { .. })
-        | Some(RedactionState::SensitiveRetained { .. }) => Ok(()),
-        Some(RedactionState::Raw) => {
-            eprintln!(
-                "warning: snapshot was scanned with --no-redaction. Sensitive data may be present."
-            );
-            Ok(())
-        }
+        | Some(RedactionState::SensitiveRetained { .. })
+        // `is_unredacted` holds for every raw scan, so it returned above.
+        | Some(RedactionState::Raw) => None,
         Some(RedactionState::Unknown) => {
-            eprintln!(
-                "warning: snapshot has unknown redaction state. It may contain unredacted sensitive data."
-            );
-            Ok(())
+            Some("snapshot has unknown redaction state. It may contain unredacted sensitive data.")
         }
-        None => {
-            if snap.aggregate_meta.is_some() {
-                Ok(())
-            } else {
-                eprintln!(
-                    "warning: snapshot has no redaction metadata. It may contain unredacted sensitive data."
-                );
-                Ok(())
-            }
-        }
+        None => snap.aggregate_meta.is_none().then_some(
+            "snapshot has no redaction metadata. It may contain unredacted sensitive data.",
+        ),
     }
 }
 
@@ -171,5 +174,47 @@ mod tests {
             ..Default::default()
         };
         assert!(validate_provenance(&snap).is_ok());
+    }
+
+    /// A fleet records a raw host in `redaction_skipped` alone.
+    #[test]
+    fn opening_an_unredacted_snapshot_warns() {
+        use inspectah_core::types::aggregate::AggregateSnapshotMeta;
+        let raw_scan = InspectionSnapshot {
+            redaction_state: Some(RedactionState::Raw),
+            ..Default::default()
+        };
+        let fleet = InspectionSnapshot {
+            aggregate_meta: Some(AggregateSnapshotMeta {
+                label: "web".into(),
+                host_count: 2,
+                hostnames: vec!["web-1".into(), "web-2".into()],
+                merged_at: String::new(),
+                baseline_provisional: false,
+                section_host_counts: Default::default(),
+                hosts: Vec::new(),
+            }),
+            ..Default::default()
+        };
+        let raw_fleet = InspectionSnapshot {
+            redaction_skipped: true,
+            ..fleet.clone()
+        };
+        for (snap, warning) in [
+            (
+                raw_scan,
+                Some("snapshot was scanned with --no-redaction. Sensitive data may be present."),
+            ),
+            (
+                raw_fleet,
+                Some(
+                    "at least one host in this fleet was scanned with --no-redaction. \
+                     Sensitive data may be present.",
+                ),
+            ),
+            (fleet, None),
+        ] {
+            assert_eq!(provenance_warning(&snap), warning);
+        }
     }
 }
