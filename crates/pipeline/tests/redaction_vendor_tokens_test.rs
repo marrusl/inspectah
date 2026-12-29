@@ -4,6 +4,8 @@
 //! Every fake is built from parts at run time, so no format-valid token is
 //! in this source for a secret scanner to report.
 
+use base64::Engine;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::traits::renderer::RenderContext;
 use inspectah_core::types::Disposition;
@@ -496,9 +498,14 @@ fn text_that_only_resembles_a_credential_is_left_alone() {
         format!("Image=registry.example.com/app@sha256:{digest}"),
         format!("checksum = {digest}"),
         "machine = 6f1c2d3e-4a5b-4c6d-8e7f-0123456789ab".to_string(),
-        // Dotted base64 that is no JWT, and a JWT's header alone.
+        // Dotted base64 whose first part is no JSON, or is JSON that names
+        // no algorithm, and a JWT's header alone.
         format!("blob = {run}.{run}.{run}"),
-        format!("blob = eyJhbGciOiJIUzI1NiJ9.{run}.{run}"),
+        format!("blob = ey{run}.{run}.{run}"),
+        format!(
+            "blob = {}.{run}.{run}",
+            URL_SAFE_NO_PAD.encode("{\"user\":\"deploy\"}")
+        ),
         "blob = eyJhbGciOiJIUzI1NiJ9".to_string(),
         // A prefix inside a longer word, and with too little after it.
         format!("name = my{}-{run}", "glpat"),
@@ -514,6 +521,8 @@ fn text_that_only_resembles_a_credential_is_left_alone() {
         // "bearer" as a word, and a value filled in elsewhere.
         "# the bearer of this certificate is trusted".to_string(),
         "# bearer authentication-is-not-configured here".to_string(),
+        format!("note = bearer {}", "longalphabeticword".repeat(4)),
+        format!("note = bearer {}1", body("SHORT", 18)),
         "Authorization: Bearer $TOKEN".to_string(),
         "Authorization: Bearer <token>".to_string(),
         "proxy_set_header Authorization \"Bearer ${TOKEN}\";".to_string(),
@@ -521,6 +530,11 @@ fn text_that_only_resembles_a_credential_is_left_alone() {
         "ExecStart=/usr/bin/agent --token --verbose".to_string(),
         "ExecStart=/usr/bin/agent --token $TOKEN".to_string(),
         "ExecStart=/usr/bin/agent --token \"${TOKEN}\"".to_string(),
+        "ExecStart=/usr/bin/agent --token $(cat /etc/agent/id)".to_string(),
+        "ExecStart=/usr/bin/agent --token \"$(cat /etc/agent/id)\"".to_string(),
+        "ExecStart=/usr/bin/sh -c \"agent --token \\\"$TOKEN\\\"\"".to_string(),
+        "ExecStart=/usr/bin/agent --token \"\"".to_string(),
+        "ExecStart=/usr/bin/agent --token ''".to_string(),
         "ExecStart=/usr/bin/agent --api-key \\".to_string(),
         "ExecStart=/usr/bin/agent --token-file /etc/agent/token".to_string(),
         // A credential word that is no key.
@@ -600,6 +614,251 @@ fn the_review_names_the_credential() {
         "REDACTED_GITLAB_TOKEN_<N>",
     ] {
         assert!(review.contains(want), "{want}: {review}");
+    }
+}
+
+/// No part of a credential is left behind, whichever way its text is
+/// written: each input holds its credential's fragments, and none reaches
+/// the snapshot, the review or any exported file. A check for the whole
+/// credential would pass over one that was cut short.
+#[test]
+fn no_fragment_of_a_credential_survives() {
+    let (head, tail) = (body("HEADFRAG7", 24), body("TAILFRAG7", 24));
+    let part = |json: &str| URL_SAFE_NO_PAD.encode(json);
+    let compact_header = part(r#"{"alg":"HS256"}"#);
+    let compact_claims = part(r#"{"sub":"deploy"}"#);
+    let claims = part(&format!(
+        "{{\n  \"sub\": \"{head}\",\n  \"exp\": 2000000000\n}}"
+    ));
+    let hook = format!("services/T0FAKE/{head}/{tail}");
+    let escaped_hook = hook.replace('/', "\\/");
+    let xoxd = "xoxd";
+    let mut cases: Vec<(String, Vec<String>)> = Vec::new();
+    // JSON objects as a JWT may carry them: spaced, indented, and claims
+    // with nothing in them.
+    for header in [
+        "{ \"alg\": \"HS256\" }",
+        "{\n  \"alg\": \"HS256\",\n  \"typ\": \"JWT\"\n}",
+        "{\r\n\t\"alg\": \"HS256\"\r\n}",
+    ] {
+        cases.push((
+            format!("SESSION={}.{compact_claims}.{tail}", part(header)),
+            vec![part(header), compact_claims.clone(), tail.clone()],
+        ));
+    }
+    cases.push((
+        format!("SESSION={compact_header}.{claims}.{tail}"),
+        vec![claims.clone(), tail.clone()],
+    ));
+    cases.push((
+        format!("SESSION={compact_header}.{}.{tail}", part("{}")),
+        vec![tail.clone()],
+    ));
+    // An encrypted token has five parts, the second empty for a direct key.
+    cases.push((
+        format!("SESSION={compact_header}..{head}.{tail}.TAGFRAG7"),
+        vec![head.clone(), tail.clone(), "TAGFRAG7".into()],
+    ));
+    for flag in ["--api-key", "--token"] {
+        for value in [
+            format!("\"-7{head}\""),
+            format!("'-7{head}'"),
+            format!("\"-7{head} {tail}\""),
+            // Quoted inside a quoted command.
+            format!("\\\"-7{head}\\\""),
+            format!("\\\"{head} {tail}\\\""),
+        ] {
+            cases.push((
+                format!("ExecStart=/usr/bin/agent {flag} {value}"),
+                [&head, &tail]
+                    .into_iter()
+                    .filter(|f| value.contains(f.as_str()))
+                    .cloned()
+                    .collect(),
+            ));
+        }
+    }
+    for host in ["hooks.slack.com", "hooks.slack-gov.com"] {
+        for port in ["", ":443"] {
+            for path in [format!("/{hook}"), format!("\\/{escaped_hook}")] {
+                cases.push((
+                    format!("CHAT_HOOK=https://{host}{port}{path}"),
+                    vec![head.clone(), tail.clone()],
+                ));
+            }
+        }
+    }
+    for value in [
+        format!("{head}\\/{tail}"),
+        format!("\\/{head}\\/{tail}"),
+        // JSON inside a JSON string.
+        format!("{head}\\\\\\/{tail}"),
+    ] {
+        cases.push((
+            format!("{{\"header\":\"Authorization: Bearer {value}\"}}"),
+            vec![head.clone(), tail.clone()],
+        ));
+        cases.push((
+            format!("{{\"header\":\"Bearer {value}\"}}"),
+            vec![head.clone(), tail.clone()],
+        ));
+    }
+    for quote in ['"', '\''] {
+        cases.push((
+            format!("Authorization: Bearer {quote}{head}{quote}"),
+            vec![head.clone()],
+        ));
+    }
+    cases.push((
+        format!("{{\"cookie\":\"d={xoxd}-{head}\\/{tail}\"}}"),
+        vec![head.clone(), tail.clone()],
+    ));
+
+    let mut failures = Vec::new();
+    for (line, fragments) in &cases {
+        assert!(!fragments.is_empty(), "{line}");
+        for fragment in fragments {
+            assert!(line.contains(fragment.as_str()), "{fragment} not in {line}");
+        }
+        let mut snapshot = config_snapshot("/etc/myapp/agent.conf", &format!("{line}\n"));
+        redact(&mut snapshot, &RedactOptions::default());
+        for left in survivors(&snapshot, fragments) {
+            failures.push(format!("{line}: {left}"));
+        }
+    }
+    assert!(failures.is_empty(), "{failures:#?}");
+}
+
+/// What ends a `Bearer` value: a quote, or a backslash that escapes no
+/// slash. A lone `Bearer` needs 20 characters and a digit.
+#[test]
+fn a_bearer_value_ends_where_it_should() {
+    let sized = |len: usize| format!("7{}", body("LONE", len - 1));
+    let cases = [
+        (
+            r#"{"h":"Authorization: Bearer ab\/cd","n":1}"#.to_string(),
+            r#"{"h":"Authorization: Bearer REDACTED_BEARER_TOKEN_1","n":1}"#,
+        ),
+        (
+            r#"h="Authorization: Bearer abc\nX-Other: 1""#.to_string(),
+            r#"h="Authorization: Bearer REDACTED_BEARER_TOKEN_1\nX-Other: 1""#,
+        ),
+        (
+            format!("note = Bearer {} end", sized(20)),
+            "note = Bearer REDACTED_BEARER_TOKEN_1 end",
+        ),
+        (
+            format!("note = Bearer {} end", sized(21)),
+            "note = Bearer REDACTED_BEARER_TOKEN_1 end",
+        ),
+        (
+            format!("# note = Bearer {} end", sized(20)),
+            "# note = Bearer REDACTED_BEARER_TOKEN_1 end",
+        ),
+    ];
+    for (input, want) in &cases {
+        let (text, names) = redacted("/etc/myapp/app.conf", input);
+        assert_eq!(&text, want, "{input:?}");
+        assert_eq!(names, ["bearer_token"], "{input:?}");
+    }
+    let short = format!("note = Bearer {} end", sized(19));
+    assert_eq!(
+        redacted("/etc/myapp/app.conf", &short),
+        (short.clone(), Vec::new())
+    );
+}
+
+/// Every prefix a vendor pattern lists, each as the whole value of a key
+/// no pattern knows.
+#[test]
+fn every_listed_prefix_is_redacted() {
+    let run = body("7PREFIX", 80);
+    let upper = "PREFIX77".repeat(8);
+    let mut cases: Vec<(String, &str, &str)> = Vec::new();
+    for prefix in [
+        "glpat", "gloas", "gldt", "glrt", "glrtr", "glcbt", "gljsrt", "glptt", "glft", "glimt",
+        "glagent", "glwt", "glsoat", "glffct", "glhcat",
+    ] {
+        cases.push((
+            format!("{prefix}-{}", &run[..20]),
+            "GITLAB_TOKEN",
+            "gitlab_token",
+        ));
+    }
+    for prefix in ["hvs", "hvb", "hvr"] {
+        cases.push((
+            format!("{prefix}.{}", &run[..24]),
+            "VAULT_TOKEN",
+            "vault_token",
+        ));
+    }
+    for prefix in [
+        "xoxb",
+        "xoxp",
+        "xoxa",
+        "xoxr",
+        "xoxs",
+        "xoxe",
+        "xoxd",
+        "xapp",
+        "xwfp",
+        "xoxe.xoxb",
+        "xoxe.xoxp",
+        "xoxe.xapp",
+    ] {
+        cases.push((
+            format!("{prefix}-{}", &run[..18]),
+            "SLACK_TOKEN",
+            "slack_token",
+        ));
+    }
+    for prefix in ["AKIA", "ASIA", "ABIA", "ACCA", "A3TX"] {
+        cases.push((format!("{prefix}{}", &upper[..16]), "AWSKEY", "awskey"));
+    }
+    for (prefix, len) in [("AKCp", 69), ("cmVmd", 59)] {
+        cases.push((
+            format!("{prefix}{}", &run[..len]),
+            "ARTIFACTORY_KEY",
+            "artifactory_key",
+        ));
+    }
+    for prefix in ["AGE-SECRET-KEY-1", "AGE-SECRET-KEY-PQ-1"] {
+        let key = format!("{prefix}{}", &upper[..58]);
+        cases.push((key.to_lowercase(), "AGE_SECRET_KEY", "age_secret_key"));
+        cases.push((key, "AGE_SECRET_KEY", "age_secret_key"));
+    }
+    cases.push((
+        format!("sha256~{}", &run[..43]),
+        "OPENSHIFT_TOKEN",
+        "openshift_token",
+    ));
+    for (credential, label, name) in &cases {
+        let (text, names) = redacted("/etc/myapp/app.conf", &format!("ci = {credential}\n"));
+        assert_eq!(text, format!("ci = REDACTED_{label}_1\n"), "{credential}");
+        assert_eq!(names, [*name], "{credential}");
+    }
+}
+
+/// A key that is one part of a URL's path is redacted: only base64's other
+/// characters say that a run is not a key.
+#[test]
+fn an_artifactory_key_before_a_slash_is_redacted() {
+    let key = format!("{}{}", "cmVmd", body("SLASH", 59));
+    let (text, names) = redacted(
+        "/etc/myapp/app.conf",
+        &format!("url = https://repo.example.com/{key}/libs\n"),
+    );
+    assert_eq!(
+        text,
+        "url = https://repo.example.com/REDACTED_ARTIFACTORY_KEY_1/libs\n"
+    );
+    assert_eq!(names, ["artifactory_key"]);
+    for more in ["_", "+", "="] {
+        let line = format!("blob = {key}{more}AAA\n");
+        assert_eq!(
+            redacted("/etc/myapp/app.conf", &line),
+            (line.clone(), Vec::new())
+        );
     }
 }
 

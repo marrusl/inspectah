@@ -630,7 +630,7 @@ Compose files get two passes. The compose scrubber rewrites credentials by its o
 | PEM certificate | Full certificate blocks | Certificates |
 | Password hash | Modular crypt hashes (`$1$`, `$2b$`, `$5$`, `$6$`, `$y$`, and others) anywhere in content | `$6$rounds=...` |
 | Credential assignment | `password`, `secret`, `token`, `api_key`, `apikey`, `x-api-key`, `authToken` and similar keys followed by `=` or `:` and a value, or as a JSON key followed by a string | `db_password=...`, `"token": "..."` |
-| Credential flag | The argument after a flag whose name ends in `token`, `authtoken`, `apikey`, `api-key` or `api_key`. A variable such as `$TOKEN` is left as written. | `--token ...`, `--api-key ...` |
+| Credential flag | The argument after a flag whose name ends in `token`, `authtoken`, `apikey`, `api-key` or `api_key`. A variable such as `$TOKEN` is left as written, and so is an unquoted argument that starts with `-`, which reads as the next flag. | `--token ...`, `--api-key ...` |
 | Connection string | PostgreSQL, MongoDB and Redis URIs and JDBC URLs with a password | `mongodb://user:pass@host/db` |
 | Cloud and network keys | AWS access key IDs (`AKIA`, `ASIA`, `ABIA`, `ACCA`, `A3T`), WireGuard keys, Wi-Fi PSKs | `AKIA...` |
 | GitHub token | A token by its prefix (`ghp_`, `gho_`, `ghu_`, `ghs_`, `ghr_`, `github_pat_`), under any key or none: a flag argument, a URL, an unknown key | `--token ghp_...` |
@@ -640,7 +640,7 @@ Compose files get two passes. The compose scrubber rewrites credentials by its o
 | Slack credential | A token by its prefix (`xoxb-`, `xoxp-`, `xoxe.`, `xapp-` and others), and the path of a webhook URL | `https://hooks.slack.com/services/...` |
 | Artifactory key | An API key or reference token, under any key or none | `AKCp...` |
 | age identity | An age secret key, under any key or none | `AGE-SECRET-KEY-1...` |
-| JSON Web Token | A signed token, under any key or none | `eyJ....eyJ....` |
+| JSON Web Token | A signed or encrypted token whose header names an algorithm, under any key or none | `eyJ....eyJ....` |
 | Bearer token | The value after `Bearer` in an `Authorization` header, or after `Bearer` anywhere when it is 20 characters or more and holds a digit | `Authorization: Bearer ...` |
 
 ### Behaviors

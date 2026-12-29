@@ -1,3 +1,5 @@
+use base64::Engine;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use inspectah_collect::password_hash::{Detection, hash_alternation, is_password_hash};
 use inspectah_core::machine_state::rpm_backup_base;
 use inspectah_core::redaction::SCHEME_SEPARATORS;
@@ -622,11 +624,13 @@ pub(crate) static PATTERNS: LazyLock<Vec<SecretPattern>> = LazyLock::new(|| {
         // `--token x`, `--api-key x`, `--registry-token x`, and Go's
         // single-dash `-token x`. With `=` the generic pattern reads it.
         // The argument is taken as the quoted credential patterns take a
-        // value, and [`is_flag_value`] leaves out what is no value: the
-        // next flag, a shell or systemd expansion, a line continuation.
+        // value, and to its closing `\"` when it is quoted inside a quoted
+        // command (`sh -c "agent --token \"x y\""`). [`is_flag_value`]
+        // leaves out what is no value: the next flag, a shell or systemd
+        // expansion, an empty string, a line continuation.
         SecretPattern {
             regex: Regex::new(
-                r#"(?i)(?:^|[^A-Za-z0-9_\-])--?(?:[a-z0-9_\-]*[_\-])?(?:token|authtoken|api[_\-]?key)[ \t]+(?P<secret>"(?:[^"\\\r\n]|\\[^\r\n]?)+"?\S*|'(?:[^'\r\n]|'')+'?\S*|\S+)"#,
+                r#"(?i)(?:^|[^A-Za-z0-9_\-])--?(?:[a-z0-9_\-]*[_\-])?(?:token|authtoken|api[_\-]?key)[ \t]+(?P<secret>\\+"(?:[^"\\\r\n]|\\+[^"\\\r\n])+(?:\\*")?\S*|"(?:[^"\\\r\n]|\\[^\r\n]?)+"?\S*|'(?:[^'\r\n]|'')+'?\S*|\S+)"#,
             )
             .unwrap(),
             finding_kind: FindingKind::Password,
@@ -676,21 +680,22 @@ pub(crate) static PATTERNS: LazyLock<Vec<SecretPattern>> = LazyLock::new(|| {
         // letters. The floor is the shortest body the page shows, three
         // short numbers and six characters. `%`, `+`, `/` and `=` are in the
         // class for the `xoxd-` session cookie, no page of Slack's gives
-        // its format.
+        // its format, and its `/` may be escaped, as JSON allows.
         vendor_credential(
             "slack_token",
-            r"(?:xoxe\.)?(?:xox[a-z]|xapp|xwfp)-[A-Za-z0-9%+/=_\-]{18,}",
+            r"(?:xoxe\.)?(?:xox[a-z]|xapp|xwfp)-(?:[A-Za-z0-9%+/=_\-]|\\+/){18,}",
         ),
         // A Slack webhook URL, whose path is the credential: Slack says
         // the URL "contains a secret" (docs.slack.dev, "Sending messages
         // using incoming webhooks"). The page shows
         // `hooks.slack.com/services/T.../B.../...` and the same with no
         // `services/`, so any path of three parts or more is taken whole
-        // and the host stays. GovSlack's domain is `slack-gov.com`. A
-        // slash may be escaped, as JSON allows.
+        // and the host stays. GovSlack's domain is `slack-gov.com`. The
+        // host may have a port, and a slash may be escaped, as JSON
+        // allows, more than once in JSON inside a string.
         SecretPattern {
             regex: Regex::new(
-                r"(?i)hooks\.slack(?:-gov)?\.com\\?/(?P<secret>[a-z0-9_\-]+(?:\\?/[a-z0-9_\-]+){2,})",
+                r"(?i)hooks\.slack(?:-gov)?\.com(?::[0-9]*)?\\*/(?P<secret>[a-z0-9_\-]+(?:\\*/[a-z0-9_\-]+){2,})",
             )
             .unwrap(),
             ..vendor_credential("slack_webhook", "")
@@ -699,7 +704,10 @@ pub(crate) static PATTERNS: LazyLock<Vec<SecretPattern>> = LazyLock::new(|| {
         // the reference tokens that replace them, `cmVmd` and 59
         // (docs.jfrog.com/user-management/docs/identity-tokens). JFrog's
         // access tokens are JWTs. Both prefixes are base64 text, so a run
-        // that goes on in base64's other characters is not a key.
+        // that goes on in `_`, `+` or `=` is a longer value and not a key.
+        // `/` is base64 too, but it is allowed after a key: it also ends a
+        // key that is one part of a URL's path, and missing that key ships
+        // it, while a false match on base64 costs a placeholder.
         SecretPattern {
             accept: Some(|content, caps| {
                 caps.name(SECRET_GROUP).is_some_and(|key| {
@@ -722,15 +730,22 @@ pub(crate) static PATTERNS: LazyLock<Vec<SecretPattern>> = LazyLock::new(|| {
             "age_secret_key",
             r"(?i:AGE-SECRET-KEY-(?:PQ-)?1[A-Z0-9]{58,})",
         ),
-        // JSON Web Tokens: three base64url parts joined by `.` (RFC 7519).
-        // The first two are JSON objects, so each starts `eyJ`, base64 of
-        // `{"`; asking it of both is what keeps other dotted base64 out.
-        // An unsigned token, whose third part is empty, proves nothing and
-        // is left.
-        vendor_credential(
-            "jwt",
-            r"eyJ[A-Za-z0-9_\-]{10,}\.eyJ[A-Za-z0-9_\-]{4,}\.[A-Za-z0-9_\-]+",
-        ),
+        // JSON Web Tokens: base64url parts joined by `.` (RFC 7519), three
+        // when signed and five when encrypted (RFC 7516), whose key part
+        // can be empty. [`names_an_algorithm`] reads the first part, which
+        // is what keeps other dotted base64 out. Nothing is asked of the
+        // second: claims can be indented, encrypted or compressed. `ey` is
+        // `{` and a quote or a space, `ew` is `{` and a line break or a
+        // tab. The parts are capped so that a long dotted run is not read
+        // again from each of its dots. An unsigned token, whose last part
+        // is empty, proves nothing and is left.
+        SecretPattern {
+            accept: Some(names_an_algorithm),
+            ..vendor_credential(
+                "jwt",
+                r"e[wy][A-Za-z0-9_\-]{12,}(?:\.[A-Za-z0-9_\-]*){1,3}\.[A-Za-z0-9_\-]+",
+            )
+        },
         // The value of a `Bearer` header, `Bearer` and a token68 value
         // (RFC 6750 section 2.1). After `Authorization` and a delimiter
         // or quote (`Authorization: Bearer x`, nginx's and httpd's
@@ -738,11 +753,15 @@ pub(crate) static PATTERNS: LazyLock<Vec<SecretPattern>> = LazyLock::new(|| {
         // like; without that, [`is_bearer_value`] asks for more, since
         // "bearer" is also a word in prose. The first character is one the
         // RFC allows, so `Bearer $TOKEN` and `Bearer <token>` are left; the
-        // rest runs to whitespace, a quote or a backslash. Last, so a token
-        // of a vendor's form in a header is named for the vendor.
+        // rest runs to whitespace, a quote or a backslash. A backslash
+        // before a `/` is part of the value, which JSON may escape so. A
+        // quote may open the value too, as where a shell string is
+        // stopped and started again (`"Authorization: Bearer "x`). Last,
+        // so a token of a vendor's form in a header is named for the
+        // vendor.
         SecretPattern {
             regex: Regex::new(
-                r#"(?i)(?:(?P<header>authorization[ \t\\]*["':=][^a-z0-9_\r\n]{0,8})|^|[^a-z0-9_])bearer(?:\\?[ \t])+(?P<secret>[a-z0-9\-._~+/][^\s"'\\]*)"#,
+                r#"(?i)(?:(?P<header>authorization[ \t\\]*["':=][^a-z0-9_\r\n]{0,8})|^|[^a-z0-9_])bearer(?:\\?[ \t])+(?:\\*["'])?(?P<secret>(?:[a-z0-9\-._~+/]|\\+/)(?:[^\s"'\\]|\\+/)*)"#,
             )
             .unwrap(),
             accept: Some(is_bearer_value),
@@ -780,14 +799,39 @@ fn vendor_credential(credential: &'static str, form: &str) -> SecretPattern {
 /// Whether the argument after a credential flag is a value written in
 /// place. The next flag (`--token --verbose`), an expansion the shell or
 /// systemd makes there (`--token "$TOKEN"`, `--token $(cat f)`), which
-/// names where the value is, and a line continuation's `\` are not: a
-/// placeholder over one breaks a command that held no credential.
+/// names where the value is, an empty string and a line continuation's
+/// `\` are not: a placeholder over one breaks a command that held no
+/// credential. Only a bare word is the next flag: a quoted one is a value
+/// whatever it starts with, and base64url credentials can start with `-`.
 fn is_flag_value(_content: &str, caps: &Captures<'_>) -> bool {
     caps.name(SECRET_GROUP).is_some_and(|value| {
         let value = value.as_str();
-        let bare = value.strip_prefix('"').unwrap_or(value);
-        !bare.starts_with(['-', '$', '`']) && value != "\\"
+        // Single quotes stay on: the shell expands nothing in them.
+        let unquoted = value.trim_start_matches(['\\', '"']);
+        !value.starts_with('-')
+            && !unquoted.starts_with(['$', '`'])
+            && !value.trim_matches(['\\', '"', '\'']).is_empty()
     })
+}
+
+/// Whether the first part of a JSON Web Token's form is the token's
+/// header: base64url of a JSON object with an `alg` member, which RFC 7515
+/// and RFC 7516 require. The pattern's `e[wy]` already says that it opens
+/// with `{`; JSON allows whitespace and other members before `alg`, so
+/// this decodes the part rather than ask for a longer prefix. A trailing group too short to decode is dropped, not a reason to pass
+/// over the token.
+fn names_an_algorithm(_content: &str, caps: &Captures<'_>) -> bool {
+    const ALG_MEMBER: &[u8] = b"\"alg\"";
+    /// Base64 characters that decode on their own.
+    const BASE64_GROUP: usize = 4;
+    let Some(token) = caps.name(SECRET_GROUP) else {
+        return false;
+    };
+    let header = token.as_str().split('.').next().unwrap_or_default();
+    let whole_groups = header.len() - header.len() % BASE64_GROUP;
+    URL_SAFE_NO_PAD
+        .decode(&header[..whole_groups])
+        .is_ok_and(|json| json.windows(ALG_MEMBER.len()).any(|w| w == ALG_MEMBER))
 }
 
 /// The shortest run after the word `Bearer`, with no `Authorization`

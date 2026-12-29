@@ -753,14 +753,29 @@ into the finding's `pattern` string and the placeholder
 `GenericCredential`. The two must come from that one method: the review
 derives its "Replaced with" column from `pattern`. Under a known key the
 generic pattern's wider claim still wins the span, but
-`name_vendor_credentials` gives the span the vendor's name when it is that
-one credential and its quotes, so `token=ghp_...` reads
+`name_vendor_credentials` gives the span the vendor's name when the bytes
+around that one credential are quotes and separators, so `token=ghp_...` reads
 `REDACTED_GITHUB_TOKEN_1`.
 
 **Build a fake vendor token from parts at run time.** GitHub's push
 protection blocks a push that holds a format-valid one, in a test as
 anywhere. `redaction_vendor_tokens_test.rs` has a table of them; a row
 there is checked in every kind of field.
+
+**A form is a credential's text, not one writer's spelling of it.** The
+first version of these patterns missed a JWT whose JSON was indented, a
+webhook URL with a port, a quoted value starting with `-`, and cut a
+`Bearer` value at JSON's `\/`. Ask of each form: can its JSON hold
+whitespace, its slash an escape, its host a port, its value either quote
+or an escaped one? Test for fragments of the value in the whole export
+(`no_fragment_of_a_credential_survives`): a check for the whole value
+passes over one that was cut short.
+
+**An `accept` that often says no can redact a whole line.** The
+collector counts overlapping matches it drops, and past
+`MAX_REDUNDANT_RESCANS_PER_LINE` it replaces the rest of the line. So
+narrow the regex to what the form can start with, and leave `accept` only
+the last check (the JWT pattern's `e[wy]` before its header is decoded).
 
 **Check a new pattern against stock files, not only saved scans.** A scan
 records changed and unowned files, so its tarball holds few stock ones.
