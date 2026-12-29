@@ -320,7 +320,7 @@ export function RepoBar({
 
   // A switch is disabled while its request is in flight, which drops its
   // focus to the body. Give it back once the request settles, only if
-  // nothing else has taken focus meanwhile.
+  // nothing else has received focus meanwhile, even if it has since let go.
   const repoBarRef = useRef<HTMLDivElement>(null);
   const toggledRef = useRef<{ sectionId: string; inFlight: boolean } | null>(null);
   useEffect(() => {
@@ -328,7 +328,11 @@ export function RepoBar({
     if (!toggled) return;
     if (pendingKeys?.has(toggled.sectionId)) {
       toggled.inFlight = true;
-      return;
+      const forget = () => {
+        toggledRef.current = null;
+      };
+      document.addEventListener("focusin", forget);
+      return () => document.removeEventListener("focusin", forget);
     }
     if (!toggled.inFlight) return;
     toggledRef.current = null;

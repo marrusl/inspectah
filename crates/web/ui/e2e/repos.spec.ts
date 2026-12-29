@@ -1,4 +1,4 @@
-import { test, expect } from "@playwright/test";
+import { test, expect, type Page } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
 import { applyMockApi, clearMocks, mockSequence } from "./helpers/mock-api";
 import { sidebarLink } from "./helpers/assertions";
@@ -453,5 +453,68 @@ test.describe("Repo disagreement (position 29)", () => {
     await expect(containerfile).toContainText("certbot");
     expect(await shown()).toEqual(before);
     expect(directions).toEqual([false, true]);
+  });
+
+  // Presses Space on EPEL's switch and holds the answer: the switch is
+  // disabled until `answer` is called, so its focus is on the body.
+  const pressEpelAndHold = async (page: Page, outcome: "applied" | "refused") => {
+    await mockSequence(
+      page,
+      "/api/view",
+      [
+        "sequences/repo-epel-single-host/00-scanned.json",
+        "sequences/repo-epel-single-host/01-after-exclude.json",
+      ],
+      { triggerOn: ["/api/op"] },
+    );
+    let answer = () => {};
+    const held = new Promise<void>((resolve) => {
+      answer = resolve;
+    });
+    await page.route("**/api/op", async (route) => {
+      await held;
+      if (outcome === "applied") return route.fallback();
+      return route.fulfill({
+        status: 403,
+        contentType: "application/json",
+        body: JSON.stringify({ error: "refused" }),
+      });
+    });
+    await page.goto("/");
+    await sidebarLink(page.locator(".inspectah-layout__sidebar"), "Packages").click();
+
+    const epel = page.getByTestId("repo-bar-row-epel").getByRole("switch");
+    await expect(epel).toBeChecked();
+    await epel.focus();
+    await page.keyboard.press("Space");
+    await expect(epel).toBeDisabled();
+    await expect(page.locator("body")).toBeFocused();
+    return { epel, answer };
+  };
+
+  for (const outcome of ["applied", "refused"] as const) {
+    test(`a repo switch gets focus back when its change is ${outcome}`, async ({ page }) => {
+      const { epel, answer } = await pressEpelAndHold(page, outcome);
+      answer();
+      await expect(epel).toBeEnabled();
+      await expect(epel).toBeChecked({ checked: outcome === "refused" });
+      await expect(epel).toBeFocused();
+    });
+  }
+
+  // Escape in the global search leaves focus on the body, where the
+  // disabled switch left it, but the user has moved on.
+  test("a repo switch does not take focus back once the user has moved it", async ({ page }) => {
+    const { epel, answer } = await pressEpelAndHold(page, "applied");
+    const search = page.getByRole("textbox", { name: "Search all sections" });
+    await page.keyboard.press("Control+k");
+    await expect(search).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(page.locator("body")).toBeFocused();
+
+    answer();
+    await expect(epel).toBeEnabled();
+    await expect(epel).not.toBeChecked();
+    await expect(epel).not.toBeFocused();
   });
 });
