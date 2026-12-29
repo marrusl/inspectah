@@ -1,6 +1,6 @@
 # Refine server shutdown
 
-`inspectah refine` promises "Press Ctrl-C to stop." Four facts make that
+`inspectah refine` promises "Press Ctrl-C to stop." Five facts make that
 promise easy to break, and `serve_until_ctrl_c` in
 `crates/cli/src/commands/refine.rs` exists because of them.
 
@@ -38,6 +38,22 @@ the drain but does not arm, so force quit takes one extra Ctrl-C. That
 window is back-to-back system calls and is accepted, not tested. The other
 order is worse: a SIGINT before the listener exists arms force quit with
 no drain, and the next one exits 130 without ever draining.
+
+## A blocked handler can hide the signal
+
+Handlers such as `apply_op` block on the server runtime's workers: they wait
+for the session lock and hash the tarball there. In tokio's multi-thread
+runtime one parked worker at a time polls the I/O driver, which also
+delivers signals. If that worker picks up a request and blocks in it, nothing
+polls the driver, and the first Ctrl-C is lost with no line printed.
+
+So `run_refine` has two runtimes. The server, its listener and the browser
+opener use the multi-thread `server_rt`. The Ctrl-C wait, the drain timer and
+the lock wait in `exit_check` run on `control_rt`, a current-thread runtime
+on the calling thread. Every tokio runtime reads the same process-wide signal
+pipe and wakes the listeners of all of them, so `control_rt` alone is enough.
+Keep it free of handler work and of `spawn_blocking`: its drop has no
+timeout.
 
 ## A handler can outlive the drain while holding the session lock
 
@@ -96,8 +112,11 @@ The other two hold the session lock by replacing the tarball with a FIFO
 and posting a mutation, so autosave blocks reading it. Opening the FIFO's
 write end with `O_NONBLOCK` fails with `ENXIO` until that read is waiting,
 which tells the test the lock is held; keep the write end open or the read
-sees end of file. They check the bounded lock wait and a second Ctrl-C
-during teardown, which the blocked worker pins for its full 2 s.
+sees end of file. The helper pauses between the request's head and body so
+that the block lands on the worker polling for I/O; without the pause it
+often misses, and the tests pass even when a lost Ctrl-C is possible. They
+check the bounded lock wait and a second Ctrl-C during teardown, which the
+blocked worker pins for its full 2 s.
 
 The teardown test also holds a `100-continue` stall. Its connection task
 outlives the drain and the lock wait, and the runtime drops it only when
@@ -107,6 +126,6 @@ teardown, since any print comes before `shutdown_timeout` is entered.
 
 Tests synchronize on stderr lines read through a channel with a deadline,
 on the `100 Continue` response, on the FIFO open and on end of file. The
-only sleeps are polling intervals inside those deadlines. The first test
-asserts the drain-timeout line, so exit 0 cannot pass when the stalled
-connection was not busy.
+only sleeps are that pause and polling intervals inside those deadlines. The
+first test asserts the drain-timeout line, so exit 0 cannot pass when the
+stalled connection was not busy.

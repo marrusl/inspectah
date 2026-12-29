@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- **The first Ctrl-C always starts stopping `inspectah refine`**: while the server was busy with a change, such as saving it for a large tarball, the first Ctrl-C could do nothing and print nothing, and only a second one quit. The first now always prints "Shutting down" and refine stops within its usual limits.
+
 ## [0.9.1-beta.4] - 2026-12-23
 
 ### Changed

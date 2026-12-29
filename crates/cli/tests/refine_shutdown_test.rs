@@ -35,6 +35,13 @@ const TEARDOWN_BOUND: Duration = Duration::from_secs(5);
 const POLL_INTERVAL: Duration = Duration::from_millis(50);
 /// Upper bound for the server to answer `Expect: 100-continue`.
 const CONTINUE_BOUND: Duration = Duration::from_secs(5);
+/// Pause between the head and the body of the request that holds the
+/// session lock. It leaves the server's other workers time to go idle, so
+/// the body is read by the worker polling for I/O and the handler blocks
+/// that worker. The server's runtime then sees no I/O and no signal, which
+/// is the case where the first Ctrl-C was lost. Without the pause the block
+/// often lands on another worker, and the tests pass by luck.
+const BODY_DELAY: Duration = Duration::from_millis(200);
 
 /// Printed when the first Ctrl-C starts the drain.
 const SHUTTING_DOWN: &str = "Shutting down";
@@ -222,6 +229,7 @@ fn hold_the_session_lock(port: u16, tarball: &Path) -> (TcpStream, File) {
         body.len()
     )
     .expect("send request head");
+    std::thread::sleep(BODY_DELAY);
     stream.write_all(body).expect("send request body");
 
     let deadline = Instant::now() + DIAGNOSTIC_BOUND;

@@ -234,10 +234,20 @@ pub fn run_refine(args: &RefineArgs, assume_yes: bool) -> anyhow::Result<()> {
         session: Arc::new(Mutex::new(session)),
     });
 
-    let rt = tokio::runtime::Runtime::new()?;
-    let served = rt.block_on(async {
+    // Handlers do blocking work on the server runtime's workers. One that
+    // blocks the worker polling for I/O leaves that runtime blind to
+    // signals, so the Ctrl-C wait and the shutdown timers run on their own
+    // runtime, on this thread.
+    let server_rt = tokio::runtime::Runtime::new()?;
+    let control_rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?;
+    let served = control_rt.block_on(async {
         let addr = std::net::SocketAddr::from(([127, 0, 0, 1], args.port));
-        let listener = tokio::net::TcpListener::bind(addr).await?;
+        // A listener belongs to the runtime it is bound on.
+        let listener = server_rt
+            .spawn(tokio::net::TcpListener::bind(addr))
+            .await??;
         let actual_addr = listener.local_addr()?;
         let origin = format!("http://{actual_addr}");
 
@@ -246,14 +256,15 @@ pub fn run_refine(args: &RefineArgs, assume_yes: bool) -> anyhow::Result<()> {
 
         if args.open {
             let url = origin.clone();
-            tokio::task::spawn_blocking(move || {
+            // On the server runtime, whose teardown is bounded.
+            server_rt.spawn_blocking(move || {
                 let _ = open::that(&url);
             });
         }
 
         let app = inspectah_web::router(state.clone(), &origin);
 
-        serve_until_ctrl_c(listener, app).await?;
+        serve_until_ctrl_c(server_rt.handle(), listener, app).await?;
 
         // Before teardown, so a second Ctrl-C after this line is known to
         // land in teardown.
@@ -263,8 +274,9 @@ pub fn run_refine(args: &RefineArgs, assume_yes: bool) -> anyhow::Result<()> {
         Ok::<(), anyhow::Error>(())
     });
     // Dropping the runtime waits for every blocking task without limit,
-    // so an export cut short could still pin the process here.
-    rt.shutdown_timeout(RUNTIME_SHUTDOWN_TIMEOUT);
+    // so an export cut short could still pin the process here. The control
+    // runtime has no tasks of its own, so dropping it does not wait.
+    server_rt.shutdown_timeout(RUNTIME_SHUTDOWN_TIMEOUT);
     served
 }
 
@@ -275,7 +287,7 @@ const SHUTDOWN_DRAIN_TIMEOUT: Duration = Duration::from_secs(5);
 const POST_SERVE_LOCK_WAIT: Duration = Duration::from_secs(1);
 /// How often shutdown retries the session lock within that wait.
 const LOCK_RETRY_INTERVAL: Duration = Duration::from_millis(20);
-/// How long runtime teardown may wait for blocking tasks after the drain.
+/// How long server runtime teardown may wait for blocking tasks after the drain.
 const RUNTIME_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(2);
 /// Exit code for the second Ctrl-C: 128 + SIGINT, as a shell reports it.
 const FORCE_QUIT_EXIT_CODE: i32 = 130;
@@ -288,7 +300,12 @@ const FORCE_QUIT_EXIT_CODE: i32 = 130;
 /// header read timeout never fires and an unbounded drain can hang
 /// forever. Every Ctrl-C after the first exits at once with 130, through
 /// [`arm_force_quit`], for the rest of the process's life.
+///
+/// The server runs on `server_rt`. The caller must run this future on a
+/// different runtime, so a handler that blocks a server worker cannot stop
+/// the signal or the drain timer from being seen.
 async fn serve_until_ctrl_c(
+    server_rt: &tokio::runtime::Handle,
     listener: tokio::net::TcpListener,
     app: axum::Router,
 ) -> anyhow::Result<()> {
@@ -300,18 +317,17 @@ async fn serve_until_ctrl_c(
     let server = axum::serve(listener, app).with_graceful_shutdown(async move {
         let _ = drain_started.await;
     });
-    let server = server.into_future();
-    tokio::pin!(server);
+    let mut server = server_rt.spawn(server.into_future());
 
     tokio::select! {
-        result = &mut server => return Ok(result?),
+        result = &mut server => return Ok(server_result(result)?),
         _ = sigint.recv() => {}
     }
     eprintln!("\nShutting down (press Ctrl-C again to force quit)...");
     let _ = start_drain.send(());
 
     tokio::select! {
-        result = &mut server => result?,
+        result = &mut server => server_result(result)?,
         () = tokio::time::sleep(SHUTDOWN_DRAIN_TIMEOUT) => {
             eprintln!(
                 "Connections still open after {}s; exiting anyway.",
@@ -320,6 +336,18 @@ async fn serve_until_ctrl_c(
         }
     }
     Ok(())
+}
+
+/// How the server task ended. A panic in it carries on in the caller, as if
+/// the server had run there.
+fn server_result(
+    joined: Result<std::io::Result<()>, tokio::task::JoinError>,
+) -> std::io::Result<()> {
+    match joined.map_err(tokio::task::JoinError::try_into_panic) {
+        Ok(result) => result,
+        Err(Ok(panic)) => std::panic::resume_unwind(panic),
+        Err(Err(cancelled)) => Err(cancelled.into()),
+    }
 }
 
 /// Make every SIGINT after the first exit the process with
@@ -1453,5 +1481,24 @@ mod tests {
                 POST_SERVE_LOCK_WAIT.as_secs()
             )
         );
+    }
+
+    /// `axum::serve` gives no way to make it fail, so both endings are
+    /// checked on tasks that stand in for the server.
+    #[test]
+    fn a_server_that_ends_on_its_own_ends_the_caller_the_same_way() {
+        use std::panic::AssertUnwindSafe;
+
+        let rt = tokio::runtime::Runtime::new().unwrap();
+
+        let failed = rt.spawn(async { Err(std::io::Error::other("accept failed")) });
+        let err = server_result(rt.block_on(failed)).expect_err("the server's error");
+        assert_eq!(err.to_string(), "accept failed");
+
+        let panicked = rt.spawn(async { std::panic::panic_any("server panicked") });
+        let joined = rt.block_on(panicked);
+        let payload = std::panic::catch_unwind(AssertUnwindSafe(|| server_result(joined)))
+            .expect_err("the server's panic carries on");
+        assert_eq!(payload.downcast_ref(), Some(&"server panicked"));
     }
 }
