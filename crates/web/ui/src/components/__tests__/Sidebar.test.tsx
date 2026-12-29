@@ -144,6 +144,7 @@ const MOCK_VIEW_DATA: ViewResponse = {
   quadlets: [],
   flatpaks: [],
   declined_generated: [],
+  cron_files: [],
   sysctl: { state: "unavailable", reason: "not collected" },
   tuned: [],
   kernel_arguments: [],
@@ -484,8 +485,19 @@ describe("Sidebar", () => {
       expect(within(entry).getByLabelText("... decisions")).toBeInTheDocument();
     });
 
-    it("reads 0: a cron file and a timer are decided in other sections", () => {
-      const entry = renderScheduled(MOCK_VIEW_DATA);
+    it("counts the personal crontabs that have a switch", () => {
+      const { cron_files } = recordedView("row-families");
+      expect(cron_files).toHaveLength(3);
+      const entry = renderScheduled({ ...MOCK_VIEW_DATA, cron_files });
+      expect(within(entry).getByLabelText("1 decisions")).toBeInTheDocument();
+    });
+
+    it("reads 0 with no personal crontab: the rest is decided elsewhere", () => {
+      const cron_files = recordedView("row-families").cron_files.filter(
+        (c) => c.path === "etc/cron.d/backup",
+      );
+      expect(cron_files).toHaveLength(1);
+      const entry = renderScheduled({ ...MOCK_VIEW_DATA, cron_files });
       expect(within(entry).getByLabelText("0 decisions")).toBeInTheDocument();
     });
   });
@@ -1093,6 +1105,7 @@ describe("Sidebar", () => {
         quadlets: [],
         flatpaks: [],
         declined_generated: [],
+        cron_files: [],
       };
 
       render(

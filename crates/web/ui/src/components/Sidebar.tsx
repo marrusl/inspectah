@@ -26,6 +26,7 @@ import type { ViewResponse } from "../api/types";
 import type { SectionGroupMeta } from "../api/types";
 import { ApiError } from "../api/types";
 import { NOTHING_TO_CHANGE_PREFIX } from "./repoControl";
+import { crontabSwitches } from "./crontabs";
 import { sectionName } from "../catalog/sectionText";
 import { sectionHref } from "./sectionHref";
 
@@ -138,9 +139,11 @@ function decisionCount(
   if (id === "users_groups") {
     return userDecisionCount != null ? String(userDecisionCount) : "...";
   }
-  // The section decides nothing: a cron file under `/etc` is decided in
+  // The personal crontabs' switches: a cron file under `/etc` is decided in
   // Configuration Files, and a timer in Systemd units.
-  if (id === "scheduled_tasks") return viewData ? "0" : "...";
+  if (id === "scheduled_tasks") {
+    return viewData ? String(crontabSwitches(viewData.cron_files).length) : "...";
+  }
   // Tuned and kernel argument rows: the sysctl panel holds no decisions.
   if (id === "system_tuning") {
     if (!viewData) return "...";

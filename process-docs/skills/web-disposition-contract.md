@@ -51,7 +51,8 @@ each carry advisory (label and catalog sentence). The single-host
 consumers are `DecisionItem`, the single-host `PackageList` rows (an
 excluded repository's rows in `ExcludedZone` included), the unit
 state rows (`ServiceSection`, from `unitRowPresentation`, which hands the
-control no advisory on a declined or locked row) and `MachineStateGroup`.
+control no advisory on a declined or locked row), `MachineStateGroup` and
+`CrontabSwitch` (a personal crontab's row in Scheduled Tasks).
 Drop-in, default-target and the other section rows keep their own
 checkboxes. The fleet consumers are
 `AggregateItemRow` and the fleet `PackageList` rows, an excluded
@@ -274,6 +275,19 @@ a shadowed timer's `/etc` and vendor files share one. A shared
 id is a shared React key, DOM id and GlobalSearch key, so search and
 reveal land on the wrong row. Rows of other reference sections keep the
 projection's ids.
+
+**A cron row's switch is in the view, not in the sections.** The view's
+`cron_files` has one row per cron job, joined to its Scheduled Tasks row by
+`cron:<path>` (`cronRowId` in `components/crontabs.ts`). `path` is the path
+as recorded, with no leading `/`, and the `CronJob` op key; `host_path` is
+the one to show. `disposition`, `level` and `advisories` are on a row
+together or not at all: present on a personal crontab the export can carry
+(`CronJob::has_switch`), absent on a cron file under `/etc`, which its
+Configuration Files row decides, and on a crontab the export cannot carry.
+Absent means no switch, and the row is not counted: the sidebar and the page
+both read `crontabSwitches`, and Exclude all, its target count and the fleet
+row read `has_switch`. The row never holds the crontab's text. An unresolved
+credential hint on it is the carry advisory `unresolved_redaction_hint`.
 
 Paths are not unique either. An instance timer found by its link is
 described from its template's file and records that file as its `path`,

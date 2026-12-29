@@ -1174,6 +1174,29 @@ export interface TunedDecisionDto {
   advisories: CarryAdvisory[];
 }
 
+/** The switch of a personal crontab the export can carry (Rust: `CrontabSwitchDto`). */
+export interface CrontabSwitchDto {
+  /** The row's decision. Read it through `api/disposition.ts`. */
+  disposition: Disposition;
+  /** How an include is offered on the row, computed by the server. */
+  level: OverrideLevel;
+  /** The row's carry advisories: wire keys, sentences from the catalog. */
+  advisories: CarryAdvisory[];
+}
+
+/**
+ * A cron file or a personal crontab, without its text (Rust:
+ * `CronFileDto`). The switch's fields are on the row itself, and all
+ * absent on a cron file under `/etc` and on a personal crontab the export
+ * cannot carry.
+ */
+export type CronFileDto = {
+  /** The path as recorded: the `CronJob` item id's key. */
+  path: string;
+  /** The path on the host, for display. */
+  host_path: string;
+} & (CrontabSwitchDto | { [K in keyof CrontabSwitchDto]?: undefined });
+
 // --- Container decision types (inspectah-web/src/handlers.rs) ---
 
 /** A classified quadlet unit, projected for the view response. */
@@ -1296,6 +1319,11 @@ export interface ViewResponse extends RefinedView {
   /** The read-only sysctl panel. Always present. */
   sysctl: SysctlViewDto;
   tuned: TunedDecisionDto[];
+  /**
+   * Every cron file and personal crontab, in the snapshot's order. Always
+   * present. Join a row to its Scheduled Tasks row by `cronRowId`.
+   */
+  cron_files: CronFileDto[];
   /**
    * A single host's operator kernel argument rows, in tally order. Always
    * present; empty when the host has none, and on an aggregate session.

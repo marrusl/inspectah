@@ -14,8 +14,9 @@
 //! [`FleetNotice`](crate::aggregate::notices::FleetNotice),
 //! [`FleetCounts`](crate::types::aggregate::FleetCounts) and
 //! [`VariantDetail`](crate::types::aggregate::VariantDetail), one entry
-//! each, and the one triage reason with a key,
-//! `inspectah_pipeline::classify::TriageReason::UnresolvedRedactionHint`.
+//! each. The one triage reason with a key,
+//! `inspectah_pipeline::classify::TriageReason::UnresolvedRedactionHint`,
+//! shares the carry advisory's entry.
 //!
 //! `en.json` has a byte-equal copy at `crates/web/ui/src/catalog/en.json`,
 //! so each build reads only its own tree; a test holds the two equal, and

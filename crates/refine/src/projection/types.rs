@@ -55,6 +55,8 @@ pub struct DecisionProjection {
     pub quadlet_withheld: Vec<QuadletWithheldView>,
     pub flatpaks: Vec<RefinedFlatpak>,
     pub tuned: Vec<RefinedTunedSelection>,
+    /// One row per cron file and personal crontab, in the snapshot's order.
+    pub cron_files: Vec<CronFileView>,
     pub repo_groups: Vec<RepoGroup>,
     pub version_changes: Vec<VersionChange>,
     pub users_groups: Vec<UserGroupDecision>,
@@ -86,6 +88,25 @@ pub struct DecisionProjection {
     /// write, by the row's own `path` (§ 10.2, § 11.1): a file under
     /// `/etc/systemd/system`, withheld as `UnmanagedUnitPath`.
     pub unmanaged_withheld: Vec<UnmanagedWithheldView>,
+}
+
+/// A cron file or a personal crontab, without its text.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CronFileView {
+    /// The path as the snapshot records it: the `ItemId::CronJob` key.
+    pub path: String,
+    /// The path on the host, with its leading `/`.
+    pub host_path: String,
+    /// The row's switch, on a personal crontab the export can carry
+    /// (`CronJob::has_switch`), and `None` on every other row.
+    pub switch: Option<CrontabSwitchView>,
+}
+
+/// The decision on a personal crontab the export can carry.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CrontabSwitchView {
+    pub disposition: Disposition,
+    pub advisories: Vec<CarryAdvisory>,
 }
 
 /// The default target's row (§ 11.1): the recorded target, its toggle

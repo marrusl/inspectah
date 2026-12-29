@@ -56,6 +56,7 @@ function view(config_files: RefinedConfig[]): ViewResponse {
     quadlets: [],
     flatpaks: [],
     declined_generated: [],
+    cron_files: [],
     sysctl: { state: "unavailable", reason: "not collected" },
     tuned: [],
     kernel_arguments: [],

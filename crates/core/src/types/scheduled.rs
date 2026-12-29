@@ -116,6 +116,14 @@ impl CronJob {
         })
     }
 
+    /// Whether the row offers a switch: a decision on a personal crontab
+    /// the export can carry. A cron file under `/etc` is decided on its
+    /// configuration row, and a crontab the export cannot carry stays out
+    /// either way.
+    pub fn has_switch(&self) -> bool {
+        self.disposition.is_decided() && matches!(self.personal_crontab(), Some(Ok(_)))
+    }
+
     /// Whether the row holds a crontab exactly when it is a personal one.
     pub fn check_crontab(&self) -> Result<(), CrontabRule> {
         match (self.personal_user(), &self.crontab) {

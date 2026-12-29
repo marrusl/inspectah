@@ -1,6 +1,8 @@
+import type { ReactNode } from "react";
 import { Content, EmptyState, EmptyStateBody } from "@patternfly/react-core";
 import { CubesIcon } from "@patternfly/react-icons";
 import type {
+  ContextItem as ContextItemType,
   ReferenceSection,
 } from "../api/types";
 import { ContextItem } from "./ContextItem";
@@ -23,12 +25,15 @@ export interface ContextListProps {
   emptyStates?: SectionEmptyStates;
   /** Opens the unit row a scheduled timer row names. */
   onNavigateToUnit?: (unit: string) => void;
+  /** The switch a row offers, if any. */
+  controlFor?: (item: ContextItemType) => ReactNode;
 }
 
 export function ContextList({
   section,
   emptyStates,
   onNavigateToUnit,
+  controlFor,
 }: ContextListProps) {
   const name = sectionName(section.id, section.display_name);
   // Every group the server sends renders, an empty one included: the
@@ -65,6 +70,7 @@ export function ContextList({
               key={item.id}
               item={item}
               onNavigateToUnit={onNavigateToUnit}
+              control={controlFor?.(item)}
             />
           ))}
         </div>
@@ -100,6 +106,7 @@ export function ContextList({
                     item={item}
                     groupName={groupName}
                     onNavigateToUnit={onNavigateToUnit}
+                    control={controlFor?.(item)}
                   />
                 ))}
               </div>

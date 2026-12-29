@@ -41,6 +41,7 @@ import type {
 } from "../../api/types";
 import * as client from "../../api/client";
 import { emptyView } from "../../test-utils/emptyView";
+import { recordedSections, recordedView } from "../../__tests__/fixtures/recorded";
 import * as crypt from "../../utils/crypt";
 
 vi.mock("../../api/client", () => ({
@@ -128,13 +129,14 @@ function renderSection(
   activeSection: string,
   view: Partial<ViewResponse>,
   onMutationError: (err: Error) => void,
+  sections: MainContentProps["sections"] = null,
 ) {
   render(
     <MainContent
       activeSection={activeSection}
       loading={false}
       viewData={{ ...VIEW, ...view }}
-      sections={null}
+      sections={sections}
       onViewUpdate={vi.fn()}
       onMutationError={onMutationError}
       sectionSearchOpen={false}
@@ -191,6 +193,16 @@ const HOSTNAME_ROW = recordedRow("/etc/hostname");
 function renderMachineState(onMutationError: (err: Error) => void) {
   renderSection("configs", { machine_state: [HOSTNAME_ROW] }, onMutationError);
   fireEvent.click(screen.getByRole("button", { name: /^Machine state/ }));
+}
+
+/** Scheduled Tasks with the recorded cron rows: one has a switch. */
+function renderScheduledTasks(onMutationError: (err: Error) => void) {
+  renderSection(
+    "scheduled_tasks",
+    { cron_files: recordedView("row-families").cron_files },
+    onMutationError,
+    recordedSections("row-families"),
+  );
 }
 
 interface GuardCase {
@@ -294,6 +306,14 @@ const CASES: GuardCase[] = [
     renderWith: renderMachineState,
     control: () =>
       screen.getByRole("checkbox", { name: "Include /etc/hostname" }),
+    failureOnRow: true,
+  },
+  {
+    name: "personal crontab switch",
+    request: "applyOp",
+    renderWith: renderScheduledTasks,
+    control: () =>
+      screen.getByRole("checkbox", { name: "Carry /var/spool/cron/appuser" }),
     failureOnRow: true,
   },
   {

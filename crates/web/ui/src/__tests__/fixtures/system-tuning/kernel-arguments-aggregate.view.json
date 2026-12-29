@@ -35,6 +35,7 @@
     "hashes": false,
     "keys": false
   },
+  "cron_files": [],
   "declined_generated": [],
   "flatpaks": [],
   "generation": 1,

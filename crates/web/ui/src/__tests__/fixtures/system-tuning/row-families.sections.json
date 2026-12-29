@@ -70,6 +70,20 @@
         "title": "backup"
       },
       {
+        "detail": null,
+        "id": "cron:var/spool/cron/appuser",
+        "searchable_text": "appuser spool/cron (appuser) cron var/spool/cron/appuser",
+        "subtitle": "spool/cron (appuser)",
+        "title": "appuser"
+      },
+      {
+        "detail": null,
+        "id": "cron:var/spool/cron/batch",
+        "searchable_text": "batch spool/cron (batch) cron var/spool/cron/batch",
+        "subtitle": "spool/cron (batch)",
+        "title": "batch"
+      },
+      {
         "detail": "Daily rotation of log files\n/usr/sbin/logrotate /etc/logrotate.conf",
         "id": "timer:logrotate",
         "searchable_text": "logrotate daily Daily rotation of log files\n/usr/sbin/logrotate /etc/logrotate.conf timer",

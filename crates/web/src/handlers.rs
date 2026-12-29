@@ -1038,6 +1038,8 @@ pub(crate) fn batch_exclude_ops(
             // Per-section filtering, as for System Configuration: the
             // sidebar sends a section id, and only that section's rows move.
             let include_units = section_only.is_none() || section_only == Some("units");
+            let include_scheduled =
+                section_only.is_none() || section_only == Some("scheduled_tasks");
             let include_containers = section_only.is_none() || section_only == Some("containers");
 
             // Service state changes and drop-ins, both rows of Systemd units
@@ -1062,6 +1064,22 @@ pub(crate) fn batch_exclude_ops(
                     ops.push(inspectah_refine::types::RefinementOp::SetInclude {
                         item_id: inspectah_refine::types::ItemId::DropIn {
                             path: di.path.clone(),
+                        },
+                        include: false,
+                        acknowledged: false,
+                    });
+                }
+            }
+            // Scheduled Tasks: the personal crontabs the export can carry. A
+            // cron file under `/etc` is a row of Configuration Files.
+            if include_scheduled && let Some(ref sched) = snap.scheduled_tasks {
+                for cron in &sched.cron_jobs {
+                    if !cron.has_switch() {
+                        continue;
+                    }
+                    ops.push(inspectah_refine::types::RefinementOp::SetInclude {
+                        item_id: inspectah_refine::types::ItemId::CronJob {
+                            path: cron.path.clone(),
                         },
                         include: false,
                         acknowledged: false,

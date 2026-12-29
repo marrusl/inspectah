@@ -81,6 +81,8 @@ pub enum CarryAdvisory {
     /// this sentence ahead of the `RUN` lines, apart from the instance's
     /// own command.
     InstanceDataUnderVar { unit: UnitName, paths: Vec<String> },
+    /// Redaction flagged a value in the row's text and could not resolve it.
+    UnresolvedRedactionHint,
     /// The winning variant is tied with `tied_count` others.
     TiedWinner {
         winner_hosts_list: Vec<String>,

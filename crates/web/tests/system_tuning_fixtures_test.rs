@@ -594,6 +594,31 @@ async fn row_families_host() {
     record("row-families", row_families_session(), ROW_FAMILY_ENDPOINTS).await;
 }
 
+/// The steps the crontab switch tests serve, from the `row-families`
+/// recording: the carried personal crontab switched off, then that undone.
+#[tokio::test]
+async fn row_families_crontab_switch() {
+    let app = app(Arc::new(AppState {
+        session: Arc::new(Mutex::new(row_families_session())),
+    }));
+    record_step(
+        &app,
+        "/api/op",
+        serde_json::json!({"kind": "Op", "op": "SetInclude", "target": {
+            "item_id": {"kind": "CronJob", "key": {"path": crate::row_families::CRONTAB_PATH}},
+            "include": false}}),
+        "row-families-crontab-excluded.op.json",
+    )
+    .await;
+    record_step(
+        &app,
+        "/api/undo",
+        serde_json::json!({}),
+        "row-families-crontab-undone.view.json",
+    )
+    .await;
+}
+
 /// A host's mounts for the Mount points tests: fstab `/` and `/boot`, two
 /// swap lines with mount point `none`, one byte-identical repeated line,
 /// a `noauto` CIFS mount with `credentials=` and a long option string, and

@@ -17,6 +17,7 @@ import {
 } from "@patternfly/react-core";
 import type {
   ViewResponse,
+  CronFileDto,
   KernelArgumentDto,
   RefinedConfig,
   RefinementOp,
@@ -33,10 +34,13 @@ import { applyOp, fetchView, ungroupGroup } from "../api/client";
 import { usePendingGuard } from "../hooks/usePendingGuard";
 import { useItemFailures } from "../hooks/useItemFailures";
 import { useKernelArgumentControls } from "../hooks/useKernelArgumentControls";
+import { useCrontabControls } from "../hooks/useCrontabControls";
 import { DecisionList } from "./DecisionList";
 import { configSearchText } from "./configSearchText";
 import type { DecisionItemKind } from "./DecisionItem";
 import { ContextList } from "./ContextList";
+import { CrontabSwitch } from "./CrontabSwitch";
+import { cronRowId } from "./crontabs";
 import { VersionChangesTable } from "./VersionChangesTable";
 import { UsersGroupsSection } from "./UsersGroupsSection";
 import type { UserFailure } from "./UserCard";
@@ -171,6 +175,7 @@ export interface MainContentProps {
 
 /** The rows of a view not loaded yet: one array, so its identity is stable. */
 const NO_KERNEL_ARGUMENTS: KernelArgumentDto[] = [];
+const NO_CRON_FILES: CronFileDto[] = [];
 
 /** The prefix of a 422 the session sends for a file it will not carry. */
 const NOT_CARRIED_PREFIX = "not carried:";
@@ -543,6 +548,17 @@ export function MainContent({
   const kernelArgumentControls = useKernelArgumentControls({
     rows: viewData?.kernel_arguments ?? NO_KERNEL_ARGUMENTS,
     onViewUpdate,
+    resetCounter,
+    historyChange,
+  });
+  // The personal crontabs' switches: their guard and their failures, by
+  // path, kept here for the same reason as the users'. A reset or any Undo
+  // or Redo ends every failure; a row that leaves the view, or loses its
+  // switch, ends its own.
+  const crontabControls = useCrontabControls({
+    cronFiles: viewData?.cron_files ?? NO_CRON_FILES,
+    onViewUpdate,
+    onMutationError,
     resetCounter,
     historyChange,
   });
@@ -1442,6 +1458,18 @@ export function MainContent({
           onNavigateToUnit={
             onNavigateToItem &&
             ((unit) => onNavigateToItem("units", unit))
+          }
+          controlFor={
+            lookupId === "scheduled_tasks"
+              ? (item) => {
+                  const row = crontabControls.rows.find(
+                    (r) => cronRowId(r.path) === item.id,
+                  );
+                  return (
+                    row && <CrontabSwitch row={row} controls={crontabControls} />
+                  );
+                }
+              : undefined
           }
         />
       </>

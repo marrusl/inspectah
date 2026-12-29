@@ -57,14 +57,18 @@ a field-free reason message, `{"kind": "<key>"}`: the placeholder test holds
 its sentence to no placeholders, and the fixture needs a case for that
 message, as for any example. The enum's own crate tests that its wire name
 equals the key, has a label and renders as the fixture's case. Among
-them: `unresolved_redaction_hint`, the
-`inspectah_pipeline::classify::TriageReason` variant
-(`unresolved_redaction_hint_is_a_catalog_key`), and the web layer's
-key-only refusals `row_locked`, `locks_contradicted`,
+them: the web layer's key-only refusals `row_locked`, `locks_contradicted`,
 `warn_unacknowledged`, `warn_rows_left_unchanged`, `batch_not_accepted`
 and `bulk_include_not_accepted` (`REFUSAL_KEYS` in
 `crates/web/src/error.rs`, `refusal_keys_are_catalog_keys`), which the UI
 renders as the error's message.
+
+`unresolved_redaction_hint` is a core key, a `CarryAdvisory` on a personal
+crontab's row, and also the wire name of
+`inspectah_pipeline::classify::TriageReason::UnresolvedRedactionHint`,
+which a configuration file's row carries. The fixture has a case for each:
+`{"key": ...}` for the advisory and `{"kind": ...}` for the triage reason
+(`unresolved_redaction_hint_is_a_catalog_key`).
 
 ## Rendering rules
 

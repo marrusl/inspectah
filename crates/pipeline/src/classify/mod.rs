@@ -22,11 +22,12 @@ use inspectah_core::baseline::BaselineData;
 use inspectah_core::defaults::tables::is_platform_plumbing;
 use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::types::config::{ConfigCategory, ConfigFileKind};
-use inspectah_core::types::redaction::RedactionState;
+use inspectah_core::types::redaction::{RedactionHint, RedactionState};
 use inspectah_core::types::repo::{LookupFailure, RepoAttribution};
 use inspectah_core::types::rpm::{
     PackageEntry, PackageState, VersionChange, VersionChangeDirection,
 };
+use inspectah_core::types::scheduled::CronJob;
 use inspectah_core::types::units::{PresetDefault, UnitName, UnitState, UnitStateChange};
 
 /// One row's classification: the row's key and its triage tag.
@@ -530,30 +531,41 @@ pub fn classify_configs(snap: &InspectionSnapshot) -> Vec<Classified<String>> {
         .collect();
 
     // Surface unresolved redaction hints as needs-investigation on matching
-    // config files. Applies to PartiallyRedacted and SensitiveRetained.
-    if let Some(
-        RedactionState::PartiallyRedacted {
-            ref unresolved_hints,
-            ..
-        }
-        | RedactionState::SensitiveRetained {
-            ref unresolved_hints,
-            ..
-        },
-    ) = snap.redaction_state
-    {
-        for hint in unresolved_hints {
-            if let Some(cfg) = configs.iter_mut().find(|c| c.key == hint.path) {
-                cfg.tag = TriageTag {
-                    triage: Triage::SingleHost(TriageBucket::Investigate),
-                    primary_reason: TriageReason::UnresolvedRedactionHint,
-                    annotations: cfg.tag.annotations.clone(),
-                };
-            }
+    // config files.
+    for hint in unresolved_hints(snap) {
+        if let Some(cfg) = configs.iter_mut().find(|c| c.key == hint.path) {
+            cfg.tag = TriageTag {
+                triage: Triage::SingleHost(TriageBucket::Investigate),
+                primary_reason: TriageReason::UnresolvedRedactionHint,
+                annotations: cfg.tag.annotations.clone(),
+            };
         }
     }
 
     configs
+}
+
+/// The values redaction flagged and could not resolve, in a partly
+/// redacted snapshot and in one that retains sensitive data.
+fn unresolved_hints(snap: &InspectionSnapshot) -> &[RedactionHint] {
+    match &snap.redaction_state {
+        Some(
+            RedactionState::PartiallyRedacted {
+                unresolved_hints, ..
+            }
+            | RedactionState::SensitiveRetained {
+                unresolved_hints, ..
+            },
+        ) => unresolved_hints,
+        _ => &[],
+    }
+}
+
+/// Whether a cron file holds a value redaction flagged and could not
+/// resolve. A hint names the file by its host path.
+pub fn cron_file_has_unresolved_hint(snap: &InspectionSnapshot, job: &CronJob) -> bool {
+    let path = job.host_path();
+    unresolved_hints(snap).iter().any(|hint| hint.path == path)
 }
 
 /// Classify service state changes, keyed by unit name, and drop-ins,

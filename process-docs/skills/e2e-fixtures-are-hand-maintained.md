@@ -251,10 +251,13 @@ holds one row of every single-host family the convergence spec's § 9.2
 lists: an included and a locked unit, an ordinary and a full-shadow
 drop-in, a `warn` package, a decided, a shadowed and an advisory config
 row, a quadlet, a flatpak, the tuned profile, the default target, a
-language environment, an unmanaged file, a cron job, a collected
-timer and an account. It is recorded at `health`, `groups`,
+language environment, an unmanaged file, a cron file under `/etc`, a
+personal crontab the export carries and one it cannot, a collected timer
+and an account. It is recorded at `health`, `groups`,
 `view` and `sections` (`/api/snapshot/sections`, the reference rows with
-their `decision`).
+their `decision`). `row-families-crontab-excluded.op.json` and
+`row-families-crontab-undone.view.json` are the same host after the
+carried crontab is switched off, and after that is undone.
 `decision_surface_test.rs` reads the same snapshot through the router.
 Vitest reads the recordings through
 `src/__tests__/fixtures/recorded.ts` (`recordedView`,

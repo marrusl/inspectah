@@ -175,6 +175,12 @@ runGuarded(key, () =>
   until it settles.
 - **Disable the control from `pendingKeys`.** That is what the operator
   sees; the ref inside the hook is what actually drops a second call.
+- **Return focus only to an operator who stayed.** A control disabled for
+  its request loses focus to the body. `useFocusReturn`
+  (`crates/web/ui/src/hooks/useFocusReturn.ts`) gives it back once the
+  request settles, unless another element received focus meanwhile, even
+  one that has since let it go. Checking `document.activeElement` at the
+  end alone misses that case. `RepoBar` has its own copy of the rule.
 - **A confirmation sits in front of the guard, not inside it.** A
   package with no repo source opens `MainContent`'s confirmation before
   any request; only its confirm button calls the guarded request
@@ -208,6 +214,7 @@ control that forgot to check would still send.
 | Flatpak row | `ContainerSection` | `MainContent` | `["flatpak", app_id, remote, branch]` |
 | Tuned row | `TunedSection` | `MainContent` | `tuned:<profile>` |
 | Kernel argument switch, edit, discard | `KernelArgumentSection` | `MainContent` (`useKernelArgumentControls`) | `["kernel-argument", name]` |
+| Personal crontab switch | `CrontabSwitch` | `MainContent` (`useCrontabControls`) | crontab path, as the view sends it |
 | Service row | `ServiceSection` | `MainContent` | `["service", unit]` |
 | Service drop-in row | `ServiceSection` | `MainContent` | `["dropin", path]` |
 | User password | `UsersGroupsSection` | `MainContent` | username |

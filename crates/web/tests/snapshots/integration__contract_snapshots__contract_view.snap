@@ -121,6 +121,12 @@ expression: json
     "hashes": false,
     "keys": false
   },
+  "cron_files": [
+    {
+      "host_path": "/etc/cron.d/logrotate",
+      "path": "/etc/cron.d/logrotate"
+    }
+  ],
   "declined_generated": [],
   "flatpaks": [],
   "generation": 0,

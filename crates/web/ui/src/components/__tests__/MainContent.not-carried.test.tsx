@@ -82,6 +82,7 @@ function makeView(
     quadlets: [],
     flatpaks: [],
     declined_generated: [],
+    cron_files: [],
     sysctl: { state: "unavailable", reason: "not collected" },
     tuned: [],
     kernel_arguments: [],

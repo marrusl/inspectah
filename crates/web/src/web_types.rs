@@ -691,6 +691,31 @@ pub struct TunedDecisionDto {
     pub advisories: Vec<CarryAdvisory>,
 }
 
+/// A cron file or a personal crontab, projected for the view response. It
+/// holds none of the file's text.
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct CronFileDto {
+    /// The path as the snapshot records it: the `ItemId::CronJob` key.
+    pub path: String,
+    /// The path on the host, for display.
+    pub host_path: String,
+    /// The row's switch. Its fields are on the row itself, and all absent
+    /// on a cron file under `/etc` and on a personal crontab the export
+    /// cannot carry.
+    #[serde(flatten, skip_serializing_if = "Option::is_none")]
+    pub switch: Option<CrontabSwitchDto>,
+}
+
+/// The decision on a personal crontab the export can carry.
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct CrontabSwitchDto {
+    pub disposition: Disposition,
+    /// How an include is offered: `Disposition::level(false)`.
+    pub level: OverrideLevel,
+    /// The row's carry advisories, as wire keys and typed fields.
+    pub advisories: Vec<CarryAdvisory>,
+}
+
 // -- Package group DTOs (group rendering for the web view) ------------------
 
 /// Summary of an installed DNF group and its rendering state.
@@ -821,6 +846,9 @@ pub struct ViewResponse {
     /// The read-only sysctl panel. Always present.
     pub sysctl: SysctlViewDto,
     pub tuned: Vec<TunedDecisionDto>,
+    /// Every cron file and personal crontab, in the snapshot's order: the
+    /// `scheduled_tasks` row of each is `cron:<path>`. Always present.
+    pub cron_files: Vec<CronFileDto>,
     /// A single host's operator kernel argument rows, in tally order.
     /// Always present; empty when the host has no operator argument, and
     /// on an aggregate session, whose arguments `/api/aggregate/view`

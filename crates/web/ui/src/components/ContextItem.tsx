@@ -1,4 +1,5 @@
 import { useState, useCallback } from "react";
+import type { ReactNode } from "react";
 import { AngleRightIcon, AngleDownIcon } from "@patternfly/react-icons";
 import type { ContextItem as ContextItemType } from "../api/types";
 import { HostOwnership } from "./HostOwnership";
@@ -7,6 +8,8 @@ export interface ContextItemProps {
   item: ContextItemType;
   /** Opens the unit row a scheduled timer row names. */
   onNavigateToUnit?: (unit: string) => void;
+  /** The row's switch and its messages, on a row that is a decision. */
+  control?: ReactNode;
   /**
    * The name of the group the row is listed under, when it is in one. The
    * detail button's name carries it, so two rows with one title in two
@@ -19,6 +22,7 @@ export interface ContextItemProps {
 export function ContextItem({
   item,
   onNavigateToUnit,
+  control,
   groupName,
 }: ContextItemProps) {
   const [isExpanded, setIsExpanded] = useState(false);
@@ -37,7 +41,11 @@ export function ContextItem({
       tabIndex={-1}
     >
       <div
-        className="inspectah-context-row__main"
+        className={
+          control
+            ? "inspectah-context-row__main inspectah-context-row__main--control"
+            : "inspectah-context-row__main"
+        }
         onClick={hasDetail ? handleToggle : undefined}
         style={hasDetail ? { cursor: "pointer" } : undefined}
       >
@@ -52,6 +60,7 @@ export function ContextItem({
             </span>
           )}
         </div>
+        {control}
         {unit != null && (
           <div className="inspectah-context-row__unit">
             {item.unit_row && onNavigateToUnit ? (

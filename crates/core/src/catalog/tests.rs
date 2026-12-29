@@ -46,9 +46,7 @@ const RENDER_FIXTURE: &str =
 
 /// Catalog keys that are wire names defined outside core, which core
 /// cannot name. The test that owns each holds its key equal to its wire
-/// name: `unresolved_redaction_hint` is
-/// `inspectah_pipeline::classify::TriageReason::UnresolvedRedactionHint`;
-/// `row_locked`, `locks_contradicted`, `warn_unacknowledged`,
+/// name: `row_locked`, `locks_contradicted`, `warn_unacknowledged`,
 /// `warn_rows_left_unchanged`, `batch_not_accepted`,
 /// `bulk_include_not_accepted` and the `kernel_argument_*` keys are the
 /// refusal keys of `crates/web/src/error.rs` (`REFUSAL_KEYS`);
@@ -59,7 +57,6 @@ const RENDER_FIXTURE: &str =
 /// `image_user_without_login` are UI keys the users section renders from
 /// the refine view's `credentials_in_image` and `image_users_without_login`.
 const KEYS_OUTSIDE_CORE: &[&str] = &[
-    "unresolved_redaction_hint",
     "row_locked",
     "locks_contradicted",
     "warn_unacknowledged",
@@ -99,6 +96,12 @@ const OUTSIDE_CORE_FIELDS: &[(&str, &[(&str, &str)])] = &[
 /// matches: `image_holds_kept_ssh_keys` is the serialized
 /// `inspectah_pipeline::export_warning::ExportMessage`.
 const OUTSIDE_CORE_MESSAGES: &[&str] = &[r#"{"key":"image_holds_kept_ssh_keys","users":2}"#];
+
+/// The one triage reason the catalog renders, as a configuration file's
+/// row sends it. It shares its key with the carry advisory of the same
+/// name, so it is not in [`KEYS_OUTSIDE_CORE`]; the pipeline's
+/// `unresolved_redaction_hint_is_a_catalog_key` ties it to its enum.
+const TRIAGE_HINT_MESSAGE: &str = r#"{"kind":"unresolved_redaction_hint"}"#;
 
 /// The message for each key outside core, as the catalog reads it: its
 /// entry in [`OUTSIDE_CORE_MESSAGES`], or else a reason tagged `kind`
@@ -214,6 +217,7 @@ fn carry_advisory_variant(a: &CarryAdvisory) -> (&'static str, &'static [&'stati
             InstanceCarriedAlone,
             InstanceConfigUnchecked,
             InstanceDataUnderVar,
+            UnresolvedRedactionHint,
             TiedWinner,
             MinorityWinner,
             PayloadDiffers,
@@ -941,6 +945,7 @@ fn carry_advisory_examples() -> Vec<CarryAdvisory> {
                 "/var/spool/app",
             ]),
         },
+        CarryAdvisory::UnresolvedRedactionHint,
         CarryAdvisory::TiedWinner {
             winner_hosts_list: hosts(&["web1"]),
             winner_hosts: 1,
@@ -1420,7 +1425,8 @@ fn catalog_render_examples_match_fixture_messages() {
             || serde_json::from_value::<VariantDetail>(message.clone()).is_ok()
             || serde_json::from_value::<InformationalRows>(message.clone()).is_ok()
             || serde_json::from_value::<VariantsWithoutPicker>(message.clone()).is_ok()
-            || outside_core_messages().contains(&message);
+            || outside_core_messages().contains(&message)
+            || message == serde_json::from_str::<Value>(TRIAGE_HINT_MESSAGE).unwrap();
         assert!(accepted, "{message} is not a reason or an advisory");
     }
 }

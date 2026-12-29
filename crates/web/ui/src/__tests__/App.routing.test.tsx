@@ -132,6 +132,7 @@ describe("App router", () => {
       quadlets: [],
       flatpaks: [],
       declined_generated: [],
+      cron_files: [],
       sysctl: { state: "unavailable", reason: "not collected" },
       tuned: [],
       users_groups_decisions: [],

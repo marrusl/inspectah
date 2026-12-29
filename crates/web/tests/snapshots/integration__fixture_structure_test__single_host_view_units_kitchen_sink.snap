@@ -229,6 +229,7 @@ expression: value
     "hashes": false,
     "keys": false
   },
+  "cron_files": [],
   "declined_generated": [],
   "default_target": {
     "advisories": [],

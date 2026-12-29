@@ -62,6 +62,7 @@ const MOCK_VIEW = {
   quadlets: [],
   flatpaks: [],
   declined_generated: [],
+  cron_files: [],
   sysctl: { state: "unavailable", reason: "not collected" },
   tuned: [],
   users_groups_decisions: [],

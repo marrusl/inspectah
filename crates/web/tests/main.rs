@@ -27,6 +27,7 @@ mod aggregate_dto_test;
 mod api_test;
 mod config_advisory_resume_test;
 mod contract_snapshots;
+mod crontab_api_test;
 mod decision_surface_test;
 mod e2e_fixtures_test;
 mod e2e_presets;

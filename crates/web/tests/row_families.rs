@@ -35,6 +35,10 @@ fn package(name: &str) -> PackageEntry {
 }
 
 const CRON_PATH: &str = "etc/cron.d/backup";
+/// The user whose personal crontab the export carries.
+const CRONTAB_USER: &str = "appuser";
+/// That crontab's path, as its row records it.
+pub const CRONTAB_PATH: &str = "var/spool/cron/appuser";
 
 /// A vendor unit carried as given.
 fn carried_unit(name: &str) -> inspectah_core::types::units::CarriedUnit {
@@ -59,7 +63,9 @@ pub fn row_families_snapshot() -> InspectionSnapshot {
     use inspectah_core::types::nonrpm::{
         NonRpmItem, NonRpmSoftwareSection, PipPackage, UnmanagedFile, UnmanagedFileSection,
     };
-    use inspectah_core::types::scheduled::{CronJob, ScheduledTaskSection, SystemdTimer};
+    use inspectah_core::types::scheduled::{
+        CronJob, Crontab, CrontabProblem, ScheduledTaskSection, SystemdTimer,
+    };
     use inspectah_core::types::units::{
         DefaultTarget, PresetDefault, SystemdDropIn, TargetUnit, UnitFragment, UnitSection,
         UnitState, UnitStateChange, UnitSubject,
@@ -222,12 +228,21 @@ pub fn row_families_snapshot() -> InspectionSnapshot {
         ..Default::default()
     });
     snap.scheduled_tasks = Some(ScheduledTaskSection {
-        cron_jobs: vec![CronJob {
-            path: CRON_PATH.into(),
-            source: "0 2 * * * root /usr/local/bin/backup.sh".into(),
-            disposition: Disposition::included(),
-            ..Default::default()
-        }],
+        cron_jobs: vec![
+            CronJob {
+                path: CRON_PATH.into(),
+                source: "0 2 * * * root /usr/local/bin/backup.sh".into(),
+                disposition: Disposition::included(),
+                ..Default::default()
+            },
+            // A personal crontab the export carries, with its switch, and
+            // one it cannot carry, which has none.
+            CronJob::personal(
+                CRONTAB_USER,
+                Crontab::Text("@daily /usr/local/bin/report\n".into()),
+            ),
+            CronJob::personal("batch", Crontab::NotCarried(CrontabProblem::Unreadable)),
+        ],
         // A collected timer: its Scheduled Tasks row names its unit.
         systemd_timers: vec![SystemdTimer {
             name: "logrotate".into(),

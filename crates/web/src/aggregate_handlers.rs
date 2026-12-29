@@ -1946,12 +1946,14 @@ fn build_reference_sections(
             .iter()
             .map(|cron| {
                 let fp = cron.aggregate.as_ref();
-                // The row decides a personal crontab only. A cron file
-                // under `/etc` is decided on its configuration row, so
-                // here it offers no switch.
-                let disposition = match cron.personal_user() {
-                    Some(_) => cron.disposition.clone(),
-                    None => Disposition::informational(),
+                // The row decides only a personal crontab the export can
+                // carry. A cron file under `/etc` is decided on its
+                // configuration row, and a crontab whose hosts differ is
+                // not carried, so neither offers a switch here.
+                let disposition = if cron.has_switch() {
+                    cron.disposition.clone()
+                } else {
+                    Disposition::informational()
                 };
                 AggregateItem {
                     variant_payload: payloads(fp),

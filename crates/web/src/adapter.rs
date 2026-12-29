@@ -43,13 +43,13 @@ use crate::sysctl_view::project_sysctl;
 /// read with `fleet` false (convergence spec § 3.2 rule 2).
 const SINGLE_HOST: bool = false;
 use crate::web_types::{
-    ArgumentValueDto, ConfigFileDto, ContextDecision, ContextItem, ContextSubsection,
-    DefaultTargetDto, DropInDecisionDto, FlatpakDecisionDto, GroupInfo, GroupMemberInfo,
-    KernelArgumentDto, LanguagePackageDto, LanguagePackageEnvDto, MachineStateRowDto,
-    PackageProvenance, PackageRowDto, ProvenanceSignalsDto, ProvisioningStepDto,
-    QuadletDecisionDto, ReferenceSection, RepoGroupInfo, ServiceDecisionDto, TunedDecisionDto,
-    UnmanagedFileGroupDto, UnmanagedFileItemDto, UserGroupDecisionDto, ValueOrigin,
-    ValueUnavailable, VersionChangeEntry, ViewResponse,
+    ArgumentValueDto, ConfigFileDto, ContextDecision, ContextItem, ContextSubsection, CronFileDto,
+    CrontabSwitchDto, DefaultTargetDto, DropInDecisionDto, FlatpakDecisionDto, GroupInfo,
+    GroupMemberInfo, KernelArgumentDto, LanguagePackageDto, LanguagePackageEnvDto,
+    MachineStateRowDto, PackageProvenance, PackageRowDto, ProvenanceSignalsDto,
+    ProvisioningStepDto, QuadletDecisionDto, ReferenceSection, RepoGroupInfo, ServiceDecisionDto,
+    TunedDecisionDto, UnmanagedFileGroupDto, UnmanagedFileItemDto, UserGroupDecisionDto,
+    ValueOrigin, ValueUnavailable, VersionChangeEntry, ViewResponse,
 };
 
 /// Build a complete [`ViewResponse`] from session state.
@@ -263,6 +263,20 @@ pub fn build_web_view(session: &RefineSession) -> ViewResponse {
             disposition: t.disposition.clone(),
             level: t.disposition.level(SINGLE_HOST),
             advisories: Vec::new(),
+        })
+        .collect();
+
+    let cron_files: Vec<CronFileDto> = decisions
+        .cron_files
+        .iter()
+        .map(|c| CronFileDto {
+            path: c.path.clone(),
+            host_path: c.host_path.clone(),
+            switch: c.switch.as_ref().map(|s| CrontabSwitchDto {
+                disposition: s.disposition.clone(),
+                level: s.disposition.level(SINGLE_HOST),
+                advisories: s.advisories.clone(),
+            }),
         })
         .collect();
 
@@ -666,6 +680,7 @@ pub fn build_web_view(session: &RefineSession) -> ViewResponse {
         declined_generated: decisions.declined_generated.clone(),
         sysctl: project_sysctl(&projected),
         tuned,
+        cron_files,
         kernel_arguments: kernel_argument_dtos(&projected),
         users_groups_decisions: decisions
             .users_groups

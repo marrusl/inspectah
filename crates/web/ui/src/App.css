@@ -1054,6 +1054,19 @@ body,
   gap: var(--pf-t--global--spacer--sm);
 }
 
+/* A row with a switch: its notes and its failure take lines of their own
+   under the name. */
+.inspectah-context-row__main--control {
+  flex-wrap: wrap;
+  row-gap: 0;
+}
+
+.inspectah-context-row__failure {
+  flex-basis: 100%;
+  order: 2;
+  overflow-wrap: anywhere;
+}
+
 .inspectah-context-row__name {
   flex: 1;
   min-width: 0;
