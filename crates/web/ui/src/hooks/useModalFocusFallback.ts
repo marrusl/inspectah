@@ -1,4 +1,5 @@
 import { useEffect, useRef } from "react";
+import { isFocusReturnAwaited } from "./useFocusReturn";
 
 /** PatternFly's modal box sets `aria-modal`. */
 export const MODAL_SELECTOR = '[aria-modal="true"]';
@@ -16,8 +17,12 @@ export function containsModal(node: Node): boolean {
   );
 }
 
-/** Whether focus is nowhere: on the body, or on an element no longer in the page. */
+/**
+ * Whether focus is nowhere: on the body, or on an element no longer in the
+ * page, with no control waiting to take it back.
+ */
 function focusIsLost(): boolean {
+  if (isFocusReturnAwaited()) return false;
   const focused = document.activeElement;
   return focused === null || focused === document.body || !focused.isConnected;
 }

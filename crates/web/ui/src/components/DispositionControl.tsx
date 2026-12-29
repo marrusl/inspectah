@@ -34,6 +34,7 @@ import type {
 } from "../api/types";
 import { isIncluded } from "../api/disposition";
 import { catalogLabel, catalogSentence, isCatalogKey } from "../catalog/catalog";
+import { useFocusReturn } from "../hooks/useFocusReturn";
 import { advisoryEntries } from "./advisoryEntries";
 import {
   usePrevalenceDisplay,
@@ -249,15 +250,17 @@ export const DispositionControl = forwardRef<DispositionControlHandle, Dispositi
       focus: () => switchRef.current?.focus(),
     }));
 
-    // Focus goes back to the switch once the dialog is closed and the
-    // request it sent has settled: a disabled switch cannot take it.
+    // The dialog took focus from the switch. A cancelled one gives it back
+    // once it is closed; a confirmed one once its request settles, since a
+    // disabled switch cannot take it, unless the operator moved on.
+    const confirmed = useFocusReturn(pending, () => switchRef.current?.focus());
     useEffect(() => {
       if (!returnFocus || confirming || pending) return;
       switchRef.current?.focus();
       setReturnFocus(false);
     }, [returnFocus, confirming, pending]);
 
-    const closeDialog = () => {
+    const cancelDialog = () => {
       setConfirming(false);
       setReturnFocus(true);
     };
@@ -359,10 +362,11 @@ export const DispositionControl = forwardRef<DispositionControlHandle, Dispositi
             body={confirmation?.body ?? (reason !== null && <p>{catalogSentence(reason)}</p>)}
             confirmLabel={CONFIRM_LABEL}
             onConfirm={() => {
-              closeDialog();
+              setConfirming(false);
+              confirmed();
               onChange(true, true);
             }}
-            onCancel={closeDialog}
+            onCancel={cancelDialog}
           />
         )}
       </div>

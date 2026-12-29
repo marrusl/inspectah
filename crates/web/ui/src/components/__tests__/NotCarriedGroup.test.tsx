@@ -425,5 +425,34 @@ describe("NotCarriedGroup", () => {
         screen.getByRole("button", { name: "Include python3-firewall" }),
       ).not.toHaveFocus();
     });
+
+    // A refetch can bring the list without the row after the request settled.
+    it.each([
+      { moved: false, says: "moves on" },
+      { moved: true, says: "stays away" },
+    ])("$says when the row leaves with a later view (operator moved on: $moved)", async ({ moved }) => {
+      const user = userEvent.setup();
+      const both = [notable, row("rhc", "noarch", ["rhcd.service"])];
+      const { rerender } = render(page(both));
+      await user.click(screen.getByRole("button", { name: /not carried/i }));
+      const button = screen.getByRole("button", { name: "Include firewalld" });
+      button.focus();
+      await user.keyboard("{Enter}");
+      button.blur();
+      const key = rpmUploadKey({ name: "firewalld", arch: "noarch" });
+      rerender(page(both, [key]));
+      if (moved) {
+        const toggle = screen.getByRole("button", { name: /not carried/i });
+        toggle.focus();
+        toggle.blur();
+      }
+      // Settled, with the list as it was.
+      rerender(page(both));
+      if (!moved) expect(button).toHaveFocus();
+      rerender(page(both.slice(1)));
+      const next = screen.getByRole("button", { name: "Include rhc" });
+      if (moved) expect(document.body).toHaveFocus();
+      else expect(next).toHaveFocus();
+    });
   });
 });

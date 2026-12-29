@@ -14,6 +14,7 @@ import type {
   VariantDetailMessage,
 } from "../api/types";
 import { catalogLabel, catalogSentence } from "../catalog/catalog";
+import { useFocusReturn } from "../hooks/useFocusReturn";
 import {
   DispositionControl,
   type DispositionConfirmation,
@@ -455,9 +456,18 @@ export function MachineStateGroup({
 }: MachineStateGroupProps) {
   const [expanded, setExpanded] = useState(false);
   const sectionRef = useRef<HTMLElement>(null);
-  // The row whose switch takes focus once it can: after a request settles
-  // (a disabled switch cannot take focus).
-  const [focusAfter, setFocusAfter] = useState<string | null>(null);
+  // The row changed last, whose switch gets focus back once its request
+  // settles (a disabled switch cannot take focus).
+  const changed = useRef<string | null>(null);
+  const changeSent = useFocusReturn(
+    changed.current !== null && pendingKeys.has(changed.current),
+    () => {
+      if (changed.current === null) return;
+      rowElement(sectionRef.current, changed.current)
+        ?.querySelector<HTMLInputElement>(MACHINE_STATE_ROW_SWITCH_SELECTOR)
+        ?.focus();
+    },
+  );
   // Rows the operator changed here, by item id, with the value asked for;
   // announced once the view shows it.
   const requested = useRef(new Map<string, boolean>());
@@ -501,15 +511,6 @@ export function MachineStateGroup({
   }, [reveal, onRevealed]);
 
   useEffect(() => {
-    if (focusAfter === null) return;
-    if (pendingKeys.has(focusAfter)) return;
-    const li = rowElement(sectionRef.current, focusAfter);
-    const toggle = li?.querySelector<HTMLInputElement>(MACHINE_STATE_ROW_SWITCH_SELECTOR);
-    if (toggle && !toggle.disabled) toggle.focus();
-    setFocusAfter(null);
-  }, [focusAfter, pendingKeys, rows]);
-
-  useEffect(() => {
     for (const row of rows) {
       const key = machineStateItemId(row.path);
       const asked = requested.current.get(key);
@@ -539,7 +540,8 @@ export function MachineStateGroup({
   ) => {
     const key = machineStateItemId(row.path);
     requested.current.set(key, include);
-    setFocusAfter(key);
+    changed.current = key;
+    changeSent();
     onSetInclude(row, include, acknowledged);
   };
 

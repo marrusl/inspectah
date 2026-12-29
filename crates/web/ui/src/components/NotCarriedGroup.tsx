@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Button, ExpandableSection, Label } from "@patternfly/react-core";
 import type { NotCarriedRow } from "../api/types";
+import { useFocusReturn } from "../hooks/useFocusReturn";
 import { rpmUploadKey } from "../hooks/useRpmUpload";
 import { PACKAGE_ITEM_PREFIX } from "./PackageList";
 
@@ -153,52 +154,58 @@ export function NotCarriedGroup({
     }
   }
   const sectionRef = useRef<HTMLElement>(null);
-  // The row whose Include was pressed, while its request runs and until the
-  // view after it arrives; the element around the group, which holds the
-  // heading once the group is gone; and whether the request is in flight.
+  // The row whose Include was pressed last, until the view that settles it:
+  // the lists as they were then, the element around the group, which holds
+  // the heading once the group is gone, and whether focus was given back
+  // to its Include, so that it is still ours to move.
   const includedRef = useRef<{
     key: string;
     pendingKey: string;
+    lists: string[][];
     container: HTMLElement | null;
-    inFlight: boolean;
+    focusReturned: boolean;
   } | null>(null);
-  const listsRef = useRef<string[][]>([]);
 
-  // The browser drops focus to the body when the pending Include is
-  // disabled. When that request settles, give focus back to the Include:
-  // on failure the row stays and focus is where it was; on success the row
-  // leaves with the new view and the effect below moves focus on. As in
-  // MachineStateGroup, only if nothing else has taken focus meanwhile.
-  useEffect(() => {
+  const moveFocusOn = () => {
     const included = includedRef.current;
     if (!included) return;
-    if (pendingKeys.has(included.pendingKey)) {
-      included.inFlight = true;
-      return;
-    }
-    if (!included.inFlight) return;
-    included.inFlight = false;
-    if (document.activeElement !== document.body) return;
-    const button = includeButtons(sectionRef.current).get(included.key);
-    if (button && !button.hasAttribute("disabled")) button.focus();
-  }, [pendingKeys]);
-
-  // An included row leaves the list with the new view, taking its
-  // focused Include button with it. Move focus on, but only if it fell to
-  // the body: a user who moved on keeps their place. A row still listed
-  // once its request has settled was not included, so stop tracking it.
-  useEffect(() => {
-    const before = listsRef.current;
-    listsRef.current = listKeys(rows);
-    const included = includedRef.current;
-    if (!included) return;
-    if (rows.some((r) => notCarriedRowKey(r) === included.key)) {
-      if (!pendingKeys.has(included.pendingKey)) includedRef.current = null;
-      return;
-    }
     includedRef.current = null;
-    if (document.activeElement !== document.body) return;
-    focusAfterRowLeft(included.key, before, sectionRef.current, included.container);
+    focusAfterRowLeft(
+      included.key,
+      included.lists,
+      sectionRef.current,
+      included.container,
+    );
+  };
+
+  // Once the request settles, unless the operator moved on while it ran:
+  // focus goes back to the Include of a row that is still listed, and past
+  // a row that has left.
+  const includeSent = useFocusReturn(
+    includedRef.current !== null && pendingKeys.has(includedRef.current.pendingKey),
+    () => {
+      const included = includedRef.current;
+      if (!included) return;
+      const button = includeButtons(sectionRef.current).get(included.key);
+      if (!button) return moveFocusOn();
+      button.focus();
+      included.focusReturned = true;
+    },
+  );
+
+  // A row can also leave after its request settled, with a view that comes
+  // later, and take the focus given back to its Include with it.
+  useEffect(() => {
+    const included = includedRef.current;
+    if (!included || pendingKeys.has(included.pendingKey)) return;
+    if (rows.some((r) => notCarriedRowKey(r) === included.key)) {
+      // Listed in a view newer than the request: it was not included.
+      includedRef.current = null;
+      return;
+    }
+    if (included.focusReturned && document.activeElement === document.body) {
+      moveFocusOn();
+    }
     // `pendingKeys` is read, not watched: only a new list can drop the row.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [rows]);
@@ -285,9 +292,11 @@ export function NotCarriedGroup({
             includedRef.current = {
               key,
               pendingKey: notCarriedPendingKey(row),
+              lists: listKeys(rows),
               container: sectionRef.current?.parentElement ?? null,
-              inFlight: false,
+              focusReturned: false,
             };
+            includeSent();
             onInclude(row);
           }}
         >
