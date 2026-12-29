@@ -44,8 +44,9 @@ jobs:
         with:
           persist-credentials: false
 
-      # Logs out once the base is local, so the login is gone before any
-      # code from this repo or its dependencies runs.
+      # The login goes to its own auth file, which is removed when the step
+      # ends, whether or not the pull worked. No later step has a login or
+      # gets the secrets.
       - name: Pull the base image
         env:
           REGISTRY_USERNAME: ${{ secrets.REDHAT_REGISTRY_USERNAME }}
@@ -56,11 +57,20 @@ jobs:
             echo "::error::Set the repository secrets REDHAT_REGISTRY_USERNAME and REDHAT_REGISTRY_TOKEN to a registry.redhat.io registry service account"
             exit 1
           fi
+          # The first rootless podman call starts a pause process that keeps
+          # its environment and outlives the step, so take the secrets out of
+          # the environment before calling podman.
+          export -n REGISTRY_USERNAME REGISTRY_TOKEN
+
+          export REGISTRY_AUTH_FILE="$RUNNER_TEMP/registry-auth.json"
+          trap 'rm -f "$REGISTRY_AUTH_FILE"' EXIT
           printf '%s' "$REGISTRY_TOKEN" |
             podman login --username "$REGISTRY_USERNAME" --password-stdin registry.redhat.io
           podman pull --quiet "$INSPECTAH_BUILD_TEST_BASE"
-          podman logout registry.redhat.io
 
+      - name: Log what was pulled
+        run: |
+          set -euo pipefail
           podman --version
           podman image inspect --format '{{.Architecture}} {{.Digest}}' "$INSPECTAH_BUILD_TEST_BASE"
           podman run --rm "$INSPECTAH_BUILD_TEST_BASE" \
