@@ -825,6 +825,22 @@ fn scheduled_timer_state() -> Arc<AppState> {
     })
 }
 
+/// The Scheduled Tasks rows of a sections response, group by group.
+fn scheduled_items(sections: &serde_json::Value) -> Vec<serde_json::Value> {
+    sections
+        .as_array()
+        .expect("sections is an array")
+        .iter()
+        .find(|s| s["id"] == "scheduled_tasks")
+        .expect("a scheduled_tasks section")["subsections"]
+        .as_array()
+        .expect("scheduled groups")
+        .iter()
+        .flat_map(|group| group["items"].as_array().expect("scheduled items"))
+        .cloned()
+        .collect()
+}
+
 /// T20 through the production handlers: a scheduled timer row names its
 /// unit and whether that unit has a row, and offers no include flag; the
 /// timer's unit row keeps its own.
@@ -833,15 +849,7 @@ async fn a_scheduled_timer_row_names_its_unit_and_offers_no_include() {
     let app = app(scheduled_timer_state());
     let (status, sections) = get_json(&app, "/api/snapshot/sections").await;
     assert_eq!(status, StatusCode::OK);
-    let items = sections
-        .as_array()
-        .expect("sections is an array")
-        .iter()
-        .find(|s| s["id"] == "scheduled_tasks")
-        .expect("a scheduled_tasks section")["items"]
-        .as_array()
-        .expect("scheduled items")
-        .clone();
+    let items = scheduled_items(&sections);
     let row = |id: &str| {
         items
             .iter()
@@ -1085,14 +1093,7 @@ async fn a_declined_generated_unit_is_carried_for_its_row() {
 async fn scheduled_rows(state: Arc<AppState>) -> Vec<String> {
     let (status, sections) = get_json(&app(state), "/api/snapshot/sections").await;
     assert_eq!(status, StatusCode::OK);
-    sections
-        .as_array()
-        .expect("sections is an array")
-        .iter()
-        .find(|s| s["id"] == "scheduled_tasks")
-        .expect("a scheduled_tasks section")["items"]
-        .as_array()
-        .expect("scheduled items")
+    scheduled_items(&sections)
         .iter()
         .map(|i| i["id"].as_str().expect("an id").to_owned())
         .collect()
@@ -1137,9 +1138,9 @@ async fn each_scheduled_row_has_its_own_id() {
         scheduled_rows(scheduled_identity_state()).await,
         [
             "cron:/etc/cron.d/backup",
+            "at:backup",
             "timer:/etc/systemd/system/backup.timer",
             "timer:/usr/lib/systemd/system/backup.timer",
-            "at:backup",
         ]
     );
 }
@@ -2857,17 +2858,16 @@ fn normalize_scheduled_tasks_maps_cron_and_timers() {
     let sections = build_web_sections(&session.reference());
     let sched = sections.iter().find(|s| s.id == "scheduled_tasks").unwrap();
 
-    assert_eq!(sched.items.len(), 2, "1 cron + 1 timer");
+    let items: Vec<_> = sched.subsections.iter().flat_map(|g| &g.items).collect();
+    assert_eq!(items.len(), 2, "1 cron + 1 timer");
 
-    let cron = sched
-        .items
+    let cron = items
         .iter()
         .find(|i| i.id == "cron:/etc/cron.d/backup")
         .unwrap();
     assert_eq!(cron.title, "backup");
 
-    let timer = sched
-        .items
+    let timer = items
         .iter()
         .find(|i| i.id == "timer:logrotate.timer")
         .unwrap();

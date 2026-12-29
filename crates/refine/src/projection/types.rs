@@ -4,6 +4,7 @@ use crate::baseline_summary::BaselineSummary;
 use crate::types::{
     ItemId, RefinedFlatpak, RefinedQuadlet, RefinedTunedSelection, RepoProvenance, RepoTier,
 };
+use inspectah_core::crontab::CronLine;
 use inspectah_core::locale::{LocaleOutcome, LocaleSettings};
 use inspectah_core::timezone::TimezoneOutcome;
 use inspectah_core::types::Disposition;
@@ -12,6 +13,8 @@ use inspectah_core::types::config::{ConfigCategory, ConfigShadow};
 use inspectah_core::types::containers::ComposeService;
 use inspectah_core::types::ownership::PathRecord;
 use inspectah_core::types::rpm::{VersionChange, VersionChangeDirection};
+use inspectah_core::types::scheduled::CronPeriod;
+use inspectah_core::types::task_outcome::{AtJobOutcome, CronFileOutcome, LocalTimerOutcome};
 use inspectah_core::types::units::{
     InstallUnknown, LinkRelation, ManualLinkCause, MemberLinks, PresetDefault, SystemdDropIn,
     UnitName, UnitState,
@@ -57,6 +60,9 @@ pub struct DecisionProjection {
     pub tuned: Vec<RefinedTunedSelection>,
     /// One row per cron file and personal crontab, in the snapshot's order.
     pub cron_files: Vec<CronFileView>,
+    /// One row per timer in the page's Local timers group, in the
+    /// snapshot's order.
+    pub local_timers: Vec<LocalTimerView>,
     pub repo_groups: Vec<RepoGroup>,
     pub version_changes: Vec<VersionChange>,
     pub users_groups: Vec<UserGroupDecision>,
@@ -100,6 +106,41 @@ pub struct CronFileView {
     /// The row's switch, on a personal crontab the export can carry
     /// (`CronJob::has_switch`), and `None` on every other row.
     pub switch: Option<CrontabSwitchView>,
+    /// What the image does with the file, or `None` for one that comes
+    /// with its package and has no Configuration Files row: the export
+    /// does not touch it.
+    pub outcome: Option<CronFileOutcome>,
+    /// The row that can make cron run a copied file nothing runs: the
+    /// `cronie` package's or `crond.service`'s. `None` for any other
+    /// outcome, and when the page has no such row.
+    pub runner_row: Option<ItemId>,
+    /// The users this file's jobs run as who exist only once the machine
+    /// is provisioned, in the file's order. Empty unless cron runs it.
+    pub provisioned_users: Vec<ProvisionedCronUser>,
+}
+
+/// A user a cron file's jobs run as, created when the machine is
+/// provisioned: cron skips the user's jobs until then.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProvisionedCronUser {
+    pub name: String,
+    /// One of the user's jobs in the file is `@reboot`.
+    pub has_reboot_job: bool,
+}
+
+/// What the image does with a timer from `/etc/systemd/system`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LocalTimerView {
+    /// The timer's Scheduled Tasks row, as [`timer_row_id`] names it.
+    ///
+    /// [`timer_row_id`]: super::timer_row_id
+    pub id: String,
+    pub outcome: LocalTimerOutcome,
+    /// The row that decides the timer's file: its drop-in row in Systemd
+    /// units when the file replaces a package's timer, its Configuration
+    /// Files row otherwise. `None` when it has neither.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file_row: Option<ItemId>,
 }
 
 /// The decision on a personal crontab the export can carry.
@@ -406,7 +447,7 @@ pub struct ReferenceProjection {
     pub kernel_boot: RefKernelBoot,
     pub network: RefNetwork,
     pub storage: RefStorage,
-    pub scheduled_tasks: Vec<GenericRefItem>,
+    pub scheduled_tasks: RefScheduledTasks,
     pub non_rpm_software: Vec<GenericRefItem>,
     pub selinux: Vec<GenericRefItem>,
     pub collected: CollectedSections,
@@ -753,6 +794,32 @@ pub struct RefCredentialRef {
     pub source: String,
 }
 
+// ── Scheduled tasks ──────────────────────────────────────────────
+
+/// The Scheduled Tasks rows by the page's groups.
+#[derive(Debug, Clone, Default)]
+pub struct RefScheduledTasks {
+    /// Cron files with a Configuration Files row or no owning package, and
+    /// personal crontabs.
+    pub cron: Vec<GenericRefItem>,
+    pub at: Vec<GenericRefItem>,
+    /// Timers from `/etc/systemd/system`.
+    pub local_timers: Vec<GenericRefItem>,
+    /// Vendor timers, and cron files that come with their package.
+    pub from_packages: Vec<GenericRefItem>,
+}
+
+/// What a cron row shows of its file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CronRowDetail {
+    /// The file's jobs. Empty for a script directory, and for a file whose
+    /// text the snapshot does not hold.
+    pub jobs: Vec<CronLine>,
+    pub period: Option<CronPeriod>,
+    /// The path of the file's Configuration Files row, when it has one.
+    pub config_path: Option<String>,
+}
+
 // ── Generic ──────────────────────────────────────────────────────
 
 #[derive(Debug, Clone)]
@@ -777,12 +844,17 @@ pub struct GenericRefItem {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ScheduledSource {
     /// A cron file, by its path.
-    CronJob { path: String },
+    CronJob { path: String, detail: CronRowDetail },
     /// A collected timer, by its file's path; by its name when the
     /// snapshot records no path.
     Timer { path: String, name: String },
     /// An at job, by its spool file.
-    AtJob { file: String },
+    AtJob {
+        file: String,
+        user: String,
+        command: String,
+        outcome: AtJobOutcome,
+    },
 }
 
 /// The unit a scheduled timer row describes (§ 11.1). The row has no

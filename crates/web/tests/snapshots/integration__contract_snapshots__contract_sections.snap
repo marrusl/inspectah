@@ -106,13 +106,20 @@ expression: json
   {
     "display_name": "Scheduled Tasks",
     "id": "scheduled_tasks",
-    "items": [
+    "items": [],
+    "subsections": [
       {
-        "detail": null,
-        "id": "cron:/etc/cron.d/logrotate",
-        "searchable_text": "logrotate file cron /etc/cron.d/logrotate",
-        "subtitle": "file",
-        "title": "logrotate"
+        "id": "cron",
+        "items": [
+          {
+            "detail": null,
+            "id": "cron:/etc/cron.d/logrotate",
+            "jobs": [],
+            "searchable_text": "logrotate file cron /etc/cron.d/logrotate",
+            "subtitle": "file",
+            "title": "logrotate"
+          }
+        ]
       }
     ]
   },

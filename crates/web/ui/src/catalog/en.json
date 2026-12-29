@@ -792,5 +792,93 @@
   "target_image_not_scanned": {
     "label": "Target image not scanned against",
     "sentence": "No host in this fleet was scanned against {target_image}, so inspectah has no base facts for it. Choose a target the hosts were scanned against ({scanned}), or scan a host again with --base-image {target_image} and aggregate again."
+  },
+  "cron_file_left_out": {
+    "label": "Left out",
+    "sentence": "This host's copy is left out. See its row in Configuration Files.{package_owned}",
+    "variants": {
+      "package_owned": {
+        "false": "",
+        "true": " The package may still provide its own version."
+      }
+    }
+  },
+  "cron_file_not_collected": {
+    "label": "Not carried",
+    "sentence": "The scan could not collect this file."
+  },
+  "crontab_not_carried": {
+    "label": "Not carried",
+    "sentence": "{reason}",
+    "variants": {
+      "reason": {
+        "unreadable": "The scan could not read this crontab.",
+        "not_accepted": "This is not a regular file, or cron refuses its owner or permissions.",
+        "name_refused": "inspectah does not write the user name {user} into a build file. Add this crontab to the image yourself.",
+        "hosts_differ": "The hosts have different crontabs for {user}."
+      }
+    }
+  },
+  "crontab_switched_off": {
+    "label": "Switched off",
+    "sentence": "Left out. Turn this on to carry its jobs."
+  },
+  "cron_not_installed": {
+    "label": "Nothing runs it",
+    "sentence": "It is copied, but the image does not install cronie."
+  },
+  "cron_service_not_enabled": {
+    "label": "Nothing runs it",
+    "sentence": "It is copied, but crond.service is not enabled in the image."
+  },
+  "cron_file_copied": {
+    "label": "Copied",
+    "sentence": "Copied to the image, where cron runs it as it does on this host."
+  },
+  "crontab_copied": {
+    "label": "Copied",
+    "sentence": "Copied to the image as {user}'s crontab. Cron runs its jobs as {user}."
+  },
+  "cron_user_provisioned": {
+    "label": "User created at provisioning",
+    "sentence": "{name} is created when the machine is provisioned. Until then, cron skips these jobs."
+  },
+  "cron_user_provisioned_with_reboot_job": {
+    "label": "User created at provisioning",
+    "sentence": "{name} is created when the machine is provisioned. Until then, cron skips these jobs. An @reboot job runs at the first boot where {name} exists when cron starts."
+  },
+  "at_job_not_carried": {
+    "label": "Not carried",
+    "sentence": "If the image still needs this job, add it to cron or write a systemd timer. The Containerfile lists the command in a FIXME."
+  },
+  "at_job_command_not_recorded": {
+    "label": "Not carried",
+    "sentence": "The scan recorded no command for this job. The Containerfile names its file in a FIXME."
+  },
+  "local_timer_left_out": {
+    "label": "Left out",
+    "sentence": "This host's copy is left out. {replaces_packaged}",
+    "variants": {
+      "replaces_packaged": {
+        "false": "See its row in Configuration Files.",
+        "true": "See its row in Systemd units. The package may still provide its own version."
+      }
+    }
+  },
+  "local_timer_unit_excluded": {
+    "label": "Not enabled",
+    "sentence": "Copied to the image, not enabled. It is excluded in Systemd units."
+  },
+  "local_timer_enable_declined": {
+    "label": "Not enabled",
+    "sentence": "Copied to the image, but not enabled. See its row in Systemd units."
+  },
+  "local_timer_not_enabled_on_host": {
+    "label": "Not enabled",
+    "sentence": "Copied to the image, not enabled. It was not enabled on this host."
+  },
+  "local_timer_enabled": {
+    "label": "Enabled",
+    "sentence": "Copied to the image and enabled."
   }
 }

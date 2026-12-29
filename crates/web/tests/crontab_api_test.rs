@@ -144,6 +144,8 @@ async fn the_rhel_10_fixture_has_one_switch_and_one_exclude_target() {
         json!({
             "path": "var/spool/cron/appuser",
             "host_path": "/var/spool/cron/appuser",
+            "outcome": {"kind": "crontab_copied", "user": "appuser"},
+            "provisioned_users": [{"name": "appuser", "has_reboot_job": false}],
             "disposition": {"kind": "decided", "include": true, "edited": false},
             "level": "plain",
             "advisories": [],
@@ -151,7 +153,12 @@ async fn the_rhel_10_fixture_has_one_switch_and_one_exclude_target() {
     );
     assert_eq!(
         *cron_file(&view, "etc/crontab"),
-        json!({"path": "etc/crontab", "host_path": "/etc/crontab"})
+        json!({
+            "path": "etc/crontab",
+            "host_path": "/etc/crontab",
+            "outcome": {"kind": "cron_file_copied"},
+            "provisioned_users": [],
+        })
     );
     assert_eq!(view["batch_exclude_targets"]["scheduled_tasks"], 1);
 }
@@ -279,9 +286,10 @@ async fn an_unresolved_credential_hint_is_an_advisory_on_its_crontab() {
     }
 }
 
-/// Neither body holds a password from a crontab, nor any of its text.
+/// The view holds none of a crontab's text, and the sections only its
+/// jobs, with their passwords redacted.
 #[tokio::test]
-async fn no_crontab_text_reaches_the_view_or_the_sections() {
+async fn only_redacted_jobs_reach_the_sections_and_no_text_the_view() {
     let text = format!(
         "# {TEXT_MARK}\nPASSWORD=alpha-secret bravo-secret\n\
          @daily /usr/bin/sync --password charlie-secret\n"
@@ -299,6 +307,11 @@ async fn no_crontab_text_reaches_the_view_or_the_sections() {
         for word in [TEXT_MARK, "alpha", "bravo", "charlie"] {
             assert!(!body.contains(word), "{path} holds {word}");
         }
+        assert_eq!(
+            body.contains("/usr/bin/sync --password REDACTED_"),
+            path == "/api/snapshot/sections",
+            "{path}: {body}"
+        );
     }
 }
 

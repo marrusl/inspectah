@@ -592,10 +592,102 @@ export interface ContextItem {
   /** With `unit`: whether `unit_states` holds a row for that unit. */
   unit_row?: boolean;
   /**
+   * On a cron row only: the file's jobs. Empty for a script directory's
+   * file, and for a file whose text the snapshot does not hold.
+   */
+  jobs?: CronLine[];
+  /** On a script in `/etc/cron.hourly` and the like: its period. */
+  period?: CronPeriod;
+  /**
+   * On a cron row with a Configuration Files row: that row's path, which
+   * is a config file's or a machine-state row's.
+   */
+  config_path?: string;
+  /** On an at job's row only. */
+  at_job?: AtJobDto;
+  /**
    * On a firewall zone row only: the scan's host record at the zone's
    * path, or `null` when the scan recorded none. Absent on every other row.
    */
   ownership?: PathRecord | null;
+}
+
+/** One job of a cron file (Rust: `crontab::CronLine`). */
+export interface CronLine {
+  /** Five fields, or a word such as `@daily`. */
+  schedule: string;
+  /** The user the line names. Absent in a personal crontab. */
+  user?: string;
+  command: string;
+}
+
+/** Rust: `CronPeriod`. */
+export type CronPeriod = "hourly" | "daily" | "weekly" | "monthly";
+
+/** An at job as the scan recorded it (Rust: `ContextAtJob`). */
+export interface AtJobDto {
+  /** The user who queued it, or empty when the scan recorded none. */
+  user: string;
+  /** The command, or empty when the scan recorded none. */
+  command: string;
+  outcome: AtJobOutcome;
+}
+
+/**
+ * What the image does with an at job. A catalog key: `catalogLabel`
+ * and `catalogSentence` render it, here and for the two outcomes below.
+ */
+export type AtJobOutcome =
+  | { kind: "at_job_not_carried" }
+  | { kind: "at_job_command_not_recorded" };
+
+/** Why the export cannot carry a personal crontab. */
+export type CrontabNotCarriedReason =
+  | { kind: "unreadable" }
+  | { kind: "not_accepted" }
+  | { kind: "name_refused"; user: string }
+  | { kind: "hosts_differ"; user: string };
+
+/** What the image does with a cron file or a personal crontab. */
+export type CronFileOutcome =
+  | { kind: "cron_file_left_out"; package_owned: boolean }
+  | { kind: "cron_file_not_collected" }
+  | { kind: "crontab_not_carried"; reason: CrontabNotCarriedReason }
+  | { kind: "crontab_switched_off" }
+  | { kind: "cron_not_installed" }
+  | { kind: "cron_service_not_enabled" }
+  | { kind: "cron_file_copied" }
+  | { kind: "crontab_copied"; user: string };
+
+/** What the image does with a timer from `/etc/systemd/system`. */
+export type LocalTimerOutcome =
+  | { kind: "local_timer_left_out"; replaces_packaged: boolean }
+  | { kind: "local_timer_unit_excluded" }
+  | { kind: "local_timer_enable_declined" }
+  | { kind: "local_timer_not_enabled_on_host" }
+  | { kind: "local_timer_enabled" };
+
+/**
+ * A user a cron file's jobs run as, created when the machine is
+ * provisioned. Its sentence is `cron_user_provisioned`, or
+ * `cron_user_provisioned_with_reboot_job` with `has_reboot_job`.
+ */
+export interface ProvisionedCronUser {
+  name: string;
+  has_reboot_job: boolean;
+}
+
+/** One row of the Local timers group (Rust: `LocalTimerView`). */
+export interface LocalTimerView {
+  /** The timer's Scheduled Tasks row id. */
+  id: string;
+  outcome: LocalTimerOutcome;
+  /**
+   * The row that decides the timer's file: its drop-in row in Systemd
+   * units when the file replaces a package's timer, its Configuration
+   * Files row otherwise. Absent when it has neither.
+   */
+  file_row?: ItemIdDropIn | ItemIdConfig;
 }
 
 export interface ContextSubsection {
@@ -1195,6 +1287,20 @@ export type CronFileDto = {
   path: string;
   /** The path on the host, for display. */
   host_path: string;
+  /**
+   * What the image does with the file. Absent on a file that comes with
+   * its package and has no Configuration Files row, which the export does
+   * not touch.
+   */
+  outcome?: CronFileOutcome;
+  /**
+   * The row that can make cron run a copied file nothing runs: the
+   * `cronie` package's with `cron_not_installed`, `crond.service`'s with
+   * `cron_service_not_enabled`. Absent when there is no such row.
+   */
+  runner_row?: ItemIdPackage | ItemIdUnit;
+  /** Empty unless cron runs the file. */
+  provisioned_users: ProvisionedCronUser[];
 } & (CrontabSwitchDto | { [K in keyof CrontabSwitchDto]?: undefined });
 
 // --- Container decision types (inspectah-web/src/handlers.rs) ---
@@ -1324,6 +1430,11 @@ export interface ViewResponse extends RefinedView {
    * present. Join a row to its Scheduled Tasks row by `cronRowId`.
    */
   cron_files: CronFileDto[];
+  /**
+   * What the image does with each timer in the Local timers group, joined
+   * to its Scheduled Tasks row by `id`. Always present.
+   */
+  local_timers: LocalTimerView[];
   /**
    * A single host's operator kernel argument rows, in tally order. Always
    * present; empty when the host has none, and on an aggregate session.

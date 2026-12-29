@@ -124,7 +124,11 @@ expression: json
   "cron_files": [
     {
       "host_path": "/etc/cron.d/logrotate",
-      "path": "/etc/cron.d/logrotate"
+      "outcome": {
+        "kind": "cron_file_not_collected"
+      },
+      "path": "/etc/cron.d/logrotate",
+      "provisioned_users": []
     }
   ],
   "declined_generated": [],
@@ -158,6 +162,7 @@ expression: json
       "system_site_packages": false
     }
   ],
+  "local_timers": [],
   "local_user_delivery": "provisioning",
   "machine_state": [
     {

@@ -1,6 +1,5 @@
 use std::collections::BTreeMap;
 
-use inspectah_core::types::advisory::CarryAdvisory;
 use inspectah_core::types::repo::RepoId;
 use inspectah_core::types::rpm::VersionChange;
 use inspectah_core::types::users::UserGroupDecision;
@@ -10,7 +9,6 @@ use crate::repo_index::RepoIndex;
 use crate::session::RefineSession;
 use crate::types::ItemId;
 
-use inspectah_pipeline::classify::cron_file_has_unresolved_hint;
 use inspectah_pipeline::render::not_carried::{
     NotCarriedPackage, not_carried_notice_for, not_carried_packages_with_parses,
 };
@@ -31,12 +29,12 @@ use inspectah_pipeline::render::unit_plan::{
     plan_units_with_parses, unit_row_advisories,
 };
 
+use super::scheduled::TaskExport;
 use super::types::{
-    AlsoView, ConfigWithheldView, CronFileView, CrontabSwitchView, DecisionProjection,
-    DeclinedGeneratedView, DeclinedRenders, DeclinedView, DefaultTargetView, DropInView,
-    FragmentView, GeneratedRowView, ManualLinkView, MountFindingView, NotCarriedRow,
-    QuadletWithheldView, RepoGroup, UndeterminedInstallView, UnitStateView, UnmanagedWithheldView,
-    WithheldView,
+    AlsoView, ConfigWithheldView, DecisionProjection, DeclinedGeneratedView, DeclinedRenders,
+    DeclinedView, DefaultTargetView, DropInView, FragmentView, GeneratedRowView, ManualLinkView,
+    MountFindingView, NotCarriedRow, QuadletWithheldView, RepoGroup, UndeterminedInstallView,
+    UnitStateView, UnmanagedWithheldView, WithheldView,
 };
 use crate::types::{RefinedDropIn, RefinedServiceState};
 
@@ -74,8 +72,6 @@ pub fn project_decisions(session: &RefineSession) -> DecisionProjection {
     // Classify kernel/boot
     let tuned = classify_tuned(&snap);
 
-    let cron_files = cron_file_views(&snap);
-
     // Version changes from RPM section
     let version_changes: Vec<VersionChange> = snap
         .rpm
@@ -89,6 +85,10 @@ pub fn project_decisions(session: &RefineSession) -> DecisionProjection {
     let not_carried_list = not_carried_packages_with_parses(&snap, uploads, &session.repo_parses);
     let not_carried_notice = not_carried_notice_for(&not_carried_list);
     let not_carried = not_carried_list.iter().map(not_carried_row).collect();
+
+    let tasks = TaskExport::new(&snap, &staged, &plan, uploads);
+    let cron_files = tasks.cron_files(&session.view().packages, &not_carried_list);
+    let local_timers = tasks.local_timers();
 
     // The carried tmpfiles.d lines the export names for an account the
     // image lacks, as its Containerfile and audit reports name them.
@@ -130,6 +130,7 @@ pub fn project_decisions(session: &RefineSession) -> DecisionProjection {
         flatpaks,
         tuned,
         cron_files,
+        local_timers,
         repo_groups,
         version_changes,
         users_groups,
@@ -144,25 +145,6 @@ pub fn project_decisions(session: &RefineSession) -> DecisionProjection {
         declined_generated,
         unmanaged_withheld,
     }
-}
-
-/// One view per cron file and personal crontab.
-fn cron_file_views(snap: &InspectionSnapshot) -> Vec<CronFileView> {
-    snap.scheduled_tasks
-        .iter()
-        .flat_map(|scheduled| &scheduled.cron_jobs)
-        .map(|job| CronFileView {
-            path: job.path.clone(),
-            host_path: job.host_path(),
-            switch: job.has_switch().then(|| CrontabSwitchView {
-                disposition: job.disposition.clone(),
-                advisories: cron_file_has_unresolved_hint(snap, job)
-                    .then_some(CarryAdvisory::UnresolvedRedactionHint)
-                    .into_iter()
-                    .collect(),
-            }),
-        })
-        .collect()
 }
 
 /// One view per included unmanaged-file row whose file the export

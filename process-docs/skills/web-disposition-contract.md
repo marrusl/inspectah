@@ -286,8 +286,22 @@ together or not at all: present on a personal crontab the export can carry
 Configuration Files row decides, and on a crontab the export cannot carry.
 Absent means no switch, and the row is not counted: the sidebar and the page
 both read `crontabSwitches`, and Exclude all, its target count and the fleet
-row read `has_switch`. The row never holds the crontab's text. An unresolved
+row read `has_switch`. An unresolved
 credential hint on it is the carry advisory `unresolved_redaction_hint`.
+
+**What the image does with a scheduled task is an `outcome`,** a catalog
+key from `crates/core/src/types/task_outcome.rs`. An op can change a cron
+file's and a local timer's, so theirs are in the view: `cron_files[]`, and
+`local_timers[]`, joined by row id. An at job's is on its section row.
+`crates/refine/src/projection/scheduled.rs` sets them, first match first,
+from what computes the export: `crontab_fate`, `staged_writes`, and the
+unit plan's `planned`, `declined` and `package_is_absent`. Do not read the
+snapshot's rows for something one of those says, or the page and the
+Containerfile disagree. `crates/web/tests/scheduled_outcome_test.rs` holds
+each outcome to the rendered export. A cron row's jobs do not change, so
+they are on its section row; the view holds none of a crontab's text. A
+cron file that comes with its package and has no Configuration Files row
+has no outcome, because the export does not touch it.
 
 Paths are not unique either. An instance timer found by its link is
 described from its template's file and records that file as its `path`,

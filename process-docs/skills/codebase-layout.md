@@ -100,7 +100,8 @@ Each module defines the data model for a snapshot section:
 - `selinux_config.rs`: `parse_selinux_config`, the one reader of `/etc/selinux/config` (`SELINUX=` and `SELINUXTYPE=`, as libselinux reads them) for the scanned host and the base image
 - `locale.rs`: `LocaleSettings`, the one reader of `/etc/locale.conf` (`LANG` and the `LC_*` names `locale.conf(5)` lists, as systemd reads them) for the scanned host and the base image, and `locale_outcome`, the one decision of what the image's file gets: the host's plain settings written, those that are not plain locale names refused (a backslash included, since escapes and continuations are not read), or the base's emptied when the host sets none. The kernel and boot section writes from it, and the audit report and refine report it
 - `cmdline.rs`: the kernel command line parser (`kernel_args`) and the SELinux readings built on it: `last_kernel_switch` for `selinux=`, `policy_loader_enforcing` and `boot_enforcing` for `enforcing=`, which is `Conflicting` when RHEL 9 and 10 would disagree
-- `crontab.rs`: `cron_lines`, the one parser of a crontab's job lines (schedule, user, command), by `CrontabFormat`; the scheduled inspector's credential hints read it
+- `crontab.rs`: `cron_lines`, the one parser of a crontab's job lines (schedule, user, command), by `CrontabFormat`; the scheduled inspector's credential hints and refine's Scheduled Tasks rows read it
+- `types/task_outcome.rs`: what the image does with each scheduled task (`CronFileOutcome`, `LocalTimerOutcome`, `AtJobOutcome`), as catalog keys; refine's `projection/scheduled.rs` sets them from the export's plans
 - `rpm_filename.rs` — RPM filename parsing (`RpmFilename::parse_untrusted`) and the staged-upload filename allowlist (`validate_staged_name`); `nevra_filename`, the one builder of `name-version-release.arch.rpm`, which the scan's cache match, the export writer, the Containerfile `COPY`, and refine's upload matcher and occupant check all call so they name the same file. Never spell that format by hand
 - `rpm_header.rs`: `read_identity`, the one reader of an RPM's header (name, epoch, version, release, arch; refuses source RPMs and malformed or capped-out headers), which refine's upload handler, rescan and export check share (`rpm-upload-header-check.md`)
 
@@ -161,7 +162,7 @@ Artifact generators invoked after triage decisions finalized:
 - `secrets.rs` — Redacted secrets summary
 - `tarball.rs`: snapshot archive packaging; each directory member keeps its staged mode, setgid included, and the walk stops with an error naming a path it cannot read
 - `users.rs`: User/group materialization (passwd/group entries), the group administrator fixes for each delivery (`AdminFix`), and the subordinate id fixes `system_accounts.rs` writes for declared accounts (`SubidFix`)
-- `crontabs.rs`: `CrontabPlan`, the one decision of which personal crontabs the image gets and why the others do not, read by the Scheduled Tasks section, `secrets.rs` and `write_crontabs`, the one writer of `config/usr/share/inspectah/crontabs/` (mode `0600`) and `inspectah-crontabs.conf`, called by `render_all` and refine's export after the config tree
+- `crontabs.rs`: `crontab_fate`, the one decision of whether the image gets a personal crontab and why not, read by refine's outcomes and by `CrontabPlan`, which the Scheduled Tasks section reads, with `secrets.rs` and `write_crontabs`, the one writer of `config/usr/share/inspectah/crontabs/` (mode `0600`) and `inspectah-crontabs.conf`, called by `render_all` and refine's export after the config tree
 - `system_accounts.rs`: `SystemAccountEdits`, the `usermod` lines for host edits to system accounts the image has, and `account_changes`, the `AccountChange` rows the audit report lists for what is carried or not
 - `not_carried.rs`: the not-carried class (`classify_auto_carriage`, `unit_owner_holds`, `not_carried_packages`); the one decider of which auto packages the image leaves out, read by the Containerfile, the audit report and `unit_plan.rs`; `ownership.rs`'s `export_install_set` asks `unit_plan::pulled_in_by_included` directly
 - `unit_plan.rs`: `plan_units`, every `systemctl` line for a collected unit and the default target, checked against `staged_writes` (see `service-omission-model.md`); `declined_line`, the one source of a declined command's text; `mount_advisory_lines` for mount findings; `manual_link_lines`, `undetermined_install_lines` and `also_advisory_lines` for link findings and rule 7; `unit_state_lines` writes the `# === Systemd Unit State ===` section
@@ -247,7 +248,7 @@ Playwright end-to-end tests live beside `src/`, in `crates/web/ui/e2e/`.
 - `aggregate/` — Aggregate-specific logic (classify, diff, variant operations)
 - `normalize.rs`: `load_for_refine`, core's loader then the lock check (`defaults::locks::check_locks` in pipeline); refine writes no default on load, a single host's or a fleet's
 - `autosave.rs` — Periodic auto-save during interactive triage
-- `projection/` — Decision projection for renderer consumption
+- `projection/` — Decision projection for renderer consumption; `scheduled.rs` sets each Scheduled Tasks row's outcome
 - `tarball.rs`, `repo_index.rs` — Snapshot archive I/O
 - `baseline_summary.rs`, `types.rs`: baseline summary, shared refine types; `group_state` is re-exported from core
 

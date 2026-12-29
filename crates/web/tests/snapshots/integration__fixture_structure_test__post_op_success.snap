@@ -150,6 +150,7 @@ expression: value
   "image_users_without_login": [],
   "kernel_arguments": [],
   "left_unchanged": [],
+  "local_timers": [],
   "local_user_delivery": "provisioning",
   "machine_state": [],
   "machine_state_notices": [],

@@ -121,7 +121,11 @@
   "cron_files": [
     {
       "host_path": "/etc/cron.d/backup",
-      "path": "etc/cron.d/backup"
+      "outcome": {
+        "kind": "cron_file_not_collected"
+      },
+      "path": "etc/cron.d/backup",
+      "provisioned_users": []
     },
     {
       "advisories": [],
@@ -132,11 +136,22 @@
       },
       "host_path": "/var/spool/cron/appuser",
       "level": "plain",
-      "path": "var/spool/cron/appuser"
+      "outcome": {
+        "kind": "crontab_switched_off"
+      },
+      "path": "var/spool/cron/appuser",
+      "provisioned_users": []
     },
     {
       "host_path": "/var/spool/cron/batch",
-      "path": "var/spool/cron/batch"
+      "outcome": {
+        "kind": "crontab_not_carried",
+        "reason": {
+          "kind": "unreadable"
+        }
+      },
+      "path": "var/spool/cron/batch",
+      "provisioned_users": []
     }
   ],
   "declined_generated": [],
@@ -210,6 +225,7 @@
     }
   ],
   "left_unchanged": [],
+  "local_timers": [],
   "local_user_delivery": "provisioning",
   "machine_state": [],
   "machine_state_notices": [],

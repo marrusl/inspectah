@@ -14,15 +14,16 @@ use inspectah_core::types::verified_upload::VerifiedUploads;
 use inspectah_pipeline::render::configtree::staged_writes;
 use inspectah_pipeline::render::unit_plan::plan_units;
 
+use super::scheduled::{LOCAL_TIMER, at_job_outcome, comes_with_its_package, cron_row_detail};
 use super::types::DECIDED_UNDER_CONFIG_FILES;
 use super::types::{
     CollectedSections, ContainerMount, EmptyReason, GenericRefItem, RefAlternativeEntry,
     RefComposeItem, RefConfigRef, RefContainers, RefCredentialRef, RefDropInItem,
     RefFirewallDirectRule, RefFirewallZone, RefFlatpakRefItem, RefFstabEntry, RefKernelBoot,
     RefLocale, RefLvmVolume, RefMountPoint, RefNMConnection, RefNetwork, RefOmittedService,
-    RefProxyEnv, RefQuadletItem, RefRunningContainerItem, RefServiceAdvisory, RefServiceItem,
-    RefServiceWarning, RefServices, RefStaticRoute, RefStorage, RefTimezone, RefVersionChangeItem,
-    RefVersionChanges, ReferenceProjection, ScheduledSource, TimerUnitLink,
+    RefProxyEnv, RefQuadletItem, RefRunningContainerItem, RefScheduledTasks, RefServiceAdvisory,
+    RefServiceItem, RefServiceWarning, RefServices, RefStaticRoute, RefStorage, RefTimezone,
+    RefVersionChangeItem, RefVersionChanges, ReferenceProjection, ScheduledSource, TimerUnitLink,
 };
 
 /// A carried row's read-only ownership detail (§ 7 of the carried-file
@@ -604,26 +605,32 @@ fn timer_unit_link(snap: &InspectionSnapshot, name: &str) -> Option<TimerUnitLin
     Some(TimerUnitLink { unit, unit_row })
 }
 
-/// Project scheduled tasks from snapshot into generic reference items.
+/// Project scheduled tasks from snapshot into generic reference items, by
+/// the page's groups.
 ///
 /// Maps three task types to `GenericRefItem`:
 /// - **CronJob**: key = file basename, summary = source, tags = `["cron"]`
 /// - **SystemdTimer**: key = timer name, summary = on_calendar, content = description + exec_start, tags = `["timer"]`, and the unit it links to (`unit_link`)
 /// - **AtJob**: key = file name, summary = `user: command`, content = working_dir, tags = `["at"]`
-fn project_ref_scheduled_tasks(snap: &InspectionSnapshot) -> Vec<GenericRefItem> {
+fn project_ref_scheduled_tasks(snap: &InspectionSnapshot) -> RefScheduledTasks {
     let sched = match &snap.scheduled_tasks {
         Some(s) => s,
-        None => return Vec::new(),
+        None => return RefScheduledTasks::default(),
     };
 
-    let mut items = Vec::new();
+    let mut groups = RefScheduledTasks::default();
 
     for cj in &sched.cron_jobs {
         let basename = Path::new(&cj.path)
             .file_name()
             .map(|n| n.to_string_lossy().to_string())
             .unwrap_or_else(|| cj.path.clone());
-        items.push(GenericRefItem {
+        let group = if comes_with_its_package(snap, cj) {
+            &mut groups.from_packages
+        } else {
+            &mut groups.cron
+        };
+        group.push(GenericRefItem {
             id: cj.path.clone(),
             key: basename,
             summary: if cj.source.is_empty() {
@@ -636,6 +643,7 @@ fn project_ref_scheduled_tasks(snap: &InspectionSnapshot) -> Vec<GenericRefItem>
             unit_link: None,
             scheduled: Some(ScheduledSource::CronJob {
                 path: cj.path.clone(),
+                detail: cron_row_detail(snap, cj),
             }),
         });
     }
@@ -648,7 +656,12 @@ fn project_ref_scheduled_tasks(snap: &InspectionSnapshot) -> Vec<GenericRefItem>
         if !st.exec_start.is_empty() {
             content_parts.push(st.exec_start.clone());
         }
-        items.push(GenericRefItem {
+        let group = if st.source == LOCAL_TIMER {
+            &mut groups.local_timers
+        } else {
+            &mut groups.from_packages
+        };
+        group.push(GenericRefItem {
             id: st.name.clone(),
             key: st.name.clone(),
             summary: if st.on_calendar.is_empty() {
@@ -671,7 +684,7 @@ fn project_ref_scheduled_tasks(snap: &InspectionSnapshot) -> Vec<GenericRefItem>
     }
 
     for aj in &sched.at_jobs {
-        items.push(GenericRefItem {
+        groups.at.push(GenericRefItem {
             id: aj.file.clone(),
             key: aj.file.clone(),
             summary: Some(format!("{}: {}", aj.user, aj.command)),
@@ -684,11 +697,14 @@ fn project_ref_scheduled_tasks(snap: &InspectionSnapshot) -> Vec<GenericRefItem>
             unit_link: None,
             scheduled: Some(ScheduledSource::AtJob {
                 file: aj.file.clone(),
+                user: aj.user.clone(),
+                command: aj.command.clone(),
+                outcome: at_job_outcome(aj),
             }),
         });
     }
 
-    items
+    groups
 }
 
 /// Project non-RPM software from snapshot into generic reference items.
@@ -2481,6 +2497,18 @@ mod tests {
 
     // ── project_ref_scheduled_tasks tests ──────────────────────────
 
+    /// Every scheduled row, group by group.
+    fn all_rows(snap: &InspectionSnapshot) -> Vec<GenericRefItem> {
+        let groups = project_ref_scheduled_tasks(snap);
+        [
+            groups.cron,
+            groups.at,
+            groups.local_timers,
+            groups.from_packages,
+        ]
+        .concat()
+    }
+
     #[test]
     fn test_no_scheduled_tasks_returns_empty() {
         let snap = InspectionSnapshot {
@@ -2488,8 +2516,7 @@ mod tests {
             ..Default::default()
         };
 
-        let result = project_ref_scheduled_tasks(&snap);
-        assert!(result.is_empty());
+        assert!(all_rows(&snap).is_empty());
     }
 
     #[test]
@@ -2499,8 +2526,7 @@ mod tests {
             ..Default::default()
         };
 
-        let result = project_ref_scheduled_tasks(&snap);
-        assert!(result.is_empty());
+        assert!(all_rows(&snap).is_empty());
     }
 
     #[test]
@@ -2517,7 +2543,7 @@ mod tests {
             ..Default::default()
         };
 
-        let result = project_ref_scheduled_tasks(&snap);
+        let result = all_rows(&snap);
 
         assert_eq!(result.len(), 1);
         assert_eq!(result[0].id, "/etc/cron.d/backup");
@@ -2542,7 +2568,7 @@ mod tests {
             ..Default::default()
         };
 
-        let result = project_ref_scheduled_tasks(&snap);
+        let result = all_rows(&snap);
 
         assert_eq!(result.len(), 1);
         assert_eq!(result[0].id, "logrotate.timer");
@@ -2581,7 +2607,7 @@ mod tests {
             ..Default::default()
         };
 
-        let result = project_ref_scheduled_tasks(&snap);
+        let result = all_rows(&snap);
 
         assert_eq!(result.len(), 1);
         assert_eq!(result[0].id, "at-job-42");
@@ -2618,11 +2644,11 @@ mod tests {
             ..Default::default()
         };
 
-        let result = project_ref_scheduled_tasks(&snap);
+        let result = all_rows(&snap);
         assert_eq!(result.len(), 3);
         assert_eq!(result[0].tags, vec!["cron", "/etc/cron.d/backup"]);
-        assert_eq!(result[1].tags, vec!["timer"]);
-        assert_eq!(result[2].tags, vec!["at"]);
+        assert_eq!(result[1].tags, vec!["at"]);
+        assert_eq!(result[2].tags, vec!["timer"]);
     }
 
     // ── project_ref_non_rpm tests ──────────────────────────────────
@@ -3092,7 +3118,7 @@ mod tests {
 
         let result = project_reference(&snap, &Default::default());
 
-        assert!(result.scheduled_tasks.is_empty());
+        assert!(result.scheduled_tasks.cron.is_empty());
         assert!(result.non_rpm_software.is_empty());
         assert!(result.selinux.is_empty());
     }
@@ -3131,7 +3157,7 @@ mod tests {
 
         let result = project_reference(&snap, &Default::default());
 
-        assert_eq!(result.scheduled_tasks.len(), 1);
+        assert_eq!(result.scheduled_tasks.cron.len(), 1);
         assert_eq!(result.non_rpm_software.len(), 1);
         // selinux: mode + fips = 2
         assert_eq!(result.selinux.len(), 2);

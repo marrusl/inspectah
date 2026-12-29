@@ -31,8 +31,9 @@ use inspectah_pipeline::render::unit_plan::AdvisoryReason;
 use inspectah_refine::aggregate::variant_ops::value_option_hash;
 use inspectah_refine::group_state;
 use inspectah_refine::projection::{
-    GenericRefItem, RefContainers, RefKernelBoot, RefLocale, RefNetwork, RefServices, RefStorage,
-    RefTimezone, RefVersionChanges, ReferenceProjection, ScheduledSource, config_ref_summary,
+    GenericRefItem, RefContainers, RefKernelBoot, RefLocale, RefNetwork, RefScheduledTasks,
+    RefServices, RefStorage, RefTimezone, RefVersionChanges, ReferenceProjection, ScheduledSource,
+    config_ref_summary, timer_row_id,
 };
 use inspectah_refine::session::RefineSession;
 use inspectah_refine::types::{ItemId, RefinedView};
@@ -43,13 +44,13 @@ use crate::sysctl_view::project_sysctl;
 /// read with `fleet` false (convergence spec § 3.2 rule 2).
 const SINGLE_HOST: bool = false;
 use crate::web_types::{
-    ArgumentValueDto, ConfigFileDto, ContextDecision, ContextItem, ContextSubsection, CronFileDto,
-    CrontabSwitchDto, DefaultTargetDto, DropInDecisionDto, FlatpakDecisionDto, GroupInfo,
-    GroupMemberInfo, KernelArgumentDto, LanguagePackageDto, LanguagePackageEnvDto,
-    MachineStateRowDto, PackageProvenance, PackageRowDto, ProvenanceSignalsDto,
-    ProvisioningStepDto, QuadletDecisionDto, ReferenceSection, RepoGroupInfo, ServiceDecisionDto,
-    TunedDecisionDto, UnmanagedFileGroupDto, UnmanagedFileItemDto, UserGroupDecisionDto,
-    ValueOrigin, ValueUnavailable, VersionChangeEntry, ViewResponse,
+    ArgumentValueDto, ConfigFileDto, ContextAtJob, ContextCronFile, ContextDecision, ContextItem,
+    ContextSubsection, CronFileDto, CrontabSwitchDto, DefaultTargetDto, DropInDecisionDto,
+    FlatpakDecisionDto, GroupInfo, GroupMemberInfo, KernelArgumentDto, LanguagePackageDto,
+    LanguagePackageEnvDto, MachineStateRowDto, PackageProvenance, PackageRowDto,
+    ProvenanceSignalsDto, ProvisioningStepDto, QuadletDecisionDto, ReferenceSection, RepoGroupInfo,
+    ServiceDecisionDto, TunedDecisionDto, UnmanagedFileGroupDto, UnmanagedFileItemDto,
+    UserGroupDecisionDto, ValueOrigin, ValueUnavailable, VersionChangeEntry, ViewResponse,
 };
 
 /// Build a complete [`ViewResponse`] from session state.
@@ -272,6 +273,9 @@ pub fn build_web_view(session: &RefineSession) -> ViewResponse {
         .map(|c| CronFileDto {
             path: c.path.clone(),
             host_path: c.host_path.clone(),
+            outcome: c.outcome.clone(),
+            runner_row: c.runner_row.clone(),
+            provisioned_users: c.provisioned_users.clone(),
             switch: c.switch.as_ref().map(|s| CrontabSwitchDto {
                 disposition: s.disposition.clone(),
                 level: s.disposition.level(SINGLE_HOST),
@@ -681,6 +685,7 @@ pub fn build_web_view(session: &RefineSession) -> ViewResponse {
         sysctl: project_sysctl(&projected),
         tuned,
         cron_files,
+        local_timers: decisions.local_timers.clone(),
         kernel_arguments: kernel_argument_dtos(&projected),
         users_groups_decisions: decisions
             .users_groups
@@ -1885,37 +1890,17 @@ impl MountRowIds {
 // -- Generic sections (scheduled_tasks, non_rpm_software, selinux) ---------
 
 /// A row's id in the web response. A scheduled row's id is its kind and
-/// its source (`cron:<path>`, `timer:<path>`, `timer-instance:<pair>`,
-/// `at:<file>`): the kind ends at the first
-/// `:` and holds none itself, so rows of two kinds never share an id, and
-/// within a kind the source is unique. A timer recorded without a path is
-/// identified by its name. An instance timer described from its template's
-/// file records that file as its `path`, which the template's own row and
-/// every other instance share, so it is `timer-instance:` and the
-/// JSON-encoded `[path, name]`, which no two descriptions share and which
-/// no separator could make ambiguous. Every other row keeps the
-/// projection's id.
+/// its source (`cron:<path>`, `at:<file>`, and a timer's from
+/// [`timer_row_id`]): the kind ends at the first `:` and holds none
+/// itself, so rows of two kinds never share an id, and within a kind the
+/// source is unique. Every other row keeps the projection's id.
 fn generic_row_id(item: &GenericRefItem) -> String {
     match &item.scheduled {
         None => item.id.clone(),
-        Some(ScheduledSource::CronJob { path }) => format!("cron:{path}"),
-        Some(ScheduledSource::Timer { path, name }) if path.is_empty() => format!("timer:{name}"),
-        Some(ScheduledSource::Timer { path, name }) if describes_own_file(path, name) => {
-            format!("timer:{path}")
-        }
-        Some(ScheduledSource::Timer { path, name }) => {
-            format!("timer-instance:{}", serde_json::json!([path, name]))
-        }
-        Some(ScheduledSource::AtJob { file }) => format!("at:{file}"),
+        Some(ScheduledSource::CronJob { path, .. }) => format!("cron:{path}"),
+        Some(ScheduledSource::Timer { path, name }) => timer_row_id(path, name),
+        Some(ScheduledSource::AtJob { file, .. }) => format!("at:{file}"),
     }
-}
-
-/// Whether the timer `name` was read from its own file at `path`: the
-/// file is `<name>.timer`, or `name` itself when a snapshot records the
-/// suffix.
-fn describes_own_file(path: &str, name: &str) -> bool {
-    let file = path.rsplit('/').next().unwrap_or(path);
-    file == name || file.strip_suffix(".timer") == Some(name)
 }
 
 pub fn web_generic_section(
@@ -1923,40 +1908,100 @@ pub fn web_generic_section(
     display_name: &str,
     items: &[GenericRefItem],
 ) -> ReferenceSection {
-    let context_items: Vec<ContextItem> = items
+    crate::web_types::reference_section(id, display_name, generic_rows(items))
+}
+
+/// The Scheduled Tasks section: its groups in the page's order, an empty
+/// one left out. The UI names each from its id.
+fn web_scheduled_section(tasks: &RefScheduledTasks) -> ReferenceSection {
+    let subsections = [
+        ("cron", &tasks.cron),
+        ("at", &tasks.at),
+        ("local_timers", &tasks.local_timers),
+        ("from_packages", &tasks.from_packages),
+    ]
+    .into_iter()
+    .filter(|(_, rows)| !rows.is_empty())
+    .map(|(id, rows)| ContextSubsection {
+        id: id.to_string(),
+        display_name: None,
+        items: generic_rows(rows),
+    })
+    .collect();
+    ReferenceSection {
+        subsections,
+        ..crate::web_types::reference_section("scheduled_tasks", "Scheduled Tasks", Vec::new())
+    }
+}
+
+fn generic_rows(items: &[GenericRefItem]) -> Vec<ContextItem> {
+    items
         .iter()
-        .map(|item| ContextItem {
-            id: generic_row_id(item),
-            title: item.key.clone(),
-            subtitle: item.summary.clone(),
-            detail: item.content.clone(),
-            searchable_text: {
-                let mut search = item.key.clone();
-                if let Some(s) = &item.summary {
-                    search.push(' ');
-                    search.push_str(s);
-                }
-                if let Some(c) = &item.content {
-                    search.push(' ');
-                    search.push_str(c);
-                }
-                if !item.tags.is_empty() {
-                    search.push(' ');
-                    search.push_str(&item.tags.join(" "));
-                }
-                search
-            },
-            unit_link: item
-                .unit_link
-                .as_ref()
-                .map(|link| crate::web_types::ContextUnitLink {
-                    unit: link.unit.clone(),
-                    unit_row: link.unit_row,
-                }),
-            ..Default::default()
+        .map(|item| {
+            let (cron, at_job) = match &item.scheduled {
+                Some(ScheduledSource::CronJob { detail, .. }) => (
+                    Some(ContextCronFile {
+                        jobs: detail.jobs.clone(),
+                        period: detail.period,
+                        config_path: detail.config_path.clone(),
+                    }),
+                    None,
+                ),
+                Some(ScheduledSource::AtJob {
+                    user,
+                    command,
+                    outcome,
+                    ..
+                }) => (
+                    None,
+                    Some(ContextAtJob {
+                        user: user.clone(),
+                        command: command.clone(),
+                        outcome: *outcome,
+                    }),
+                ),
+                _ => (None, None),
+            };
+            ContextItem {
+                id: generic_row_id(item),
+                title: item.key.clone(),
+                subtitle: item.summary.clone(),
+                detail: item.content.clone(),
+                searchable_text: {
+                    let mut search = item.key.clone();
+                    if let Some(s) = &item.summary {
+                        search.push(' ');
+                        search.push_str(s);
+                    }
+                    if let Some(c) = &item.content {
+                        search.push(' ');
+                        search.push_str(c);
+                    }
+                    if !item.tags.is_empty() {
+                        search.push(' ');
+                        search.push_str(&item.tags.join(" "));
+                    }
+                    for job in cron.iter().flat_map(|cron| &cron.jobs) {
+                        for field in [&job.schedule, &job.command].into_iter().chain(&job.user) {
+                            search.push(' ');
+                            search.push_str(field);
+                        }
+                    }
+                    search
+                },
+                unit_link: item
+                    .unit_link
+                    .as_ref()
+                    .map(|link| crate::web_types::ContextUnitLink {
+                        unit: link.unit.clone(),
+                        unit_row: link.unit_row,
+                    }),
+                cron,
+                at_job,
+                ..Default::default()
+            }
         })
-        .collect();
-    crate::web_types::reference_section(id, display_name, context_items)
+        .collect()
 }
 
 // -- Orchestrator ----------------------------------------------------------
@@ -1975,11 +2020,7 @@ pub fn build_web_sections(ref_proj: &ReferenceProjection) -> Vec<ReferenceSectio
         with_empty_reason(web_network_section(&ref_proj.network), collected.network),
         with_empty_reason(web_storage_section(&ref_proj.storage), collected.storage),
         with_empty_reason(
-            web_generic_section(
-                "scheduled_tasks",
-                "Scheduled Tasks",
-                &ref_proj.scheduled_tasks,
-            ),
+            web_scheduled_section(&ref_proj.scheduled_tasks),
             collected.scheduled_tasks,
         ),
         with_empty_reason(

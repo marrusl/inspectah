@@ -23,6 +23,10 @@ const SUBSECTION_NAMES: Record<string, string> = {
   "storage.mounted": "Mounted at scan time",
   "storage.lvm": "LVM volumes",
   "storage.credentials": "Mount credentials",
+  "scheduled_tasks.cron": "Cron jobs",
+  "scheduled_tasks.at": "At jobs",
+  "scheduled_tasks.local_timers": "Local timers",
+  "scheduled_tasks.from_packages": "From packages",
 };
 
 /** The line above the Mount points groups (spec § 4.2). */

@@ -322,7 +322,9 @@ the page keeps showing the first and the test reads stale rows.
 `single-host/sections-units-kitchen-sink.json`, the sections body of one
 refine session over a driftify kitchen-sink scan of a real host, cut to
 `units` and `scheduled_tasks`. Its `myapp-report.timer` row is the unit
-row the view holds. Rules for taking or changing a real-host body:
+row the view holds. It was recorded before `scheduled_tasks` had groups, so
+its rows are in the section's `items`; take the next one from a current
+build. Rules for taking or changing a real-host body:
 
 - Check the body before committing, and leave out every row that names an
   account of the scanned machine. In a sections body these are an `at` job

@@ -4708,7 +4708,7 @@ fn a_local_or_shadowed_updater_timer_keeps_the_updater_default() {
     }
 }
 
-/// The scheduled row of `name`'s timer in `session`'s reference view.
+/// The Local timers row of `name`'s timer in `session`'s reference view.
 fn scheduled_timer_row(
     session: &RefineSession,
     name: &str,
@@ -4716,8 +4716,9 @@ fn scheduled_timer_row(
     session
         .reference()
         .scheduled_tasks
+        .local_timers
         .into_iter()
-        .find(|row| row.id == name && row.tags.iter().any(|t| t == "timer"))
+        .find(|row| row.id == name)
         .unwrap_or_else(|| panic!("no scheduled timer row for {name}"))
 }
 

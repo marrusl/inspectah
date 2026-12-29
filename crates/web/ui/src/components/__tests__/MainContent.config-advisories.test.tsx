@@ -57,6 +57,7 @@ function view(config_files: RefinedConfig[]): ViewResponse {
     flatpaks: [],
     declined_generated: [],
     cron_files: [],
+    local_timers: [],
     sysctl: { state: "unavailable", reason: "not collected" },
     tuned: [],
     kernel_arguments: [],

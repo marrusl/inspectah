@@ -6,6 +6,7 @@
 
 use std::collections::HashMap;
 
+use inspectah_core::crontab::CronLine;
 use inspectah_core::types::Disposition;
 use inspectah_core::types::advisory::CarryAdvisory;
 use inspectah_core::types::machine_state::{
@@ -13,7 +14,9 @@ use inspectah_core::types::machine_state::{
     RecreatedBy,
 };
 use inspectah_core::types::ownership::PathRecord;
+use inspectah_core::types::scheduled::CronPeriod;
 use inspectah_core::types::sysctl::SysctlDir;
+use inspectah_core::types::task_outcome::{AtJobOutcome, CronFileOutcome};
 use inspectah_core::types::units::UnitName;
 use inspectah_core::types::users::{LocalUserDelivery, UserGroupDecision};
 use inspectah_pipeline::classify::TriageTag;
@@ -22,8 +25,8 @@ use inspectah_pipeline::render::tmpfiles_accounts::MissingOwner;
 use inspectah_pipeline::render::users::CredentialsInImage;
 use inspectah_refine::baseline_summary::BaselineSummary;
 use inspectah_refine::projection::{
-    AlsoView, DeclinedGeneratedView, DeclinedView, FragmentView, ManualLinkView, MountFindingView,
-    NotCarriedRow, UndeterminedInstallView, WithheldView,
+    AlsoView, DeclinedGeneratedView, DeclinedView, FragmentView, LocalTimerView, ManualLinkView,
+    MountFindingView, NotCarriedRow, ProvisionedCronUser, UndeterminedInstallView, WithheldView,
 };
 use inspectah_refine::types::{
     ItemId, RefineStats, RefinedConfig, RefinedPackage, RepoControl, RepoOwnedEntry,
@@ -171,6 +174,13 @@ pub struct ContextItem {
     /// other row.
     #[serde(flatten, skip_serializing_if = "Option::is_none")]
     pub unit_link: Option<ContextUnitLink>,
+    /// On a cron row only: what it shows of its file, serialized as the
+    /// row's `jobs`, `period` and `config_path` fields.
+    #[serde(flatten, skip_serializing_if = "Option::is_none")]
+    pub cron: Option<ContextCronFile>,
+    /// On an at job's row only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at_job: Option<ContextAtJob>,
     /// On a firewall zone row only: the scan's host ownership record at
     /// the zone's path (owner, group, mode and the clamp), read-only.
     /// `Some(None)` serializes as `null`, so a zone row the scan recorded
@@ -192,6 +202,31 @@ pub struct ContextUnitLink {
     pub unit: UnitName,
     /// Whether `unit_states` holds a row for `unit`.
     pub unit_row: bool,
+}
+
+/// What a cron row shows of its file, from text the snapshot holds.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct ContextCronFile {
+    /// The file's jobs. Empty for a script directory, and for a file whose
+    /// text the snapshot does not hold.
+    pub jobs: Vec<CronLine>,
+    /// The period of a script in `/etc/cron.hourly` and the like.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub period: Option<CronPeriod>,
+    /// The path of the file's Configuration Files row, when it has one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub config_path: Option<String>,
+}
+
+/// An at job as the scan recorded it. No op changes what the image does
+/// with one, so its outcome is here and not in the view.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct ContextAtJob {
+    /// The user who queued it, or empty when the scan recorded none.
+    pub user: String,
+    /// The command, or empty when the scan recorded none.
+    pub command: String,
+    pub outcome: AtJobOutcome,
 }
 
 /// The decision a reference row carries, keyed by the same [`ItemId`]
@@ -691,14 +726,27 @@ pub struct TunedDecisionDto {
     pub advisories: Vec<CarryAdvisory>,
 }
 
-/// A cron file or a personal crontab, projected for the view response. It
-/// holds none of the file's text.
+/// A cron file or a personal crontab, projected for the view response:
+/// what an op can change. Its jobs are on its `scheduled_tasks` row.
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct CronFileDto {
     /// The path as the snapshot records it: the `ItemId::CronJob` key.
     pub path: String,
     /// The path on the host, for display.
     pub host_path: String,
+    /// What the image does with the file. Absent on a file that comes with
+    /// its package and has no Configuration Files row, which the export
+    /// does not touch.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub outcome: Option<CronFileOutcome>,
+    /// The row that can make cron run a copied file nothing runs: the
+    /// `cronie` package's, for `cron_not_installed`, or `crond.service`'s,
+    /// for `cron_service_not_enabled`. Absent when there is no such row.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub runner_row: Option<ItemId>,
+    /// The users this file's jobs run as who are created when the machine
+    /// is provisioned. Empty unless cron runs the file.
+    pub provisioned_users: Vec<ProvisionedCronUser>,
     /// The row's switch. Its fields are on the row itself, and all absent
     /// on a cron file under `/etc` and on a personal crontab the export
     /// cannot carry.
@@ -849,6 +897,9 @@ pub struct ViewResponse {
     /// Every cron file and personal crontab, in the snapshot's order: the
     /// `scheduled_tasks` row of each is `cron:<path>`. Always present.
     pub cron_files: Vec<CronFileDto>,
+    /// What the image does with each timer in the Local timers group, by
+    /// its `scheduled_tasks` row's id. Always present.
+    pub local_timers: Vec<LocalTimerView>,
     /// A single host's operator kernel argument rows, in tally order.
     /// Always present; empty when the host has no operator argument, and
     /// on an aggregate session, whose arguments `/api/aggregate/view`

@@ -998,6 +998,30 @@ pub struct UnitPlan {
     /// § 10.9's unit-level block, one per undetermined install record
     /// ([`undetermined_install_lines`]), in the section's order.
     pub undetermined_advisories: Vec<FindingAdvisory>,
+    /// The packages the presence tiers read; `None` without a package
+    /// section. Read it through [`UnitPlan::package_is_absent`].
+    pub image_packages: Option<ImagePackages>,
+}
+
+/// The packages the image may have, by name.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct ImagePackages {
+    /// The base image's, and every one [`ExportInstalls::possible`] holds.
+    possible: std::collections::HashSet<String>,
+    /// [`every_installed_package_has_a_closure`]: a package outside
+    /// `possible` is certainly absent.
+    complete: bool,
+}
+
+impl UnitPlan {
+    /// Whether the package `name` is certainly not in the image: neither
+    /// the base image nor the export's installs can bring it, and the
+    /// dependency data behind that is complete.
+    pub fn package_is_absent(&self, name: &str) -> bool {
+        self.image_packages
+            .as_ref()
+            .is_some_and(|packages| packages.complete && !packages.possible.contains(name))
+    }
 }
 
 /// What § 10.9 says for one hand-made link or undetermined install record,
@@ -2590,7 +2614,7 @@ fn trigger_presence(
     let Ok(dest) = Destination::new(&path) else {
         return TriggerPresence::Provided;
     };
-    let possible = |package: &str| presence.is_none_or(|p| p.possible.contains(package));
+    let possible = |package: &str| presence.is_none_or(|p| p.packages.possible.contains(package));
     let at_dest = |p: &str| Destination::new(p).is_ok_and(|d| d == dest);
     let change = snap
         .units
@@ -3120,7 +3144,7 @@ fn classify_service_presence(unit: &CarriedUnit, presence: &Presence<'_>) -> Pre
             .any(|pkg| pkg.disposition.is_included() && !is_package_installable(pkg));
     let advisory =
         unreachable.then(|| (owner.to_owned(), vec![AdvisoryReason::PackageUnreachable]));
-    if presence.possible.contains(owner) {
+    if presence.packages.possible.contains(owner) {
         return PresenceDecision::Emit(advisory);
     }
     if !entries.is_empty() {
@@ -3173,7 +3197,7 @@ fn aggregate_presence(
         .iter()
         .filter(|p| p.name == owner)
         .collect();
-    if !entries.is_empty() && !presence.possible.contains(owner) {
+    if !entries.is_empty() && !presence.packages.possible.contains(owner) {
         return PresenceDecision::Omit(excluded_reason(owner, &entries, &presence.not_carried));
     }
     if fleet.drops.as_ref().is_some_and(|d| d.dropped(owner)) {
@@ -3193,9 +3217,7 @@ struct FleetPresence<'a> {
 /// What the presence tiers read, computed once per plan.
 struct Presence<'a> {
     rpm: &'a RpmSection,
-    /// The names of the packages that may be in the image: the baseline's,
-    /// and every package [`ExportInstalls::possible`] holds.
-    possible: std::collections::HashSet<String>,
+    packages: ImagePackages,
     not_carried: std::collections::HashSet<String>,
     /// `Some` for an aggregate snapshot; see `aggregate_presence`.
     fleet: Option<FleetPresence<'a>>,
@@ -3223,7 +3245,10 @@ impl<'a> Presence<'a> {
         possible.extend(snap.baseline.package_names().into_iter().map(str::to_owned));
         Self {
             rpm,
-            possible,
+            packages: ImagePackages {
+                possible,
+                complete: every_installed_package_has_a_closure(rpm, &repos),
+            },
             not_carried: not_carried_packages_with_parses(snap, uploads, parses)
                 .into_iter()
                 .map(|pkg| format!("{}.{}", pkg.name, pkg.arch))
@@ -3331,13 +3356,14 @@ pub fn plan_units_with_parses(
 ) -> UnitPlan {
     let mut plan = UnitPlan::default();
     plan_generated(snap, staged, &mut plan);
-    let Some(units) = &snap.units else {
-        return plan;
-    };
     let presence = snap
         .rpm
         .as_ref()
         .map(|rpm| Presence::new(snap, rpm, uploads, parses));
+    let Some(units) = &snap.units else {
+        plan.image_packages = presence.map(|p| p.packages);
+        return plan;
+    };
 
     plan.excluded_updaters = units
         .state_changes
@@ -3516,6 +3542,7 @@ pub fn plan_units_with_parses(
             )
         })
         .collect();
+    plan.image_packages = presence.map(|p| p.packages);
     plan
 }
 

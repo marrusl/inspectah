@@ -63,6 +63,7 @@ const MOCK_VIEW = {
   flatpaks: [],
   declined_generated: [],
   cron_files: [],
+  local_timers: [],
   sysctl: { state: "unavailable", reason: "not collected" },
   tuned: [],
   users_groups_decisions: [],

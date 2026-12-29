@@ -89,7 +89,8 @@ together, and the fixture will tell you if they drift.
   counts, is one field per part, not a list.
 - A number prints as is. A string prints as is, unless the entry has a
   `variants` map for the field: then each enum value maps to its text, and
-  every value must be mapped.
+  every value must be mapped. A flag always renders through that map,
+  from the keys `true` and `false`.
 - An object tagged `kind` (an `AccountRef`) renders through the field's
   `variants` template for its tag, filled from the object's own fields.
 - A list renders through `format_list`: up to three items, then "and N

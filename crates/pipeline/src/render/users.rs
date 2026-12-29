@@ -1292,6 +1292,30 @@ pub fn image_users_without_login(snap: &InspectionSnapshot) -> Vec<String> {
     ContainerfileUserPlan::from_snapshot(snap, &VerifiedUploads::new()).users_without_login()
 }
 
+/// The local users that exist only once the machine is provisioned: each
+/// one the kickstart and blueprint create, less those a package in the
+/// image already creates. Empty under `Image`, which creates them all in
+/// the image. `uploads` are the uploads the export proved.
+pub fn users_created_at_provisioning(
+    snap: &InspectionSnapshot,
+    uploads: &VerifiedUploads,
+) -> BTreeSet<String> {
+    if local_user_delivery(snap) != LocalUserDelivery::Provisioning {
+        return BTreeSet::new();
+    }
+    let in_image = ContainerfileUserPlan::from_snapshot(snap, uploads);
+    ProvisioningDelivery::from_snapshot(snap)
+        .walk
+        .iter()
+        .filter_map(|entry| match entry {
+            Provisioned::User(user) => Some(str_field(user, "name")),
+            _ => None,
+        })
+        .filter(|name| in_image.image_user(name).is_none())
+        .map(str::to_owned)
+        .collect()
+}
+
 /// The next lines of the block: what happens to these accounts on a host
 /// that changed `/etc/passwd` or `/etc/group` locally.
 const UPDATE_COMMENT: [&str; 2] = [

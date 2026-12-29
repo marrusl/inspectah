@@ -50,6 +50,16 @@ pub struct CarriableCrontab<'a> {
     pub text: &'a str,
 }
 
+/// How often cron runs the scripts of an `/etc/cron.<period>` directory.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CronPeriod {
+    Hourly,
+    Daily,
+    Weekly,
+    Monthly,
+}
+
 /// How a cron row breaks what a snapshot holds about personal crontabs
 /// ([`CronJob::check_crontab`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -97,6 +107,19 @@ impl CronJob {
             .trim_start_matches('/')
             .strip_prefix(CRONTAB_SPOOL)
             .filter(|user| !user.is_empty() && !user.contains('/'))
+    }
+
+    /// The period of a script in `/etc/cron.hourly` and the like, or
+    /// `None` for a crontab, which holds its schedules itself.
+    pub fn period(&self) -> Option<CronPeriod> {
+        let (dir, _) = self.path.trim_start_matches('/').rsplit_once('/')?;
+        match dir {
+            "etc/cron.hourly" => Some(CronPeriod::Hourly),
+            "etc/cron.daily" => Some(CronPeriod::Daily),
+            "etc/cron.weekly" => Some(CronPeriod::Weekly),
+            "etc/cron.monthly" => Some(CronPeriod::Monthly),
+            _ => None,
+        }
     }
 
     /// The file's path on the host, with its leading `/`.
@@ -299,6 +322,26 @@ mod tests {
             "var/spool/cronie/alice",
         ] {
             assert_eq!(user_of(other), None, "{other}");
+        }
+    }
+
+    #[test]
+    fn only_a_script_directory_has_a_period() {
+        let cases = [
+            ("etc/cron.hourly/0anacron", Some(CronPeriod::Hourly)),
+            ("/etc/cron.daily/cleanup.sh", Some(CronPeriod::Daily)),
+            ("etc/cron.weekly/x", Some(CronPeriod::Weekly)),
+            ("etc/cron.monthly/x", Some(CronPeriod::Monthly)),
+            ("etc/cron.d/daily", None),
+            ("etc/crontab", None),
+            ("var/spool/cron/alice", None),
+        ];
+        for (path, expected) in cases {
+            let job = CronJob {
+                path: path.into(),
+                ..Default::default()
+            };
+            assert_eq!(job.period(), expected, "{path}");
         }
     }
 

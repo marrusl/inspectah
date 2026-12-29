@@ -61,36 +61,55 @@
   {
     "display_name": "Scheduled Tasks",
     "id": "scheduled_tasks",
-    "items": [
+    "items": [],
+    "subsections": [
       {
-        "detail": null,
-        "id": "cron:etc/cron.d/backup",
-        "searchable_text": "backup 0 2 * * * root /usr/local/bin/backup.sh cron etc/cron.d/backup",
-        "subtitle": "0 2 * * * root /usr/local/bin/backup.sh",
-        "title": "backup"
+        "id": "cron",
+        "items": [
+          {
+            "detail": null,
+            "id": "cron:etc/cron.d/backup",
+            "jobs": [],
+            "searchable_text": "backup 0 2 * * * root /usr/local/bin/backup.sh cron etc/cron.d/backup",
+            "subtitle": "0 2 * * * root /usr/local/bin/backup.sh",
+            "title": "backup"
+          },
+          {
+            "detail": null,
+            "id": "cron:var/spool/cron/appuser",
+            "jobs": [
+              {
+                "command": "/usr/local/bin/report",
+                "schedule": "@daily"
+              }
+            ],
+            "searchable_text": "appuser spool/cron (appuser) cron var/spool/cron/appuser @daily /usr/local/bin/report",
+            "subtitle": "spool/cron (appuser)",
+            "title": "appuser"
+          },
+          {
+            "detail": null,
+            "id": "cron:var/spool/cron/batch",
+            "jobs": [],
+            "searchable_text": "batch spool/cron (batch) cron var/spool/cron/batch",
+            "subtitle": "spool/cron (batch)",
+            "title": "batch"
+          }
+        ]
       },
       {
-        "detail": null,
-        "id": "cron:var/spool/cron/appuser",
-        "searchable_text": "appuser spool/cron (appuser) cron var/spool/cron/appuser",
-        "subtitle": "spool/cron (appuser)",
-        "title": "appuser"
-      },
-      {
-        "detail": null,
-        "id": "cron:var/spool/cron/batch",
-        "searchable_text": "batch spool/cron (batch) cron var/spool/cron/batch",
-        "subtitle": "spool/cron (batch)",
-        "title": "batch"
-      },
-      {
-        "detail": "Daily rotation of log files\n/usr/sbin/logrotate /etc/logrotate.conf",
-        "id": "timer:logrotate",
-        "searchable_text": "logrotate daily Daily rotation of log files\n/usr/sbin/logrotate /etc/logrotate.conf timer",
-        "subtitle": "daily",
-        "title": "logrotate",
-        "unit": "logrotate.timer",
-        "unit_row": false
+        "id": "from_packages",
+        "items": [
+          {
+            "detail": "Daily rotation of log files\n/usr/sbin/logrotate /etc/logrotate.conf",
+            "id": "timer:logrotate",
+            "searchable_text": "logrotate daily Daily rotation of log files\n/usr/sbin/logrotate /etc/logrotate.conf timer",
+            "subtitle": "daily",
+            "title": "logrotate",
+            "unit": "logrotate.timer",
+            "unit_row": false
+          }
+        ]
       }
     ]
   },

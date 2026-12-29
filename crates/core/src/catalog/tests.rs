@@ -28,6 +28,9 @@ use crate::types::rpm::{
     CommandFailure, DnfHistoryWarning, DnfMetadataQuery, DnfMetadataWarning, HistoryReadFailure,
     QueryFailure,
 };
+use crate::types::task_outcome::{
+    AtJobOutcome, CronFileOutcome, CrontabNotCarriedReason, LocalTimerOutcome,
+};
 use crate::types::units::UnitAction;
 use crate::types::units::UnitState;
 use crate::types::users::{AccountChange, AccountField, UserField};
@@ -55,7 +58,10 @@ const RENDER_FIXTURE: &str =
 /// `inspectah_pipeline::export_warning::ExportMessage::ImageHoldsKeptSshKeys`;
 /// `preserved_hashes_in_image`, `kept_ssh_keys_in_image` and
 /// `image_user_without_login` are UI keys the users section renders from
-/// the refine view's `credentials_in_image` and `image_users_without_login`.
+/// the refine view's `credentials_in_image` and `image_users_without_login`;
+/// `cron_user_provisioned` and `cron_user_provisioned_with_reboot_job` are
+/// UI keys for a row of the view's `cron_files[].provisioned_users`, by its
+/// `has_reboot_job`.
 const KEYS_OUTSIDE_CORE: &[&str] = &[
     "row_locked",
     "locks_contradicted",
@@ -75,6 +81,8 @@ const KEYS_OUTSIDE_CORE: &[&str] = &[
     "preserved_hashes_in_image",
     "kept_ssh_keys_in_image",
     "image_user_without_login",
+    "cron_user_provisioned",
+    "cron_user_provisioned_with_reboot_job",
 ];
 
 /// The typed fields of a key outside core that has any, with an example
@@ -87,6 +95,11 @@ const OUTSIDE_CORE_FIELDS: &[(&str, &[(&str, &str)])] = &[
         &[("name", "opt"), ("value", "opt=a\"b")],
     ),
     ("image_user_without_login", &[("name", "appuser")]),
+    ("cron_user_provisioned", &[("name", "appuser")]),
+    (
+        "cron_user_provisioned_with_reboot_job",
+        &[("name", "appuser")],
+    ),
 ];
 
 /// The whole serialized message, as JSON text, of each key outside core
@@ -733,6 +746,95 @@ fn fleet_counts_variant(c: &FleetCounts) -> (&'static str, &'static [&'static st
     )
 }
 
+fn cron_file_outcome_variant(o: &CronFileOutcome) -> (&'static str, &'static [&'static str]) {
+    variant_names!(
+        o,
+        CronFileOutcome {
+            CronFileLeftOut,
+            CronFileNotCollected,
+            CrontabNotCarried,
+            CrontabSwitchedOff,
+            CronNotInstalled,
+            CronServiceNotEnabled,
+            CronFileCopied,
+            CrontabCopied,
+        }
+    )
+}
+
+/// Every `CronFileOutcome` variant, with every reason and both values of
+/// its flag.
+fn cron_file_outcome_examples() -> Vec<CronFileOutcome> {
+    let user = || "alice".to_string();
+    let mut out: Vec<CronFileOutcome> = [true, false]
+        .map(|package_owned| CronFileOutcome::CronFileLeftOut { package_owned })
+        .into();
+    out.extend(
+        [
+            CrontabNotCarriedReason::Unreadable,
+            CrontabNotCarriedReason::NotAccepted,
+            CrontabNotCarriedReason::NameRefused { user: user() },
+            CrontabNotCarriedReason::HostsDiffer { user: user() },
+        ]
+        .map(|reason| CronFileOutcome::CrontabNotCarried { reason }),
+    );
+    out.extend([
+        CronFileOutcome::CronFileNotCollected,
+        CronFileOutcome::CrontabSwitchedOff,
+        CronFileOutcome::CronNotInstalled,
+        CronFileOutcome::CronServiceNotEnabled,
+        CronFileOutcome::CronFileCopied,
+        CronFileOutcome::CrontabCopied { user: user() },
+    ]);
+    out
+}
+
+fn local_timer_outcome_variant(o: &LocalTimerOutcome) -> (&'static str, &'static [&'static str]) {
+    variant_names!(
+        o,
+        LocalTimerOutcome {
+            LocalTimerLeftOut,
+            LocalTimerUnitExcluded,
+            LocalTimerEnableDeclined,
+            LocalTimerNotEnabledOnHost,
+            LocalTimerEnabled,
+        }
+    )
+}
+
+/// Every `LocalTimerOutcome` variant, with both values of its flag.
+fn local_timer_outcome_examples() -> Vec<LocalTimerOutcome> {
+    vec![
+        LocalTimerOutcome::LocalTimerLeftOut {
+            replaces_packaged: true,
+        },
+        LocalTimerOutcome::LocalTimerLeftOut {
+            replaces_packaged: false,
+        },
+        LocalTimerOutcome::LocalTimerUnitExcluded,
+        LocalTimerOutcome::LocalTimerEnableDeclined,
+        LocalTimerOutcome::LocalTimerNotEnabledOnHost,
+        LocalTimerOutcome::LocalTimerEnabled,
+    ]
+}
+
+fn at_job_outcome_variant(o: &AtJobOutcome) -> (&'static str, &'static [&'static str]) {
+    variant_names!(
+        o,
+        AtJobOutcome {
+            AtJobNotCarried,
+            AtJobCommandNotRecorded,
+        }
+    )
+}
+
+fn at_job_outcome_examples() -> Vec<AtJobOutcome> {
+    vec![
+        AtJobOutcome::AtJobNotCarried,
+        AtJobOutcome::AtJobCommandNotRecorded,
+    ]
+}
+
 fn informational_rows_variant(r: &InformationalRows) -> (&'static str, &'static [&'static str]) {
     variant_names!(
         r,
@@ -1059,6 +1161,9 @@ fn every_message() -> Vec<Value> {
     out.extend(variant_detail_examples().iter().map(json));
     out.extend(informational_rows_examples().iter().map(json));
     out.extend(variants_without_picker_examples().iter().map(json));
+    out.extend(cron_file_outcome_examples().iter().map(json));
+    out.extend(local_timer_outcome_examples().iter().map(json));
+    out.extend(at_job_outcome_examples().iter().map(json));
     out.extend(outside_core_messages());
     out
 }
@@ -1178,6 +1283,21 @@ fn every_wire_name() -> BTreeSet<String> {
         let (variant, all) = variants_without_picker_variant(&v);
         seen.insert(("VariantsWithoutPicker", variant, all));
         names.push(wire_name(&v));
+    }
+    for o in cron_file_outcome_examples() {
+        let (variant, all) = cron_file_outcome_variant(&o);
+        seen.insert(("CronFileOutcome", variant, all));
+        names.push(wire_name(&o));
+    }
+    for o in local_timer_outcome_examples() {
+        let (variant, all) = local_timer_outcome_variant(&o);
+        seen.insert(("LocalTimerOutcome", variant, all));
+        names.push(wire_name(&o));
+    }
+    for o in at_job_outcome_examples() {
+        let (variant, all) = at_job_outcome_variant(&o);
+        seen.insert(("AtJobOutcome", variant, all));
+        names.push(wire_name(&o));
     }
     for (set, _, all) in &seen {
         for variant in *all {
@@ -1317,8 +1437,8 @@ fn catalog_placeholders_equal_fields() {
     );
 }
 
-/// Hold every nested field to the entry: an enum value or tagged object
-/// needs a `variants` template, and a list of objects needs an `items`
+/// Hold every nested field to the entry: an enum value, a flag or a tagged
+/// object needs a `variants` template, and a list of objects needs an `items`
 /// template whose placeholders equal the item's fields.
 fn check_fields(
     key: &str,
@@ -1368,6 +1488,12 @@ fn check_fields(
                         .entry((key.into(), field.clone()))
                         .or_default()
                         .insert(s.clone());
+                }
+                Value::Bool(flag) if entry.variants.contains_key(field) => {
+                    seen_variants
+                        .entry((key.into(), field.clone()))
+                        .or_default()
+                        .insert(flag.to_string());
                 }
                 Value::String(_) | Value::Number(_) => {}
                 other => panic!("{key}: field {field} holds {other}, which no rule renders"),
@@ -1425,6 +1551,9 @@ fn catalog_render_examples_match_fixture_messages() {
             || serde_json::from_value::<VariantDetail>(message.clone()).is_ok()
             || serde_json::from_value::<InformationalRows>(message.clone()).is_ok()
             || serde_json::from_value::<VariantsWithoutPicker>(message.clone()).is_ok()
+            || serde_json::from_value::<CronFileOutcome>(message.clone()).is_ok()
+            || serde_json::from_value::<LocalTimerOutcome>(message.clone()).is_ok()
+            || serde_json::from_value::<AtJobOutcome>(message.clone()).is_ok()
             || outside_core_messages().contains(&message)
             || message == serde_json::from_str::<Value>(TRIAGE_HINT_MESSAGE).unwrap();
         assert!(accepted, "{message} is not a reason or an advisory");

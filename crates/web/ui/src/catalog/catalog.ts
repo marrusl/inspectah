@@ -7,9 +7,9 @@
 // below match the Rust lookup in `crates/core/src/catalog/mod.rs`, and both
 // render `__tests__/fixtures/contract/catalog-render.json`.
 //
-// A placeholder is `{field}`. A number prints as is, a string through the
-// entry's `variants` map for that field when it has one and as is
-// otherwise, an object tagged `kind` through its `variants` template, and a
+// A placeholder is `{field}`. A number prints as is, a flag through the
+// entry's `variants` map for that field, a string through that map when
+// the entry has one and as is otherwise, an object tagged `kind` through its `variants` template, and a
 // list through `formatList`, each object item through the entry's `items`
 // template for the field. A message that omits a field named in the
 // entry's `without` map takes that sentence in place of `sentence`. A
@@ -108,6 +108,7 @@ function renderValue(entry: CatalogEntry, field: string, value: unknown): string
   const variant = (tag: unknown): string | undefined =>
     typeof tag === "string" ? entry.variants?.[field]?.[tag] : undefined;
   if (typeof value === "string") return variant(value) ?? value;
+  if (typeof value === "boolean") return variant(String(value)) ?? String(value);
   if (typeof value === "number") return String(value);
   if (Array.isArray(value)) {
     const template = entry.items?.[field];

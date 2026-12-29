@@ -42,6 +42,7 @@
   "has_unmanaged_scan": false,
   "image_users_without_login": [],
   "kernel_arguments": [],
+  "local_timers": [],
   "local_user_delivery": "provisioning",
   "machine_state": [
     {

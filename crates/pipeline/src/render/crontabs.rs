@@ -12,7 +12,7 @@ use std::path::Path;
 
 use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::types::finding::Disposition;
-use inspectah_core::types::scheduled::{CrontabProblem, CrontabRefusal};
+use inspectah_core::types::scheduled::{CarriableCrontab, CronJob, CrontabProblem, CrontabRefusal};
 
 use super::language_packages::sanitize_for_comment;
 
@@ -25,6 +25,27 @@ const SPOOL_DIR: &str = "/var/spool/cron";
 /// The mode of a crontab, staged and on the machine. At `0644` every user
 /// of the machine could read the image's copy, passwords included.
 const CRONTAB_MODE: u32 = 0o600;
+
+/// What the export does with one personal crontab.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CrontabFate<'a> {
+    /// The image gets it.
+    Carried(CarriableCrontab<'a>),
+    /// The export cannot carry it, whether or not it is switched on.
+    Refused(CrontabRefusal),
+    /// It is switched off.
+    Off,
+}
+
+/// What the export does with the personal crontab of `job`; `None` for any
+/// other cron file. Refine's row and the export both read this.
+pub fn crontab_fate(job: &CronJob) -> Option<CrontabFate<'_>> {
+    Some(match job.personal_crontab()? {
+        Err(refusal) => CrontabFate::Refused(refusal),
+        Ok(crontab) if job.disposition.is_included() => CrontabFate::Carried(crontab),
+        Ok(_) => CrontabFate::Off,
+    })
+}
 
 /// What the export does with each personal crontab, by user name: the
 /// Containerfile lines, the staged files and the secrets review all read
@@ -44,18 +65,18 @@ impl<'a> CrontabPlan<'a> {
             refused: BTreeMap::new(),
         };
         for job in snap.scheduled_tasks.iter().flat_map(|s| &s.cron_jobs) {
-            let (Some(user), Some(crontab)) = (job.personal_user(), job.personal_crontab()) else {
+            let (Some(user), Some(fate)) = (job.personal_user(), crontab_fate(job)) else {
                 continue;
             };
-            match crontab {
-                Ok(crontab) if job.disposition.is_included() => {
+            match fate {
+                CrontabFate::Carried(crontab) => {
                     plan.carried
                         .insert(crontab.user.as_str().to_owned(), crontab.text);
                 }
-                Err(refusal) if !switched_off(&job.disposition) => {
+                CrontabFate::Refused(refusal) if !switched_off(&job.disposition) => {
                     plan.refused.insert(user, refusal);
                 }
-                _ => {}
+                CrontabFate::Refused(_) | CrontabFate::Off => {}
             }
         }
         plan
@@ -167,7 +188,7 @@ pub fn write_crontabs(snap: &InspectionSnapshot, out: &Path) -> std::io::Result<
 #[cfg(test)]
 mod tests {
     use super::*;
-    use inspectah_core::types::scheduled::{CronJob, Crontab, ScheduledTaskSection};
+    use inspectah_core::types::scheduled::{Crontab, ScheduledTaskSection};
 
     fn host(jobs: Vec<CronJob>) -> InspectionSnapshot {
         let mut snap = InspectionSnapshot::new();

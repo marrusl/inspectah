@@ -120,6 +120,7 @@
       }
     }
   ],
+  "local_timers": [],
   "local_user_delivery": "provisioning",
   "machine_state": [],
   "machine_state_notices": [

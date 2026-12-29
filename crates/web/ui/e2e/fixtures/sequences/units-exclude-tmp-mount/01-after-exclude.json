@@ -243,6 +243,20 @@
   "has_unmanaged_scan": false,
   "image_users_without_login": [],
   "kernel_arguments": [],
+  "local_timers": [
+    {
+      "file_row": {
+        "key": {
+          "path": "/etc/systemd/system/myapp-report.timer"
+        },
+        "kind": "Config"
+      },
+      "id": "timer:etc/systemd/system/myapp-report.timer",
+      "outcome": {
+        "kind": "local_timer_enabled"
+      }
+    }
+  ],
   "local_user_delivery": "provisioning",
   "machine_state": [],
   "machine_state_notices": [],

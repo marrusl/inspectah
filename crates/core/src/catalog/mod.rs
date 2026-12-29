@@ -12,9 +12,10 @@
 //! [`DnfMetadataWarning`](crate::types::rpm::DnfMetadataWarning),
 //! [`DnfHistoryWarning`](crate::types::rpm::DnfHistoryWarning),
 //! [`FleetNotice`](crate::aggregate::notices::FleetNotice),
-//! [`FleetCounts`](crate::types::aggregate::FleetCounts) and
-//! [`VariantDetail`](crate::types::aggregate::VariantDetail), one entry
-//! each. The one triage reason with a key,
+//! [`FleetCounts`](crate::types::aggregate::FleetCounts),
+//! [`VariantDetail`](crate::types::aggregate::VariantDetail) and the
+//! scheduled task outcomes ([`task_outcome`](crate::types::task_outcome)),
+//! one entry each. The one triage reason with a key,
 //! `inspectah_pipeline::classify::TriageReason::UnresolvedRedactionHint`,
 //! shares the carry advisory's entry.
 //!
@@ -36,14 +37,14 @@
 //!   when the message omits every one, and the applying key that names
 //!   the most fields wins.
 //! - `variants` (optional): per field, the text for each value of an enum
-//!   field, or, for a field holding an object tagged `kind`, a template
+//!   field, for `true` and `false` of a flag, or, for a field holding an object tagged `kind`, a template
 //!   rendered with that object's fields.
 //! - `items` (optional): per list field whose items are objects, the
 //!   template each item is rendered with.
 //!
-//! A placeholder is `{field}`. A number prints as is, a string through
-//! its `variants` map when the field has one and as is otherwise, and a
-//! list through [`format_list`].
+//! A placeholder is `{field}`. A number prints as is, a string or a flag
+//! through its `variants` map when the field has one and as is otherwise,
+//! and a list through [`format_list`].
 
 use std::collections::BTreeMap;
 use std::sync::LazyLock;
@@ -267,7 +268,10 @@ fn render_value(
                 .collect();
             format_list(&rendered)
         }
-        Value::Bool(_) | Value::Null => value.to_string(),
+        Value::Bool(flag) => variant(if *flag { "true" } else { "false" })
+            .cloned()
+            .unwrap_or_else(|| flag.to_string()),
+        Value::Null => value.to_string(),
     }
 }
 

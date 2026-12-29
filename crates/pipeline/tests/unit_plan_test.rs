@@ -939,6 +939,47 @@ fn leaf_snapshot(
     snap
 }
 
+/// `cronie` is absent only when neither the base nor an install can bring
+/// it, and every installed package's dependencies are recorded.
+#[test]
+fn a_package_is_absent_only_on_complete_data() {
+    let cronie_absent = |snap: &InspectionSnapshot| {
+        plan_units(snap, &staged_writes(snap), &Default::default()).package_is_absent("cronie")
+    };
+    // `tools` brings `cronie` as a dependency; `httpd` does not.
+    let mut snap = leaf_snapshot(
+        vec![
+            added("tools", "x86_64", Disposition::included()),
+            added("httpd", "x86_64", Disposition::included()),
+            added("cronie", "x86_64", Disposition::included()),
+        ],
+        &["tools.x86_64", "httpd.x86_64"],
+        &["cronie.x86_64"],
+        serde_json::json!({"tools.x86_64": ["cronie.x86_64"], "httpd.x86_64": []}),
+        vec![],
+    );
+    inspectah_pipeline::defaults::decide_host(&mut snap);
+    assert!(!cronie_absent(&snap), "a dependency brings it");
+    exclude_by_edit(&mut snap, "tools", "x86_64");
+    assert!(cronie_absent(&snap));
+
+    let mut without_units = snap.clone();
+    without_units.units = None;
+    assert!(cronie_absent(&without_units), "no unit section");
+
+    let mut in_base = snap.clone();
+    in_base.baseline.packages = inspectah_core::test_support::base_packages(["cronie"]);
+    assert!(!cronie_absent(&in_base), "the base image has it");
+
+    let mut incomplete = snap.clone();
+    let closures = incomplete.rpm.as_mut().unwrap().dep_closures.as_mut();
+    closures.unwrap().remove("httpd.x86_64").unwrap();
+    assert!(!cronie_absent(&incomplete), "httpd may bring it");
+
+    snap.rpm = None;
+    assert!(!cronie_absent(&snap), "no package section");
+}
+
 /// Every `systemctl` instruction in `lines`: each non-comment instruction
 /// joined with its `\` continuation lines, kept when it runs `systemctl`.
 fn systemctl_instructions(lines: &[String]) -> Vec<String> {
