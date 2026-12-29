@@ -605,10 +605,13 @@ The image copies a personal crontab to `/var/spool/cron` at boot, on a
 machine that has none for that user. That has these effects:
 
 - A machine that already has a crontab for the user keeps its own, so a
-  change to the crontab in a later image does not reach it.
+  change to the crontab in a later image does not reach it. Each boot sets
+  the file's owner to `root` and its mode to `0600`, so a crontab that cron
+  refused because of them can start to run.
 - Rolling back, or turning the switch off for a later image, does not remove
   a crontab already on the machine. Remove it there with
-  `crontab -u <user> -r`.
+  `crontab -u <user> -r`, or with `rm /var/spool/cron/<user>` if the user no
+  longer exists.
 - A crontab the user deletes comes back at the next boot while the image
   still has it. To stop its jobs on one machine, comment them out instead.
 
@@ -626,8 +629,11 @@ Before you deploy the image, check these yourself:
 - **Script directories**: the scripts in `/etc/cron.hourly`,
   `/etc/cron.daily`, `/etc/cron.weekly` and `/etc/cron.monthly` run only if
   the image has what starts them: `/etc/cron.d/0hourly`, from the `cronie`
-  package, for the hourly ones, and anacron, from `cronie-anacron`, for the
-  rest.
+  package, for the hourly ones, and for the rest either anacron, from
+  `cronie-anacron`, or `/etc/cron.d/dailyjobs`, from `cronie-noanacron`.
+  Cron starts anacron once an hour. Anacron then waits 5 to 50 minutes
+  before the daily scripts, and by default does nothing on battery power, so
+  a script that has not run soon after boot is not yet a failure.
 
 ## Handle version changes
 
