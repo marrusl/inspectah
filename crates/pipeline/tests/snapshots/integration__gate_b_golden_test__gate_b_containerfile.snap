@@ -80,6 +80,9 @@ RUN dnf install -y \
 COPY drop-ins/etc/systemd/system/ /etc/systemd/system/
 
 # === Scheduled Tasks ===
+# Personal crontabs, copied to /var/spool/cron at boot: appuser
+COPY config/usr/share/inspectah/crontabs/ /usr/share/inspectah/crontabs/
+COPY config/usr/lib/tmpfiles.d/inspectah-crontabs.conf /usr/lib/tmpfiles.d/
 COPY config/etc/systemd/system/ /etc/systemd/system/
 # Local timers carried with their configuration or drop-in row (2): driftify-backup.timer, myapp-report.timer
 # Converted from cron: 4 timer(s): cron-backup-daily, cron-crontab, cron-daily-cleanup-sh, cron-appuser
@@ -88,7 +91,7 @@ RUN systemctl enable -- \
         cron-backup-daily.timer \
         cron-crontab.timer \
         cron-daily-cleanup-sh.timer
-# FIXME: 2 at job(s) found. Convert to systemd timers or cron
+# FIXME: 2 at job(s) found. Add to cron or write a systemd timer
 #   at job: no command recorded, file var/spool/at/spool
 #   at job: ${SHELL:-/bin/sh} << ''marcinDELIMITER0c863098''; touch /tmp/driftify-at-probe; marcinDELIMITER0c863098
 

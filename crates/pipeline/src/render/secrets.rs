@@ -19,6 +19,7 @@ use super::configtree::{
     Destination, ETC_UNIT_DIR, KARGS_PATH, owed_kernel_arguments, staged_quadlets,
     staged_unit_file, staged_writes, unmanaged_file_withheld,
 };
+use super::crontabs::{CrontabPlan, crontab_user};
 use super::machine_state::class_rows;
 use super::md_literal::{md_code, md_code_cell};
 use super::mount_rename::MountDecision;
@@ -73,6 +74,8 @@ enum SupplyAdvice {
     PackageRegistry,
     /// A credential in a `.repo` file's URL.
     RepoCredential,
+    /// A personal crontab the image carries.
+    CarriedCrontab,
     /// A file the image carries under `/usr`, read-only when deployed.
     CarriedInUsr,
     /// A file the image carries anywhere else, `/etc` in practice.
@@ -159,6 +162,15 @@ impl SupplyAdvice {
                  (`podman build --secret`), and write it at provisioning if deployed machines use \
                  this repo."
                 .into(),
+            Self::CarriedCrontab => format!(
+                "Carried in the image with placeholders in place. A job with a placeholder \
+                 still runs on schedule, so first put the real value in on each machine with \
+                 {}, or remove the job. An image upgrade keeps that change.",
+                md_code(&format!(
+                    "crontab -u {} -e",
+                    crontab_user(key).unwrap_or(key)
+                ))
+            ),
             Self::CarriedInUsr => "Carried in the image under `/usr`, which is read-only on a \
                  deployed machine: configure the program to read a file under `/etc` provisioned \
                  on each deployed machine, or a mounted secret supplied at deploy time."
@@ -262,6 +274,7 @@ impl Carriage {
                 .filter_map(|q| Destination::new(&q.path).ok())
                 .map(|d| d.as_str().to_owned()),
         );
+        carried.extend(CrontabPlan::of(snap).carried_host_paths());
         let base = super::machine_state::base_release(snap);
         let machine_state = class_rows(snap)
             .into_iter()
@@ -382,6 +395,9 @@ impl Carriage {
             };
         }
         if self.is_carried(key) {
+            if crontab_user(key).is_some() {
+                return SupplyAdvice::CarriedCrontab;
+            }
             if key.starts_with("/usr/") {
                 return SupplyAdvice::CarriedInUsr;
             }

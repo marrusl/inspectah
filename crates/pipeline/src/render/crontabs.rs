@@ -1,0 +1,273 @@
+//! Personal crontabs, the files in `/var/spool/cron`: the text goes into
+//! the image under `/usr`, and a `tmpfiles.d` line copies it to the spool
+//! at boot on a machine that has no crontab for the user.
+//!
+//! Cron refuses a crontab whose owner is neither root nor its user, and
+//! the scan's uid need not be the machine's, so every line says `root`.
+
+use std::collections::BTreeMap;
+use std::io::Write;
+use std::os::unix::fs::OpenOptionsExt;
+use std::path::Path;
+
+use inspectah_core::snapshot::InspectionSnapshot;
+use inspectah_core::types::finding::Disposition;
+use inspectah_core::types::scheduled::{CrontabProblem, CrontabRefusal};
+
+use super::language_packages::sanitize_for_comment;
+
+/// Where the image holds the crontabs, each named for its user.
+const IMAGE_DIR: &str = "/usr/share/inspectah/crontabs";
+/// The `tmpfiles.d` file that copies each to the spool.
+const TMPFILES_CONF: &str = "/usr/lib/tmpfiles.d/inspectah-crontabs.conf";
+/// Where cron reads personal crontabs.
+const SPOOL_DIR: &str = "/var/spool/cron";
+/// The mode of a crontab, staged and on the machine. At `0644` every user
+/// of the machine could read the image's copy, passwords included.
+const CRONTAB_MODE: u32 = 0o600;
+
+/// What the export does with each personal crontab, by user name: the
+/// Containerfile lines, the staged files and the secrets review all read
+/// this, so none of them names a crontab another leaves out.
+pub(super) struct CrontabPlan<'a> {
+    /// The text of each crontab the image gets.
+    carried: BTreeMap<String, &'a str>,
+    /// Why each one that cannot be carried is left out. One the operator
+    /// switched off is in neither.
+    refused: BTreeMap<&'a str, CrontabRefusal>,
+}
+
+impl<'a> CrontabPlan<'a> {
+    pub(super) fn of(snap: &'a InspectionSnapshot) -> Self {
+        let mut plan = Self {
+            carried: BTreeMap::new(),
+            refused: BTreeMap::new(),
+        };
+        for job in snap.scheduled_tasks.iter().flat_map(|s| &s.cron_jobs) {
+            let (Some(user), Some(crontab)) = (job.personal_user(), job.personal_crontab()) else {
+                continue;
+            };
+            match crontab {
+                Ok(crontab) if job.disposition.is_included() => {
+                    plan.carried
+                        .insert(crontab.user.as_str().to_owned(), crontab.text);
+                }
+                Err(refusal) if !switched_off(&job.disposition) => {
+                    plan.refused.insert(user, refusal);
+                }
+                _ => {}
+            }
+        }
+        plan
+    }
+
+    /// The host path of each crontab the image gets.
+    pub(super) fn carried_host_paths(&self) -> impl Iterator<Item = String> + '_ {
+        self.carried.keys().map(|user| spool_path(user))
+    }
+
+    /// The Scheduled Tasks section's lines for personal crontabs.
+    pub(super) fn containerfile_lines(&self) -> Vec<String> {
+        let mut lines = Vec::new();
+        if !self.carried.is_empty() {
+            let users: Vec<&str> = self.carried.keys().map(String::as_str).collect();
+            lines.push(format!(
+                "# Personal crontabs, copied to {SPOOL_DIR} at boot: {}",
+                users.join(", ")
+            ));
+            lines.push(format!("COPY config{IMAGE_DIR}/ {IMAGE_DIR}/"));
+            let (dir, _) = TMPFILES_CONF
+                .rsplit_once('/')
+                .expect("TMPFILES_CONF is an absolute file path");
+            lines.push(format!("COPY config{TMPFILES_CONF} {dir}/"));
+        }
+        for (user, refusal) in &self.refused {
+            lines.push(format!(
+                "# FIXME: the crontab of {} is not carried: {}",
+                sanitize_for_comment(user),
+                refusal_text(*refusal)
+            ));
+        }
+        lines
+    }
+}
+
+/// Whether an operator, and no default, left the row out.
+fn switched_off(disposition: &Disposition) -> bool {
+    matches!(
+        disposition,
+        Disposition::Decided {
+            include: false,
+            edited: true,
+            ..
+        }
+    )
+}
+
+/// `user`'s crontab on a machine.
+fn spool_path(user: &str) -> String {
+    format!("{SPOOL_DIR}/{user}")
+}
+
+/// The user whose crontab is at the host path `path`, if one's is.
+pub(super) fn crontab_user(path: &str) -> Option<&str> {
+    path.strip_prefix(SPOOL_DIR)?.strip_prefix('/')
+}
+
+fn refusal_text(refusal: CrontabRefusal) -> &'static str {
+    match refusal {
+        CrontabRefusal::Recorded(CrontabProblem::Unreadable) => "the scan could not read it",
+        CrontabRefusal::Recorded(CrontabProblem::NotAccepted) => {
+            "it is not a regular file, or cron refuses its owner or permissions"
+        }
+        CrontabRefusal::Recorded(CrontabProblem::HostsDiffer) => {
+            "the hosts have different crontabs for this user"
+        }
+        CrontabRefusal::NameRefused => {
+            "inspectah does not write this user name into a build file. Add this crontab to the \
+             image yourself"
+        }
+    }
+}
+
+/// Stage each carried crontab, mode `0600`, and the `tmpfiles.d` file that
+/// copies them, under `out` for the Scheduled Tasks section's `COPY`
+/// lines. Nothing is written when no crontab is carried.
+pub fn write_crontabs(snap: &InspectionSnapshot, out: &Path) -> std::io::Result<()> {
+    let plan = CrontabPlan::of(snap);
+    if plan.carried.is_empty() {
+        return Ok(());
+    }
+    let staged = |image_path: &str| out.join(format!("config{image_path}"));
+    std::fs::create_dir_all(staged(IMAGE_DIR))?;
+    let mut conf = String::new();
+    for (user, text) in &plan.carried {
+        let image_path = format!("{IMAGE_DIR}/{user}");
+        std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(CRONTAB_MODE)
+            .open(staged(&image_path))?
+            .write_all(text.as_bytes())?;
+        conf.push_str(&format!(
+            "C {} {CRONTAB_MODE:04o} root root - {image_path}\n",
+            spool_path(user)
+        ));
+    }
+    let conf_path = staged(TMPFILES_CONF);
+    if let Some(dir) = conf_path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    std::fs::write(conf_path, conf)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use inspectah_core::types::scheduled::{CronJob, Crontab, ScheduledTaskSection};
+    use std::os::unix::fs::PermissionsExt;
+
+    fn host(jobs: Vec<CronJob>) -> InspectionSnapshot {
+        let mut snap = InspectionSnapshot::new();
+        snap.scheduled_tasks = Some(ScheduledTaskSection {
+            cron_jobs: jobs,
+            ..Default::default()
+        });
+        snap
+    }
+
+    fn text(user: &str) -> CronJob {
+        CronJob::personal(user, Crontab::Text(format!("@daily /opt/{user}")))
+    }
+
+    fn not_carried(user: &str, problem: CrontabProblem) -> CronJob {
+        CronJob::personal(user, Crontab::NotCarried(problem))
+    }
+
+    fn excluded(mut job: CronJob, edited: bool) -> CronJob {
+        job.disposition = Disposition::Decided {
+            include: false,
+            reason: None,
+            edited,
+        };
+        job
+    }
+
+    #[test]
+    fn carried_crontabs_get_one_comment_and_two_copies() {
+        let snap = host(vec![
+            text("bob"),
+            text("alice"),
+            excluded(text("carol"), true),
+        ]);
+        assert_eq!(
+            CrontabPlan::of(&snap).containerfile_lines(),
+            [
+                "# Personal crontabs, copied to /var/spool/cron at boot: alice, bob",
+                "COPY config/usr/share/inspectah/crontabs/ /usr/share/inspectah/crontabs/",
+                "COPY config/usr/lib/tmpfiles.d/inspectah-crontabs.conf /usr/lib/tmpfiles.d/",
+            ]
+        );
+        let dir = tempfile::tempdir().unwrap();
+        write_crontabs(&snap, dir.path()).unwrap();
+        let conf = dir
+            .path()
+            .join("config/usr/lib/tmpfiles.d/inspectah-crontabs.conf");
+        assert_eq!(
+            std::fs::read_to_string(conf).unwrap(),
+            "C /var/spool/cron/alice 0600 root root - /usr/share/inspectah/crontabs/alice\n\
+             C /var/spool/cron/bob 0600 root root - /usr/share/inspectah/crontabs/bob\n"
+        );
+        let crontabs = dir.path().join("config/usr/share/inspectah/crontabs");
+        let mut names: Vec<String> = std::fs::read_dir(&crontabs)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .collect();
+        names.sort();
+        assert_eq!(names, ["alice", "bob"]);
+        let alice = crontabs.join("alice");
+        assert_eq!(std::fs::read(&alice).unwrap(), b"@daily /opt/alice");
+        let mode = std::fs::metadata(&alice).unwrap().permissions().mode();
+        assert_eq!(mode & 0o7777, 0o600);
+    }
+
+    #[test]
+    fn no_carried_crontab_means_no_line_and_no_file() {
+        for jobs in [vec![], vec![excluded(text("alice"), true)]] {
+            let snap = host(jobs);
+            assert!(CrontabPlan::of(&snap).containerfile_lines().is_empty());
+            let dir = tempfile::tempdir().unwrap();
+            write_crontabs(&snap, dir.path()).unwrap();
+            assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+        }
+    }
+
+    /// Each reason has its line, by user name; an operator's own switch
+    /// has none, and a fleet's default does not silence a reason.
+    #[test]
+    fn a_crontab_that_cannot_be_carried_says_why() {
+        let snap = host(vec![
+            not_carried("dave", CrontabProblem::HostsDiffer),
+            not_carried("carol", CrontabProblem::NotAccepted),
+            text("it's\n@example.com"),
+            excluded(not_carried("bob", CrontabProblem::Unreadable), false),
+            excluded(not_carried("erin", CrontabProblem::Unreadable), true),
+            excluded(text("x@example.com"), true),
+        ]);
+        assert_eq!(
+            CrontabPlan::of(&snap).containerfile_lines(),
+            [
+                "# FIXME: the crontab of bob is not carried: the scan could not read it",
+                "# FIXME: the crontab of carol is not carried: it is not a regular file, or cron \
+                 refuses its owner or permissions",
+                "# FIXME: the crontab of dave is not carried: the hosts have different crontabs \
+                 for this user",
+                "# FIXME: the crontab of it''s\\n@example.com is not carried: inspectah does not \
+                 write this user name into a build file. Add this crontab to the image yourself",
+            ]
+        );
+        let dir = tempfile::tempdir().unwrap();
+        write_crontabs(&snap, dir.path()).unwrap();
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+    }
+}

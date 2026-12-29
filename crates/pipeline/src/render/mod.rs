@@ -19,6 +19,7 @@ pub mod comment;
 pub mod compose;
 pub mod configtree;
 pub mod containerfile;
+pub mod crontabs;
 pub mod fleet_notices;
 pub mod kickstart;
 pub mod links_tar;
@@ -140,6 +141,11 @@ pub fn render_all(
     // 8g''. config/usr/lib/tmpfiles.d/inspectah-users.conf: the home
     //     lines the users block copies in.
     users::write_users_tmpfiles(snap, &no_uploads, output_dir)?;
+
+    // 8g'''. config/usr/share/inspectah/crontabs/ and the tmpfiles.d file
+    //     the Scheduled Tasks section copies in. After the config tree, so
+    //     that neither makes it write a `COPY config/usr/ /usr/`.
+    crontabs::write_crontabs(snap, output_dir)?;
 
     // 8h. Each directory staged under config/, drop-ins/ and base-links/
     //     gets its final mode, once nothing more is written below it.
@@ -386,7 +392,7 @@ mod tests {
         use inspectah_core::types::ownership::OwnershipSection;
         use inspectah_core::types::rpm::{RepoFile, RpmSection};
         use inspectah_core::types::scheduled::ScheduledTaskSection;
-        use inspectah_core::types::scheduled::{AtJob, GeneratedTimerUnit, SystemdTimer};
+        use inspectah_core::types::scheduled::{AtJob, CronJob, GeneratedTimerUnit, SystemdTimer};
         use inspectah_core::types::selinux::{
             FcontextRule, LocalModule, SelinuxPortLabel, SelinuxSection,
         };
@@ -907,11 +913,21 @@ mod tests {
             credential_refs: _, // mount points and credential file paths
         } = StorageSection::default();
         let ScheduledTaskSection {
-            cron_jobs: _,             // paths: the files are config entries
+            cron_jobs: _,             // classified below
             systemd_timers: _,        // classified above
             at_jobs: _,               // classified above
             generated_timer_units: _, // classified above
         } = ScheduledTaskSection::default();
+        let CronJob {
+            // scrubbed: a personal crontab's text, under its host path; a
+            // cron file under `/etc` is a config entry
+            crontab: _,
+            path: _,
+            source: _,      // which directory it was found in
+            rpm_owned: _,   // a flag
+            disposition: _, // classification
+            aggregate: _,   // fleet counts
+        } = CronJob::default();
         let ContainerSection {
             quadlet_units: _,      // classified above
             compose_files: _,      // classified above
@@ -1037,7 +1053,7 @@ mod tests {
         use inspectah_core::types::containers::{ComposeFile, ContainerSection, QuadletUnit};
         use inspectah_core::types::kernelboot::KernelBootSection;
         use inspectah_core::types::scheduled::{
-            AtJob, GeneratedTimerUnit, ScheduledTaskSection, SystemdTimer,
+            AtJob, CronJob, Crontab, GeneratedTimerUnit, ScheduledTaskSection, SystemdTimer,
         };
         use inspectah_core::types::sysctl::{
             SysctlDir, SysctlFile, SysctlFileBody, SysctlKey, SysctlSection,
@@ -1062,6 +1078,8 @@ mod tests {
             "SENTINEL-SYSTIMER-EXEC",
             "SENTINEL-SYSTIMER-DESC",
             "SENTINEL-ATJOB",
+            "SENTINEL-CRONTAB-VARIABLE",
+            "SENTINEL-CRONTAB-COMMAND",
             "SENTINEL-QUADLET",
             "SENTINEL-COMPOSE",
             "SENTINEL-MANIFEST",
@@ -1085,6 +1103,7 @@ mod tests {
             "SENTINEL-URL-SYSTIMER-EXEC",
             "SENTINEL-URL-SYSTIMER-DESC",
             "SENTINEL-URL-ATJOB",
+            "SENTINEL-URL-CRONTAB",
             "SENTINEL-URL-SYSCTL-CONTENT",
             "SENTINEL-URL-SYSCTL-RUNTIME",
             "SENTINEL-URL-REPOFILE",
@@ -1211,6 +1230,15 @@ mod tests {
         });
 
         snap.scheduled_tasks = Some(ScheduledTaskSection {
+            cron_jobs: vec![CronJob::personal(
+                "alice",
+                Crontab::Text(
+                    "DB_PASSWORD=two SENTINEL-CRONTAB-VARIABLE\n\
+                     @daily /usr/bin/sync --password=SENTINEL-CRONTAB-COMMAND \
+                     https://u:SENTINEL-URL-CRONTAB@s.example\n"
+                        .into(),
+                ),
+            )],
             generated_timer_units: vec![GeneratedTimerUnit {
                 name: "backup".into(),
                 source_path: "/etc/cron.d/backup".into(),
@@ -1251,7 +1279,6 @@ mod tests {
                 disposition: Disposition::included(),
                 ..Default::default()
             }],
-            ..Default::default()
         });
 
         snap.containers = Some(ContainerSection {

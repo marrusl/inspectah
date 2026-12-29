@@ -6388,6 +6388,10 @@ pub(crate) fn render_refine_export_with_limits(
     inspectah_pipeline::render::users::write_users_tmpfiles(snap, &verified, out)
         .map_err(|e| RefineError::RenderFailed(e.to_string()))?;
 
+    // 2g'''. Stage the personal crontabs and their tmpfiles.d file.
+    inspectah_pipeline::render::crontabs::write_crontabs(snap, out)
+        .map_err(|e| RefineError::RenderFailed(e.to_string()))?;
+
     // 2h. Each directory staged under config/, drop-ins/ and base-links/
     //     gets its final mode, once nothing more is written below it, as
     //     the scan's render sets it.

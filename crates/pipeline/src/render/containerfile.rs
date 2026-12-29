@@ -43,6 +43,7 @@ use super::configtree::{
     UnstagedWhy, WithheldWhy, is_staged, staged_count, staged_quadlets, staged_unit_file,
     staged_writes, unstaged_files, validate_path,
 };
+use super::crontabs::CrontabPlan;
 use super::fleet_notices::AccountComment;
 use super::language_packages;
 use super::not_carried::{
@@ -2139,13 +2140,16 @@ fn scheduled_tasks_section_lines(
         .filter(|u| u.disposition.is_included())
         .collect();
 
-    let has_content =
-        !local_timers.is_empty() || !included_timers.is_empty() || !st.at_jobs.is_empty();
+    let mut body = CrontabPlan::of(snap).containerfile_lines();
+
+    let has_content = !body.is_empty()
+        || !local_timers.is_empty()
+        || !included_timers.is_empty()
+        || !st.at_jobs.is_empty();
     if !has_content {
         return Vec::new();
     }
 
-    let mut body = Vec::new();
     let staged = staged_writes(snap);
     let plan = plan_units_with_parses(snap, &staged, uploads, parses);
 
@@ -2261,7 +2265,7 @@ fn scheduled_tasks_section_lines(
 
     if !st.at_jobs.is_empty() {
         body.push(format!(
-            "# FIXME: {} at job(s) found. Convert to systemd timers or cron",
+            "# FIXME: {} at job(s) found. Add to cron or write a systemd timer",
             st.at_jobs.len()
         ));
         for a in &st.at_jobs {
