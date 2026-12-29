@@ -5740,6 +5740,32 @@ baseurl = https://cdn.redhat.com
         }
     }
 
+    /// `passwd:` in an NSS file lists sources; the line here is the one in a
+    /// stock RHEL 9 host's `user-nsswitch.conf`. Only the rule that takes a
+    /// value to the end of its line is off there: a password still goes, by
+    /// the generic pattern.
+    #[test]
+    fn an_nss_file_keeps_its_sources_and_loses_a_password() {
+        for path in [
+            "/etc/nsswitch.conf",
+            "/etc/nsswitch.conf.rpmnew",
+            "/etc/authselect/user-nsswitch.conf",
+        ] {
+            let redacted = |input: &str| {
+                let mut snap = config_snapshot(path, input);
+                redact(&mut snap, &RedactOptions::default());
+                snap.config.unwrap().files.remove(0).content
+            };
+            let sources = "passwd:     sss files systemd\ngroup:      sss files systemd\n";
+            assert_eq!(redacted(sources), sources, "{path}");
+            assert_eq!(
+                redacted("passwd: files sss\npassword = hunter2\n"),
+                "passwd: files sss\npassword = REDACTED_PASSWORD_1\n",
+                "{path}"
+            );
+        }
+    }
+
     #[test]
     fn test_high_confidence_hint_without_regex_match_is_partially_redacted() {
         let mut snapshot = InspectionSnapshot::new();

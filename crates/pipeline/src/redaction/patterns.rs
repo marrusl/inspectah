@@ -1960,8 +1960,9 @@ const LINE_VALUE_SUFFIXES: &[&str] = &[
 
 /// `.conf` files whose lines are not `key = value` assignments: in
 /// `nsswitch.conf`, `passwd:` names a database and the rest of its line
-/// lists sources.
-const NOT_LINE_VALUE_FILE_NAMES: &[&str] = &["nsswitch.conf"];
+/// lists sources. `user-nsswitch.conf` is the copy of it that authselect
+/// 1.2 (RHEL 9) keeps in `/etc/authselect` for the admin to edit.
+const NOT_LINE_VALUE_FILE_NAMES: &[&str] = &["nsswitch.conf", "user-nsswitch.conf"];
 
 /// The system crontab.
 const SYSTEM_CRONTAB: &str = "/etc/crontab";
