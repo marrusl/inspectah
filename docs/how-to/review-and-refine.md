@@ -578,6 +578,44 @@ rows as they cover the others.
 In fleet refine, each kernel argument is a row too, with every value its
 hosts hold to choose from; see [Aggregation](aggregation.md).
 
+## Review scheduled tasks
+
+Cron jobs stay in cron. To leave one out of the image:
+
+- **A personal crontab** (`/var/spool/cron/<user>`): turn off its switch
+  under Scheduled Tasks. A personal crontab with no switch is one the export
+  cannot carry, and a `# FIXME:` line in the Containerfile says why.
+- **A cron file under `/etc`**, such as `/etc/cron.d/backup`: clear its
+  checkbox under Configuration Files.
+
+The image copies a personal crontab to `/var/spool/cron` at boot, on a
+machine that has none for that user. That has these effects:
+
+- A machine that already has a crontab for the user keeps its own, so a
+  change to the crontab in a later image does not reach it.
+- Rolling back, or turning the switch off for a later image, does not remove
+  a crontab already on the machine. Remove it there with
+  `crontab -u <user> -r`.
+- A crontab the user deletes comes back at the next boot while the image
+  still has it. To stop its jobs on one machine, comment them out instead.
+
+Before you deploy the image, check these yourself:
+
+- **Placeholders**: a job that holds a redaction placeholder still runs on
+  schedule. Put the real value in first, or remove the job. For a personal
+  crontab, use `crontab -u <user> -e` on each machine.
+- **Quoted variable names**: cron accepts `"PASSWORD"=secret`, with the name
+  in quotes, but redaction does not recognize it, so the password stays in
+  the export. Look for such lines before you share it.
+- **SELinux login mappings**: custom ones are not carried, so a user's jobs
+  can run in a different SELinux context than on the source host. List the
+  host's with `semanage login -l -C`, and add those you need to the image.
+- **Script directories**: the scripts in `/etc/cron.hourly`,
+  `/etc/cron.daily`, `/etc/cron.weekly` and `/etc/cron.monthly` run only if
+  the image has what starts them: `/etc/cron.d/0hourly`, from the `cronie`
+  package, for the hourly ones, and anacron, from `cronie-anacron`, for the
+  rest.
+
 ## Handle version changes
 
 When the scan detects that a package version differs from the base image,
