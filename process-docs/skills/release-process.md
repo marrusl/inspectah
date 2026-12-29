@@ -107,6 +107,10 @@ but different platforms).
 `build-binary.yml` the names are the matrix `asset` values and the job and
 workflow outputs that carry each digest; in `release.yml` they are the
 `ASSETS` and `EXPECTED` lists. Rename nothing without changing all of them.
+`EXPECTED` is written once, in `publish`, and the rehearsal reuses it through
+a YAML anchor. A rehearsal fails when `EXPECTED` and `build-binary.yml`
+disagree on a name. Only `publish` reads `ASSETS`, so nothing checks that list
+before a tag.
 
 **A tag build restores no Actions cache**, neither the Rust one nor the npm
 one. Any job on the same ref or on `main` can write a cache, and restoring
@@ -127,9 +131,12 @@ set ships without a UI, and the failure is invisible until someone runs
 fail if the UI were missing.
 
 **Rehearse before tagging.** `gh workflow run release.yml --ref main`
-runs Rust CI and builds and verifies all three binaries from `main`, and
-stops there: the publish job is guarded off on a manual run (see "The
-release workflows can be run without shipping" under Gotchas). To see
+runs Rust CI, builds and verifies all three binaries from `main`, then
+downloads them and checks them against the digests the build legs reported,
+as `publish` would (the `rehearse-artifact-check` job, skipped like
+`publish` when Rust CI or a build fails). It stops there: the
+publish job is guarded off on a manual run (see "The release workflows can
+be run without shipping" under Gotchas). To see
 the release build go green before shipping, push the release commit
 first, run the rehearsal, then push the tag. It is optional when runs on
 `main` already cover the commit. A push to `main` runs the build recipe or
@@ -160,7 +167,11 @@ The workflow checks what shipped, not what was intended:
   SHA-256 of its binary as a job output, which no other job can write, and
   prints it in its log as `release-digest <sha256>  <asset>`. A changed,
   missing or extra file fails the job before anything is attached, and so
-  does a leg that reported no digest.
+  does a leg that reported no digest. The comparison is
+  `scripts/check-release-artifacts.sh`. A rehearsal runs it too, on its own
+  download, in the read-only `rehearse-artifact-check` job. `publish` always
+  checks the files it downloaded itself, because a file could be swapped
+  between two downloads.
 - **It then checks** the bytes of all three binaries (the Linux
   ones cannot run on its runner) with `scripts/check-version-stamp.sh
   bytes`: each must embed the line `inspectah <tag version>` ending in
@@ -169,19 +180,20 @@ The workflow checks what shipped, not what was intended:
   fail. It writes the three SHA-256 digests
   to the run summary.
 
-**A changed, missing or extra file in the publish job is not a flake.**
+**A changed, missing or extra file in either job is not a flake.**
 Something in the run touched the artifacts after the build legs uploaded
 them. Find out what before going on, and do not work around it by hand.
 
-Every check fails the run with an `::error::` line naming the binary and
-what was wrong. Nothing is staged on a workstation any more, so the old
-trap of a skipped copy leaving the previous release's binary under the
-right name cannot happen.
+Every check fails the run with an `::error::` line saying what was wrong.
+Nothing is staged on a workstation any more, so the old trap of a skipped
+copy leaving the previous release's binary under the right name cannot
+happen.
 
 **Test a change to these checks locally.** The workflows run only on a
-push, but the script runs anywhere, from the checkout the binary was built
-from. `scripts/tests/check-version-stamp-test.sh` covers it with stand-in
-binaries, and CI runs that test. Against real binaries:
+push or by hand, but both scripts run anywhere, and CI runs a test of each
+with stand-in files: `scripts/tests/check-version-stamp-test.sh` and
+`scripts/tests/check-release-artifacts-test.sh`. Run
+`check-version-stamp.sh run` from the checkout the binary was built from:
 
 ```bash
 cargo build -p inspectah-cli --release
@@ -672,7 +684,10 @@ If the tap is already at the release by then, the re-run stops at
 
 - **The release workflows can be run without shipping.**
   `release.yml` takes a `workflow_dispatch` with no inputs and tests,
-  builds and verifies from whichever ref it is started on. Its `publish`
+  builds and verifies from whichever ref it is started on, then runs the
+  artifact check in `rehearse-artifact-check`, a job only a manual run
+  reaches. Keep that job out of `publish`'s `needs`: it is skipped on a tag
+  push, and a skipped need would skip `publish`. The `publish`
   job is guarded by a job-level
   `if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')`,
   so a manual run, even one started on a tag ref, never creates or
@@ -701,7 +716,11 @@ If the tap is already at the release by then, the re-run stops at
 
   **A green manual run is not a green release run.** The release-upload
   paths and the tap job are guarded off on a manual run, so a manual
-  green proves the build and packaging steps, not the release path. The
+  green proves the build and packaging steps, not the release path. For
+  `release.yml` it also proves that the digests reach a later job and match
+  the downloaded artifacts. It does not prove that a red `ci` stops the
+  draft, that the three binaries pass the version check in `publish`, or
+  that attaching them to a release works. The
   RPM upload-to-release step first succeeded on a real release with
   v0.9.0-beta.6 (run `44862766376`), as a step in the RPM build job.
   `attach-packages`, which replaced it, the two tap jobs and the

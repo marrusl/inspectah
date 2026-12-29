@@ -73,6 +73,9 @@ jobs:
       - name: Test the release version check
         if: ${{ !cancelled() }}
         run: scripts/tests/check-version-stamp-test.sh
+      - name: Test the release artifact check
+        if: ${{ !cancelled() }}
+        run: scripts/tests/check-release-artifacts-test.sh
       - name: Check that a tag in packed-refs reruns the cli build script
         if: ${{ !cancelled() }}
         run: scripts/tests/cli-build-version-test.sh

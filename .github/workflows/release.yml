@@ -15,9 +15,10 @@ name: Release
 on:
   push:
     tags: ['v*']
-  # A rehearsal: runs Rust CI and builds and verifies all three binaries
-  # from the chosen ref, and changes no release. The publish job is guarded
-  # off.
+  # A rehearsal: runs Rust CI, builds and verifies all three binaries from
+  # the chosen ref, and checks the artifacts against the digests the build
+  # legs reported. It changes no release: the publish job is guarded off, and
+  # rehearse-artifact-check runs in its place with read access only.
   workflow_dispatch:
 
 permissions: {}
@@ -93,7 +94,10 @@ jobs:
       ASSETS: inspectah-darwin-arm64 inspectah-linux-amd64 inspectah-linux-arm64-bin
       DRAFT_NOTES: "Draft created by the release workflow. Replace this text with the release notes when publishing."
     steps:
-      # For scripts/check-version-stamp.sh only.
+      # For the two check scripts under scripts/ only. Before the download,
+      # because a checkout cleans the workspace. The download writes only
+      # inside dist (the pinned action drops `..` from the paths in an
+      # artifact), so it cannot replace a script.
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           persist-credentials: false
@@ -108,22 +112,14 @@ jobs:
       # running in `ci` could upload, replace or delete one. The digests come
       # from the build legs' job outputs, which `ci` cannot write. dist must
       # hold exactly these files: a changed, missing or extra file fails, and
-      # so does an empty digest, which matches no line sha256sum prints.
+      # so does an empty digest. rehearse-artifact-check reuses this `env`.
       - name: Verify the artifacts are what the build legs made
-        working-directory: dist
-        env:
+        env: &expected-artifacts
           EXPECTED: |-
             ${{ needs.build.outputs.inspectah-darwin-arm64 }}  inspectah-darwin-arm64
             ${{ needs.build.outputs.inspectah-linux-amd64 }}  inspectah-linux-amd64
             ${{ needs.build.outputs.inspectah-linux-arm64-bin }}  inspectah-linux-arm64-bin
-        run: |
-          set -euo pipefail
-          shopt -s dotglob
-          ACTUAL=$(sha256sum -- *)
-          if ! diff <(sort <<< "$EXPECTED") <(sort <<< "$ACTUAL"); then
-            echo "::error::the artifacts are not the files the build legs reported (< expected, > downloaded); nothing was attached" >&2
-            exit 1
-          fi
+        run: scripts/check-release-artifacts.sh dist "$EXPECTED"
 
       # Each build leg checked its own binary. This checks all three carry
       # the bare `inspectah <tag version>`, which crates/cli/build.rs stamps
@@ -178,3 +174,32 @@ jobs:
             echo "gh release edit ${TAG} --draft=false --notes-file process-docs/release-notes/release-notes-${VERSION}.md"
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
+
+  # The rehearsal's stand-in for publish: the same download and the same
+  # check, so a tag is not the first run of either. It attaches nothing, and
+  # it does not replace the check in publish: a file could still be swapped
+  # between two downloads. Nothing may list this job in `needs`: it is skipped
+  # on a tag push, and a skipped need would skip publish too.
+  rehearse-artifact-check:
+    # The same list as publish, so it sees the artifacts in the state publish
+    # would: after `ci`, which could have touched them, has finished.
+    needs: [preflight, build, ci]
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+
+      # Must match the download in publish.
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: inspectah-*
+          path: dist
+          merge-multiple: true
+
+      - name: Verify the artifacts are what the build legs made
+        env: *expected-artifacts
+        run: scripts/check-release-artifacts.sh dist "$EXPECTED"
