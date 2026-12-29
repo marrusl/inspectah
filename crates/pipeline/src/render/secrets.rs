@@ -422,7 +422,9 @@ pub fn render_secrets_review(snap: &InspectionSnapshot) -> String {
     }
 
     if !has_redactions && !has_subscription {
-        lines.push("No redactions recorded.\n".into());
+        if skipped_note.is_none() {
+            lines.push("No redactions recorded.\n".into());
+        }
         return lines.join("\n");
     }
 

@@ -1,8 +1,9 @@
 {#- `failed_extra` is rendered markup that a failed section still shows
     after the generic failed body, for text that does not depend on the
-    section's data. -#}
+    section's data. `degraded_label` says why a section is degraded. -#}
 {% macro section(id, title, count, state="normal",
-                 conflict_count=0, extra_badge="", failed_extra="") %}
+                 conflict_count=0, extra_badge="", failed_extra="",
+                 degraded_label="partial data") %}
 <div class="report-section
   {%- if state == 'failed' %} report-section--failed
   {%- elif state == 'degraded' %} report-section--degraded
@@ -16,7 +17,7 @@
     {% elif state == "degraded" %}
       <span class="badge">({{ count }}{% if conflict_count %},
         {{ conflict_count }} conflicts{% endif %})</span>
-      <span class="badge-degraded">partial data</span>
+      <span class="badge-degraded">{{ degraded_label }}</span>
     {% else %}
       <span class="badge">({{ count }}{% if conflict_count %},
         {{ conflict_count }} conflicts{% endif %})</span>

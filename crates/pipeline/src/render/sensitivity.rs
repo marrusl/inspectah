@@ -136,7 +136,9 @@ mod tests {
     use super::*;
     use inspectah_core::traits::renderer::RenderContext;
     use inspectah_core::types::aggregate::AggregateSnapshotMeta;
-    use inspectah_core::types::redaction::RedactionState;
+    use inspectah_core::types::redaction::{
+        DetectionMethod, RedactionFinding, RedactionKind, RedactionState,
+    };
 
     const RAW: &str = "> **UNREDACTED:** this scan ran with `--no-redaction`, so this export can \
          contain passwords, tokens and other secrets in plain text. Do not attach it to a ticket \
@@ -168,6 +170,28 @@ mod tests {
             hosts: Vec::new(),
         });
         snap
+    }
+
+    /// A fleet with a raw host, as a merge records it.
+    fn raw_fleet(snap: InspectionSnapshot) -> InspectionSnapshot {
+        let mut snap = fleet(snap);
+        snap.redaction_skipped = true;
+        snap
+    }
+
+    fn finding() -> RedactionFinding {
+        RedactionFinding {
+            path: "/etc/app.conf".into(),
+            source: "pattern".into(),
+            kind: RedactionKind::Inline,
+            pattern: "password".into(),
+            remediation: "value-removed".into(),
+            line: Some(1),
+            replacement: None,
+            detection_method: DetectionMethod::Pattern,
+            confidence: None,
+            finding_kind: None,
+        }
     }
 
     /// Each kind alone and combined, with no user or key in the snapshot:
@@ -269,6 +293,68 @@ mod tests {
             !super::super::secrets::render_secrets_review(&raw_subscription)
                 .contains("did not run")
         );
+    }
+
+    const NO_REDACTIONS: &str = "No redactions recorded.";
+
+    #[test]
+    fn a_raw_secrets_review_does_not_say_no_redactions() {
+        let review = super::super::secrets::render_secrets_review;
+        for snap in [
+            raw(InspectionSnapshot::new()),
+            raw_fleet(InspectionSnapshot::new()),
+        ] {
+            let text = review(&snap);
+            assert!(!text.contains(NO_REDACTIONS), "{text}");
+            assert!(text.contains("Redaction did not run"), "{text}");
+        }
+        assert_eq!(
+            review(&InspectionSnapshot::new()),
+            format!("# Secrets Review\n\n{NO_REDACTIONS}\n")
+        );
+    }
+
+    /// The card, the contents entry, the group and the section badge are
+    /// what shows before a section is opened. None says 0 where redaction
+    /// was off, and each but the group takes the report's warning state.
+    #[test]
+    fn a_raw_html_report_does_not_count_zero_redactions() {
+        let mut with_finding = InspectionSnapshot::new();
+        with_finding.redactions = vec![finding()];
+        const WARNING: (&str, &str, &str, &str) = (
+            "text-degraded",
+            " badge-degraded",
+            " report-section--degraded",
+            r#" <span class="badge-degraded">unredacted</span>"#,
+        );
+        const NORMAL: (&str, &str, &str, &str) = ("", "", "", "");
+        for (snap, count, items, (card, toc, section, label)) in [
+            (InspectionSnapshot::new(), "0", " items", NORMAL),
+            (with_finding.clone(), "1", " items", NORMAL),
+            (raw(InspectionSnapshot::new()), "skipped", "", WARNING),
+            (raw(with_finding.clone()), "1", " items", WARNING),
+            (raw_fleet(InspectionSnapshot::new()), "skipped", "", WARNING),
+            (raw_fleet(with_finding), "1", " items", WARNING),
+        ] {
+            let html = super::super::report::render_report(&snap, &RenderContext { target: None });
+            let html = html.split_whitespace().collect::<Vec<_>>().join(" ");
+            for part in [
+                format!(
+                    r##"<dt><a href="#redactions">Redactions</a></dt> <dd class="{card}"> {count} </dd>"##
+                ),
+                format!(
+                    r##"<a href="#redactions"> Redactions <span class="badge{toc}">{count}</span> </a>"##
+                ),
+                format!(
+                    r#"<span class="section-group__label">Secrets &amp; Subscription</span> <span class="badge">{count}</span> </button> <span class="section-group__collapsed-summary" hidden> [{count}{items}] </span>"#
+                ),
+                format!(
+                    r#"<div class="report-section{section}"> <details id="redactions"> <summary> Redactions <span class="badge">({count})</span>{label} </summary>"#
+                ),
+            ] {
+                assert!(html.contains(&part), "missing {part}");
+            }
+        }
     }
 
     #[test]

@@ -1,6 +1,6 @@
 {% from "report/section.html" import section %}
 
-{% call section("redactions", "Redactions", count=redaction_count, state="normal") %}
+{% call section("redactions", "Redactions", count=redactions_shown, state=redactions_state, degraded_label="unredacted") %}
 
 {% if redaction_skipped_note -%}
 <p>{{ redaction_skipped_note }}</p>

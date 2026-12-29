@@ -260,6 +260,19 @@ pub fn render_report(snap: &InspectionSnapshot, _context: &RenderContext) -> Str
         }
     };
 
+    // What stands for the redactions where only a count shows. Where
+    // redaction was skipped, a zero would read as a clean result.
+    let redactions_shown = if snap.is_unredacted() && snap.redactions.is_empty() {
+        "skipped".to_string()
+    } else {
+        snap.redactions.len().to_string()
+    };
+    let redactions_state = if snap.is_unredacted() {
+        "degraded"
+    } else {
+        "normal"
+    };
+
     // ── Summary cards and TOC entries ─────────────────────────────
     let (summary_cards, toc_entries) = {
         /// Map InspectorId to (display_name, html_id).
@@ -353,11 +366,10 @@ pub fn render_report(snap: &InspectionSnapshot, _context: &RenderContext) -> Str
         }
         // Redactions card
         {
-            let count = snap.redactions.len().to_string();
             cards.push(Value::from_serialize(serde_json::json!({
                 "title": "Redactions",
-                "count": count,
-                "state": "normal",
+                "count": redactions_shown,
+                "state": redactions_state,
                 "id": "redactions",
             })));
         }
@@ -397,8 +409,8 @@ pub fn render_report(snap: &InspectionSnapshot, _context: &RenderContext) -> Str
         // Redactions (Secrets & Subscription group)
         toc.push(Value::from_serialize(serde_json::json!({
             "title": "Redactions",
-            "count": snap.redactions.len().to_string(),
-            "state": "normal",
+            "count": redactions_shown,
+            "state": redactions_state,
             "id": "redactions",
             "group_label": "Secrets & Subscription",
             "new_group": true,
@@ -1293,7 +1305,6 @@ pub fn render_report(snap: &InspectionSnapshot, _context: &RenderContext) -> Str
     let group_storage_count = storage_count;
     let group_software_count = nonrpm_count;
     let group_network_count = network_count;
-    let group_secrets_count = redaction_count;
 
     let tmpl = env
         .get_template("report/base.html")
@@ -1449,6 +1460,8 @@ pub fn render_report(snap: &InspectionSnapshot, _context: &RenderContext) -> Str
         warnings_list => warnings_list_val,
         // Redactions (always rendered)
         redaction_count,
+        redactions_shown,
+        redactions_state,
         redaction_skipped_note,
         // Section group counts
         group_packages_count,
@@ -1460,7 +1473,6 @@ pub fn render_report(snap: &InspectionSnapshot, _context: &RenderContext) -> Str
         group_storage_count,
         group_software_count,
         group_network_count,
-        group_secrets_count,
         patternfly_css => PF_CSS,
         report_css => REPORT_CSS,
         report_js => REPORT_JS,

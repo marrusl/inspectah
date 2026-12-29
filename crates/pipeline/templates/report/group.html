@@ -13,7 +13,7 @@
     {% if advisory_count > 0 %}
       [{{ count - advisory_count }} actionable, {{ advisory_count }} advisories]
     {% else %}
-      [{{ count }} items]
+      [{{ count }}{% if count != "skipped" %} items{% endif %}]
     {% endif %}
   </span>
   <div class="section-group__content" id="group-{{ id }}-content">
