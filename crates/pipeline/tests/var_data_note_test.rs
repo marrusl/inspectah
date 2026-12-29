@@ -10,15 +10,17 @@ use inspectah_pipeline::render::{audit, readme, report};
 /// The note in Markdown, as the README and the audit report write it.
 const NOTE_MARKDOWN: &str = "inspectah does not plan or carry data under `/var`, \
      except personal crontabs. A new deployment starts with a `/var` that holds nothing else \
-     from this host, and image updates do not change `/var` after that. Move application data under `/var`, such as databases and \
-     service state, separately.";
+     from this host, and image updates do not change `/var` after that, except to add a crontab \
+     for a user who has none. Move application data under `/var`, such as databases and service \
+     state, separately.";
 
 /// The note as the HTML report writes it: code spans as `<code>`, and
 /// `/` as the autoescape writes it.
 const NOTE_HTML: &str = "inspectah does not plan or carry data under <code>&#x2f;var</code>, \
      except personal crontabs. A new deployment starts with a <code>&#x2f;var</code> that \
      holds nothing else from this host, \
-     and image updates do not change <code>&#x2f;var</code> after that. Move application data \
+     and image updates do not change <code>&#x2f;var</code> after that, except to add a crontab \
+     for a user who has none. Move application data \
      under <code>&#x2f;var</code>, such as databases and service state, separately.";
 
 /// A scan with a storage section, which is what opens the reports'

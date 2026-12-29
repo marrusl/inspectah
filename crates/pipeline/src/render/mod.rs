@@ -66,8 +66,9 @@ use std::path::Path;
 /// section each carry it, rendering the code spans as their format does.
 pub(crate) const VAR_DATA_NOTE: &str = "inspectah does not plan or carry data under `/var`, \
      except personal crontabs. A new deployment starts with a `/var` that holds nothing else \
-     from this host, and image updates do not change `/var` after that. Move application data under `/var`, such as \
-     databases and service state, separately.";
+     from this host, and image updates do not change `/var` after that, except to add a crontab \
+     for a user who has none. Move application data under `/var`, such as databases and service \
+     state, separately.";
 
 /// The `schema/` member's path under an export root.
 pub const SCHEMA_PLACEHOLDER: &str = "schema/snapshot.schema.json";
