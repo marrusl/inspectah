@@ -1108,6 +1108,36 @@ writer leaves the argument out and names it as an install-time step (see
 line points at that step. A new writer of executable configuration from
 a redacted field needs the same split.
 
+## A raw scan lists what it left, and never in `redactions`
+
+A `--no-redaction` scan has to say which secrets it left without a second set
+of rules that could drift. `secrets_in_place`
+(`crates/pipeline/src/redaction/in_place.rs`) runs `redact()` on a clone and
+keeps only the findings, so a new pass or pattern is in the raw list with no
+further work. `render::tests::a_raw_scan_lists_every_planted_secret_where_it_is`
+compares that list with a redacted scan's on the sentinel snapshot: when you
+add a sentinel to `SCRUBBED`, give it a row there with its path and line.
+
+- **The rows go in `snapshot.secrets_in_place`.** `rule_6_instance_config` and
+  `repo_owned.rs` take a finding in `redactions` for a value that is gone, so
+  a row there would decline a unit whose configuration ships whole.
+- **The list does not settle the state.** `record_late_findings` ends in
+  `settle_redaction_state`, which would overwrite `Raw`, and the banner and
+  the `-UNREDACTED` name with it. A late raw finding goes through
+  `add_in_place`.
+- **`redact()` must stay free of side effects.** It runs on a copy only
+  because it writes no file and prints nothing.
+- **A panic ends the scan, as it does with redaction on.** Every caller runs
+  before the tarball or the `--inspect-only` JSON is written, so there is no
+  export with a short list. Do
+  not catch it: a list that lost a pass reads as clean.
+- **A row has no field for a value.** The path and the reason go through
+  `masked`, since a directory can be named `token=...`. The advice line comes
+  from `advice_in_place`, whose lines must not say that a value was replaced.
+- **A finding a pass forgets is worse here.** A redacted scan has still
+  replaced the value; a raw one ships it unmentioned. The compose pass once
+  recorded nothing beside another finding in the same file.
+
 ## A digest of host content is that content
 
 A hash of text redaction rewrites or withholds is an oracle for the
