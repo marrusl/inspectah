@@ -9,7 +9,7 @@ pub use facts::{
     Contribution, Contributions, HostContribution, ItemKey, MergedFacts, MergedRows, RowKind,
 };
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use crate::baseline::{ResolutionStrategy, TargetImageIdentity};
 use crate::snapshot::{HOSTNAME_OVERRIDE_SOURCE, InspectionSnapshot, SCHEMA_VERSION};
@@ -324,11 +324,12 @@ pub fn merge_snapshots_with(
 
     // secrets_in_place: union all, equal rows once. Which host a row is
     // from is not kept, as for redactions.
-    for row in sorted_snapshots.iter().flat_map(|s| &s.secrets_in_place) {
-        if !merged.secrets_in_place.contains(row) {
-            merged.secrets_in_place.push(row.clone());
-        }
-    }
+    let mut listed = HashSet::new();
+    let in_place = sorted_snapshots.iter().flat_map(|s| &s.secrets_in_place);
+    merged.secrets_in_place = in_place
+        .filter(|row| listed.insert(*row))
+        .cloned()
+        .collect();
 
     // redaction_hints: union all, dedup by PartialEq
     let mut merged_hints: Vec<crate::types::redaction::RedactionHint> = Vec::new();

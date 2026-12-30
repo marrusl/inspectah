@@ -2065,7 +2065,7 @@ pub fn mask_url_user_names<'a>(
 
 /// The path the shadow pass scans the users section's shadow entries
 /// under.
-const SHADOW_PATH: &str = "/etc/shadow";
+pub(super) const SHADOW_PATH: &str = "/etc/shadow";
 
 /// The account databases whose rows the users section keeps beside the
 /// shadow entries, and the paths their hash findings carry.

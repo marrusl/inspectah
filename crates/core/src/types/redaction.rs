@@ -78,7 +78,7 @@ pub enum RedactionKind {
 }
 
 /// Typed detection method — how the finding was identified.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum DetectionMethod {
     #[default]
@@ -107,7 +107,7 @@ pub enum FindingKind {
 }
 
 /// Confidence level — reused across hints, findings, and detector output.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Confidence {
     #[default]
@@ -150,7 +150,7 @@ pub struct RedactionFinding {
 /// It is not a [`RedactionFinding`], so no reader of `redactions` takes the
 /// value for replaced, and it has no field for the value or for a
 /// replacement.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct SecretInPlace {
     /// The file, or a label for text from no file. A credential in the
     /// path itself is masked.
@@ -166,7 +166,7 @@ pub struct SecretInPlace {
 }
 
 /// Why a [`SecretInPlace`] is listed.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum InPlaceBasis {
     /// Redaction would have replaced, removed or left this out.

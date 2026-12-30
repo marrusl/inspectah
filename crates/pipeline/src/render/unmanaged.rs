@@ -6,7 +6,7 @@ use inspectah_core::types::nonrpm::{
     FileType, PayloadRedaction, UncheckedPayload, UnmanagedFile, UnmanagedFileSection,
 };
 use inspectah_core::types::redaction::{
-    Confidence, DetectionMethod, RedactionFinding, RedactionKind, RedactionState,
+    Confidence, DetectionMethod, RedactionFinding, RedactionKind, RedactionState, SecretInPlace,
 };
 use inspectah_core::types::verified_upload::VerifiedUploads;
 use std::collections::BTreeMap;
@@ -18,6 +18,9 @@ use std::path::{Component, Path};
 use crate::export_warning::ExportWarning;
 use crate::redaction::engine::{
     SnapshotText, is_redacted_copy_of, record_late_findings, redact_payload, screen_link_target,
+};
+use crate::redaction::in_place::{
+    add_in_place, link_in_place, payload_in_place, unchecked_in_place,
 };
 
 use super::configtree::{
@@ -629,9 +632,11 @@ fn is_binary(head: &[u8], is_utf8: bool, has_nul: bool) -> bool {
 
 /// What the bundler did with one regular payload.
 enum PayloadCopy {
-    /// Written as read: binary, text redaction left alone, or anything
-    /// under `--no-redaction`.
+    /// Written as read: binary, or text redaction left alone.
     Written,
+    /// Written as read under `--no-redaction`, with what a redacted scan
+    /// would have reported about it.
+    Raw(Vec<SecretInPlace>),
     /// Written redacted, with the findings to record for it: none for a
     /// file the snapshot holds, whose copy's findings stand.
     Redacted(Vec<RedactionFinding>),
@@ -754,7 +759,8 @@ struct Twin {
 /// not read ships, even if the file changes meanwhile.
 ///
 /// Under `--no-redaction` (`redacting` false) the file streams through as
-/// read. Otherwise a payload is classified by encoding: UTF-8 is text,
+/// read, and the copy is read back for what to list ([`raw_copy_in_place`]).
+/// Otherwise a payload is classified by encoding: UTF-8 is text,
 /// whatever bytes it holds; binary ([`is_binary`]) ships as read; anything
 /// else, and text larger than [`PAYLOAD_REDACTION_LIMIT`], is not written.
 /// Text the snapshot also holds (`twins`) ships the snapshot's own
@@ -771,9 +777,10 @@ fn payload_copy(
     let mut file = std::fs::File::open(source)?;
     if !redacting {
         let streamed = copy_screened(file, dest)?;
-        return Ok(streamed
-            .member
-            .map_or(PayloadCopy::Written, PayloadCopy::KeyFound));
+        return Ok(match streamed.member {
+            Some(member) => PayloadCopy::KeyFound(member),
+            None => PayloadCopy::Raw(raw_copy_in_place(dest, path, &streamed, twins)?),
+        });
     }
     let mut head = Vec::new();
     (&mut file)
@@ -828,6 +835,37 @@ fn payload_copy(
     }
     write_at(dest, shipped.as_bytes())?;
     Ok(PayloadCopy::Redacted(findings))
+}
+
+/// The possible secrets in the copy at `dest` of the unmanaged file at
+/// `path`, written as read under `--no-redaction`: read back, never
+/// changed, and classified as [`payload_copy`] classifies one it redacts.
+/// Text that equals the snapshot's own copy is listed with that copy.
+fn raw_copy_in_place(
+    dest: &Path,
+    path: &str,
+    streamed: &Streamed,
+    twins: &[Twin],
+) -> io::Result<Vec<SecretInPlace>> {
+    let mut bytes = Vec::new();
+    std::fs::File::open(dest)?
+        .take(PAYLOAD_REDACTION_LIMIT + 1)
+        .read_to_end(&mut bytes)?;
+    let why = if bytes.len() as u64 > PAYLOAD_REDACTION_LIMIT {
+        UncheckedPayload::TooLarge
+    } else if let Ok(text) = std::str::from_utf8(&bytes) {
+        return Ok(if twins.iter().any(|t| t.text == text) {
+            Vec::new()
+        } else {
+            payload_in_place(path, text)
+        });
+    } else {
+        UncheckedPayload::NotUtf8
+    };
+    if twins.is_empty() && is_binary(&bytes, streamed.is_utf8, streamed.has_nul) {
+        return Ok(Vec::new());
+    }
+    Ok(vec![unchecked_in_place(path, why)])
 }
 
 /// The snapshot's redacted copies of whole files, by destination: an
@@ -984,6 +1022,7 @@ pub fn bundle_unmanaged_files(
         }
     }
     let mut findings = Vec::new();
+    let mut in_place = Vec::new();
     for i in payloads {
         let item = &mut section.items[i];
         let rel_path = item.path.trim_start_matches('/');
@@ -1007,6 +1046,9 @@ pub fn bundle_unmanaged_files(
                 item.payload_redaction = PayloadRedaction::LinkTargetCredential;
                 findings.push(finding);
                 continue;
+            }
+            if !redacting {
+                in_place.extend(link_in_place(&item.path, &target));
             }
             // A target only the fallback read is recorded as a scanned one
             // is, so the snapshot, and the Containerfile rendered from it
@@ -1036,6 +1078,7 @@ pub fn bundle_unmanaged_files(
             .with_context(|| format!("failed to copy {} to tarball", item.path))?;
         match copy {
             PayloadCopy::Written => {}
+            PayloadCopy::Raw(found) => in_place.extend(found),
             PayloadCopy::Redacted(found) => {
                 item.payload_redaction = PayloadRedaction::Redacted;
                 findings.extend(found);
@@ -1071,6 +1114,7 @@ pub fn bundle_unmanaged_files(
         directory_modes.apply(&render_dir.join(tree))?;
     }
     record_late_findings(snap, findings);
+    add_in_place(&mut snap.secrets_in_place, in_place);
     Ok(())
 }
 

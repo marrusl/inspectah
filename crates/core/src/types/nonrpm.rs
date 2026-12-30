@@ -311,7 +311,7 @@ pub enum PayloadRedaction {
 }
 
 /// Why redaction could not check a text payload.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum UncheckedPayload {
     /// Text that is not UTF-8, which redaction cannot read without

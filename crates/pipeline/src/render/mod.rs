@@ -1020,25 +1020,86 @@ mod tests {
         }
     }
 
-    /// Plant a distinct secret in every content-bearing field and assert
-    /// that the set which survives the export is **exactly** the set
-    /// declared exempt above.
-    ///
-    /// Both directions matter, and the second one is not decoration. A
-    /// field declared `scrubbed` that survives is a leak: this would have
-    /// failed for `manifest_files`, `raw_content`,
-    /// `quadlet_units[].content` and both `timer_content` fields. A field
-    /// declared exempt that stops surviving means somebody wired it in
-    /// and the classification above is now stale.
-    ///
-    /// Asserting only the first direction is what let
-    /// `SystemdTimer.description` through: it was classified exempt on
-    /// the reasoning that a `Description=` is prose rather than a value,
-    /// nothing planted a secret in it, and a real scan then put one in
-    /// the snapshot and in the rendered audit report. An exemption that
-    /// nothing exercises is an assumption, not a decision.
-    #[test]
-    fn exactly_the_exempt_fields_survive_the_export() {
+    // Each sentinel is planted behind a keyword the pattern set
+    // recognises, so a visited field redacts it and an unvisited one
+    // ships it verbatim. The sentinel itself is what the sweep greps
+    // for, so it must not look like anything a renderer emits.
+    const SCRUBBED: &[&str] = &[
+        "SENTINEL-CONFIG",
+        "SENTINEL-REPOFILE",
+        "SENTINEL-GPGKEY",
+        "SENTINEL-DROPIN",
+        "SENTINEL-ENVFILE",
+        "SENTINEL-SYSTIMER-EXEC",
+        "SENTINEL-SYSTIMER-DESC",
+        "SENTINEL-ATJOB",
+        "SENTINEL-CRONTAB-VARIABLE",
+        "SENTINEL-CRONTAB-COMMAND",
+        "SENTINEL-QUADLET",
+        "SENTINEL-COMPOSE",
+        "SENTINEL-MANIFEST",
+        "SENTINEL-GITREMOTE",
+        "SENTINEL-SYSCTL-CONTENT",
+        "SENTINEL-SYSCTL-LINK",
+        "SENTINEL-SYSCTL-OUTSIDE",
+        "SENTINEL-SYSCTL-RUNTIME",
+        "SENTINEL-MOUNT-WHAT",
+        // A URL password with no keyword near it: no pattern reads
+        // it, only the URL credential pass, which every field that
+        // holds content takes.
+        "SENTINEL-URL-CONFIG",
+        "SENTINEL-URL-GPGKEY",
+        "SENTINEL-URL-DROPIN",
+        "SENTINEL-URL-CONTAINERENV",
+        "SENTINEL-URL-QUADLET",
+        "SENTINEL-URL-SYSTIMER-EXEC",
+        "SENTINEL-URL-SYSTIMER-DESC",
+        "SENTINEL-URL-ATJOB",
+        "SENTINEL-URL-CRONTAB",
+        "SENTINEL-URL-SYSCTL-CONTENT",
+        "SENTINEL-URL-SYSCTL-RUNTIME",
+        "SENTINEL-URL-REPOFILE",
+        "SENTINEL-URL-ENVFILE",
+        "SENTINEL-URL-COMPOSE",
+        "SENTINEL-URL-CMDLINE",
+        "SENTINEL-URL-FSTAB-DEVICE",
+        "SENTINEL-URL-FSTAB-OPTIONS",
+        "SENTINEL-URL-MOUNT-SOURCE",
+        "SENTINEL-URL-MOUNT-OPTIONS",
+        "SENTINEL-URL-FLATPAK",
+        // A token user name before a password: the token is the
+        // credential, so it is its own sentinel.
+        "SENTINEL-URL-PROXYTOKEN",
+        "SENTINEL-URL-ZONE",
+        "SENTINEL-URL-RICHRULE",
+        "SENTINEL-URL-DIRECTRULE",
+        "SENTINEL-URL-HOSTS",
+        "SENTINEL-URL-REQUIREMENT",
+        "SENTINEL-URL-JSONDEP",
+        "SENTINEL-URL-PKGVERSION",
+        "SENTINEL-URL-NRSCONTENT",
+        "SENTINEL-URL-SUDOERS",
+        "SENTINEL-URL-VERSIONLOCK",
+        "SENTINEL-URL-FCSPEC",
+        "SENTINEL-URL-FCEQUIV",
+        "SENTINEL-URL-SELINUX",
+        "SENTINEL-SELINUX",
+        // Moved from the exempt group: the zone XML and
+        // `NonRpmItem.content` now take the content pass.
+        "SENTINEL-FIREWALL",
+        "SENTINEL-NRSCONTENT",
+    ];
+
+    // Declared exempt, and planted anyway so the exemption is a
+    // measured decision rather than an untested assumption. Each
+    // one's reason is recorded beside its field in
+    // `every_field_of_a_content_bearing_type_is_classified`.
+    const EXEMPT: &[&str] = &[
+        "SENTINEL-MOUNT-POINT", // MountUnitFinding.mount_point is a path
+    ];
+
+    /// A snapshot with each sentinel above in the field it is named for.
+    fn planted_snapshot() -> InspectionSnapshot {
         use inspectah_core::types::config::ConfigFileKind;
         use inspectah_core::types::containers::{ComposeFile, ContainerSection, QuadletUnit};
         use inspectah_core::types::kernelboot::KernelBootSection;
@@ -1051,91 +1112,6 @@ mod tests {
         use inspectah_core::types::units::{
             MountUnitFinding, SystemdDropIn, UnitFragment, UnitName, UnitSection, UnitSubject,
         };
-
-        // Each sentinel is planted behind a keyword the pattern set
-        // recognises, so a visited field redacts it and an unvisited one
-        // ships it verbatim. The sentinel itself is what the sweep greps
-        // for, so it must not look like anything a renderer emits.
-        const SCRUBBED: &[&str] = &[
-            "SENTINEL-CONFIG",
-            "SENTINEL-REPOFILE",
-            "SENTINEL-GPGKEY",
-            "SENTINEL-DROPIN",
-            "SENTINEL-ENVFILE",
-            "SENTINEL-SYSTIMER-EXEC",
-            "SENTINEL-SYSTIMER-DESC",
-            "SENTINEL-ATJOB",
-            "SENTINEL-CRONTAB-VARIABLE",
-            "SENTINEL-CRONTAB-COMMAND",
-            "SENTINEL-QUADLET",
-            "SENTINEL-COMPOSE",
-            "SENTINEL-MANIFEST",
-            "SENTINEL-GITREMOTE",
-            "SENTINEL-SYSCTL-CONTENT",
-            "SENTINEL-SYSCTL-LINK",
-            "SENTINEL-SYSCTL-OUTSIDE",
-            "SENTINEL-SYSCTL-RUNTIME",
-            "SENTINEL-MOUNT-WHAT",
-            // A URL password with no keyword near it: no pattern reads
-            // it, only the URL credential pass, which every field that
-            // holds content takes.
-            "SENTINEL-URL-CONFIG",
-            "SENTINEL-URL-GPGKEY",
-            "SENTINEL-URL-DROPIN",
-            "SENTINEL-URL-CONTAINERENV",
-            "SENTINEL-URL-QUADLET",
-            "SENTINEL-URL-SYSTIMER-EXEC",
-            "SENTINEL-URL-SYSTIMER-DESC",
-            "SENTINEL-URL-ATJOB",
-            "SENTINEL-URL-CRONTAB",
-            "SENTINEL-URL-SYSCTL-CONTENT",
-            "SENTINEL-URL-SYSCTL-RUNTIME",
-            "SENTINEL-URL-REPOFILE",
-            "SENTINEL-URL-ENVFILE",
-            "SENTINEL-URL-COMPOSE",
-            "SENTINEL-URL-CMDLINE",
-            "SENTINEL-URL-FSTAB-DEVICE",
-            "SENTINEL-URL-FSTAB-OPTIONS",
-            "SENTINEL-URL-MOUNT-SOURCE",
-            "SENTINEL-URL-MOUNT-OPTIONS",
-            "SENTINEL-URL-FLATPAK",
-            // A token user name before a password: the token is the
-            // credential, so it is its own sentinel.
-            "SENTINEL-URL-PROXYTOKEN",
-            "SENTINEL-URL-ZONE",
-            "SENTINEL-URL-RICHRULE",
-            "SENTINEL-URL-DIRECTRULE",
-            "SENTINEL-URL-HOSTS",
-            "SENTINEL-URL-REQUIREMENT",
-            "SENTINEL-URL-JSONDEP",
-            "SENTINEL-URL-PKGVERSION",
-            "SENTINEL-URL-NRSCONTENT",
-            "SENTINEL-URL-SUDOERS",
-            "SENTINEL-URL-VERSIONLOCK",
-            "SENTINEL-URL-FCSPEC",
-            "SENTINEL-URL-FCEQUIV",
-            "SENTINEL-URL-SELINUX",
-            "SENTINEL-SELINUX",
-            // Moved from the exempt group: the zone XML and
-            // `NonRpmItem.content` now take the content pass.
-            "SENTINEL-FIREWALL",
-            "SENTINEL-NRSCONTENT",
-        ];
-
-        // Declared exempt, and planted anyway so the exemption is a
-        // measured decision rather than an untested assumption. Each
-        // one's reason is recorded beside its field in
-        // `every_field_of_a_content_bearing_type_is_classified`.
-        const EXEMPT: &[&str] = &[
-            "SENTINEL-MOUNT-POINT", // MountUnitFinding.mount_point is a path
-        ];
-
-        // The sweep matches by substring, so no sentinel may hold another.
-        for a in SCRUBBED.iter().chain(EXEMPT) {
-            for b in SCRUBBED.iter().chain(EXEMPT) {
-                assert!(a == b || !b.contains(a), "{a} is inside {b}");
-            }
-        }
 
         let mut snap = test_snapshot();
 
@@ -1469,6 +1445,36 @@ mod tests {
             }),
             ..Default::default()
         });
+        snap
+    }
+
+    /// Plant a distinct secret in every content-bearing field and assert
+    /// that the set which survives the export is **exactly** the set
+    /// declared exempt above.
+    ///
+    /// Both directions matter, and the second one is not decoration. A
+    /// field declared `scrubbed` that survives is a leak: this would have
+    /// failed for `manifest_files`, `raw_content`,
+    /// `quadlet_units[].content` and both `timer_content` fields. A field
+    /// declared exempt that stops surviving means somebody wired it in
+    /// and the classification above is now stale.
+    ///
+    /// Asserting only the first direction is what let
+    /// `SystemdTimer.description` through: it was classified exempt on
+    /// the reasoning that a `Description=` is prose rather than a value,
+    /// nothing planted a secret in it, and a real scan then put one in
+    /// the snapshot and in the rendered audit report. An exemption that
+    /// nothing exercises is an assumption, not a decision.
+    #[test]
+    fn exactly_the_exempt_fields_survive_the_export() {
+        // The sweep matches by substring, so no sentinel may hold another.
+        for a in SCRUBBED.iter().chain(EXEMPT) {
+            for b in SCRUBBED.iter().chain(EXEMPT) {
+                assert!(a == b || !b.contains(a), "{a} is inside {b}");
+            }
+        }
+
+        let mut snap = planted_snapshot();
 
         // Every sentinel must actually be in the snapshot before
         // redaction, or the sweep passes for the wrong reason.
@@ -1531,6 +1537,217 @@ mod tests {
                 "{s} is declared exempt but no longer reaches the export. \
                  Something now scrubs it: move it to the scrubbed group."
             );
+        }
+    }
+
+    /// Scanned raw, every planted secret stays where it was, and has a row
+    /// that names its file and, where redaction reads the whole file, its
+    /// line. The list is what a redacted scan of the same host reports, and
+    /// the snapshot changes in nothing else.
+    #[test]
+    fn a_raw_scan_lists_every_planted_secret_where_it_is() {
+        use inspectah_core::types::redaction::{Confidence, RedactionKind, RedactionState};
+        const ROWS: &[(&str, &str, Option<i32>)] = &[
+            ("SENTINEL-CONFIG", "/etc/myapp/app.conf", Some(1)),
+            ("SENTINEL-URL-CONFIG", "/etc/myapp/app.conf", Some(2)),
+            (
+                "SENTINEL-MOUNT-WHAT",
+                "/etc/systemd/system/srv-data.mount",
+                Some(2),
+            ),
+            ("SENTINEL-REPOFILE", "/etc/yum.repos.d/corp.repo", Some(2)),
+            ("SENTINEL-URL-REPOFILE", "/etc/yum.repos.d/corp.repo", None),
+            (
+                "SENTINEL-GPGKEY",
+                "/etc/pki/rpm-gpg/RPM-GPG-KEY-corp",
+                Some(1),
+            ),
+            (
+                "SENTINEL-URL-GPGKEY",
+                "/etc/pki/rpm-gpg/RPM-GPG-KEY-corp",
+                Some(2),
+            ),
+            ("SENTINEL-URL-VERSIONLOCK", "dnf versionlock list", None),
+            (
+                "SENTINEL-DROPIN",
+                "/etc/systemd/system/app.service.d/override.conf",
+                Some(2),
+            ),
+            (
+                "SENTINEL-URL-DROPIN",
+                "/etc/systemd/system/app.service.d/override.conf",
+                Some(3),
+            ),
+            ("SENTINEL-URL-FSTAB-DEVICE", "/etc/fstab", None),
+            ("SENTINEL-URL-FSTAB-OPTIONS", "/etc/fstab", None),
+            ("SENTINEL-URL-MOUNT-SOURCE", "/proc/self/mountinfo", None),
+            ("SENTINEL-URL-MOUNT-OPTIONS", "/proc/self/mountinfo", None),
+            ("SENTINEL-URL-CMDLINE", "/proc/cmdline", Some(1)),
+            (
+                "SENTINEL-SYSCTL-CONTENT",
+                "/etc/sysctl.d/80-app.conf",
+                Some(1),
+            ),
+            (
+                "SENTINEL-URL-SYSCTL-CONTENT",
+                "/etc/sysctl.d/80-app.conf",
+                Some(2),
+            ),
+            ("SENTINEL-SYSCTL-LINK", "/etc/sysctl.d/85-link.conf", None),
+            (
+                "SENTINEL-SYSCTL-OUTSIDE",
+                "/etc/sysctl.d/90-outside.conf",
+                None,
+            ),
+            ("SENTINEL-SYSCTL-RUNTIME", "/proc/sys", None),
+            ("SENTINEL-URL-SYSCTL-RUNTIME", "/proc/sys", None),
+            ("SENTINEL-URL-PROXYTOKEN", "etc/environment", None),
+            (
+                "SENTINEL-FIREWALL",
+                "/etc/firewalld/zones/corp.xml",
+                Some(2),
+            ),
+            (
+                "SENTINEL-URL-ZONE",
+                "/etc/firewalld/zones/corp.xml",
+                Some(3),
+            ),
+            (
+                "SENTINEL-URL-RICHRULE",
+                "/etc/firewalld/zones/corp.xml",
+                None,
+            ),
+            ("SENTINEL-URL-DIRECTRULE", "/etc/firewalld/direct.xml", None),
+            ("SENTINEL-URL-HOSTS", "/etc/hosts", None),
+            ("SENTINEL-URL-CONTAINERENV", "container:web", None),
+            (
+                "SENTINEL-QUADLET",
+                "/etc/containers/systemd/app.container",
+                Some(3),
+            ),
+            (
+                "SENTINEL-URL-QUADLET",
+                "/etc/containers/systemd/app.container",
+                Some(4),
+            ),
+            ("SENTINEL-COMPOSE", "opt/myapp/docker-compose.yml", Some(4)),
+            ("SENTINEL-URL-FLATPAK", "flatpak-remote:corp", None),
+            (
+                "SENTINEL-CRONTAB-VARIABLE",
+                "/var/spool/cron/alice",
+                Some(1),
+            ),
+            ("SENTINEL-CRONTAB-COMMAND", "/var/spool/cron/alice", Some(2)),
+            ("SENTINEL-URL-CRONTAB", "/var/spool/cron/alice", Some(2)),
+            ("SENTINEL-ATJOB", "/var/spool/at/a0001", None),
+            ("SENTINEL-URL-ATJOB", "/var/spool/at/a0001", None),
+            (
+                "SENTINEL-SYSTIMER-EXEC",
+                "/etc/systemd/system/report.service",
+                None,
+            ),
+            (
+                "SENTINEL-URL-SYSTIMER-EXEC",
+                "/etc/systemd/system/report.service",
+                None,
+            ),
+            (
+                "SENTINEL-SYSTIMER-DESC",
+                "/etc/systemd/system/report.timer",
+                None,
+            ),
+            (
+                "SENTINEL-URL-SYSTIMER-DESC",
+                "/etc/systemd/system/report.timer",
+                None,
+            ),
+            ("SENTINEL-ENVFILE", "opt/webapp/.env", Some(1)),
+            ("SENTINEL-URL-ENVFILE", "opt/webapp/.env", Some(2)),
+            ("SENTINEL-MANIFEST", "opt/webapp/package-lock.json", None),
+            ("SENTINEL-URL-JSONDEP", "opt/webapp/package.json", Some(1)),
+            (
+                "SENTINEL-URL-REQUIREMENT",
+                "opt/webapp/requirements.txt",
+                Some(1),
+            ),
+            ("SENTINEL-GITREMOTE", "opt/webapp", None),
+            ("SENTINEL-URL-PKGVERSION", "opt/webapp", None),
+            ("SENTINEL-NRSCONTENT", "opt/webapp", Some(1)),
+            ("SENTINEL-URL-NRSCONTENT", "opt/webapp", Some(2)),
+            (
+                "SENTINEL-URL-SUDOERS",
+                "sudo rules: /etc/sudoers and /etc/sudoers.d",
+                None,
+            ),
+            ("SENTINEL-URL-FCSPEC", "selinux:local file contexts", None),
+            ("SENTINEL-URL-FCEQUIV", "selinux:local file contexts", None),
+            ("SENTINEL-URL-SELINUX", "selinux:local file contexts", None),
+            ("SENTINEL-SELINUX", "selinux:local file contexts", None),
+        ];
+        // Redaction replaces it and records nothing, beside another finding.
+        const UNREPORTED: &str = "SENTINEL-URL-COMPOSE";
+        let mut planted: Vec<&str> = ROWS.iter().map(|(s, ..)| *s).collect();
+        planted.push(UNREPORTED);
+        let mut scrubbed = SCRUBBED.to_vec();
+        planted.sort_unstable();
+        scrubbed.sort_unstable();
+        assert_eq!(planted, scrubbed, "one row for each scrubbed sentinel");
+
+        let mut raw = planted_snapshot();
+        raw.sensitive_snapshot = true;
+        raw.redaction_state = Some(RedactionState::Raw);
+        let before = raw.clone();
+        raw.secrets_in_place = crate::redaction::in_place::secrets_in_place(&raw);
+        for (sentinel, path, line) in ROWS {
+            assert!(
+                raw.secrets_in_place
+                    .iter()
+                    .any(|row| row.path == *path && row.line == *line),
+                "{sentinel} has no row at {path} {line:?}"
+            );
+        }
+
+        // Nothing but the list differs from the same scan without it.
+        let without = InspectionSnapshot {
+            secrets_in_place: Vec::new(),
+            ..raw.clone()
+        };
+        assert_eq!(
+            serde_json::to_string(&without).unwrap(),
+            serde_json::to_string(&before).unwrap()
+        );
+
+        // The same places as the redacted scan, a resolved hint aside.
+        let mut redacted = before.clone();
+        crate::redaction::engine::redact(&mut redacted, &Default::default());
+        let reported: std::collections::BTreeSet<_> = redacted
+            .redactions
+            .iter()
+            .filter(|f| f.kind != RedactionKind::Flagged || f.confidence != Some(Confidence::High))
+            .map(|f| (f.path.as_str(), f.line, f.pattern.as_str()))
+            .collect();
+        let listed: std::collections::BTreeSet<_> = raw
+            .secrets_in_place
+            .iter()
+            .map(|r| (r.path.as_str(), r.line, r.pattern.as_str()))
+            .collect();
+        assert_eq!(listed, reported);
+
+        let export = |snap: &InspectionSnapshot| {
+            let dir = TempDir::new().unwrap();
+            render_all(snap, &RenderContext { target: None }, dir.path()).unwrap();
+            dir
+        };
+        let (with, without) = (export(&raw), export(&without));
+        let read =
+            |dir: &TempDir, name: &str| std::fs::read_to_string(dir.path().join(name)).unwrap();
+        assert_eq!(
+            read(&with, "Containerfile"),
+            read(&without, "Containerfile")
+        );
+        let json = read(&with, "inspection-snapshot.json");
+        for sentinel in SCRUBBED {
+            assert!(json.contains(sentinel), "{sentinel} is not in the export");
         }
     }
 

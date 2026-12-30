@@ -115,6 +115,7 @@ pub(crate) fn scan(
     if raw {
         snap.sensitive_snapshot = true;
         snap.redaction_state = Some(inspectah_core::types::redaction::RedactionState::Raw);
+        snap.secrets_in_place = inspectah_pipeline::redaction::in_place::secrets_in_place(&snap);
     } else {
         inspectah_pipeline::redaction::redact(
             &mut snap,
@@ -132,6 +133,7 @@ pub(crate) fn scan(
     inspectah_pipeline::redaction::engine::redact_unmanaged_link_targets(&mut snap);
     inspectah_pipeline::collect::finish_ownership(&mut snap, &gate, &accounts, ownership);
     inspectah_pipeline::orchestrate::finish_scan(&mut snap, exec);
+    inspectah_pipeline::redaction::in_place::list_link_targets(&mut snap);
     reload(&snap)
 }
 
@@ -321,6 +323,77 @@ fn no_redaction_ships_unmanaged_payloads_raw() {
     );
     assert!(snap.sensitive_snapshot);
     assert!(session.is_sensitive());
+}
+
+/// A raw scan lists the credentials in what it bundles, each with its line,
+/// and a file it could not read as text as not checked. Every payload still
+/// ships as read, the snapshot stays raw with no redaction recorded, and
+/// refine's export keeps the list.
+#[test]
+fn no_redaction_lists_what_the_bundled_files_hold() {
+    use inspectah_core::types::redaction::{InPlaceBasis, RedactionState};
+    const TOOL: &str = "/opt/tool/bin/tool";
+    const KEPT_CONF: &str = "/opt/app/kept.conf";
+    let mut payloads = reproducers();
+    payloads.extend([
+        (ENV_PATH, env_file().into_bytes()),
+        (COMPOSE_PATH, compose_file().into_bytes()),
+        (PLAIN_PATH, PLAIN.as_bytes().to_vec()),
+        (KEPT_CONF, service_conf(1, "raw-listed-0-pw")),
+        (TOOL, ELF.to_vec()),
+    ]);
+    // Key material is withheld from every scan, raw or not.
+    payloads.retain(|(path, _)| ![KEYED_ENV, TEMPLATE].contains(path));
+    let host = SysctlHost::new().link(CRED_LINK, CRED_LINK_TARGET).command(
+        &format!("test -L {CRED_LINK}"),
+        0,
+        "",
+        "",
+    );
+    let (exec, root) = host_with(host, &payloads);
+    let on_disk = root.path().join(&CRED_LINK[1..]);
+    std::fs::create_dir_all(on_disk.parent().unwrap()).unwrap();
+    std::os::unix::fs::symlink(CRED_LINK_TARGET, on_disk).unwrap();
+    let Exported {
+        snap,
+        scan_tree,
+        session,
+        _packed,
+    } = export(&exec, root.path(), true);
+
+    for (path, content) in &payloads {
+        let shipped = std::fs::read(scan_tree.path().join("unmanaged").join(&path[1..])).unwrap();
+        assert!(shipped == *content, "{path} ships as read");
+    }
+    assert_eq!(snap.redaction_state, Some(RedactionState::Raw));
+    assert_eq!(snap.redactions, []);
+
+    let not_checked = |why| InPlaceBasis::NotChecked { why };
+    let rows: Vec<_> = snap
+        .secrets_in_place
+        .iter()
+        .map(|r| (r.path.trim_start_matches('/'), r.line, r.basis.clone()))
+        .collect();
+    for (path, line, basis) in [
+        (ENV_PATH, Some(1), InPlaceBasis::Matched),
+        (ENV_PATH, Some(2), InPlaceBasis::Matched),
+        (COMPOSE_PATH, Some(6), InPlaceBasis::Matched),
+        (KEPT_CONF, Some(4), InPlaceBasis::Matched),
+        (CRED_LINK, None, InPlaceBasis::Matched),
+        (LATIN1_ENV, None, not_checked(UncheckedPayload::NotUtf8)),
+        (HUGE_LOG, None, not_checked(UncheckedPayload::TooLarge)),
+    ] {
+        let row = (&path[1..], line, basis);
+        assert!(rows.contains(&row), "{row:?} is not in {rows:#?}");
+    }
+    for clean in [PLAIN_PATH, CA_BUNDLE, TOOL] {
+        assert!(!rows.iter().any(|(path, ..)| *path == &clean[1..]));
+    }
+
+    let refined = export_session(&session);
+    let json = std::fs::read_to_string(refined.path().join("inspection-snapshot.json")).unwrap();
+    let refined = InspectionSnapshot::load(&json).expect("the refined snapshot loads");
+    assert_eq!(refined.secrets_in_place, snap.secrets_in_place);
 }
 
 /// The token every reproducer holds, and a key body split into groups of

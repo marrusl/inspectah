@@ -54,6 +54,7 @@ use inspectah_pipeline::archive::{ArchiveLimits, LimitAt, LimitKind};
 use inspectah_pipeline::collect::{collect_shared, finish_ownership};
 use inspectah_pipeline::orchestrate::finish_scan;
 use inspectah_pipeline::redaction::engine::{RedactOptions, redact, redact_unmanaged_link_targets};
+use inspectah_pipeline::redaction::in_place::{list_link_targets, secrets_in_place};
 use inspectah_pipeline::render;
 use inspectah_pipeline::render::baseline_fmt;
 use inspectah_pipeline::render::not_carried::not_carried_notice;
@@ -823,6 +824,7 @@ pub fn run_scan(args: &ScanArgs, assume_yes: bool) -> Result<ScanOutcome> {
 
     if args.no_redaction {
         snapshot.redaction_state = Some(RedactionState::Raw);
+        snapshot.secrets_in_place = secrets_in_place(&snapshot);
     } else {
         redact(&mut snapshot, &RedactOptions::default());
     }
@@ -912,6 +914,10 @@ pub fn run_scan(args: &ScanArgs, assume_yes: bool) -> Result<ScanOutcome> {
             }
         }
     }
+
+    // A raw scan lists the unmanaged links that hold a credential, once the
+    // prompt has settled whether the export has the section at all.
+    list_link_targets(&mut snapshot);
 
     // If --inspect-only, write JSON and exit
     if args.inspect_only {
