@@ -3021,10 +3021,12 @@ drift plus hand plants. What a later run needs to know:
   minutes here, logged as `Waiting ... before performing first cert
   check` in `/var/log/rhsm/rhsmcertd.log`), deleted the snapshot's
   certificate as `rogue`, wrote a new one, and `dnf` worked from then on.
-  Wait for that log line rather than refreshing by hand, and spend the
-  wait on work that needs no repository (clean-host reads, a clean
-  scan). A scan in that window reports its groups and repository
-  contents as unknown.
+  Do not wait for it: with the guest owner's agreement, run
+  `sudo subscription-manager refresh` once, before the first scan. If
+  that fails, or `dnf` still gets `403`, do not repeat it. Record the
+  output, and until rhsmcertd's own check do only work that needs no
+  repository. A scan before the certificate is replaced reports its
+  groups and repository contents as unknown.
 - **A browser on the Mac can drive a refine running on the guest**
   through `ssh -N -f -L 8642:localhost:8642 <host>`, then
   `http://localhost:8642/`. The local port must be refine's own, or every
@@ -3047,14 +3049,13 @@ At `a152a925f` on the RHEL 9.8 and 10.2 guests and a Fedora 44 guest,
 each reverted, standard drift plus hand plants. What a later run needs
 to know:
 
-- **The entitlement wait can take two hours.** The CDN refused both
-  RHEL guests after the revert, as on 2026-12-20, but rhsmcertd's splay
-  was 86 and 120 minutes this time, not 14 and 16. Read the wait right
-  after boot, in `/var/log/rhsm/rhsmcertd.log`
-  (`Waiting 2.0 minutes plus N splay seconds ... before performing first
-  cert check`), and plan the run around it: the Fedora guest, a clean
-  scan and any build that needs no RHEL repository fit in the wait.
-  `dnf` worked within a minute of `(Cert Check) Certificates updated.`
+- **Left to rhsmcertd, a new certificate can take two hours.** The CDN
+  refused both RHEL guests after the revert, as on 2026-12-20, but
+  rhsmcertd's splay was 86 and 120 minutes this time, not 14 and 16. `dnf` worked within a
+  minute of `(Cert Check) Certificates updated.` Refresh by hand instead,
+  as above. Only if the refresh fails, read the wait in
+  `/var/log/rhsm/rhsmcertd.log` (`Waiting 2.0 minutes plus N splay
+  seconds ... before performing first cert check`) and plan around it.
 - **A made-up DES, bigcrypt or BSDI hash must have the real format's
   last character.** Each 11-character DES block ends in one of
   `.26AEIMQUYcgkosw`. A plant ending in another character is not a hash,
@@ -3097,10 +3098,15 @@ and then standard drift. What a later run needs to know:
   on the RHEL 10 guest, 79 minutes after boot, with `dnf makecache` still
   refused with `403` and the first cert check due at 160 minutes: the
   refresh took 1.5 s, printed `1 local certificate has been deleted.`, and
-  the next `dnf makecache` worked. It is a change to the guest's
-  subscription data, so run it only with the guest owner's agreement. Not
-  measured: whether rhsmcertd replaces the certificate again at its own
-  check, since the guest was reinstalled first, and the refresh on RHEL 9.
+  the next `dnf makecache` worked. Run right after a revert and boot, it
+  took 1.8 s on RHEL 9.8 and 1.1 s on RHEL 10.2, with the same result; in
+  `/etc` it changed only the entitlement certificate and `redhat.repo`. It
+  is a change to the guest's subscription data, so run it only with the
+  guest owner's agreement. A snapshot taken after the refresh booted with
+  `dnf` working. Not measured: whether rhsmcertd replaces the certificate
+  again at its own check, which could make the one in such a snapshot
+  stale. A run that outlasts the check should record the serials in
+  `/etc/pki/entitlement` before and after it.
 - **An auto-attach can end the wait early too.** The RHEL 9 guest's first
   cert check was also due 160 minutes after boot, but `rhsmcertd.log`
   announced an auto-attach check at 24 minutes, and `dnf` worked at 25.
