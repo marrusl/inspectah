@@ -670,7 +670,8 @@ Compose files get two passes. The compose scrubber rewrites credentials by its o
   `automountServiceAccountToken: false`), and so does the value of
   `existingSecret`, `existingSecretKey`, `imagePullSecret`,
   `certificatesSecret`, `tlsSecret` and `envFromSecret`, which name a
-  Kubernetes Secret or a key in one. Known limits:
+  Kubernetes Secret or a key in one. A value that is only `:`, as in
+  `with-custom-passwd::`, is markup and stays. Known limits:
   - Other abbreviations, such as `dbPass`, `DB_PWD` or a bare `pass`, are
     not recognized.
   - Any other setting under such a name is replaced: a number or `yes`, a

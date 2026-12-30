@@ -314,6 +314,30 @@ fn an_exception_for_one_name_does_not_cover_another() {
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
+/// A second `:` right after a key is markup, as in the lists of an
+/// authselect profile's README, and no value. With anything after it, it is
+/// part of one.
+#[test]
+fn a_value_that_is_only_a_colon_is_left_alone() {
+    const README: &str = "/etc/authselect/custom/site/README";
+    let mut failures = failures(unchanged(&[
+        (
+            README,
+            "with-custom-passwd::\n    Use a custom passwd map.\n",
+        ),
+        (README, "with-custom-passwd::"),
+        (README, "password: :\r\n"),
+        (CONF, "dbPassword::"),
+    ]));
+    failures.extend(self::failures(table(&[
+        (README, "password::CEDAR9", "password:@"),
+        (README, "password:::", "password:@"),
+        (README, "password: :;", "password: @"),
+        (CONF, "password: : CEDAR9", "password: @"),
+    ])));
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
 /// The value of an assignment that is quoted whole goes to its closing
 /// quote, which stays, where the line sets an environment.
 #[test]

@@ -1414,7 +1414,8 @@ static SWITCH_VALUE: LazyLock<Regex> = LazyLock::new(|| {
 
 /// Whether the value under a credential key is neither another pattern's
 /// (a WireGuard key, which keeps its own name, and the comment after it)
-/// nor text known to be no credential: [`OPENSSL_CHALLENGE`], the value of
+/// nor text known to be no credential: a `:` alone, which is markup
+/// (`with-custom-passwd::`), [`OPENSSL_CHALLENGE`], the value of
 /// [`ASK_PASSPHRASE`], or under a camelCase name a switch's
 /// (`usePassword: true`) or a Secret's name ([`SECRET_NAME_KEYS`]). It reads
 /// no further than the key, the match and the prompt, so a line of many keys
@@ -1448,7 +1449,8 @@ fn is_no_other_value(content: &str, caps: &Captures<'_>) -> bool {
             });
     let is_setting = caps.name(CAMEL_CASE_GROUP).is_some()
         && (SECRET_NAME_KEYS.contains(&name) || SWITCH_VALUE.is_match(value.as_str()));
-    !is_wireguard_key && !is_prompt && !is_setting && name != ASK_PASSPHRASE
+    let is_markup = value.as_str() == ":";
+    !is_wireguard_key && !is_prompt && !is_setting && !is_markup && name != ASK_PASSPHRASE
 }
 
 /// The quadlet types with a `Secret=` key (podman-systemd.unit(5)).
