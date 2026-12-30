@@ -105,6 +105,10 @@ enum SupplyAdvice {
     UnmanagedWithheld(UncheckedPayload),
     /// A file the image carries as a scan without redaction read it.
     CarriedAsRead,
+    /// A file of a fleet that redaction ran on in part: the copy the export
+    /// ships can be from either kind of host. `unmanaged` when that copy is
+    /// under `unmanaged/`.
+    EitherCopy { unmanaged: bool },
     /// The kernel command line of such a scan.
     KernelArgumentAsRead,
     /// Password hashes such a scan kept.
@@ -246,6 +250,16 @@ impl SupplyAdvice {
                  secret or a provisioning step, and take it out of this export."
                     .into()
             }
+            Self::EitherCopy { unmanaged } => format!(
+                "Redaction did not run on every host, so a copy of this file in this export{} can \
+                 hold real values or placeholders. Check it, and have each machine get any real \
+                 value at deploy time, from a drop-in, a mounted secret or a provisioning step.",
+                if unmanaged {
+                    format!(", such as {},", md_code(&shipped_copy(key)))
+                } else {
+                    String::new()
+                }
+            ),
             Self::KernelArgumentAsRead => format!(
                 "A kernel argument, not a file. The image's kernel arguments file {} can hold it \
                  with its value. If it is still there, take it out, and pass it at install time, \
@@ -262,6 +276,24 @@ impl SupplyAdvice {
                  whether the image carries it another way. Wherever a deployed machine needs the \
                  value, supply it at deploy time with a mounted secret or a provisioning step."
                 .into(),
+        }
+    }
+}
+
+impl SupplyAdvice {
+    /// This advice in a fleet of raw and redacted hosts, where a finding
+    /// does not say which host's copy ships: a line that says whether that
+    /// copy has placeholders becomes one that is true of both. A carried
+    /// crontab stays: hosts whose texts differ carry none.
+    fn for_either_copy(self) -> Self {
+        match self {
+            Self::MachineStateCarried | Self::ReviewOnly { .. } | Self::Carried => {
+                Self::EitherCopy { unmanaged: false }
+            }
+            Self::UnmanagedRedacted { .. } | Self::UnmanagedAsRead { .. } => {
+                Self::EitherCopy { unmanaged: true }
+            }
+            other => other,
         }
     }
 }
@@ -285,6 +317,8 @@ struct Carriage {
     unmanaged_withheld: BTreeMap<String, UncheckedPayload>,
     /// The kargs file leaves out a kernel argument redaction replaced.
     owed_kargs: bool,
+    /// A fleet with findings from raw and from redacted hosts.
+    mixed_fleet: bool,
 }
 
 impl Carriage {
@@ -372,6 +406,18 @@ impl Carriage {
             unmanaged,
             unmanaged_withheld,
             owed_kargs: !owed_kernel_arguments(snap).is_empty(),
+            mixed_fleet: snap.aggregate_meta.is_some()
+                && !snap.redactions.is_empty()
+                && !snap.secrets_in_place.is_empty(),
+        }
+    }
+
+    /// The line for the file at `key` that `advice` stands for.
+    fn line(&self, advice: SupplyAdvice, key: &str) -> String {
+        if self.mixed_fleet {
+            advice.for_either_copy().line(key)
+        } else {
+            advice.line(key)
         }
     }
 
@@ -590,7 +636,7 @@ pub fn render_secrets_review(snap: &InspectionSnapshot) -> String {
         lines.push(String::new());
         lines.push(format!(
             "**At deploy time:** {}",
-            carriage.advice(key, findings).line(key)
+            carriage.line(carriage.advice(key, findings), key)
         ));
         lines.push(String::new());
         lines.push("| Line | Finding | Handling | Replaced with | Detection |".into());
@@ -746,7 +792,7 @@ fn in_place_section(
             String::new(),
             format!(
                 "**To move it out:** {}",
-                carriage.advice_in_place(key, &rows).line(key)
+                carriage.line(carriage.advice_in_place(key, &rows), key)
             ),
             String::new(),
             "| Line | Finding | Why it is listed |".into(),

@@ -341,23 +341,63 @@ fn fleet(hosts: Vec<Host>) -> InspectionSnapshot {
 /// A fleet of a raw host and a redacted one, merged from what their scans
 /// wrote: the review lists what was replaced and what was left apart, by
 /// the line on each host, and neither the review nor the audit report
-/// holds a value or says that nothing was replaced.
+/// holds a value or says that nothing was replaced. The copy the export
+/// ships is one host's, so no line says which kind it is.
 #[test]
 fn a_mixed_fleet_keeps_replaced_and_left_apart() {
+    use inspectah_core::types::nonrpm::{
+        FileType, PayloadRedaction, UnmanagedFile, UnmanagedFileSection,
+    };
     use inspectah_core::types::redaction::RedactionState;
+    use inspectah_core::types::redaction::{Confidence, RedactionHint};
     use inspectah_pipeline::redaction::{RedactOptions, in_place::secrets_in_place, redact};
     const RAW_ONLY: &str = "/etc/appsvc/raw-only.conf";
-    let mut raw = Host::new("web-1")
-        .config(APP, "# web-1\n# app\npassword = fleet-0-raw\n")
-        .config(RAW_ONLY, "token = fleet-1-raw\n")
-        .0;
+    const SUSPECTED: &str = "/etc/appsvc/suspected.conf";
+    const UNMANAGED: &str = "/opt/appsvc/run.conf";
+    // What both scans find in a file only a hint is about, and in an
+    // unmanaged one.
+    let both = |host: Host, payload_redaction| {
+        let mut snap = host.config(SUSPECTED, "maybe\n").0;
+        snap.redaction_hints = vec![RedactionHint {
+            path: SUSPECTED.into(),
+            reason: "may hold a secret".into(),
+            confidence: Some(Confidence::Medium),
+        }];
+        let mut item = UnmanagedFile {
+            path: UNMANAGED.into(),
+            file_type: FileType::DataFile,
+            disposition: Disposition::included(),
+            payload_redaction,
+            ..Default::default()
+        };
+        item.record_shipped_payload(format!("{payload_redaction:?}").as_bytes())
+            .expect("the digest");
+        snap.unmanaged_files = Some(UnmanagedFileSection {
+            items: vec![item],
+            ..Default::default()
+        });
+        snap
+    };
+    let mut raw = both(
+        Host::new("web-1")
+            .config(APP, "# web-1\n# app\npassword = fleet-0-raw\n")
+            .config(RAW_ONLY, "token = fleet-1-raw\n"),
+        PayloadRedaction::Unchanged,
+    );
     raw.sensitive_snapshot = true;
     raw.redaction_state = Some(RedactionState::Raw);
     raw.secrets_in_place = secrets_in_place(&raw);
-    let mut redacted = Host::new("web-2")
-        .config(APP, "password = fleet-2-redacted\n")
-        .0;
+    let mut in_unmanaged = raw.secrets_in_place[0].clone();
+    in_unmanaged.path = UNMANAGED.into();
+    raw.secrets_in_place.push(in_unmanaged);
+    let mut redacted = both(
+        Host::new("web-2").config(APP, "password = fleet-2-redacted\n"),
+        PayloadRedaction::Redacted,
+    );
     redact(&mut redacted, &RedactOptions::default());
+    let mut in_unmanaged = redacted.redactions[0].clone();
+    in_unmanaged.path = UNMANAGED.into();
+    redacted.redactions.push(in_unmanaged);
 
     let snap = fleet(vec![Host(raw), Host(redacted)]);
     let review = inspectah_pipeline::render::secrets::render_secrets_review(&snap);
@@ -378,9 +418,26 @@ fn a_mixed_fleet_keeps_replaced_and_left_apart() {
     ] {
         assert!(left.contains(text), "{text}: {left}");
     }
+    for part in [replaced, left] {
+        for path in [APP, SUSPECTED, UNMANAGED] {
+            let section = part
+                .split("## `")
+                .find(|s| s.starts_with(&format!("{path}`")))
+                .unwrap_or_else(|| panic!("{path}: {part}"));
+            assert_eq!(
+                section.contains("can hold real values or placeholders"),
+                // Already true of either copy: "If a value listed here is
+                // still in it".
+                !(part == left && path == APP),
+                "{section}"
+            );
+            assert!(!section.contains("placeholders in place"), "{section}");
+            assert!(!section.contains("nothing replaced"), "{section}");
+        }
+    }
     let audit = render_audit(&snap, &VerifiedUploads::default());
-    let counts = "\n1 replaced with a placeholder. Possible secrets left in place: 2 findings in 2 \
-         files, on hosts where redaction did not run. See `secrets-review.md` for details.\n";
+    let counts = "\n2 replaced with a placeholder, 1 for you to check. Possible secrets left in \
+         place: 4 findings in 4 files, on hosts where redaction did not run. See `secrets-review.md` for details.\n";
     assert!(audit.contains(counts), "{audit}");
     for text in [&review, &audit] {
         assert!(!text.contains("Nothing was replaced"), "{text}");
