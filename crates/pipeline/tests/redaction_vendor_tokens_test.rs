@@ -308,7 +308,7 @@ fn no_vendor_token_survives_in_any_field() {
             "/opt/app/.env",
             "opt/webapp/package.json",
             "/etc/hosts",
-            "/etc/sudoers",
+            "sudo rules: /etc/sudoers and /etc/sudoers.d",
             "/proc/cmdline",
         ] {
             if !snapshot

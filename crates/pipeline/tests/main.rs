@@ -24,6 +24,7 @@ mod directory_mode_export_test;
 mod e2e;
 mod failure_policy;
 mod failure_policy_2b;
+mod finding_locations_test;
 mod fleet_host_provenance_test;
 mod fleet_input_test;
 mod fleet_kernel_arguments_test;

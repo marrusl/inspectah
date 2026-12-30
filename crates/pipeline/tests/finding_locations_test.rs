@@ -1,0 +1,264 @@
+//! The file and line a finding names: a line only when it is the file's
+//! own, and never a file the value is not in.
+
+use inspectah_core::snapshot::InspectionSnapshot;
+use inspectah_core::types::config::{ConfigFileEntry, ConfigSection};
+use inspectah_core::types::network::{NetworkSection, ProxyEntry};
+use inspectah_core::types::rpm::{RepoFile, RpmSection};
+use inspectah_core::types::scheduled::{AtJob, ScheduledTaskSection, SystemdTimer};
+use inspectah_core::types::storage::{FstabEntry, StorageSection};
+use inspectah_core::types::users::UserGroupSection;
+use inspectah_pipeline::redaction::engine::{RedactOptions, redact};
+use inspectah_pipeline::render::secrets::render_secrets_review;
+
+const SECRET: &str = "HAZELriver4417";
+const SUDO_RULES: &str = "sudo rules: /etc/sudoers and /etc/sudoers.d";
+
+fn with_files(files: &[(&str, String)]) -> InspectionSnapshot {
+    let mut snapshot = InspectionSnapshot::new();
+    snapshot.config = Some(ConfigSection {
+        files: files
+            .iter()
+            .map(|(path, content)| ConfigFileEntry {
+                path: (*path).into(),
+                content: content.clone(),
+                ..Default::default()
+            })
+            .collect(),
+        withheld: Vec::new(),
+    });
+    snapshot
+}
+
+/// Redacts `snapshot`, checks that the secret is gone, and returns where
+/// each finding says it is, sorted.
+fn locations(snapshot: &mut InspectionSnapshot) -> Vec<(String, Option<i32>)> {
+    redact(snapshot, &RedactOptions::default());
+    assert!(!serde_json::to_string(snapshot).unwrap().contains(SECRET));
+    assert!(!render_secrets_review(snapshot).contains(SECRET));
+    let mut found: Vec<_> = snapshot
+        .redactions
+        .iter()
+        .map(|f| (f.path.clone(), f.line))
+        .collect();
+    found.sort();
+    found
+}
+
+fn at(path: &str, line: impl Into<Option<i32>>) -> (String, Option<i32>) {
+    (path.to_owned(), line.into())
+}
+
+/// Every line number is the host file's, also below a value that becomes
+/// one line, such as a private key, and below a certificate.
+#[test]
+fn a_line_below_a_multi_line_secret_is_the_files_own() {
+    const APP: &str = "/etc/app/app.conf";
+    let body = "MIIEfake".repeat(8);
+    let content = format!(
+        "listen = 443\n\
+         -----BEGIN CERTIFICATE-----\n{body}\n{body}\n-----END CERTIFICATE-----\n\
+         -----BEGIN PRIVATE KEY-----\n{body}\n{body}\n{body}\n-----END PRIVATE KEY-----\n\
+         db_password = {SECRET}\n\
+         url = https://app:{SECRET}@db.example/\n"
+    );
+    assert_eq!(
+        locations(&mut with_files(&[(APP, content)])),
+        [at(APP, 6), at(APP, 11), at(APP, 12), at(APP, 12)]
+    );
+}
+
+/// A sudo rule's finding is at the rule's line of the file it is in, once,
+/// when the configuration section holds that file, and names no one file
+/// otherwise.
+#[test]
+fn a_sudo_rule_finding_names_the_file_the_rule_is_in() {
+    let password = format!("b5 ALL=(root) /usr/bin/sync --password {SECRET}");
+    let url = format!("b5 ALL=(root) /usr/bin/curl https://u:{SECRET}@h.example/");
+    let file = format!("# b5\nDefaults:b5 !requiretty\n\n  {password}\n\n{url}\n");
+    let rules = |mut snapshot: InspectionSnapshot| {
+        snapshot.users_groups = Some(UserGroupSection {
+            sudoers_rules: vec!["root ALL=(ALL) ALL".into(), password.clone(), url.clone()],
+            ..Default::default()
+        });
+        snapshot
+    };
+    for path in ["/etc/sudoers.d/b5r", "etc/sudoers.d/b5r"] {
+        let mut held = rules(with_files(&[
+            ("/etc/sudoers", "root ALL=(ALL) ALL\n".into()),
+            // Not a file sudo reads, though it holds the same line.
+            ("/etc/app/notes", format!("{password}\n")),
+            (path, file.clone()),
+        ]));
+        assert_eq!(
+            locations(&mut held),
+            [
+                at("/etc/app/notes", 1),
+                at(path, 4),
+                at(path, 6),
+                at(path, 6)
+            ]
+        );
+    }
+
+    let mut not_held = rules(InspectionSnapshot::new());
+    assert_eq!(locations(&mut not_held), vec![at(SUDO_RULES, None); 3]);
+    let review = render_secrets_review(&not_held);
+    assert!(review.contains(&format!("## `{SUDO_RULES}`")), "{review}");
+    assert!(review.contains("| -- | `password` |"), "{review}");
+    assert!(!review.contains("| 1 |"), "{review}");
+}
+
+/// A timer's command is in a service file and its description in the timer
+/// file: each finding names that file, with the line when the
+/// configuration section holds it.
+#[test]
+fn a_timer_finding_names_the_unit_file_the_value_is_in() {
+    let command = format!("/usr/bin/sync --password {SECRET}");
+    let description = format!("sync with password={SECRET}");
+    let service =
+        format!("[Unit]\nDescription=x\n\n[Service]\nType=oneshot\nExecStart={command}\n");
+    let timer = |name: &str, path: &str, description: &str| {
+        let mut snapshot = InspectionSnapshot::new();
+        snapshot.scheduled_tasks = Some(ScheduledTaskSection {
+            systemd_timers: vec![SystemdTimer {
+                name: name.into(),
+                path: path.into(),
+                exec_start: command.clone(),
+                description: description.into(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        });
+        snapshot
+    };
+    let etc = "etc/systemd/system";
+    let vendor = "usr/lib/systemd/system";
+    let file = |dir: &str, name: &str| format!("/{dir}/{name}");
+    type Files = Vec<(String, String)>;
+    let cases: Vec<(&str, InspectionSnapshot, Files, Vec<_>)> = vec![
+        (
+            "a local timer, both files held",
+            timer("b5-job", &format!("{etc}/b5-job.timer"), &description),
+            vec![
+                (file(etc, "b5-job.service"), service.clone()),
+                (
+                    file(etc, "b5-job.timer"),
+                    format!("[Unit]\nDescription={description}\n"),
+                ),
+            ],
+            vec![
+                at("/etc/systemd/system/b5-job.service", 6),
+                at("/etc/systemd/system/b5-job.timer", 2),
+            ],
+        ),
+        (
+            "a vendor timer, no file held",
+            timer("v", &format!("{vendor}/v.timer"), &description),
+            vec![],
+            vec![
+                at("usr/lib/systemd/system/v.service", None),
+                at("usr/lib/systemd/system/v.timer", None),
+            ],
+        ),
+        (
+            "an instance run by its template's service",
+            timer("s@a", &format!("{etc}/s@.timer"), ""),
+            vec![(file(etc, "s@.service"), service.clone())],
+            vec![at("/etc/systemd/system/s@.service", 6)],
+        ),
+        (
+            "an instance whose service the snapshot does not name",
+            timer("s@a", &format!("{vendor}/s@.timer"), ""),
+            vec![],
+            vec![at("timer:s@a", None)],
+        ),
+    ];
+    for (what, mut snapshot, files, want) in cases {
+        let files: Vec<(&str, String)> = files
+            .iter()
+            .map(|(path, content)| (path.as_str(), content.clone()))
+            .collect();
+        snapshot.config = with_files(&files).config;
+        assert_eq!(locations(&mut snapshot), want, "{what}");
+    }
+}
+
+/// Text the snapshot keeps out of its file has no line to name.
+#[test]
+fn a_finding_in_part_of_a_file_names_no_line() {
+    let url = format!("https://u:{SECRET}@h.example/");
+    let mut snapshot = InspectionSnapshot::new();
+    snapshot.storage = Some(StorageSection {
+        fstab_entries: vec![FstabEntry {
+            device: url.clone(),
+            mount_point: "/srv/dav".into(),
+            ..Default::default()
+        }],
+        ..Default::default()
+    });
+    snapshot.network = Some(NetworkSection {
+        proxy: vec![ProxyEntry {
+            source: "/etc/environment".into(),
+            line: format!("https_proxy={url}"),
+        }],
+        hosts_additions: vec![format!("10.0.0.9 h # {url}")],
+        ..Default::default()
+    });
+    snapshot.scheduled_tasks = Some(ScheduledTaskSection {
+        at_jobs: vec![AtJob {
+            file: "var/spool/at/a0001".into(),
+            command: format!("sync --password {SECRET}"),
+            ..Default::default()
+        }],
+        ..Default::default()
+    });
+    snapshot.users_groups = Some(UserGroupSection {
+        shadow_entries: vec![format!(
+            "b5:$6$c2FsdA${SECRET}Zq9mkTW1yZ0ab:19000:0:99999:7:::"
+        )],
+        ..Default::default()
+    });
+    let mut found = locations(&mut snapshot);
+    found.dedup();
+    assert_eq!(
+        found,
+        [
+            "/etc/environment",
+            "/etc/fstab",
+            "/etc/hosts",
+            "/etc/shadow",
+            "var/spool/at/a0001"
+        ]
+        .map(|path| at(path, None))
+    );
+}
+
+/// The `.repo` scrubber takes the line break out of a credential that goes
+/// on over an indented line, so the lines after it are no longer the
+/// file's and none is named.
+#[test]
+fn a_repo_credential_over_two_lines_leaves_no_line_to_name() {
+    const REPO: &str = "/etc/yum.repos.d/a.repo";
+    for (gap, line) in [("", Some(3)), ("\n  ", None)] {
+        let mut snapshot = InspectionSnapshot::new();
+        snapshot.rpm = Some(RpmSection {
+            repo_files: vec![RepoFile {
+                path: REPO.into(),
+                content: format!(
+                    "[a]\nbaseurl=https://u:pa{gap}{SECRET}@h.example/\npassword={SECRET}\n"
+                ),
+                ..Default::default()
+            }],
+            ..Default::default()
+        });
+        redact(&mut snapshot, &RedactOptions::default());
+        let password: Vec<_> = snapshot
+            .redactions
+            .iter()
+            .filter(|f| f.pattern == "password")
+            .map(|f| f.line)
+            .collect();
+        assert_eq!(password, [line], "{gap:?}");
+    }
+}

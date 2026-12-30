@@ -606,7 +606,7 @@ fn parse_sudoers(
 ) {
     // Main sudoers file.
     if let Ok(text) = exec.read_file(Path::new("/etc/sudoers")) {
-        extract_sudoers_rules(&text, section, hints);
+        extract_sudoers_rules(&text, "/etc/sudoers", section, hints);
     }
 
     // Drop-in directory.
@@ -620,15 +620,16 @@ fn parse_sudoers(
         }
         let path = format!("/etc/sudoers.d/{entry_name}");
         if let Ok(text) = exec.read_file(Path::new(&path)) {
-            extract_sudoers_rules(&text, section, hints);
+            extract_sudoers_rules(&text, &path, section, hints);
         }
     }
 }
 
-/// Parses sudoers content for non-comment, non-Defaults rules.
+/// Parses the sudoers file at `path` for non-comment, non-Defaults rules.
 /// Includes `#includedir` and `@includedir` directives.
 fn extract_sudoers_rules(
     text: &str,
+    path: &str,
     section: &mut UserGroupSection,
     hints: &mut Vec<RedactionHint>,
 ) {
@@ -659,7 +660,7 @@ fn extract_sudoers_rules(
                     continue;
                 }
                 hints.push(RedactionHint {
-                    path: "sudoers".to_string(),
+                    path: path.to_string(),
                     reason: format!("sudoers rule matches secret pattern '{pattern}'"),
                     confidence: None,
                 });
@@ -1582,10 +1583,13 @@ nobody:x:65534:
 
     #[test]
     fn sudoers_redaction_hint_for_password() {
-        let exec = MockExecutor::new().with_file(
-            "/etc/sudoers",
-            "deploy ALL=(ALL) /usr/bin/env DB_PASSWORD=secret /opt/deploy.sh\n",
-        );
+        let exec = MockExecutor::new()
+            .with_file("/etc/sudoers", "root ALL=(ALL) ALL\n")
+            .with_dir("/etc/sudoers.d", vec!["deploy"])
+            .with_file(
+                "/etc/sudoers.d/deploy",
+                "deploy ALL=(ALL) /usr/bin/env DB_PASSWORD=secret /opt/deploy.sh\n",
+            );
 
         let mut section = UserGroupSection::default();
         let mut hints = Vec::new();
@@ -1596,6 +1600,7 @@ nobody:x:65534:
             "PASSWORD in sudoers should produce a RedactionHint"
         );
         assert!(hints[0].reason.contains("PASSWORD"));
+        assert_eq!(hints[0].path, "/etc/sudoers.d/deploy");
     }
 
     #[test]

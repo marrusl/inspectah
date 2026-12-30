@@ -2135,6 +2135,11 @@ const SUDOERS_DIR: &str = "/etc/sudoers.d/";
 const SUDO_PASSWD_TAG: &str = "PASSWD";
 const SUDO_ROOTPW: &str = "rootpw";
 
+/// Whether `path`, a host path with its leading `/`, is a sudoers file.
+pub(crate) fn is_sudoers_file(path: &str) -> bool {
+    path == SUDOERS_PATH || path.starts_with(SUDOERS_DIR)
+}
+
 /// Whether the match `whole` in the sudoers file at `path`, or in rpm's
 /// copy of one, is sudo's own word and no credential key: the
 /// [`SUDO_PASSWD_TAG`] of a rule, which a command follows, or
@@ -2142,7 +2147,7 @@ const SUDO_ROOTPW: &str = "rootpw";
 /// `PASSWD=`, `DB_PASSWD:` and a lower-case `passwd:` are no tag.
 pub(crate) fn is_sudoers_word(content: &str, whole: Range<usize>, path: &str) -> bool {
     let path = rpm_backup_base(path).unwrap_or(path);
-    if path != SUDOERS_PATH && !path.starts_with(SUDOERS_DIR) {
+    if !is_sudoers_file(path) {
         return false;
     }
     let blanks = [' ', '\t'];

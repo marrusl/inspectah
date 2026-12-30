@@ -447,6 +447,20 @@ the secret's line too, counted as newlines before the secret plus one
 partial line and put every match not at column 0 one line low
 (`test_finding_line_is_the_secret_line`).
 
+**A finding names a line only when it is the host file's.** The snapshot
+keeps some text apart from its file: a sudo rule, a timer's command, an
+fstab field, an environment line. A line counted in such a text is line 1
+of nothing, and `secrets-review.md` sent people to it. So each pass takes a
+`Source`, not a path: `File` when the text is the whole file at the path,
+`Line` when it is one known line of it, and `Extract` for anything else,
+which gets no line. A scrubber that drops a line break makes the rest an
+extract too (`Source::rewritten`). Name the file the value is in: a
+timer's `ExecStart=` is in the service, and a sudo rule can be in any file
+of `/etc/sudoers.d`. `config_line` finds such a line in the configuration
+section, before the config pass changes the text. When nothing says which
+file it was, use a label that says where to look, never the likeliest
+file.
+
 A boundary after a secret is checked, not matched. The `regex` crate has
 no lookahead, and a trailing `(?:[^A-Z0-9]|$)` consumed the separator the
 next AWS key's match needed, so of two keys one character apart only the

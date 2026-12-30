@@ -8,7 +8,7 @@ use inspectah_core::types::redaction::{
     Confidence, DetectionMethod, FindingKind, RedactionFinding, RedactionHint, RedactionKind,
     RedactionState,
 };
-use inspectah_core::types::scheduled::Crontab;
+use inspectah_core::types::scheduled::{Crontab, SystemdTimer};
 use inspectah_core::types::selinux::FcontextRule;
 use inspectah_core::types::sysctl::{SysctlFileBody, SysctlSection};
 use regex::{Captures, Regex};
@@ -20,8 +20,8 @@ use std::sync::LazyLock;
 use crate::redaction::patterns::{
     GENERIC_CREDENTIAL_PATTERN, PATTERNS, Reach, SCHEME_SEPARATOR, SCHEME_SEPARATOR_RE,
     SECRET_GROUP, SUDOERS_PATH, SecretPattern, account_hash_finding, account_row_hash,
-    is_credential_name, is_crontab, is_nss_passwd_key, is_quadlet_secret_name, is_sudoers_word,
-    scan_shadow, value_runs_to_line_end,
+    is_credential_name, is_crontab, is_nss_passwd_key, is_quadlet_secret_name, is_sudoers_file,
+    is_sudoers_word, scan_shadow, value_runs_to_line_end,
 };
 use crate::redaction::references::credential_part;
 use crate::render::language_packages::scrub_manifest_auth;
@@ -2085,14 +2085,207 @@ fn is_shadow_path(path: &str) -> bool {
     path == SHADOW_PATH
 }
 
-/// Scan content for secrets. Returns findings for all detected patterns.
-pub fn scan_content(content: &str, path: &str) -> Vec<RedactionFinding> {
-    let mut findings = Vec::new();
+/// Where a text that redaction reads comes from. It decides which line its
+/// findings name: `secrets-review.md` sends a person to that line, so a
+/// line counted in anything but the whole file must not be one.
+#[derive(Debug, Clone, Copy)]
+enum Source<'a> {
+    /// The whole text of the file at this path, line for line.
+    File(&'a str),
+    /// The line with this number of the file at this path.
+    Line(&'a str, usize),
+    /// Any other part of the file at this path, or text that is in no file,
+    /// under a label.
+    Extract(&'a str),
+}
 
-    // Shadow-specific logic for /etc/shadow paths
-    if is_shadow_path(path) {
-        findings.extend(scan_shadow(content, path));
+impl<'a> Source<'a> {
+    /// The file at `path` as a scrubber rewrote it from `before` to `after`:
+    /// still whole while no line break went.
+    fn rewritten(path: &'a str, before: &str, after: &str) -> Self {
+        if before.matches('\n').count() == after.matches('\n').count() {
+            Self::File(path)
+        } else {
+            Self::Extract(path)
+        }
     }
+
+    fn path(self) -> &'a str {
+        match self {
+            Self::File(path) | Self::Line(path, _) | Self::Extract(path) => path,
+        }
+    }
+
+    /// The line of the file that line `number` of this text is, when known.
+    fn line(self, number: usize) -> Option<i32> {
+        match self {
+            Self::File(_) => i32::try_from(number).ok(),
+            Self::Line(_, line) => i32::try_from(line).ok(),
+            Self::Extract(_) => None,
+        }
+    }
+
+    /// [`scan_shadow`]'s findings when this is the shadow pass's text.
+    fn shadow_findings(self, content: &str) -> Vec<RedactionFinding> {
+        if !is_shadow_path(self.path()) {
+            return Vec::new();
+        }
+        let mut findings = scan_shadow(content, self.path());
+        for finding in &mut findings {
+            let number = finding.line.and_then(|n| usize::try_from(n).ok());
+            finding.line = number.and_then(|n| self.line(n));
+        }
+        findings
+    }
+}
+
+/// Where a text the snapshot keeps apart from its file was read from.
+struct Origin {
+    /// The file, or a label when the snapshot does not say which.
+    path: String,
+    /// The line, when the configuration section holds the file.
+    line: Option<usize>,
+}
+
+impl Origin {
+    fn source(&self) -> Source<'_> {
+        match self.line {
+            Some(line) => Source::Line(&self.path, line),
+            None => Source::Extract(&self.path),
+        }
+    }
+}
+
+/// The first line `is_line` accepts in the configuration files whose path,
+/// with its leading `/`, `is_file` accepts. Ask before the config pass
+/// changes their text.
+fn config_line(
+    snapshot: &InspectionSnapshot,
+    is_file: impl Fn(&str) -> bool,
+    is_line: impl Fn(&str) -> bool,
+) -> Option<Origin> {
+    let files = &snapshot.config.as_ref()?.files;
+    files
+        .iter()
+        .filter(|file| is_file(&format!("/{}", file.path.trim_start_matches('/'))))
+        .find_map(|file| {
+            let line = file.content.lines().position(&is_line)? + 1;
+            Some(Origin {
+                path: file.path.clone(),
+                line: Some(line),
+            })
+        })
+}
+
+/// Where a finding in a sudo rule says to look when no configuration file
+/// holds the rule: the users section keeps rules without their file.
+const SUDO_RULES: &str = "sudo rules: /etc/sudoers and /etc/sudoers.d";
+
+/// Where each of the users section's sudo rules is from, in their order.
+/// A rule is one line of its file, trimmed.
+fn sudo_rule_origins(snapshot: &InspectionSnapshot) -> Vec<Origin> {
+    let rules = snapshot.users_groups.iter().flat_map(|u| &u.sudoers_rules);
+    rules
+        .map(|rule| {
+            config_line(snapshot, is_sudoers_file, |line| line.trim() == rule).unwrap_or(Origin {
+                path: SUDO_RULES.into(),
+                line: None,
+            })
+        })
+        .collect()
+}
+
+/// The path findings in the timer's own file carry.
+fn timer_file(timer: &SystemdTimer) -> String {
+    if timer.path.is_empty() {
+        format!("timer:{}", timer.name)
+    } else {
+        timer.path.clone()
+    }
+}
+
+/// Where the value of `key` in the unit file at `path` is from.
+fn unit_setting_origin(
+    snapshot: &InspectionSnapshot,
+    path: &str,
+    key: &str,
+    value: &str,
+) -> Option<Origin> {
+    let path = format!("/{}", path.trim_start_matches('/'));
+    config_line(
+        snapshot,
+        |file| file == path,
+        |line| {
+            line.trim()
+                .strip_prefix(key)
+                .and_then(|rest| rest.strip_prefix('='))
+                .is_some_and(|read| read.trim() == value)
+        },
+    )
+}
+
+/// Where a timer's description and command are from. The command is from a
+/// service file beside the timer's: the one of the timer's name or, for an
+/// instance, perhaps its template's. When the snapshot does not say which,
+/// the origin is a label.
+fn timer_origins(snapshot: &InspectionSnapshot, timer: &SystemdTimer) -> (Origin, Origin) {
+    let file = timer_file(timer);
+    let description = unit_setting_origin(snapshot, &file, "Description", &timer.description)
+        .unwrap_or(Origin {
+            path: file,
+            line: None,
+        });
+    let label = || Origin {
+        path: format!("timer:{}", timer.name),
+        line: None,
+    };
+    let Some((dir, stem)) = timer
+        .path
+        .strip_suffix(".timer")
+        .and_then(|path| path.rsplit_once('/'))
+    else {
+        return (description, label());
+    };
+    let service = |name: &str| format!("{dir}/{name}.service");
+    let command = [service(&timer.name), service(stem)]
+        .iter()
+        .find_map(|path| unit_setting_origin(snapshot, path, "ExecStart", &timer.exec_start))
+        .unwrap_or_else(|| {
+            if stem == timer.name {
+                Origin {
+                    path: service(stem),
+                    line: None,
+                }
+            } else {
+                label()
+            }
+        });
+    (description, command)
+}
+
+/// The findings of a text from `origin`, without those `recorded` has
+/// from the configuration file the text is a line of.
+fn not_yet_recorded(
+    found: Vec<RedactionFinding>,
+    origin: &Origin,
+    recorded: &[RedactionFinding],
+) -> Vec<RedactionFinding> {
+    found
+        .into_iter()
+        .filter(|finding| origin.line.is_none() || !recorded.contains(finding))
+        .collect()
+}
+
+/// Scan the whole text of the file at `path` for secrets. Returns findings
+/// for all detected patterns.
+pub fn scan_content(content: &str, path: &str) -> Vec<RedactionFinding> {
+    scan_text(content, Source::File(path))
+}
+
+/// [`scan_content`] for a text from `source`.
+fn scan_text(content: &str, source: Source<'_>) -> Vec<RedactionFinding> {
+    let path = source.path();
+    let mut findings = source.shadow_findings(content);
 
     // Generic pattern matching: collect from all patterns, then dedup
     // overlaps. The kernel command line also finds credentials by name,
@@ -2103,7 +2296,7 @@ pub fn scan_content(content: &str, path: &str) -> Vec<RedactionFinding> {
         content_matches(content, Some(path), |_| true)
     };
     for (pat_idx, em) in all_matches {
-        findings.push(pattern_finding(&PATTERNS[pat_idx], em.line_num, path));
+        findings.push(pattern_finding(&PATTERNS[pat_idx], em.line_num, source));
     }
 
     findings
@@ -2237,10 +2430,10 @@ fn extract_hint_keyword(reason: &str) -> Option<String> {
 /// [`scan_content`] reports them; its hashes are replaced by that pass.
 fn scan_and_redact_field(
     content: &mut String,
-    source_path: &str,
+    source: Source<'_>,
     registry: &mut CounterRegistry,
 ) -> Vec<RedactionFinding> {
-    scan_and_redact_scrubbed_field(content, source_path, registry, &[])
+    scan_and_redact_scrubbed_field(content, source, registry, &[])
 }
 
 /// [`scan_and_redact_field`] over a field a dedicated scrubber has
@@ -2249,22 +2442,13 @@ fn scan_and_redact_field(
 /// skips ([`url_credential_edits`]).
 fn scan_and_redact_scrubbed_field(
     content: &mut String,
-    source_path: &str,
+    source: Source<'_>,
     registry: &mut CounterRegistry,
     written: &[Range<usize>],
 ) -> Vec<RedactionFinding> {
-    let mut findings = if is_shadow_path(source_path) {
-        scan_shadow(content, source_path)
-    } else {
-        Vec::new()
-    };
-    let (url_edits, unedited) = url_credential_edits(content, source_path, written);
-    let mut edits = pattern_edits(
-        content,
-        source_path,
-        registry,
-        &user_name_ranges(&url_edits),
-    );
+    let mut findings = source.shadow_findings(content);
+    let (url_edits, unedited) = url_credential_edits(content, source, written);
+    let mut edits = pattern_edits(content, source, registry, &user_name_ranges(&url_edits));
     findings.extend(unedited);
     edits.extend(url_edits);
     if !edits.is_empty() {
@@ -2282,25 +2466,25 @@ fn scan_and_redact_scrubbed_field(
 /// ([`within_user_name`]).
 fn pattern_edits(
     content: &str,
-    source_path: &str,
+    source: Source<'_>,
     registry: &mut CounterRegistry,
     user_names: &[Range<usize>],
 ) -> Vec<PayloadEdit> {
-    pattern_edits_of(content, source_path, registry, user_names, |_| true)
+    pattern_edits_of(content, source, registry, user_names, |_| true)
 }
 
 /// [`pattern_edits`] over the patterns `select` keeps, each keeping its
 /// index in `PATTERNS` so overlaps resolve as they do over all of them.
 fn pattern_edits_of(
     content: &str,
-    source_path: &str,
+    source: Source<'_>,
     registry: &mut CounterRegistry,
     user_names: &[Range<usize>],
     select: fn(&SecretPattern) -> bool,
 ) -> Vec<PayloadEdit> {
     // Each call is one stored text, numbered afresh.
     let registry = registry.begin_text();
-    let mut all_matches = content_matches(content, Some(source_path), select);
+    let mut all_matches = content_matches(content, Some(source.path()), select);
     all_matches.retain(|(_, em)| !within_user_name(em, user_names));
     all_matches.sort_by_key(|item| std::cmp::Reverse(item.1.start));
     all_matches
@@ -2312,7 +2496,7 @@ fn pattern_edits_of(
                 range: em.start..em.end,
                 text: build_replacement(&em, content, registry, &kind_label),
                 token: true,
-                findings: vec![pattern_finding(pat, em.line_num, source_path)],
+                findings: vec![pattern_finding(pat, em.line_num, source)],
             }
         })
         .collect()
@@ -2424,8 +2608,9 @@ fn redact_snapshot_text(
     path: &str,
     registry: &mut CounterRegistry,
 ) -> Vec<RedactionFinding> {
-    let (url_edits, mut findings) = url_credential_edits(content, path, &[]);
-    let mut edits = pattern_edits(content, path, registry, &user_name_ranges(&url_edits));
+    let source = Source::File(path);
+    let (url_edits, mut findings) = url_credential_edits(content, source, &[]);
+    let mut edits = pattern_edits(content, source, registry, &user_name_ranges(&url_edits));
     edits.extend(url_edits);
     let mut compose_scrubbed = false;
     if kind == SnapshotText::ComposeFile {
@@ -2660,16 +2845,16 @@ fn payload_matches(content: &str, path: &str) -> Vec<(usize, EligibleMatch)> {
     all
 }
 
-/// The finding for a pattern match at `path`, as [`scan_content`]
-/// records one.
-fn pattern_finding(pat: &SecretPattern, line_num: usize, path: &str) -> RedactionFinding {
+/// The finding for a pattern match on line `line_num` of a text from
+/// `source`, as [`scan_content`] records one.
+fn pattern_finding(pat: &SecretPattern, line_num: usize, source: Source<'_>) -> RedactionFinding {
     RedactionFinding {
-        path: path.to_string(),
+        path: source.path().to_string(),
         source: "pattern".into(),
         kind: RedactionKind::Inline,
         pattern: pat.name(),
         remediation: pat.remediation.to_string(),
-        line: i32::try_from(line_num).ok(),
+        line: source.line(line_num),
         replacement: None,
         detection_method: pat.detection_method.clone(),
         confidence: Some(pat.confidence),
@@ -2787,15 +2972,17 @@ fn line_edit(line: &str, masked: &str) -> (Range<usize>, String) {
 /// (`https://REDACTED_X_1@host`) is the host's, and is masked.
 fn url_credential_edits(
     content: &str,
-    path: &str,
+    source: Source<'_>,
     written: &[Range<usize>],
 ) -> (Vec<PayloadEdit>, Vec<RedactionFinding>) {
     let mut edits = Vec::new();
     let mut unedited = Vec::new();
     let mut offset = 0;
     for (number, line) in content.split_inclusive('\n').enumerate() {
-        let line_number = i32::try_from(number + 1).ok();
-        for CredentialEdit { range, finding } in url_credentials_in_line(line, path, number == 0) {
+        let line_number = source.line(number + 1);
+        for CredentialEdit { range, finding } in
+            url_credentials_in_line(line, source.path(), number == 0)
+        {
             let range = offset + range.start..offset + range.end;
             if written
                 .iter()
@@ -2838,8 +3025,8 @@ fn url_credentials_in_line(line: &str, path: &str, content_start: bool) -> Vec<C
 /// ([`url_credential_edits`]), and return their findings: the URL
 /// maskers alone, with no pattern, for a sudoers rule, which takes it
 /// after the whole pattern pass.
-fn redact_url_credentials(content: &mut String, source_path: &str) -> Vec<RedactionFinding> {
-    let (edits, mut findings) = url_credential_edits(content, source_path, &[]);
+fn redact_url_credentials(content: &mut String, source: Source<'_>) -> Vec<RedactionFinding> {
+    let (edits, mut findings) = url_credential_edits(content, source, &[]);
     if !edits.is_empty() {
         let (text, kept) = apply_payload_edits(content, edits);
         *content = text;
@@ -2848,7 +3035,8 @@ fn redact_url_credentials(content: &mut String, source_path: &str) -> Vec<Redact
     findings
 }
 
-/// The URL pass over one field of host text, in place: mask its URL
+/// The URL pass over one field of host text that is part of `source_path`
+/// and not the whole of it, in place: mask its URL
 /// credentials ([`url_credential_edits`]) and replace its bearer tokens,
 /// what the patterns that read any host text find
 /// ([`Reach::AnyHostText`]), and return their findings. For a field
@@ -2864,7 +3052,8 @@ fn redact_urls_and_tokens(
     source_path: &str,
     registry: &mut CounterRegistry,
 ) -> Vec<RedactionFinding> {
-    redact_urls_and(content, source_path, registry, &[], |pat| {
+    let source = Source::Extract(source_path);
+    redact_urls_and(content, source, registry, &[], |pat| {
         pat.reads_any_host_text()
     })
 }
@@ -2877,11 +3066,11 @@ fn redact_urls_and_tokens(
 /// there can be a dependency's name.
 fn redact_scrubbed_manifest(
     content: &mut String,
-    source_path: &str,
+    source: Source<'_>,
     registry: &mut CounterRegistry,
     written: &[Range<usize>],
 ) -> Vec<RedactionFinding> {
-    redact_urls_and(content, source_path, registry, written, |pat| {
+    redact_urls_and(content, source, registry, written, |pat| {
         pat.reads_any_host_text() || pat.reads_a_flag()
     })
 }
@@ -2890,15 +3079,15 @@ fn redact_scrubbed_manifest(
 /// `written`, and replace what the patterns `select` keeps find.
 fn redact_urls_and(
     content: &mut String,
-    source_path: &str,
+    source: Source<'_>,
     registry: &mut CounterRegistry,
     written: &[Range<usize>],
     select: fn(&SecretPattern) -> bool,
 ) -> Vec<RedactionFinding> {
-    let (url_edits, mut findings) = url_credential_edits(content, source_path, written);
+    let (url_edits, mut findings) = url_credential_edits(content, source, written);
     let mut edits = pattern_edits_of(
         content,
-        source_path,
+        source,
         registry,
         &user_name_ranges(&url_edits),
         select,
@@ -2933,7 +3122,8 @@ pub fn redact_payload(content: &str, path: &str) -> Option<(String, Vec<Redactio
         .file_name()
         .and_then(|n| n.to_str())
         .is_some_and(is_compose_file_name);
-    let (url_edits, mut findings) = url_credential_edits(content, path, &[]);
+    let source = Source::File(path);
+    let (url_edits, mut findings) = url_credential_edits(content, source, &[]);
     let user_names = user_name_ranges(&url_edits);
     let mut matches = payload_matches(content, path);
     matches.retain(|(_, em)| !within_user_name(em, &user_names));
@@ -2949,7 +3139,7 @@ pub fn redact_payload(content: &str, path: &str) -> Option<(String, Vec<Redactio
                 range: em.start..em.end,
                 text: build_replacement(em, content, &mut registry, &kind_label),
                 token: true,
-                findings: vec![pattern_finding(pat, em.line_num, path)],
+                findings: vec![pattern_finding(pat, em.line_num, source)],
             }
         })
         .collect();
@@ -2983,7 +3173,8 @@ pub fn redact_payload(content: &str, path: &str) -> Option<(String, Vec<Redactio
 /// [`PayloadRedaction::LinkTargetCredential`]: inspectah_core::types::nonrpm::PayloadRedaction::LinkTargetCredential
 pub fn screen_link_target(path: &str, target: &str) -> Option<(String, RedactionFinding)> {
     let mut masked = target.to_owned();
-    let findings = scan_and_redact_field(&mut masked, path, &mut CounterRegistry::default());
+    let source = Source::Extract(path);
+    let findings = scan_and_redact_field(&mut masked, source, &mut CounterRegistry::default());
     if masked == target {
         return None;
     }
@@ -3107,7 +3298,11 @@ fn redact_sysctl_section(
         match &mut file.body {
             SysctlFileBody::Mask | SysctlFileBody::Withheld { .. } => {}
             SysctlFileBody::OutsideLink { target } => {
-                findings.extend(scan_and_redact_field(target, &path, registry));
+                findings.extend(scan_and_redact_field(
+                    target,
+                    Source::Extract(&path),
+                    registry,
+                ));
             }
             SysctlFileBody::Read {
                 link_target,
@@ -3115,10 +3310,15 @@ fn redact_sysctl_section(
                 redacted,
             } => {
                 if let Some(target) = link_target {
-                    findings.extend(scan_and_redact_field(target, &path, registry));
+                    findings.extend(scan_and_redact_field(
+                        target,
+                        Source::Extract(&path),
+                        registry,
+                    ));
                 }
                 let before = content.clone();
-                let content_findings = scan_and_redact_field(content, &path, registry);
+                let content_findings =
+                    scan_and_redact_field(content, Source::File(&path), registry);
                 // Sticky: a later pass that changes nothing does not
                 // make the file as read again.
                 *redacted |= *content != before;
@@ -3149,9 +3349,10 @@ fn redact_sysctl_section(
     let mut removed = Vec::new();
     section.runtime.retain(|key, value| {
         let line = format!("{} = {value}", key.as_str());
-        let mut line_findings = scan_content(&line, SYSCTL_RUNTIME_PATH);
+        let source = Source::Extract(SYSCTL_RUNTIME_PATH);
+        let mut line_findings = scan_text(&line, source);
         // A URL credential removes the value too.
-        let (url_edits, already_masked) = url_credential_edits(&line, SYSCTL_RUNTIME_PATH, &[]);
+        let (url_edits, already_masked) = url_credential_edits(&line, source, &[]);
         line_findings.extend(already_masked);
         line_findings.extend(url_edits.into_iter().flat_map(|edit| edit.findings));
         if line_findings.is_empty() {
@@ -3210,10 +3411,19 @@ pub fn redact(snapshot: &mut InspectionSnapshot, _opts: &RedactOptions) {
     // Taken before the config pass scrubs anything: the sysctl pass needs
     // the text as read to know whether a config entry is the same copy.
     let config_originals = config_originals_at_sysctl_paths(snapshot);
+    // Also from the text as read: the files these extracts are lines of.
+    let sudo_rule_origins = sudo_rule_origins(snapshot);
+    let timer_origins: Vec<(Origin, Origin)> = snapshot
+        .scheduled_tasks
+        .iter()
+        .flat_map(|sched| &sched.systemd_timers)
+        .map(|timer| timer_origins(snapshot, timer))
+        .collect();
     // Scan config file contents
     if let Some(ref mut config) = snapshot.config {
         for file in &mut config.files {
             let mut written = Vec::new();
+            let mut source = Source::File(&file.path);
             // A `.repo` file's Configuration row holds the same URLs as
             // its repo inventory entry, and rpm's copy of one
             // (`vendor.repo.rpmsave`) is in its format but in no
@@ -3222,13 +3432,14 @@ pub fn redact(snapshot: &mut InspectionSnapshot, _opts: &RedactOptions) {
             if is_repo_file_path(rpm_backup_base(&file.path).unwrap_or(&file.path))
                 && let Some((scrubbed, at, finding)) = scrub_repo_urls(&file.content, &file.path)
             {
+                source = Source::rewritten(&file.path, &file.content, &scrubbed);
                 file.content = scrubbed;
                 written = at;
                 all_findings.push(finding);
             }
             all_findings.extend(scan_and_redact_scrubbed_field(
                 &mut file.content,
-                &file.path,
+                source,
                 &mut registry,
                 &written,
             ));
@@ -3243,7 +3454,7 @@ pub fn redact(snapshot: &mut InspectionSnapshot, _opts: &RedactOptions) {
             let before = module.cil.clone();
             all_findings.extend(scan_and_redact_field(
                 &mut module.cil,
-                &format!("{SELINUX_MODULE_DIR}/{}.cil", module.name),
+                Source::File(&format!("{SELINUX_MODULE_DIR}/{}.cil", module.name)),
                 &mut registry,
             ));
             module.redacted |= module.cil != before;
@@ -3255,16 +3466,18 @@ pub fn redact(snapshot: &mut InspectionSnapshot, _opts: &RedactOptions) {
         for repo_file in &mut rpm.repo_files {
             let before = repo_file.content.clone();
             let mut written = Vec::new();
+            let mut source = Source::File(&repo_file.path);
             if let Some((scrubbed, at, finding)) =
                 scrub_repo_urls(&repo_file.content, &repo_file.path)
             {
+                source = Source::rewritten(&repo_file.path, &before, &scrubbed);
                 repo_file.content = scrubbed;
                 written = at;
                 all_findings.push(finding);
             }
             all_findings.extend(scan_and_redact_scrubbed_field(
                 &mut repo_file.content,
-                &repo_file.path,
+                source,
                 &mut registry,
                 &written,
             ));
@@ -3277,7 +3490,7 @@ pub fn redact(snapshot: &mut InspectionSnapshot, _opts: &RedactOptions) {
         for gpg_key in &mut rpm.gpg_keys {
             all_findings.extend(scan_and_redact_field(
                 &mut gpg_key.content,
-                &gpg_key.path,
+                Source::File(&gpg_key.path),
                 &mut registry,
             ));
         }
@@ -3287,7 +3500,7 @@ pub fn redact(snapshot: &mut InspectionSnapshot, _opts: &RedactOptions) {
         if let Some(output) = rpm.versionlock_command_output.as_mut() {
             all_findings.extend(scan_and_redact_field(
                 output,
-                VERSIONLOCK_OUTPUT_PATH,
+                Source::Extract(VERSIONLOCK_OUTPUT_PATH),
                 &mut registry,
             ));
         }
@@ -3302,7 +3515,7 @@ pub fn redact(snapshot: &mut InspectionSnapshot, _opts: &RedactOptions) {
         for drop_in in &mut services.drop_ins {
             all_findings.extend(scan_and_redact_field(
                 &mut drop_in.content,
-                &drop_in.path,
+                Source::File(&drop_in.path),
                 &mut registry,
             ));
         }
@@ -3414,7 +3627,7 @@ pub fn redact(snapshot: &mut InspectionSnapshot, _opts: &RedactOptions) {
         for zone in &mut network.firewall_zones {
             all_findings.extend(scan_and_redact_field(
                 &mut zone.content,
-                &zone.path,
+                Source::File(&zone.path),
                 &mut registry,
             ));
             for rule in &mut zone.rich_rules {
@@ -3443,7 +3656,7 @@ pub fn redact(snapshot: &mut InspectionSnapshot, _opts: &RedactOptions) {
             for env_entry in &mut container.env {
                 all_findings.extend(scan_and_redact_field(
                     env_entry,
-                    &source_path,
+                    Source::Extract(&source_path),
                     &mut CounterRegistry::default(),
                 ));
             }
@@ -3466,7 +3679,7 @@ pub fn redact(snapshot: &mut InspectionSnapshot, _opts: &RedactOptions) {
             };
             all_findings.extend(scan_and_redact_field(
                 &mut unit.content,
-                &source_path,
+                Source::File(&source_path),
                 &mut registry,
             ));
         }
@@ -3505,7 +3718,11 @@ pub fn redact(snapshot: &mut InspectionSnapshot, _opts: &RedactOptions) {
         for job in &mut sched.cron_jobs {
             let path = job.host_path();
             if let Some(Crontab::Text(text)) = &mut job.crontab {
-                all_findings.extend(scan_and_redact_field(text, &path, &mut registry));
+                all_findings.extend(scan_and_redact_field(
+                    text,
+                    Source::File(&path),
+                    &mut registry,
+                ));
             }
         }
 
@@ -3513,42 +3730,23 @@ pub fn redact(snapshot: &mut InspectionSnapshot, _opts: &RedactOptions) {
         for at_job in &mut sched.at_jobs {
             all_findings.extend(scan_and_redact_field(
                 &mut at_job.command,
-                &at_job.file,
+                Source::Extract(&at_job.file),
                 &mut registry,
             ));
         }
 
-        // SystemdTimer.exec_start fields
-        for timer in &mut sched.systemd_timers {
-            let source_path = if timer.path.is_empty() {
-                format!("timer:{}", timer.name)
-            } else {
-                timer.path.clone()
-            };
-            all_findings.extend(scan_and_redact_field(
-                &mut timer.exec_start,
-                &source_path,
-                &mut registry,
-            ));
-
-            // SystemdTimer.description — the unit's `Description=`,
-            // parsed out into its own field. Classified exempt as
-            // "prose, not a value" and measured otherwise: a `.timer`
-            // has no ExecStart= or Environment=, so `Description=` is
-            // the one line in it that carries free host-authored text,
-            // and it reaches both the snapshot JSON and the rendered
-            // audit report as a table cell.
-            if !timer.description.is_empty() {
-                let desc_path = if timer.path.is_empty() {
-                    format!("timer:{}", timer.name)
-                } else {
-                    timer.path.clone()
-                };
-                all_findings.extend(scan_and_redact_field(
-                    &mut timer.description,
-                    &desc_path,
-                    &mut registry,
-                ));
+        // A timer's command and description, each one line of a unit file.
+        // A `.timer` has no ExecStart= or Environment=, so `Description=`
+        // is the line in it that carries free text, and it reaches the
+        // snapshot JSON and the audit report's table.
+        for (timer, (description, command)) in sched.systemd_timers.iter_mut().zip(&timer_origins) {
+            for (text, origin) in [
+                (&mut timer.exec_start, command),
+                (&mut timer.description, description),
+            ] {
+                let found = scan_and_redact_field(text, origin.source(), &mut registry);
+                let found = not_yet_recorded(found, origin, &all_findings);
+                all_findings.extend(found);
             }
         }
     }
@@ -3641,6 +3839,7 @@ pub fn redact(snapshot: &mut InspectionSnapshot, _opts: &RedactOptions) {
                     });
                 }
 
+                let source = Source::rewritten(&manifest_path, content, &outcome.content);
                 *content = outcome.content;
                 // Every other URL in the manifest: the scrubbers above
                 // read their keys only, and a direct dependency
@@ -3652,7 +3851,7 @@ pub fn redact(snapshot: &mut InspectionSnapshot, _opts: &RedactOptions) {
                 // place too.
                 all_findings.extend(redact_scrubbed_manifest(
                     content,
-                    &manifest_path,
+                    source,
                     &mut registry,
                     &outcome.written,
                 ));
@@ -3673,7 +3872,7 @@ pub fn redact(snapshot: &mut InspectionSnapshot, _opts: &RedactOptions) {
             if !item.content.is_empty() {
                 all_findings.extend(scan_and_redact_field(
                     &mut item.content,
-                    &item.path,
+                    Source::File(&item.path),
                     &mut registry,
                 ));
             }
@@ -3691,7 +3890,7 @@ pub fn redact(snapshot: &mut InspectionSnapshot, _opts: &RedactOptions) {
                     all_findings.extend(findings);
                 }
                 // Also run generic pattern scan for other secret patterns
-                let findings = scan_content(&item.git_remote, &item.path);
+                let findings = scan_text(&item.git_remote, Source::Extract(&item.path));
                 if !findings.is_empty() {
                     let mut content = item.git_remote.clone();
                     let mut all_matches = content_matches(&content, Some(&item.path), |_| true);
@@ -3716,17 +3915,25 @@ pub fn redact(snapshot: &mut InspectionSnapshot, _opts: &RedactOptions) {
     // whole rule first and the body only when that changed nothing lost
     // a password beside a GitHub token, which is found on comment lines.
     if let Some(ref mut users) = snapshot.users_groups {
-        for rule in &mut users.sudoers_rules {
+        for (rule, origin) in users.sudoers_rules.iter_mut().zip(&sudo_rule_origins) {
+            // Scanned as sudoers text, whose rules apply wherever it is from.
+            let source = Source::Extract(SUDOERS_PATH);
+            let mut found = Vec::new();
             let prefix_len = rule
                 .strip_prefix('#')
                 .map_or(0, |body| rule.len() - body.trim_start().len());
             let (prefix, body) = rule.split_at(prefix_len);
             if let Cow::Owned(new_body) = redact_text(body, Some(SUDOERS_PATH)) {
-                all_findings.extend(scan_content(body, SUDOERS_PATH));
+                found.extend(scan_text(body, source));
                 *rule = format!("{prefix}{new_body}");
             }
             // A command in a rule can take a URL with a credential.
-            all_findings.extend(redact_url_credentials(rule, SUDOERS_PATH));
+            found.extend(redact_url_credentials(rule, source));
+            for finding in &mut found {
+                finding.path = origin.path.clone();
+                finding.line = origin.source().line(1);
+            }
+            all_findings.extend(not_yet_recorded(found, origin, &all_findings));
         }
     }
 
@@ -3741,7 +3948,7 @@ pub fn redact(snapshot: &mut InspectionSnapshot, _opts: &RedactOptions) {
                 FcontextRule::Unparsed { raw, .. } => {
                     all_findings.extend(scan_and_redact_field(
                         raw,
-                        SELINUX_FCONTEXT_PATH,
+                        Source::Extract(SELINUX_FCONTEXT_PATH),
                         &mut registry,
                     ));
                 }
@@ -3782,7 +3989,7 @@ pub fn redact(snapshot: &mut InspectionSnapshot, _opts: &RedactOptions) {
             .shadow_entries
             .iter()
             .enumerate()
-            .map(|(i, entry)| (i, scan_content(entry, SHADOW_PATH)))
+            .map(|(i, entry)| (i, scan_text(entry, Source::Extract(SHADOW_PATH))))
             .filter(|(_, findings)| !findings.is_empty())
             .collect();
 
@@ -3904,13 +4111,8 @@ pub fn redact(snapshot: &mut InspectionSnapshot, _opts: &RedactOptions) {
         // command is kept, so a hint at the path is resolved only when its
         // keyword survives in neither.
         for timer in &sched.systemd_timers {
-            let source_path = if timer.path.is_empty() {
-                format!("timer:{}", timer.name)
-            } else {
-                timer.path.clone()
-            };
             post_redaction_content
-                .entry(source_path)
+                .entry(timer_file(timer))
                 .and_modify(|content| {
                     content.push('\n');
                     content.push_str(&timer.exec_start);
@@ -7470,7 +7672,7 @@ subid:      sss {include if "with-subid"}
             "clean line\n\
              M=https://a:pw1@h1 https://{token}@h2 https://b:pw2@h3 https://a:pw1@h1\n"
         );
-        let (edits, unedited) = url_credential_edits(&content, "/opt/app/.env", &[]);
+        let (edits, unedited) = url_credential_edits(&content, Source::File("/opt/app/.env"), &[]);
         assert!(unedited.is_empty());
         assert_eq!(edits.len(), 7);
         let sources: Vec<&str> = edits
@@ -7499,7 +7701,7 @@ subid:      sss {include if "with-subid"}
         let content = format!(
             "M=https://a:p@tail1@h1/x@y https://{token}@tail2@h2 https://b:q@r@tail3@h3?u=v@w\n"
         );
-        let (edits, unedited) = url_credential_edits(&content, "/opt/app/.env", &[]);
+        let (edits, unedited) = url_credential_edits(&content, Source::File("/opt/app/.env"), &[]);
         assert!(unedited.is_empty());
         assert_eq!(edits.len(), 5);
         let (out, findings) = apply_payload_edits(&content, edits);
@@ -8738,7 +8940,8 @@ subid:      sss {include if "with-subid"}
                     .collect()
             };
             let mut field = content.clone();
-            let findings = scan_and_redact_field(&mut field, PATH, &mut Default::default());
+            let findings =
+                scan_and_redact_field(&mut field, Source::File(PATH), &mut Default::default());
             assert_eq!(kinds_of(&findings), kinds, "{what}");
             assert_eq!(kinds_of(&scan_content(&content, PATH)), kinds, "{what}");
             for got in [field, redact_string(&content).into_owned()] {

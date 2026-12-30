@@ -122,6 +122,7 @@ impl Inspector for ScheduledTasksInspector {
             &mut section,
             "etc/systemd/system",
             "local",
+            &mut hints,
             &mut degraded_reasons,
         );
         scan_systemd_timers(
@@ -129,6 +130,7 @@ impl Inspector for ScheduledTasksInspector {
             &mut section,
             "usr/lib/systemd/system",
             "vendor",
+            &mut hints,
             &mut degraded_reasons,
         );
         // A local timer file the listing left out loads over the vendor
@@ -143,15 +145,10 @@ impl Inspector for ScheduledTasksInspector {
                 timer.trigger = TimerTrigger::Unresolved;
             }
         }
-        scan_instance_timers(exec, &mut section, &mut degraded_reasons);
+        scan_instance_timers(exec, &mut section, &mut hints, &mut degraded_reasons);
 
         // --- At jobs ---
         scan_at_jobs(exec, &mut section, &mut hints, &mut degraded_reasons);
-
-        // Emit redaction hints for timer ExecStart fields
-        for timer in &section.systemd_timers {
-            check_command_redaction(&timer.exec_start, &timer.path, &mut hints);
-        }
 
         // Emit metric for progress rendering
         progress.emit(inspectah_core::types::progress::ProgressEvent::Metric {
@@ -458,6 +455,7 @@ fn scan_systemd_timers(
     section: &mut ScheduledTaskSection,
     base_dir: &str,
     source_label: &str,
+    hints: &mut Vec<RedactionHint>,
     degraded_reasons: &mut Vec<String>,
 ) -> bool {
     let dir_path = format!("/{base_dir}");
@@ -498,6 +496,7 @@ fn scan_systemd_timers(
             String::new()
         };
         let exec_start = parse_unit_field(&service_text, "ExecStart");
+        check_command_redaction(&exec_start, &service_path, hints);
         let (trigger, trigger_drop_ins) = timer_trigger(exec, name, &timer_text);
 
         section.systemd_timers.push(SystemdTimer {
@@ -549,6 +548,7 @@ const SERVICE_SUFFIX: &str = ".service";
 fn scan_instance_timers(
     exec: &dyn Executor,
     section: &mut ScheduledTaskSection,
+    hints: &mut Vec<RedactionHint>,
     degraded_reasons: &mut Vec<String>,
 ) {
     let (host_links, _failures) = read_host_links(exec);
@@ -573,17 +573,23 @@ fn scan_instance_timers(
                 Ok(text) if !text.is_empty() => text,
                 _ => continue,
             };
-            let service_text = [format!("{name}{SERVICE_SUFFIX}"), template_service.clone()]
+            let exec_start = [format!("{name}{SERVICE_SUFFIX}"), template_service.clone()]
                 .iter()
                 .map(|service| format!("{dir}/{service}"))
                 .find(|path| exec.file_exists(Path::new(path)))
-                .map(|path| read_noting_refusal(exec, &path, degraded_reasons).unwrap_or_default())
+                .map(|path| {
+                    let text =
+                        read_noting_refusal(exec, &path, degraded_reasons).unwrap_or_default();
+                    let command = parse_unit_field(&text, "ExecStart");
+                    check_command_redaction(&command, &path, hints);
+                    command
+                })
                 .unwrap_or_default();
             let (trigger, trigger_drop_ins) = timer_trigger(exec, name, &timer_text);
             section.systemd_timers.push(SystemdTimer {
                 name: name.to_owned(),
                 on_calendar: parse_unit_field(&timer_text, "OnCalendar"),
-                exec_start: parse_unit_field(&service_text, "ExecStart"),
+                exec_start,
                 description: parse_unit_field(&timer_text, "Description"),
                 source: source_label.to_owned(),
                 path: strip_leading_slash(&template_path),
@@ -1706,6 +1712,44 @@ mod tests {
             assert_eq!(timer.source, "local");
             assert_eq!(timer.path, "etc/systemd/system/worker@.timer");
         }
+    }
+
+    /// A hint about a timer's command names the service file the command
+    /// is in, for a plain timer and for an instance.
+    #[test]
+    fn a_timer_command_hint_names_its_service_file() {
+        let command = "[Service]\nExecStart=/usr/bin/sync --password HAZELriver4417\n";
+        let exec = worker_host("")
+            .with_dir(
+                "/etc/systemd/system",
+                vec!["worker@.timer", "job.timer", "timers.target.wants"],
+            )
+            .with_file(
+                "/etc/systemd/system/job.timer",
+                "[Timer]\nOnCalendar=daily\n",
+            )
+            .with_file("/etc/systemd/system/job.service", command)
+            .with_file("/etc/systemd/system/worker@.service", command);
+        let (mut section, mut hints) = (ScheduledTaskSection::default(), Vec::new());
+        scan_systemd_timers(
+            &exec,
+            &mut section,
+            "etc/systemd/system",
+            "local",
+            &mut hints,
+            &mut Vec::new(),
+        );
+        scan_instance_timers(&exec, &mut section, &mut hints, &mut Vec::new());
+        let paths: Vec<&str> = hints.iter().map(|hint| hint.path.as_str()).collect();
+        assert_eq!(
+            paths,
+            [
+                // The template's own row, then the instance's below.
+                "/etc/systemd/system/worker@.service",
+                "/etc/systemd/system/job.service",
+                "/etc/systemd/system/worker@.service"
+            ]
+        );
     }
 
     /// § 8: `Unit=` set only in a drop-in of the template's

@@ -134,6 +134,8 @@ fn podman_env_with_secret_redacted() {
 // ---------------------------------------------------------------------------
 
 /// A format-valid GitHub token: `ghp_` then 36 characters.
+/// What a finding in a rule names when no configuration file holds the rule.
+const SUDO_RULES: &str = "sudo rules: /etc/sudoers and /etc/sudoers.d";
 const SUDOERS_GITHUB_TOKEN: &str = "ghp_SUDOERSxCANARYxxxxxxxxxxxxxxxxxxxxxx";
 
 #[test]
@@ -167,8 +169,8 @@ fn sudoers_with_embedded_password_redacted() {
 
     // Finding must be recorded
     assert!(
-        snapshot.redactions.iter().any(|f| f.path == "/etc/sudoers"),
-        "finding must reference /etc/sudoers"
+        snapshot.redactions.iter().any(|f| f.path == SUDO_RULES),
+        "finding must name the sudo rules"
     );
 
     // Both credentials on the mixed entry are gone, and each has a finding.
@@ -183,13 +185,13 @@ fn sudoers_with_embedded_password_redacted() {
     let sudoers_kinds: Vec<_> = snapshot
         .redactions
         .iter()
-        .filter(|f| f.path == "/etc/sudoers")
+        .filter(|f| f.path == SUDO_RULES)
         .filter_map(|f| f.finding_kind.clone())
         .collect();
     for kind in [FindingKind::Password, FindingKind::GenericCredential] {
         assert!(
             sudoers_kinds.contains(&kind),
-            "a {kind:?} finding must reference /etc/sudoers, got: {sudoers_kinds:?}"
+            "a {kind:?} finding must name the sudo rules, got: {sudoers_kinds:?}"
         );
     }
 }
