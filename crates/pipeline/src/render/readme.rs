@@ -123,6 +123,7 @@ pub fn render_readme(snap: &InspectionSnapshot) -> String {
 
     let warning_count = snap.warnings.len();
     let findings = super::findings::FindingCounts::of(snap);
+    let in_place = super::findings::InPlaceCounts::of(snap);
 
     lines.push("| Category | Count |".into());
     lines.push("|---|---|".into());
@@ -161,6 +162,21 @@ pub fn render_readme(snap: &InspectionSnapshot) -> String {
     ] {
         if count > 0 {
             lines.push(format!("| {label} | {count} |"));
+        }
+    }
+    if let Some(in_place) = in_place {
+        lines.push(format!(
+            "| Possible secrets left in place | {} |",
+            in_place.possible
+        ));
+        if in_place.unchecked > 0 {
+            lines.push(format!(
+                "| Files not checked for secrets | {} |",
+                in_place.unchecked
+            ));
+        }
+        if in_place.stopped {
+            lines.push("| Check for secrets | stopped early |".into());
         }
     }
     lines.push(format!("| Warnings | {warning_count} |"));
@@ -373,7 +389,11 @@ pub fn render_readme(snap: &InspectionSnapshot) -> String {
 
     lines.push("| `audit-report.md` | Full findings (markdown) |".into());
     lines.push("| `audit-report.html` | Interactive report (open in browser) |".into());
-    lines.push("| `secrets-review.md` | Redacted items requiring manual handling |".into());
+    lines.push(if in_place.is_some() {
+        "| `secrets-review.md` | Possible secrets found, by file and line |".into()
+    } else {
+        "| `secrets-review.md` | Redacted items requiring manual handling |".into()
+    });
     lines.push("| `kickstart-suggestion.ks` | Suggested deploy-time settings |".into());
     lines.push(
         "| `inspection-snapshot.json` | Raw scan data that `inspectah refine` loads to re-render this export |".into(),

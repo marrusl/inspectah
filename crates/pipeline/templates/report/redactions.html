@@ -10,5 +10,8 @@
 {%- elif not redaction_skipped_note -%}
 <p class="text-muted">{{ nothing_found_note }} See secrets-review.md for details.</p>
 {%- endif %}
+{%- if in_place_summary %}
+<p class="text-muted">{{ in_place_summary }} See secrets-review.md for details.</p>
+{%- endif %}
 
 {% endcall %}

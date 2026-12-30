@@ -57,6 +57,7 @@ use inspectah_pipeline::redaction::engine::{RedactOptions, redact, redact_unmana
 use inspectah_pipeline::redaction::in_place::{list_link_targets, secrets_in_place};
 use inspectah_pipeline::render;
 use inspectah_pipeline::render::baseline_fmt;
+use inspectah_pipeline::render::findings::InPlaceCounts;
 use inspectah_pipeline::render::not_carried::not_carried_notice;
 use inspectah_pipeline::render::sensitivity::{export_stem, unmarked_name_line};
 use inspectah_pipeline::render::tarball::{PackError, create_tarball, get_output_stamp};
@@ -1296,8 +1297,6 @@ fn build_sensitivity_notice(
         preserved_items.push("subscription");
     }
 
-    let is_raw = snapshot.is_unredacted();
-
     let mut lines = Vec::new();
     lines.push("\u{26a0}  Snapshot contains sensitive data:".to_string());
     if !preserved_items.is_empty() {
@@ -1311,8 +1310,8 @@ fn build_sensitivity_notice(
         lines.push(expiry_line);
     }
 
-    if is_raw {
-        lines.push("   Redaction: skipped (raw secrets retained)".to_string());
+    if let Some(in_place) = InPlaceCounts::of(snapshot) {
+        lines.push(format!("   Redaction: {}", in_place.closing()));
         lines.extend(unmarked_name_line(snapshot, tarball).map(str::to_string));
     } else {
         lines.push("   Redaction: active".to_string());

@@ -1,9 +1,11 @@
-//! What redaction did about its findings, counted one way for every
-//! report that shows a number: the README, both audit reports and
-//! `secrets-review.md`.
+//! What redaction did about its findings, and what a scan without it left
+//! in place, counted one way for every report that shows a number: the
+//! README, both audit reports, `secrets-review.md` and the scan's summary.
+
+use std::collections::BTreeSet;
 
 use inspectah_core::snapshot::InspectionSnapshot;
-use inspectah_core::types::redaction::{Confidence, RedactionFinding, RedactionKind};
+use inspectah_core::types::redaction::{Confidence, InPlaceBasis, RedactionFinding, RedactionKind};
 
 /// What a reader can take from a list with findings in it.
 pub(super) const LIST_IS_PARTIAL: &str =
@@ -113,12 +115,123 @@ impl FindingCounts {
     }
 }
 
+/// What a scan with `--no-redaction` left in place, counted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct InPlaceCounts {
+    pub(super) possible: usize,
+    /// The files that hold them.
+    files: usize,
+    pub(super) unchecked: usize,
+    /// A check stopped, so the list is short by an unknown number.
+    pub(super) stopped: bool,
+    is_fleet: bool,
+}
+
+impl InPlaceCounts {
+    /// `None` when redaction ran on every host.
+    pub fn of(snap: &InspectionSnapshot) -> Option<Self> {
+        let rows = &snap.secrets_in_place;
+        let possible = || {
+            rows.iter().filter(|row| {
+                matches!(
+                    row.basis,
+                    InPlaceBasis::Matched | InPlaceBasis::Suspected { .. }
+                )
+            })
+        };
+        let files: BTreeSet<&str> = possible()
+            .map(|row| row.path.trim_start_matches('/'))
+            .collect();
+        snap.is_unredacted().then(|| Self {
+            possible: possible().count(),
+            files: files.len(),
+            unchecked: rows
+                .iter()
+                .filter(|row| matches!(row.basis, InPlaceBasis::NotChecked { .. }))
+                .count(),
+            stopped: rows
+                .iter()
+                .any(|row| row.basis == InPlaceBasis::CheckStopped),
+            is_fleet: snap.aggregate_meta.is_some(),
+        })
+    }
+
+    /// Whole sentences for the reports, never empty: no row is not a clean
+    /// result.
+    pub(super) fn summary(self) -> String {
+        let mut text = match (self.possible, self.is_fleet) {
+            // It would read as a result the check never reached.
+            (0, _) if self.stopped => String::new(),
+            (0, false) => {
+                "No known pattern matched. That does not prove there are no secrets.".into()
+            }
+            (0, true) => "Nothing is listed for the hosts where redaction did not run. That does \
+                 not prove there are no secrets."
+                .into(),
+            (n, is_fleet) => format!(
+                "{n} possible {} left in place, in {}{}",
+                if n == 1 { "secret" } else { "secrets" },
+                files(self.files),
+                if is_fleet {
+                    ", on hosts where redaction did not run."
+                } else {
+                    ". Nothing was replaced."
+                }
+            ),
+        };
+        if self.unchecked > 0 {
+            text.push_str(&format!(" {} not checked.", files(self.unchecked)));
+        }
+        if self.stopped {
+            text.push_str(" The check for secrets stopped early, so the list is not complete.");
+        }
+        text.trim_start().to_string()
+    }
+
+    /// The short form for a badge; `None` with no row.
+    pub(super) fn badge(self) -> Option<String> {
+        let mut groups = Vec::new();
+        for (n, what) in [(self.possible, "in place"), (self.unchecked, "not checked")] {
+            if n > 0 {
+                groups.push(format!("{n} {what}"));
+            }
+        }
+        if self.stopped {
+            groups.push("check stopped".into());
+        }
+        (!groups.is_empty()).then(|| groups.join(", "))
+    }
+
+    /// What the scan's summary says after "Redaction: ".
+    pub fn closing(self) -> String {
+        let mut text = match self.possible {
+            0 if self.stopped => "off".to_string(),
+            0 => "off, no known pattern matched".into(),
+            1 => "off, 1 possible secret listed in secrets-review.md".into(),
+            n => format!("off, {n} possible secrets listed in secrets-review.md"),
+        };
+        if self.unchecked > 0 {
+            text.push_str(&format!(", {} not checked", files(self.unchecked)));
+        }
+        if self.stopped {
+            text.push_str(", check stopped early");
+        }
+        text
+    }
+}
+
+/// `n` with its noun.
+pub(super) fn files(n: usize) -> String {
+    format!("{n} {}", if n == 1 { "file" } else { "files" })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use inspectah_core::traits::renderer::RenderContext;
     use inspectah_core::types::aggregate::AggregateSnapshotMeta;
-    use inspectah_core::types::redaction::DetectionMethod;
+    use inspectah_core::types::nonrpm::UncheckedPayload;
+    use inspectah_core::types::redaction::{DetectionMethod, RedactionState, SecretInPlace};
 
     fn finding(path: &str, kind: RedactionKind, confidence: Confidence) -> RedactionFinding {
         RedactionFinding {
@@ -336,5 +449,174 @@ mod tests {
             .filter_map(|l| l.strip_prefix("## "))
             .collect();
         assert_eq!(order, ["`/etc/c`", "`/etc/y`", "`/etc/a`", "`/etc/b`"]);
+    }
+
+    fn row(path: &str, line: Option<i32>, basis: InPlaceBasis) -> SecretInPlace {
+        SecretInPlace {
+            path: path.into(),
+            line,
+            pattern: "password".into(),
+            basis,
+            detection_method: DetectionMethod::Pattern,
+            confidence: None,
+        }
+    }
+
+    /// Every report and the scan's summary say the same about what a raw
+    /// scan left: one, several, none, only files nothing checked, or a
+    /// check that stopped. None of them reads as clean, or as redacted.
+    #[test]
+    fn every_report_counts_what_was_left_in_place() {
+        let matched = |path: &str, line| row(path, Some(line), InPlaceBasis::Matched);
+        let unchecked = || {
+            let why = UncheckedPayload::TooLarge;
+            row("/opt/big.log", None, InPlaceBasis::NotChecked { why })
+        };
+        let stopped = || row("scan:every file", None, InPlaceBasis::CheckStopped);
+        const NONE: &str = "No known pattern matched. That does not prove there are no secrets.";
+        for (rows, summary, badge, closing) in [
+            (
+                vec![],
+                NONE.to_string(),
+                "skipped",
+                "off, no known pattern matched",
+            ),
+            (
+                vec![matched("/etc/a", 1)],
+                "1 possible secret left in place, in 1 file. Nothing was replaced.".into(),
+                "1 in place",
+                "off, 1 possible secret listed in secrets-review.md",
+            ),
+            (
+                vec![
+                    matched("/etc/a", 1),
+                    matched("etc/a", 2),
+                    matched("/etc/b", 1),
+                    unchecked(),
+                ],
+                "3 possible secrets left in place, in 2 files. Nothing was replaced. 1 file not \
+                 checked."
+                    .into(),
+                "3 in place, 1 not checked",
+                "off, 3 possible secrets listed in secrets-review.md, 1 file not checked",
+            ),
+            (
+                vec![unchecked()],
+                format!("{NONE} 1 file not checked."),
+                "1 not checked",
+                "off, no known pattern matched, 1 file not checked",
+            ),
+            (
+                vec![stopped()],
+                "The check for secrets stopped early, so the list is not complete.".into(),
+                "check stopped",
+                "off, check stopped early",
+            ),
+        ] {
+            let mut snap = InspectionSnapshot::new();
+            snap.redaction_state = Some(RedactionState::Raw);
+            snap.secrets_in_place = rows;
+            let counts = InPlaceCounts::of(&snap).expect("a raw scan");
+            assert_eq!(counts.closing(), closing);
+            let review = super::super::secrets::render_secrets_review(&snap);
+            assert!(review.contains(&format!("\n> {summary}\n")), "{review}");
+            let audit = super::super::audit::render_audit(&snap, &Default::default());
+            assert!(
+                audit.contains(&format!("\n{summary} See `secrets-review.md`")),
+                "{audit}"
+            );
+            let html = super::super::report::render_report(&snap, &RenderContext { target: None });
+            assert!(html.contains(&format!("{summary} See secrets-review.md")));
+            assert!(
+                html.contains(&format!(r#"<span class="badge">({badge})"#)),
+                "{badge}"
+            );
+            let readme = super::super::readme::render_readme(&snap);
+            let count = format!("| Possible secrets left in place | {} |", counts.possible);
+            assert!(readme.contains(&count), "{readme}");
+            for text in [&review, &readme] {
+                for claim in ["placeholder", "REDACTED_", "manual handling"] {
+                    assert!(!text.contains(claim), "{claim}: {text}");
+                }
+            }
+        }
+        assert_eq!(InPlaceCounts::of(&InspectionSnapshot::new()), None);
+    }
+
+    /// In a fleet with a raw host and a redacted one, what was replaced and
+    /// what was left are apart, and nothing says that nothing was replaced.
+    #[test]
+    fn a_mixed_fleet_keeps_replaced_and_left_apart() {
+        let mut snap = snapshot([1, 0, 0, 0, 0, 0]);
+        snap.redaction_skipped = true;
+        snap.aggregate_meta = Some(AggregateSnapshotMeta {
+            label: "web".into(),
+            host_count: 2,
+            hostnames: vec!["web-1".into(), "web-2".into()],
+            merged_at: String::new(),
+            baseline_provisional: false,
+            section_host_counts: Default::default(),
+            hosts: Vec::new(),
+        });
+        snap.secrets_in_place = vec![row("/etc/replaced-0", Some(3), InPlaceBasis::Matched)];
+        let review = super::super::secrets::render_secrets_review(&snap);
+        let (replaced, left) = review
+            .split_once("## Left in place on at least one host scanned with `--no-redaction`")
+            .expect("the heading");
+        assert!(replaced.contains("## `/etc/replaced-0`") && replaced.contains("redacted inline"));
+        assert!(left.contains("### `/etc/replaced-0`") && left.contains("| 3 | `password` |"));
+        let audit = super::super::audit::render_audit(&snap, &Default::default());
+        assert!(
+            audit.contains(
+                "\n1 replaced with a placeholder. 1 possible secret left in place, in 1 file, on \
+                 hosts where redaction did not run. See `secrets-review.md`"
+            ),
+            "{audit}"
+        );
+        assert!(!review.contains("Nothing was replaced. "), "{review}");
+    }
+
+    /// Files with the most rows come first, then by path; a row prints its
+    /// line, kind and reason.
+    #[test]
+    fn the_review_of_a_raw_scan_is_a_list_to_work_through() {
+        let hint = SecretInPlace {
+            pattern: "inspector_hint".into(),
+            ..row(
+                "/etc/cron.d/backup",
+                None,
+                InPlaceBasis::Suspected {
+                    reason: "command may contain credentials (matched 'token')".into(),
+                },
+            )
+        };
+        let mut snap = InspectionSnapshot::new();
+        snap.redaction_state = Some(RedactionState::Raw);
+        snap.secrets_in_place = vec![
+            hint,
+            row(
+                "/etc/yum.repos.d/vendor.repo",
+                Some(7),
+                InPlaceBasis::Matched,
+            ),
+            row("/etc/myapp/app.conf", Some(12), InPlaceBasis::Matched),
+            row("/etc/myapp/app.conf", Some(8), InPlaceBasis::Matched),
+        ];
+        let review = super::super::secrets::render_secrets_review(&snap);
+        let at = |text: &str| {
+            review
+                .find(text)
+                .unwrap_or_else(|| panic!("{text}: {review}"))
+        };
+        let order = [
+            "## `/etc/myapp/app.conf`",
+            "| 8 | `password` | known pattern |",
+            "| 12 | `password` | known pattern |",
+            "## `/etc/cron.d/backup`",
+            "| -- | possible credential | `command may contain credentials (matched 'token')` |",
+            "## `/etc/yum.repos.d/vendor.repo`",
+        ]
+        .map(at);
+        assert!(order.is_sorted(), "{review}");
     }
 }

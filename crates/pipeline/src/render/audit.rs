@@ -446,10 +446,20 @@ pub fn render_audit(snap: &InspectionSnapshot, uploads: &VerifiedUploads) -> Str
     lines.extend(super::machine_state::provisioning_markdown(snap));
 
     // Redactions
-    if let Some(summary) = super::findings::FindingCounts::of(snap).summary() {
+    let redacted = super::findings::FindingCounts::of(snap).summary();
+    let in_place = super::findings::InPlaceCounts::of(snap).map(|c| c.summary());
+    let summaries = redacted
+        .map(|s| format!("{s}."))
+        .into_iter()
+        .chain(in_place);
+    let summaries: Vec<String> = summaries.collect();
+    if !summaries.is_empty() {
         lines.push("## Redactions".into());
         lines.push(String::new());
-        lines.push(format!("{summary}. See `secrets-review.md` for details."));
+        lines.push(format!(
+            "{} See `secrets-review.md` for details.",
+            summaries.join(" ")
+        ));
         lines.push(String::new());
     }
 

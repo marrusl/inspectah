@@ -20,7 +20,7 @@ pub mod compose;
 pub mod configtree;
 pub mod containerfile;
 pub mod crontabs;
-mod findings;
+pub mod findings;
 pub mod fleet_notices;
 pub mod kickstart;
 pub mod links_tar;
@@ -1748,8 +1748,22 @@ mod tests {
             read(&without, "Containerfile")
         );
         let json = read(&with, "inspection-snapshot.json");
+        let review = read(&with, "secrets-review.md");
         for sentinel in SCRUBBED {
             assert!(json.contains(sentinel), "{sentinel} is not in the export");
+            assert!(!review.contains(sentinel), "{sentinel} is in the review");
+        }
+        // The other reports can hold a value of their own, a command say,
+        // but the list adds none.
+        for name in ["README.md", "audit-report.md", "audit-report.html"] {
+            let (with, without) = (read(&with, name), read(&without, name));
+            for sentinel in SCRUBBED {
+                assert_eq!(
+                    with.matches(sentinel).count(),
+                    without.matches(sentinel).count(),
+                    "{name}: {sentinel}"
+                );
+            }
         }
     }
 

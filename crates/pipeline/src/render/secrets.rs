@@ -11,7 +11,9 @@ use std::collections::BTreeMap;
 use inspectah_core::redaction::{URL_CREDENTIAL_MASK, URL_USERINFO_PLACEHOLDER, redaction_token};
 use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::types::machine_state::{ProvisioningNotice, ProvisioningStep};
-use inspectah_core::types::redaction::{DetectionMethod, RedactionFinding, RedactionKind};
+use inspectah_core::types::redaction::{
+    DetectionMethod, InPlaceBasis, RedactionFinding, RedactionKind, SecretInPlace,
+};
 
 use inspectah_core::types::nonrpm::{FileType, PayloadRedaction, UncheckedPayload};
 
@@ -20,7 +22,9 @@ use super::configtree::{
     unmanaged_file_withheld,
 };
 use super::crontabs::{CrontabPlan, crontab_user};
-use super::findings::{FindingCounts, LIST_IS_PARTIAL, NOTHING_FOUND, Outcome, listed};
+use super::findings::{
+    FindingCounts, InPlaceCounts, LIST_IS_PARTIAL, NOTHING_FOUND, Outcome, files, listed,
+};
 use super::machine_state::class_rows;
 use super::md_literal::{md_code, md_code_cell};
 use super::mount_rename::MountDecision;
@@ -36,6 +40,13 @@ const FSTAB_PATH: &str = "/etc/fstab";
 const YUM_REPOS_DIR: &str = "/etc/yum.repos.d/";
 /// The prefix redaction gives a running container's environment.
 const CONTAINER_PREFIX: &str = "container:";
+/// The pattern name of a password hash in an account database.
+const SHADOW_HASH_PATTERN: &str = "shadow_hash";
+/// The pattern name of a registry login in a language package manifest.
+const MANIFEST_AUTH_PATTERN: &str = "manifest_registry_auth";
+/// The pattern name of a collector's note on what may be a secret.
+const HINT_PATTERN: &str = "inspector_hint";
+
 /// How to supply the real value of one file's redactions at deploy time:
 /// the one line under each file heading.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -91,6 +102,14 @@ enum SupplyAdvice {
     /// An included unmanaged file the export leaves out because redaction
     /// could not check it.
     UnmanagedWithheld(UncheckedPayload),
+    /// A file the image carries as a scan without redaction read it.
+    CarriedAsRead,
+    /// The kernel command line of such a scan.
+    KernelArgumentAsRead,
+    /// Password hashes such a scan kept.
+    AccountPasswordAsRead,
+    /// The check for secrets stopped, for this file or for every one.
+    CheckStopped,
     /// A file not matched to anything the export stages. The image may
     /// still carry it another way, so the line says what is not known
     /// instead of asserting it is absent.
@@ -222,6 +241,23 @@ impl SupplyAdvice {
                  provisioning step.",
                 reason.describe()
             ),
+            Self::CarriedAsRead => "The image carries this file with the values in it. Have each \
+                 machine get them at deploy time, from a drop-in, a mounted secret or a \
+                 provisioning step, and take them out of this export's copy."
+                .into(),
+            Self::KernelArgumentAsRead => format!(
+                "A kernel argument, not a file. The image's kernel arguments file {} can hold it \
+                 with its value: take it out there, and pass it at install time, for example \
+                 with `bootc install to-disk --karg`.",
+                md_code(KARGS_PATH)
+            ),
+            Self::AccountPasswordAsRead => "The host's real password hashes. Set each account's \
+                 password at provisioning, for example with kickstart `user --password` or \
+                 cloud-init, and leave the hash out of the image."
+                .into(),
+            Self::CheckStopped => "Nothing else is listed for what this row covers. Read it \
+                 yourself before you share or commit it."
+                .into(),
             Self::Unmatched => "Not matched to a file inspectah stages for the image, so check \
                  whether the image carries it another way. Wherever a deployed machine needs the \
                  value, supply it at deploy time with a mounted secret or a provisioning step."
@@ -388,10 +424,7 @@ impl Carriage {
         if findings.iter().any(|f| f.source == "manifest_auth") {
             return SupplyAdvice::PackageRegistry;
         }
-        if key
-            .strip_prefix(YUM_REPOS_DIR)
-            .is_some_and(|name| !name.contains('/') && name.ends_with(".repo"))
-        {
+        if is_repo_file(key) {
             return SupplyAdvice::RepoCredential;
         }
         if let Some((dest, redaction)) = self.unmanaged.get(key) {
@@ -413,6 +446,57 @@ impl Carriage {
         }
         SupplyAdvice::Unmatched
     }
+
+    /// [`Self::advice`] for the file at `key`, whose secrets a scan without
+    /// redaction left in place: no line may say that a value was replaced.
+    fn advice_in_place(&self, key: &str, rows: &[&SecretInPlace]) -> SupplyAdvice {
+        let has = |pattern: &str| rows.iter().any(|row| row.pattern == pattern);
+        match self.machine_state.get(key) {
+            Some(SupplyAdvice::MachineStateCarried) => return SupplyAdvice::CarriedAsRead,
+            Some(left_out) => return *left_out,
+            None => {}
+        }
+        if rows.iter().any(|r| r.basis == InPlaceBasis::CheckStopped) {
+            return SupplyAdvice::CheckStopped;
+        }
+        if let Some((dest, _)) = self.unmanaged.get(key) {
+            return SupplyAdvice::UnmanagedAsRead {
+                var_srv: *dest == UnmanagedDestination::VarSrv,
+            };
+        }
+        if key == SHADOW_PATH || has(SHADOW_HASH_PATTERN) {
+            return SupplyAdvice::AccountPasswordAsRead;
+        }
+        if rows
+            .iter()
+            .all(|r| matches!(r.basis, InPlaceBasis::Suspected { .. }))
+        {
+            return SupplyAdvice::ReviewOnly {
+                carried: self.is_carried(key),
+            };
+        }
+        if key.starts_with(CONTAINER_PREFIX) {
+            SupplyAdvice::ContainerEnvironment
+        } else if key == CMDLINE_PATH {
+            SupplyAdvice::KernelArgumentAsRead
+        } else if key == FSTAB_PATH {
+            SupplyAdvice::MountOption
+        } else if has(MANIFEST_AUTH_PATTERN) {
+            SupplyAdvice::PackageRegistry
+        } else if is_repo_file(key) {
+            SupplyAdvice::RepoCredential
+        } else if self.is_carried(key) {
+            SupplyAdvice::CarriedAsRead
+        } else {
+            SupplyAdvice::Unmatched
+        }
+    }
+}
+
+/// Whether dnf reads the file at `key` as a repository.
+fn is_repo_file(key: &str) -> bool {
+    key.strip_prefix(YUM_REPOS_DIR)
+        .is_some_and(|name| !name.contains('/') && name.ends_with(".repo"))
 }
 
 /// The key a finding is grouped under: its destination in the image, so
@@ -464,14 +548,13 @@ pub fn render_secrets_review(snap: &InspectionSnapshot) -> String {
         lines.push(note.into());
         lines.push(String::new());
     }
-    if by_file.is_empty() && !snap.preserved_subscription {
+    if by_file.is_empty() && skipped_note.is_none() && !snap.preserved_subscription {
         return lines.join("\n");
     }
 
     let counts = FindingCounts::of(snap);
     if let Some(summary) = counts.summary() {
-        let files = if by_file.len() == 1 { "file" } else { "files" };
-        lines.push(format!("> {summary}, in {} {files}", by_file.len()));
+        lines.push(format!("> {summary}, in {}", files(by_file.len())));
         lines.push(String::new());
     }
 
@@ -528,6 +611,10 @@ pub fn render_secrets_review(snap: &InspectionSnapshot) -> String {
             ));
         }
         lines.push(String::new());
+    }
+
+    if let Some(counts) = InPlaceCounts::of(snap) {
+        lines.extend(in_place_section(snap, counts, &carriage));
     }
 
     // Subscription material
@@ -588,6 +675,102 @@ pub fn render_secrets_review(snap: &InspectionSnapshot) -> String {
     }
 
     lines.join("\n")
+}
+
+/// The secrets a scan with `--no-redaction` left in place, by file, the
+/// files with the most rows first. In a fleet they follow what redaction
+/// did on the other hosts, under a heading of their own.
+fn in_place_section(
+    snap: &InspectionSnapshot,
+    counts: InPlaceCounts,
+    carriage: &Carriage,
+) -> Vec<String> {
+    let mut lines: Vec<String> = Vec::new();
+    let mut paragraph = |text: String| lines.extend([text, String::new()]);
+    let is_fleet = snap.aggregate_meta.is_some();
+    if is_fleet {
+        paragraph("## Left in place on at least one host scanned with `--no-redaction`".into());
+    }
+    paragraph(format!("> {}", counts.summary()));
+    if is_fleet {
+        paragraph(
+            "The image carries one host's version of a file, so it may not hold every value \
+             listed for that file."
+                .into(),
+        );
+    }
+    if !snap.secrets_in_place.is_empty() {
+        paragraph(
+            "Only known patterns are listed: a secret in another form is not. The list was made \
+             when the host was scanned, and a line number is the one in the file as scanned. Any \
+             later edit, in refine too, can move it, so edit a file from the bottom up. Change \
+             each real secret where it is used as well: git history and older images keep the old \
+             value."
+                .into(),
+        );
+    }
+    paragraph(
+        "`inspection-snapshot.json` holds the same values, and the reports can repeat a command. \
+         Do not commit them with the files you clean."
+            .into(),
+    );
+    paragraph(format!(
+        "Every scan leaves out files that are a private key, a keytab or a key store, SSH host \
+         keys and the machine ID. It leaves out the hashes in `/etc/shadow` and users' SSH keys \
+         unless `--preserve` keeps them{}.",
+        if snap.preserved_ssh_keys {
+            ", and SSH keys it kept are in this export but not in this list"
+        } else {
+            ""
+        }
+    ));
+
+    let mut by_file: BTreeMap<String, Vec<&SecretInPlace>> = BTreeMap::new();
+    for row in &snap.secrets_in_place {
+        by_file.entry(group_key(&row.path)).or_default().push(row);
+    }
+    let mut by_file: Vec<_> = by_file.into_iter().collect();
+    by_file.sort_by_key(|(_, rows)| std::cmp::Reverse(rows.len()));
+    for (key, mut rows) in by_file {
+        rows.sort_by_key(|row| row.line.unwrap_or(i32::MAX));
+        let level = if is_fleet { "###" } else { "##" };
+        lines.extend([
+            format!("{level} {}", md_code(&key)),
+            String::new(),
+            format!(
+                "**To move it out:** {}",
+                carriage.advice_in_place(&key, &rows).line(&key)
+            ),
+            String::new(),
+            "| Line | Finding | Why it is listed |".into(),
+            "|------|---------|------------------|".into(),
+        ]);
+        lines.extend(rows.into_iter().map(in_place_row));
+        lines.push(String::new());
+    }
+    lines
+}
+
+/// One table row: the line, the kind, and why it is listed.
+fn in_place_row(row: &SecretInPlace) -> String {
+    let line = row.line.map_or_else(|| "--".into(), |l| l.to_string());
+    let (finding, why) = match &row.basis {
+        InPlaceBasis::Matched => (md_code_cell(&row.pattern), "known pattern".into()),
+        InPlaceBasis::Suspected { reason } => (
+            if row.pattern == HINT_PATTERN {
+                "possible credential".into()
+            } else {
+                md_code_cell(&row.pattern)
+            },
+            md_code_cell(reason),
+        ),
+        InPlaceBasis::NotChecked { why } => ("not checked".into(), why.describe().into()),
+        InPlaceBasis::CheckStopped => (
+            "not checked".into(),
+            "the check stopped with an error".into(),
+        ),
+    };
+    format!("| {line} | {finding} | {why} |")
 }
 
 /// What happened to the finding: replaced in place, the whole file left

@@ -263,10 +263,18 @@ pub fn render_report(snap: &InspectionSnapshot, _context: &RenderContext) -> Str
     // What stands for the redactions where only a count shows. Where
     // redaction was skipped, a zero would read as a clean result.
     let finding_counts = super::findings::FindingCounts::of(snap);
-    let redactions_shown = if snap.is_unredacted() && finding_counts.summary().is_none() {
-        "skipped".to_string()
-    } else {
-        finding_counts.badge()
+    let in_place = super::findings::InPlaceCounts::of(snap);
+    let redacted_shown = finding_counts.summary().map(|_| finding_counts.badge());
+    let redactions_shown = match (in_place, redacted_shown) {
+        (None, _) => finding_counts.badge(),
+        (Some(in_place), redacted) => {
+            let shown: Vec<String> = redacted.into_iter().chain(in_place.badge()).collect();
+            if shown.is_empty() {
+                "skipped".into()
+            } else {
+                shown.join(", ")
+            }
+        }
     };
     // "items" follows a plain number only.
     let redactions_is_number = redactions_shown.parse::<usize>().is_ok();
@@ -1181,6 +1189,7 @@ pub fn render_report(snap: &InspectionSnapshot, _context: &RenderContext) -> Str
 
     // ── Redactions section data (always rendered) ─────────────
     let redaction_summary = finding_counts.summary();
+    let in_place_summary = in_place.map(|c| c.summary());
     let nothing_found_note = super::findings::NOTHING_FOUND;
     let redaction_skipped_note = super::sensitivity::redaction_skipped_note(snap);
     let sensitivity_banners = Value::from_serialize(super::sensitivity::sensitivity_banners(snap));
@@ -1441,6 +1450,7 @@ pub fn render_report(snap: &InspectionSnapshot, _context: &RenderContext) -> Str
         warnings_list => warnings_list_val,
         // Redactions (always rendered)
         redaction_summary,
+        in_place_summary,
         nothing_found_note,
         redactions_is_number,
         redactions_shown,
