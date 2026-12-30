@@ -5,8 +5,10 @@
 {% if redaction_skipped_note -%}
 <p>{{ redaction_skipped_note }}</p>
 {% endif -%}
-{% if redaction_count or not redaction_skipped_note -%}
-<p class="text-muted">{{ redaction_count }} item(s) redacted. See secrets-review.md for details.</p>
+{% if redaction_summary -%}
+<p class="text-muted">{{ redaction_summary }}. See secrets-review.md for details.</p>
+{%- elif not redaction_skipped_note -%}
+<p class="text-muted">{{ nothing_found_note }} See secrets-review.md for details.</p>
 {%- endif %}
 
 {% endcall %}

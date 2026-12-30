@@ -80,7 +80,7 @@
     {% endcall %}
     {% endif %}
 
-    {% call group("secrets", "Secrets & Subscription", count=redactions_shown) %}
+    {% call group("secrets", "Secrets & Subscription", count=redactions_shown, count_is_number=redactions_is_number) %}
       {% include "report/redactions.html" %}
     {% endcall %}
 

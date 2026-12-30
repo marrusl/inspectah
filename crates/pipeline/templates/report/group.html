@@ -1,4 +1,4 @@
-{% macro group(id, label, count, advisory_count=0) %}
+{% macro group(id, label, count, advisory_count=0, count_is_number=true) %}
 <div class="section-group" id="group-{{ id }}">
   <button class="section-group__toggle"
           type="button"
@@ -13,7 +13,7 @@
     {% if advisory_count > 0 %}
       [{{ count - advisory_count }} actionable, {{ advisory_count }} advisories]
     {% else %}
-      [{{ count }}{% if count != "skipped" %} items{% endif %}]
+      [{{ count }}{% if count_is_number %} items{% endif %}]
     {% endif %}
   </span>
   <div class="section-group__content" id="group-{{ id }}-content">

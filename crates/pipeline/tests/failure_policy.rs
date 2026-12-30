@@ -408,7 +408,7 @@ fn degraded_section_scanned_by_secrets_review() {
 
     // Must find the secret despite degradation
     assert!(
-        !md.contains("No redactions recorded"),
+        !md.contains("known patterns found nothing"),
         "degraded section with secret must produce redaction findings"
     );
     assert!(

@@ -1043,6 +1043,16 @@ value different tokens. So `REDACTED_PASSWORD_1` in two files, containers
 or fleet variants does not mean the same credential, and the review says
 so rather than promising one token per value.
 
+**Count outcomes, not entries.** `snapshot.redactions.len()` is not a
+number of redactions: a `Flagged` entry replaced nothing. Every count goes
+through `FindingCounts` (`crates/pipeline/src/render/findings.rs`). A
+`Flagged` entry at High confidence is a hint redaction resolved: its
+replacement has an entry of its own, so it is listed and not counted. One
+below High is "for you to check", never "left in place": a hint recorded
+with no confidence, such as a compose variable's, stays below High also
+when a pattern replaced the value. A flagged row prints the finding's
+`remediation`, which is why a hint's reason must repeat no file text.
+
 The scan, the fleet aggregate and the refine export all write the file
 through this one function.
 

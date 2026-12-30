@@ -283,10 +283,10 @@ mod tests {
         for snap in [raw(InspectionSnapshot::new()), raw_subscription.clone()] {
             let review = super::super::secrets::render_secrets_review(&snap);
             assert!(review.contains("Redaction did not run."), "{review}");
-            assert!(!review.contains("0 redacted"), "{review}");
+            assert!(!review.contains("known patterns"), "{review}");
             let html = super::super::report::render_report(&snap, &RenderContext { target: None });
             assert!(html.contains("Redaction did not run."));
-            assert!(!html.contains("0 item(s) redacted"));
+            assert!(!html.contains("known patterns"));
         }
         raw_subscription.redaction_state = None;
         assert!(
@@ -295,22 +295,22 @@ mod tests {
         );
     }
 
-    const NO_REDACTIONS: &str = "No redactions recorded.";
+    use super::super::findings::NOTHING_FOUND;
 
     #[test]
-    fn a_raw_secrets_review_does_not_say_no_redactions() {
+    fn a_raw_secrets_review_does_not_say_nothing_was_found() {
         let review = super::super::secrets::render_secrets_review;
         for snap in [
             raw(InspectionSnapshot::new()),
             raw_fleet(InspectionSnapshot::new()),
         ] {
             let text = review(&snap);
-            assert!(!text.contains(NO_REDACTIONS), "{text}");
+            assert!(!text.contains(NOTHING_FOUND), "{text}");
             assert!(text.contains("Redaction did not run"), "{text}");
         }
         assert_eq!(
             review(&InspectionSnapshot::new()),
-            format!("# Secrets Review\n\n{NO_REDACTIONS}\n")
+            format!("# Secrets Review\n\n{NOTHING_FOUND}\n")
         );
     }
 

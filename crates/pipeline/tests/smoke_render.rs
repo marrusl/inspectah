@@ -841,10 +841,10 @@ fn credential_refs_in_secrets_review() {
         md.contains("# Secrets Review"),
         "secrets review must contain top-level heading"
     );
-    // Must NOT say "No redactions recorded" — we planted secrets
+    // Must not say nothing was found: secrets are planted.
     assert!(
-        !md.contains("No redactions recorded"),
-        "secrets review must report findings, not 'No redactions recorded'"
+        !md.contains("known patterns found nothing"),
+        "secrets review must report findings"
     );
     // Check that findings reference our planted sources
     assert!(

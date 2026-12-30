@@ -446,13 +446,10 @@ pub fn render_audit(snap: &InspectionSnapshot, uploads: &VerifiedUploads) -> Str
     lines.extend(super::machine_state::provisioning_markdown(snap));
 
     // Redactions
-    if !snap.redactions.is_empty() {
+    if let Some(summary) = super::findings::FindingCounts::of(snap).summary() {
         lines.push("## Redactions".into());
         lines.push(String::new());
-        lines.push(format!(
-            "{} item(s) redacted. See `secrets-review.md` for details.",
-            snap.redactions.len()
-        ));
+        lines.push(format!("{summary}. See `secrets-review.md` for details."));
         lines.push(String::new());
     }
 

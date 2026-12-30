@@ -20,6 +20,7 @@ use super::configtree::{
     unmanaged_file_withheld,
 };
 use super::crontabs::{CrontabPlan, crontab_user};
+use super::findings::{FindingCounts, LIST_IS_PARTIAL, NOTHING_FOUND, Outcome, listed};
 use super::machine_state::class_rows;
 use super::md_literal::{md_code, md_code_cell};
 use super::mount_rename::MountDecision;
@@ -412,9 +413,6 @@ fn group_key(path: &str) -> String {
 
 /// Render the secrets review markdown from a snapshot.
 pub fn render_secrets_review(snap: &InspectionSnapshot) -> String {
-    let has_redactions = !snap.redactions.is_empty();
-    let has_subscription = snap.preserved_subscription;
-
     let mut lines = Vec::new();
     lines.push("# Secrets Review".into());
     lines.push(String::new());
@@ -425,18 +423,8 @@ pub fn render_secrets_review(snap: &InspectionSnapshot) -> String {
         lines.push(String::new());
     }
 
-    if !has_redactions && !has_subscription {
-        if skipped_note.is_none() {
-            lines.push("No redactions recorded.\n".into());
-        }
-        return lines.join("\n");
-    }
-
     let mut by_file: BTreeMap<String, Vec<&RedactionFinding>> = BTreeMap::new();
-    for finding in &snap.redactions {
-        if finding.source.is_empty() {
-            continue;
-        }
+    for finding in listed(snap) {
         by_file
             .entry(group_key(&finding.path))
             .or_default()
@@ -448,47 +436,30 @@ pub fn render_secrets_review(snap: &InspectionSnapshot) -> String {
         findings.sort_by_key(|f| f.line.unwrap_or(i32::MAX));
     }
 
-    let count = |kind: RedactionKind| {
-        by_file
-            .values()
-            .flatten()
-            .filter(|f| f.kind == kind)
-            .count()
-    };
-    let n_excluded = count(RedactionKind::Excluded);
-    let n_inline = count(RedactionKind::Inline);
-    let n_flagged = count(RedactionKind::Flagged);
-    let n_redacted = n_excluded + n_inline;
-    let mut parts = Vec::new();
-    if n_excluded > 0 {
-        parts.push(format!("{n_excluded} excluded"));
+    if skipped_note.is_none() {
+        let note = if by_file.is_empty() {
+            NOTHING_FOUND
+        } else {
+            LIST_IS_PARTIAL
+        };
+        lines.push(note.into());
+        lines.push(String::new());
     }
-    if n_inline > 0 {
-        parts.push(format!("{n_inline} inline"));
+    if by_file.is_empty() && !snap.preserved_subscription {
+        return lines.join("\n");
     }
-    let breakdown = if parts.is_empty() {
-        String::new()
-    } else {
-        format!(" ({})", parts.join(", "))
-    };
-    let flagged_part = if n_flagged == 0 {
-        String::new()
-    } else {
-        format!(", {n_flagged} flagged for review")
-    };
-    let files = if by_file.len() == 1 { "file" } else { "files" };
-    if !by_file.is_empty() || skipped_note.is_none() {
-        lines.push(format!(
-            "> Detected secrets: {n_redacted} redacted{breakdown}{flagged_part}, in {} {files}",
-            by_file.len()
-        ));
+
+    let counts = FindingCounts::of(snap);
+    if let Some(summary) = counts.summary() {
+        let files = if by_file.len() == 1 { "file" } else { "files" };
+        lines.push(format!("> {summary}, in {} {files}", by_file.len()));
         lines.push(String::new());
     }
 
     if !by_file.is_empty() {
         lines.push(
             format!(
-                "Each file below lists what was redacted and where, and says how to supply the real \
+                "Each file below lists what was found and where, and says how to supply the real \
                  value at deploy time. Secret values were replaced with tokens of the form \
                  `REDACTED_<KIND>_<N>`, such as `REDACTED_PASSWORD_1`. A placeholder marks where \
                  redacted material was, so search the export for one to find that place; the same \
@@ -498,10 +469,18 @@ pub fn render_secrets_review(snap: &InspectionSnapshot) -> String {
             ),
         );
         lines.push(String::new());
+        if counts.to_check > 0 {
+            lines.push("Files with something for you to check come first.".into());
+            lines.push(String::new());
+        }
     }
 
+    // The files that need a decision, then the rest, each by path.
+    let (to_check, settled): (Vec<_>, Vec<_>) = by_file
+        .iter()
+        .partition(|(_, findings)| findings.iter().any(|f| Outcome::of(f) == Outcome::ToCheck));
     let carriage = Carriage::of(snap);
-    for (key, findings) in &by_file {
+    for (key, findings) in to_check.into_iter().chain(settled) {
         lines.push(format!("## {}", md_code(key)));
         lines.push(String::new());
         lines.push(format!(
@@ -589,15 +568,25 @@ pub fn render_secrets_review(snap: &InspectionSnapshot) -> String {
 }
 
 /// What happened to the finding: replaced in place, the whole file left
-/// out (with the remediation the finding names), or flagged.
+/// out (with the remediation the finding names), or flagged, with why.
 fn handling_cell(f: &RedactionFinding) -> String {
-    match f.kind {
-        RedactionKind::Inline => "redacted inline".into(),
-        RedactionKind::Excluded => format!(
+    // A flagged finding's remediation is the reason it was recorded with,
+    // which the collectors build without text from the file.
+    let because = |what: &str| {
+        if f.remediation.is_empty() {
+            what.to_string()
+        } else {
+            format!("{what}: {}", md_code_cell(&f.remediation))
+        }
+    };
+    match Outcome::of(f) {
+        Outcome::Replaced => "redacted inline".into(),
+        Outcome::LeftOut => format!(
             "file excluded: {}",
             md_code_cell(remediation_label(&f.remediation))
         ),
-        RedactionKind::Flagged => "flagged for review".into(),
+        Outcome::ToCheck => because("for you to check"),
+        Outcome::AlreadyReplaced => because("already replaced"),
     }
 }
 
@@ -607,10 +596,11 @@ const TOKEN_NUMBER_HOLE: &str = "<N>";
 /// What stands in the export where the secret was, by the pass that
 /// recorded the finding. Only the form: the token's number is per run.
 fn replaced_with(f: &RedactionFinding) -> String {
-    match f.kind {
-        RedactionKind::Excluded => return "whole file left out".into(),
-        RedactionKind::Flagged => return "nothing".into(),
-        RedactionKind::Inline => {}
+    match Outcome::of(f) {
+        Outcome::LeftOut => return "whole file left out".into(),
+        Outcome::ToCheck => return "not confirmed".into(),
+        Outcome::AlreadyReplaced => return "see the other rows".into(),
+        Outcome::Replaced => {}
     }
     match f.source.as_str() {
         "pattern" if !f.pattern.is_empty() => {
@@ -671,7 +661,7 @@ mod tests {
     fn test_secrets_review_no_redactions() {
         let snap = InspectionSnapshot::new();
         let md = render_secrets_review(&snap);
-        assert!(md.contains("No redactions recorded"));
+        assert_eq!(md, format!("# Secrets Review\n\n{NOTHING_FOUND}\n"));
     }
 
     #[test]
@@ -762,8 +752,8 @@ mod tests {
             "must have secrets review header"
         );
         assert!(
-            !md.contains("No redactions recorded"),
-            "must not say 'no redactions' when subscription is present"
+            md.contains(NOTHING_FOUND) && !md.contains("0 "),
+            "an empty list says what it covers, not a zero: {md}"
         );
         assert!(
             md.contains("## Subscription Material"),
@@ -1023,7 +1013,7 @@ mod tests {
                 "`REDACTED` in the URL",
             ),
             ("compose_env", RedactionKind::Inline, "`<REDACTED>`"),
-            ("pattern", RedactionKind::Flagged, "nothing"),
+            ("pattern", RedactionKind::Flagged, "not confirmed"),
             ("pattern", RedactionKind::Excluded, "whole file left out"),
         ];
         for (source, kind, want) in cases {

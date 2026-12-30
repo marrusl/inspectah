@@ -160,6 +160,7 @@ Artifact generators invoked after triage decisions finalized:
 - `sysctl_report.rs`: the sysctl report model (`sysctl_report`) and its fixed copy; the audit, the HTML report and refine's sysctl panel all format it, so they cannot disagree
 - `md_literal.rs`: host values as literal Markdown text (`literal_text`, code spans, table-cell pipe escapes); the HTML report shares `literal_text`
 - `secrets.rs` — Redacted secrets summary
+- `findings.rs`: what redaction did about each finding (`Outcome`) and the one count (`FindingCounts`) the README, both audit reports and `secrets-review.md` show
 - `tarball.rs`: snapshot archive packaging; each directory member keeps its staged mode, setgid included, and the walk stops with an error naming a path it cannot read
 - `users.rs`: User/group materialization (passwd/group entries), the group administrator fixes for each delivery (`AdminFix`), and the subordinate id fixes `system_accounts.rs` writes for declared accounts (`SubidFix`)
 - `crontabs.rs`: `crontab_fate`, the one decision of whether the image gets a personal crontab and why not, read by refine's outcomes and by `CrontabPlan`, which the Scheduled Tasks section reads, with `secrets.rs` and `write_crontabs`, the one writer of `config/usr/share/inspectah/crontabs/` (mode `0600`) and `inspectah-crontabs.conf`, called by `render_all` and refine's export after the config tree

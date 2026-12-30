@@ -262,11 +262,14 @@ pub fn render_report(snap: &InspectionSnapshot, _context: &RenderContext) -> Str
 
     // What stands for the redactions where only a count shows. Where
     // redaction was skipped, a zero would read as a clean result.
-    let redactions_shown = if snap.is_unredacted() && snap.redactions.is_empty() {
+    let finding_counts = super::findings::FindingCounts::of(snap);
+    let redactions_shown = if snap.is_unredacted() && finding_counts.summary().is_none() {
         "skipped".to_string()
     } else {
-        snap.redactions.len().to_string()
+        finding_counts.badge()
     };
+    // "items" follows a plain number only.
+    let redactions_is_number = redactions_shown.parse::<usize>().is_ok();
     let redactions_state = if snap.is_unredacted() {
         "degraded"
     } else {
@@ -1177,7 +1180,8 @@ pub fn render_report(snap: &InspectionSnapshot, _context: &RenderContext) -> Str
         .collect();
 
     // ── Redactions section data (always rendered) ─────────────
-    let redaction_count = snap.redactions.len();
+    let redaction_summary = finding_counts.summary();
+    let nothing_found_note = super::findings::NOTHING_FOUND;
     let redaction_skipped_note = super::sensitivity::redaction_skipped_note(snap);
     let sensitivity_banners = Value::from_serialize(super::sensitivity::sensitivity_banners(snap));
 
@@ -1436,7 +1440,9 @@ pub fn render_report(snap: &InspectionSnapshot, _context: &RenderContext) -> Str
         // Warnings (always rendered)
         warnings_list => warnings_list_val,
         // Redactions (always rendered)
-        redaction_count,
+        redaction_summary,
+        nothing_found_note,
+        redactions_is_number,
         redactions_shown,
         redactions_state,
         redaction_skipped_note,
@@ -3276,7 +3282,7 @@ mod tests {
         ];
         let html = render_report(&snap, &RenderContext { target: None });
         assert!(
-            html.contains("2 item(s) redacted"),
+            html.contains("2 left out of the image. See secrets-review.md"),
             "redactions must show count of redacted items"
         );
     }

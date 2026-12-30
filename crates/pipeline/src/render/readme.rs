@@ -122,7 +122,7 @@ pub fn render_readme(snap: &InspectionSnapshot) -> String {
     let svc_disabled = service_count(UnitState::Disabled);
 
     let warning_count = snap.warnings.len();
-    let redaction_count = snap.redactions.len();
+    let findings = super::findings::FindingCounts::of(snap);
 
     lines.push("| Category | Count |".into());
     lines.push("|---|---|".into());
@@ -152,8 +152,14 @@ pub fn render_readme(snap: &InspectionSnapshot) -> String {
         }
     }
 
-    if redaction_count > 0 {
-        lines.push(format!("| Secrets redacted | {redaction_count} |"));
+    for (label, count) in [
+        ("Secrets replaced with a placeholder", findings.replaced),
+        ("Secrets left out of the image", findings.left_out),
+        ("Possible secrets for you to check", findings.to_check),
+    ] {
+        if count > 0 {
+            lines.push(format!("| {label} | {count} |"));
+        }
     }
     lines.push(format!("| Warnings | {warning_count} |"));
     lines.push(String::new());
