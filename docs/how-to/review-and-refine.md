@@ -731,8 +731,9 @@ reference.
 
 The redaction state records how complete the scrubbing was:
 
-- **Fully redacted**: Every finding was resolved by redaction, or there
-  were none.
+- **Fully redacted**: Every match was handled, or there were none. It does
+  not mean that no secret remains: redaction finds known patterns, and a
+  secret in another form is not found.
 - **Partially redacted**: At least one finding is unresolved. A line that
   a scrubber matched by key but could not parse is reported this way, with
   its line number, instead of being passed as clean.
@@ -750,6 +751,30 @@ through a separate secrets management approach.
 When the snapshot retains sensitive data, or you set a new password for a
 user, the Export dialog says "Sensitive data detected" and asks you to
 acknowledge it before it lets you export.
+
+### Use real values first
+
+A redacted export has placeholders where the passwords were, so a service
+that needs one does not work until you supply it. To build an image that
+works now and move the secrets out later, scan twice:
+
+1. Scan with redaction, the default, and keep `secrets-review.md` from this
+   export. It lists files, and line numbers where they are known, so it is
+   your roadmap for moving secrets out. Do not refine this scan: decisions
+   made in it do not carry over to another one.
+2. Scan again with `--no-redaction --ack-sensitive`, and refine and build
+   from this scan only. Its own `secrets-review.md` lists no findings, which
+   is why you keep the first one.
+
+```bash
+sudo inspectah scan -o roadmap.tar.gz
+sudo inspectah scan --no-redaction --ack-sensitive -o real-values-UNREDACTED.tar.gz
+```
+
+Before you build, know who can read a secret in an image: everyone who can
+pull the image, and root on each host that runs it. Deleting the value later
+does not take it back, because it stays in the older image and its layers. A
+value that shipped must be changed, not only deleted.
 
 ## Export refined results
 

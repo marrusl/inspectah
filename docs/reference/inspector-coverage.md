@@ -849,7 +849,7 @@ After the pass, the snapshot carries one of these states:
 
 | State | Meaning |
 |:------|:--------|
-| `FullyRedacted` | Every finding was resolved by redaction, or there were none. |
+| `FullyRedacted` | Every match was handled, or there were none. It does not mean that no secret remains: one in a form the patterns do not know is not found. |
 | `PartiallyRedacted` | At least one finding is unresolved, with a count and the hints. |
 | `SensitiveRetained` | You kept sensitive data on purpose (`--preserve`). |
 | `Raw` | Redaction did not run (`--no-redaction`). |

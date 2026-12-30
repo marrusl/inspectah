@@ -205,7 +205,8 @@ interactive, with sudo and an SSH key), and `dbuser` (non-interactive).
 **Non-RPM software:** 18 items, among them 13 ELF binaries, two Python
 virtual environments, npm packages, and a git repository.
 
-**Redactions:** 19 items were redacted; `secrets-review.md` lists them.
+**Redactions:** 19 findings; `secrets-review.md` lists them and says what
+was done about each.
 
 The audit report tells you the *what*. The refine UI is where you
 decide *what to do about it*.

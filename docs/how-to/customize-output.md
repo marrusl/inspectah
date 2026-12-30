@@ -190,5 +190,8 @@ sudo inspectah scan \
 ```
 
 Handle the resulting tarball with the same care as any file containing
-credentials. The refine UI will show the sensitive data status so
-reviewers know what level of redaction was applied.
+credentials. When you export from refine, the Export dialog says that the
+snapshot holds sensitive data and asks you to acknowledge it.
+
+To ship an image with the real values and move them out later, see
+[Use real values first](review-and-refine.md#use-real-values-first).
