@@ -19,8 +19,9 @@ one service, as a file that other users cannot read.
   machine once, and systemd stores it there, encrypted. This is enough for
   many setups.
 - **[Way two](#way-two-a-secret-server): a secret server.** The password lives
-  on one server, and each machine fetches it when the service starts. It builds
-  on way one.
+  on one server. Each machine fetches the password at boot, or when you restart
+  `orders-secret`, the unit that does the fetching. Restarting `orders` alone
+  uses the password already fetched. This way builds on way one.
 
 If Ansible or a similar tool already writes secrets to your machines, having it
 deliver the credential is fine. If you already have a secret server with its
@@ -29,8 +30,12 @@ still applies.
 
 These steps are known to work on RHEL 9 and RHEL 10 in image mode, on machines
 on aarch64, without a TPM (a security chip that can hold keys). Not covered
-here: machines with a TPM, x86_64, refine exports (the steps start from a scan
-tarball), `bootc upgrade` from a registry, and building on a Mac.
+here: machines with a TPM, x86_64, `bootc upgrade` from a registry, and
+building on a Mac.
+
+Start from an extracted scan tarball or refine export. Both have the
+`Containerfile` and `config/` layout used here. These steps are known to work
+with a scan tarball.
 
 ## What protects what
 
@@ -38,15 +43,17 @@ tarball), `bootc upgrade` from a registry, and building on a Mac.
 |---|---|---|---|---|---|
 | Way one, no TPM | root, the app's user | Encrypted in `/etc`, key in `/var` | nothing | nothing | **The password.** The key is on the same disk |
 | Way one, with a TPM | same | Needs that TPM as well | nothing | nothing | nothing, without that machine |
-| Way two | same, plus server admins | On the server; in memory on the host | role ID and server name | same | The machine's login, as in the two rows above, until you revoke it |
+| Way two | same, plus server admins | Password on the server; encrypted machine login in `/etc`; fetched password under `/run`, which can reach swap | role ID and server name | same | The machine's login, as in the two rows above, until you revoke it |
 
 **Without a TPM, way one does not protect against a stolen disk**, because the
 key is on the same disk. Only disk encryption helps.
 
-`systemd-creds has-tpm2` says whether a machine has a TPM. `yes` means it does.
-`partial` means the software is there and the chip is not. RHEL 10 also says
-the command is now `systemd-analyze has-tpm2`. The TPM row of the table is how
-systemd is documented to behave, and these steps do not cover it.
+`systemd-creds has-tpm2` says whether systemd can use a TPM. `yes` means a TPM
+can be used for credentials. `partial` means support is incomplete, and the
+lines under it say which part is missing. Do not assume the TPM row applies.
+RHEL 10 also says the command is now `systemd-analyze has-tpm2`. The TPM row of
+the table is how systemd is documented to behave, and these steps do not cover
+it.
 
 ## The example
 
@@ -123,7 +130,7 @@ Both ways need this part.
 
 **Change the password where it is used.** Taking it out of a file does not undo
 that it was there: the old value stays in git history, in older images and in
-the scan tarball. Treat it as known, and use the new one from here on.
+the original export. Treat it as known, and use the new one from here on.
 
 Work in the extracted export, in a `bash` shell. Create a folder for the files
 you are about to add: `mkdir -p delivery/orders.service.d`. The
@@ -169,6 +176,8 @@ password=$(cat "$CREDENTIALS_DIRECTORY/orders-password")
 The script adds the line at the end of the file, so in a file with sections it
 lands in the last one.
 
+`/run/orders` can reach swap. Encrypt swap or have none.
+
 Add `delivery/orders.service.d/40-render.conf`, which runs the script and
 points the app at the file it writes:
 
@@ -189,8 +198,9 @@ Use the wrapper, with this as the script's last line:
 printf 'ORDERS_PASSWORD=%s\n' "$password" > "$RUNTIME_DIRECTORY/env"
 ```
 
-In the drop-in, keep the `RuntimeDirectory` and `ExecStartPre` lines, leave out
-the two `ExecStart` lines, and add this under `[Service]`:
+In the drop-in, keep `RuntimeDirectory=orders`, `RuntimeDirectoryMode=0700` and
+`ExecStartPre`. Leave out both `ExecStart` lines, so that the original command
+stays in effect. Add this under `[Service]`:
 
 ```ini
 EnvironmentFile=-/run/orders/env
@@ -198,7 +208,10 @@ EnvironmentFile=-/run/orders/env
 
 The `-` is required. Without it, systemd wants the file before the wrapper has
 written it, and the unit fails with `Failed to load environment files: No such
-file or directory`. Passwords with quotes or backslashes are not covered here.
+file or directory`.
+
+This works for a password on one line, with no space at either end, no quotes
+and no backslashes. Other passwords are not covered here.
 
 This is weaker than a file, because every child process inherits the value.
 Never use `Environment=` for a secret: any local user can read it with
@@ -239,7 +252,22 @@ type the old password at the prompt:
 read -rsp 'old password: ' OLD; printf %s "$OLD" | grep -rlFf - .; unset OLD
 ```
 
-It must print no file name. The cursor stays on the prompt's line.
+In a redacted export, it must print no file name. The cursor stays on the
+prompt's line. Pressing Enter without typing anything also prints nothing, so
+make sure you typed the password before you trust the result.
+
+In a raw export (from a `--no-redaction` scan), expect to see
+`./inspection-snapshot.json`. It is the scan's record of the host, and it keeps
+the host's version of the file. The build does not copy it or the reports into
+the image. Check every other name printed, above all under `config/` and
+`unmanaged/`, and take the value out of every file the `Containerfile` copies or
+uses in a command.
+
+Keep the original export private and out of git. If this working copy must not
+hold the old value at all, take it out of the snapshot and reports too, then
+check again. If you will use `inspectah build`, do not delete
+`inspection-snapshot.json`: the export must still have it. Replace the value
+inside it.
 
 Then build. The command is for a registered RHEL host; see
 [Build a bootc Image](build-bootc-image.md#rhel-subscription-cert-handling) for
@@ -258,8 +286,8 @@ sudo ostree admin config-diff | grep orders/app.conf
 ```
 
 Now [push the image](build-bootc-image.md#push-to-a-registry) and update the
-machine the way you normally do, reboot included. If the check printed `M    orders/app.conf`,
-run this after the update:
+machine the way you normally do, reboot included. If the check printed
+`M    orders/app.conf`, run this after the update:
 
 ```bash
 sudo cp -a /usr/etc/orders/app.conf /etc/orders/app.conf
@@ -348,7 +376,8 @@ only, so define it again in a new one. The firewall rule lasts until a reboot.
 If the container restarts, do everything from here down again, the certificate
 and role ID included.
 
-Store a made-up password, and create a **role** that may read only that. A role
+Store a made-up password, and create a **role** that may read only that. The
+password is typed in the command, so it stays in your shell history. A role
 is a kind of login, and **AppRole** is OpenBao's kind for programs:
 
 ```bash
@@ -428,8 +457,8 @@ one.
 ### Give each machine its login
 
 On the server, in the shell where you defined `bao`, make a token for one
-machine, with that machine's name in place of `web1`. It works once, within 15 minutes, and the machine trades it for its
-secret ID:
+machine, with that machine's name in place of `web1`. It works once, within
+15 minutes, and the machine trades it for its secret ID:
 
 ```bash
 bao write -wrap-ttl=15m -field=wrapping_token auth/approle/role/orders/secret-id metadata=host=web1
@@ -474,13 +503,17 @@ Start with `systemctl status orders-secret` and its journal.
 | `curl: (22) The requested URL returned error: 400` when you give the token | The token was already used. The login the machine had stays in place. If you did not use the token, someone else may have: revoke that login and investigate |
 | The same 400 in the `orders-secret` journal | The login was revoked. RHEL 10 also prints `status=4/NOPERMISSION`: that is the exit code of `jq` under a systemd name, not file permissions or SELinux |
 | Boot takes about 90 seconds longer, and `orders` is down | The server did not answer. SSH works meanwhile |
-| `orders` fails at once with `curl` error 7 | The network refused the connection |
+| `orders` shows `Dependency failed` at once, and the `orders-secret` journal has `curl` error 7 | The network refused the connection |
 
 After either of the last two, run `systemctl start orders` when the server is
-back. A machine cannot start `orders` while the server is down. That is the
-price of a server.
+back. After a boot or a failed fetch, the machine cannot start `orders` until
+the server is back. That is the price of a server.
 
 ### Change the password
+
+The first line is for a made-up password only: a password typed in a command
+stays in shell history. For a real one, use your server tool's way of entering
+it without showing or saving it.
 
 Run the first line on the server, and the second in a root shell on each
 machine. Restarting `orders-secret` restarts `orders` too:
@@ -511,8 +544,7 @@ reboots, so change the password too. Logins do not expire by default, and
 limiting them is not covered here.
 
 The fetched password sits in `/run/orders-secret`, readable by root only. That
-folder can reach swap, and so can a wrapper's `/run/orders`, so encrypt swap or
-have none.
+folder can reach swap, so encrypt swap or have none.
 
 ## Secrets the build needs
 
@@ -527,6 +559,12 @@ package and file:
 ```dockerfile
 RUN --mount=type=secret,id=corp-repo,target=/etc/yum.repos.d/corp.repo dnf install -y corp-agent
 ```
+
+The generated `Containerfile` already copies your repo files and installs the
+packages in one `RUN` with `dnf install`, so add the `--mount` part to that
+`RUN`, and to any other that needs the repository, instead of adding a second
+install. Then remove other lines that name the file you took out, and the
+repo `COPY` line if no repo file is left.
 
 Build with one of these two, not both:
 
