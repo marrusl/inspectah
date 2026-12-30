@@ -495,10 +495,10 @@ and a withheld path, which `validate` refuses.
 `redaction::engine::drop_rows_of_withheld_files` drops every row whose
 `destination()` is a withheld path, as the fleet merge does, with the
 findings and hints about it. It must run after the size prompt: answering
-"no" drops the unmanaged section, and then the redacted row is the only
-record of the file. A row that stages no file (`NonRpmItem`, a program found
-by its path) is kept, so it must not serialize an empty `content`, which
-`validate` reads as file text. Test:
+"no" drops the unmanaged section, and then the row, redacted unless the scan
+is raw, is the only record of the file. A row that stages no file
+(`NonRpmItem`, a program found by its path) is kept, so it must not
+serialize an empty `content`, which `validate` reads as file text. Test:
 `a_private_key_in_a_file_another_collector_holds_does_not_end_the_scan`.
 
 ## Unmanaged text is redacted or withheld before it ships

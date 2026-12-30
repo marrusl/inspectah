@@ -3242,10 +3242,11 @@ pub fn redact_unmanaged_link_targets(snapshot: &mut InspectionSnapshot) {
 /// Leave each file the unmanaged walk withheld out of every other section.
 ///
 /// A `.env` file, a compose file or a quadlet below `/opt` has a row of its
-/// own, with its text redacted. When the file has a private key in it, the
-/// walk withholds the whole file, and a withheld path has no other row
-/// ([`machine_state::validate`]), as the fleet merge also has it. Findings
-/// and hints about the file go with the row: the export has no copy of it.
+/// own, with its text redacted unless the scan is raw. When the file has a
+/// private key in it, the walk withholds the whole file, and a withheld path
+/// has no other row ([`machine_state::validate`]), as the fleet merge also
+/// has it. Findings and hints about the file go with the row: the export has
+/// no copy of it.
 ///
 /// The scan calls this after the prompt that can drop the unmanaged files:
 /// without them the row is all the export has of the file, and it stays.
