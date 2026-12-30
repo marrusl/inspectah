@@ -3317,7 +3317,7 @@ const FIREWALL_DIRECT_PATH: &str = "/etc/firewalld/direct.xml";
 /// `network.hosts_additions`.
 const HOSTS_PATH: &str = "/etc/hosts";
 /// `rpm.versionlock_command_output`.
-const VERSIONLOCK_OUTPUT_PATH: &str = "dnf versionlock list";
+pub(crate) const VERSIONLOCK_OUTPUT_PATH: &str = "dnf versionlock list";
 /// `selinux.fcontext_rules`, read from the policy store's
 /// `file_contexts.local` and `file_contexts.subs`, or from `semanage
 /// fcontext -l -C`.

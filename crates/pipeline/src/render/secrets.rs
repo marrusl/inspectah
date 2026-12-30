@@ -29,6 +29,7 @@ use super::machine_state::class_rows;
 use super::md_literal::{md_code, md_code_cell};
 use super::mount_rename::MountDecision;
 use super::unmanaged::UnmanagedDestination;
+use crate::redaction::engine::VERSIONLOCK_OUTPUT_PATH;
 
 /// The path kernel command line findings carry.
 const CMDLINE_PATH: &str = "/proc/cmdline";
@@ -496,10 +497,11 @@ fn is_repo_file(key: &str) -> bool {
 }
 
 /// The key a finding is grouped under: its destination in the image, so
-/// `etc/x` and `/etc/x` are one file. A label with no path (`container:web`,
-/// `dnf versionlock list`) is kept as written.
+/// `etc/x` and `/etc/x` are one file. A label with no path is kept as
+/// written: a kind and a name (`container:web`), or
+/// [`VERSIONLOCK_OUTPUT_PATH`].
 pub(crate) fn group_key(path: &str) -> String {
-    let is_label = !path.contains('/')
+    let is_label = path == VERSIONLOCK_OUTPUT_PATH
         || path
             .split_once(':')
             .is_some_and(|(prefix, _)| !prefix.is_empty() && !prefix.contains('/'));
@@ -1298,6 +1300,11 @@ mod tests {
         assert_eq!(group_key("container:web"), "container:web");
         assert_eq!(group_key("quadlet:app.container"), "quadlet:app.container");
         assert_eq!(group_key("/etc/a:b"), "/etc/a:b");
+        assert_eq!(group_key("dnf versionlock list"), "dnf versionlock list");
+        // `--scan-path /` finds a file with no directory.
+        for path in [".env", "/.env", "./.env"] {
+            assert_eq!(group_key(path), "/.env", "{path}");
+        }
     }
 
     /// The placeholder column names the form each pass writes, and a
