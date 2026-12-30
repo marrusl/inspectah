@@ -635,11 +635,14 @@ mod tests {
 
     #[test]
     fn test_future_version_rejected() {
-        let json = r#"{"schema_version": 44, "meta": {}, "system_type": "package-mode", "preflight": {"status": "ok"}, "warnings": [], "redactions": []}"#;
-        let result = InspectionSnapshot::load(json);
+        let future = SCHEMA_VERSION + 1;
+        let json = format!(
+            r#"{{"schema_version": {future}, "meta": {{}}, "system_type": "package-mode", "preflight": {{"status": "ok"}}, "warnings": [], "redactions": []}}"#
+        );
+        let result = InspectionSnapshot::load(&compared_json(&json));
         assert!(
-            result.is_err(),
-            "future versions must be rejected, not silently partially-deserialized"
+            matches!(result, Err(SnapshotError::UnsupportedVersion(v)) if v == future),
+            "future versions must be rejected, not silently partially-deserialized: {result:?}"
         );
     }
 
