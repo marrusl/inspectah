@@ -23,6 +23,7 @@ use crate::redaction::patterns::{
     is_credential_name, is_crontab, is_nss_passwd_key, is_quadlet_secret_name, is_sudoers_word,
     scan_shadow, value_runs_to_line_end,
 };
+use crate::redaction::references::credential_part;
 use crate::render::language_packages::scrub_manifest_auth;
 use crate::render::safety::{KernelArg, kernel_args, kernel_name_eq};
 use inspectah_core::types::destination::Destination;
@@ -728,7 +729,7 @@ thread_local! {
 /// where it starts to the end of the content, hit or miss: a regex can
 /// inspect past the match it returns, so this is a conservative budget,
 /// not a count of bytes actually read.
-fn note_searched_bytes(bytes: usize) {
+pub(crate) fn note_searched_bytes(bytes: usize) {
     #[cfg(test)]
     SEARCHED_BYTES.with(|n| n.set(n.get() + bytes));
     #[cfg(not(test))]
@@ -743,6 +744,7 @@ fn note_searched_bytes(bytes: usize) {
 ///   in a crontab
 /// - An NSS file's `passwd:` key ([`is_nss_passwd_key`])
 /// - sudo's own words in a sudoers file ([`is_sudoers_word`])
+/// - A value that is only a variable or reads a file ([`credential_part`])
 /// - PasswordHash matches in the shadow pass's text ([`is_shadow_path`])
 ///
 /// Every pattern goes through this one path, with or without a
@@ -853,6 +855,7 @@ fn collect_eligible_matches(
             break;
         };
         let secret = caps.name(SECRET_GROUP).unwrap_or(whole);
+        let mut command_end = None;
         let nested = whole.start() < read_to && whole.start() < line_end;
         read_to = read_to.max(whole.end());
 
@@ -867,6 +870,7 @@ fn collect_eligible_matches(
         ) {
             Some(em) if em.start < covered.end && em.end <= covered.end => false,
             Some(em) => {
+                command_end = (secret.range() != (em.start..em.end)).then_some(em.end);
                 covered = if em.start < covered.end {
                     covered.start..em.end
                 } else {
@@ -886,7 +890,10 @@ fn collect_eligible_matches(
             redundant += 1;
         }
 
-        pos = if secret.start() > whole.start() {
+        pos = if let Some(end) = command_end {
+            // All of a command goes, so nothing in it is searched for.
+            end
+        } else if secret.start() > whole.start() {
             secret.start()
         } else if whole.end() > whole.start() {
             whole.end()
@@ -1009,10 +1016,18 @@ fn eligible_match(
         return None;
     }
 
+    // Filter 4: skip a value that only says where the value is
+    // (`PASSWORD=${PW}`), and take the whole of one that is a command.
+    let part = if pat.reach == Reach::DataLines {
+        credential_part(content, path, secret.range())?
+    } else {
+        secret.range()
+    };
+
     Some(EligibleMatch {
-        claim: whole.range(),
-        start: secret.start(),
-        end: secret.end(),
+        claim: whole.start()..whole.end().max(part.end),
+        start: part.start,
+        end: part.end,
         line_num: lines.number,
     })
 }
@@ -1200,7 +1215,7 @@ const KERNEL_CMDLINE_PATH: &str = "/proc/cmdline";
 
 /// Whether `path` is the kernel command line, which the filters for
 /// config-file syntax (comments, NSS/PAM words) do not apply to.
-fn is_kernel_cmdline(path: Option<&str>) -> bool {
+pub(crate) fn is_kernel_cmdline(path: Option<&str>) -> bool {
     path == Some(KERNEL_CMDLINE_PATH)
 }
 
@@ -1845,7 +1860,8 @@ fn network_path_edits(
 /// The URL passwords and the `proxy_password=` values in `line`, apart,
 /// each in order. A network-path reference's password counts as a URL
 /// password ([`NETWORK_PATH_USER_INFO_RE`]); `content_start` is as for
-/// [`network_path_edits`].
+/// [`network_path_edits`]. A value that is a variable or a command is taken
+/// as in the pattern pass ([`credential_part`]).
 fn proxy_credential_parts(
     line: &str,
     source_path: &str,
@@ -1890,6 +1906,11 @@ fn proxy_credential_parts(
             &key_value_finding,
         ));
     }
+    key_values.retain_mut(|edit| {
+        credential_part(line, Some(source_path), edit.range.clone())
+            .map(|part| edit.range = part)
+            .is_some()
+    });
     (passwords, key_values)
 }
 
@@ -4035,6 +4056,7 @@ fn settle_redaction_state(snapshot: &mut InspectionSnapshot, all_findings: Vec<R
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::redaction::patterns::COMMAND_MAX;
     use inspectah_core::types::Disposition;
     use inspectah_core::types::config::{ConfigFileEntry, ConfigSection};
     use inspectah_core::types::nonrpm::{NonRpmItem, NonRpmSoftwareSection};
@@ -5045,6 +5067,38 @@ baseurl = https://cdn.redhat.com
                 );
             }
             assert!(redact_string(&input) == want);
+        }
+    }
+
+    /// On one dense line, reading the command or variable after a key costs
+    /// no more than its byte limit for each key, those that never close too.
+    /// The rest of the work is that of the same line with plain values.
+    #[test]
+    fn commands_on_a_dense_line_are_read_in_bounded_work() {
+        const KEYS_ON_LINE: usize = 5_000;
+        for piece in [
+            "password=$(a b) ",
+            "password=$(cat f) ",
+            "password=${PW} ",
+            "${password:?x} ",
+            "password=$(a ",
+            "password=`a ",
+            "password=\"$(a ",
+        ] {
+            let commands = piece.repeat(KEYS_ON_LINE);
+            let plain = commands.replace(['$', '`'], "z");
+            for (idx, pat) in PATTERNS.iter().enumerate() {
+                let read = |line: &str| {
+                    SEARCHED_BYTES.with(|n| n.set(0));
+                    collect_eligible_matches(pat, line, None);
+                    SEARCHED_BYTES.with(|n| n.get())
+                };
+                let (read_commands, read_plain) = (read(&commands), read(&plain));
+                assert!(
+                    read_commands <= read_plain + KEYS_ON_LINE * COMMAND_MAX,
+                    "pattern {idx} read {read_commands} bytes of {piece:?} and {read_plain} of plain values"
+                );
+            }
         }
     }
 

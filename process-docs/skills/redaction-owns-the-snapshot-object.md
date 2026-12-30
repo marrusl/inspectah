@@ -601,6 +601,32 @@ change of this kind must check them:
 - **Tokens are keyed by the secret's text**, so the same value under two
   keys gets one token, as `CounterRegistry` intends.
 
+## A command goes whole, whatever it runs
+
+`PASSWORD=$(pass show db)` needs a decision that no value pattern makes: a
+placeholder over its first word leaves a script that does not parse.
+`credential_part` (`redaction/references.rs`) makes it for every keyed
+pattern, from `eligible_match`, and for the `proxy_password=` pass. It
+spares `${NAME}` and a command that only reads one file, and takes any other
+command from its opening to its close.
+
+Do not widen what is spared with a list of commands that are safe or
+unsafe. `"$(mysql -phunter2)"`, `"$(openssl passwd hunter2)"` and
+`"$(echo $(cat f) hunter2)"` hold a password under no key, so nothing else
+finds it once the command stays. A command replaced for nothing costs one
+line of a script.
+
+- The command is read from the content, not from the match: the pattern may
+  have ended the value at a space inside it.
+- `${PASSWORD:?not set}` reads as a key, a `:` and a value, so the braces
+  around the key are checked too (`open_variable`).
+- After a command the search goes on past its end. A key inside it would
+  add a value with the closing quote after the command.
+- Compose content has a second pass with key names of its own,
+  `scrub_compose_secrets` in `crates/core`, so `variable_len` is there and
+  both use it. A new pass over assignments has to ask too, or it takes what
+  the patterns left.
+
 ## A `key = value` pattern stays on its line
 
 Whitespace around a delimiter is `[ \t]*`, never `\s*`. `\s` matches a

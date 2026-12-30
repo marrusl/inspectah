@@ -719,6 +719,32 @@ Compose files get two passes. The compose scrubber rewrites credentials by its o
   expansion stays in single quotes too when it has brackets, as in
   `'$(TOKEN)'`. Known limits: an argument after a blank or a comment line,
   and one written as a block scalar (`|`), are not redacted.
+- **Variables and commands as a value**: after a credential key and its `=`
+  or `:`, `${NAME}`, `${NAME:-}` and `${NAME:?message}` stay when they are
+  the whole value, inside its double quotes if it has them. So does a
+  command that only reads one file, `$(cat /run/secrets/db)` or
+  `$(< /run/secrets/db)`. Any other command in `$(...)` or backticks can
+  hold a password, as `$(mysql -pBirch9)` does, so a placeholder replaces
+  all of it and the quotes around it stay. A variable or file read is
+  redacted too with text joined to it, in single quotes, on the kernel
+  command line, in systemd's `Environment=`, and after a key that opens its
+  line in an INI-style file or a crontab, where nothing expands it. The
+  quote that closes a prompt, as in `read -s -p "Password: " PW`, stays.
+  Known limits:
+  - A script whose command was replaced no longer fetches the value. Restore
+    that line by hand.
+  - A bare `$NAME` or `$1` is replaced, because `$Birch9` can be a password,
+    and so is a default, as in `${NAME:-none}`. With `;` or `)` after its
+    closing quote the placeholder takes that too, and the script may not
+    parse.
+  - Of a command that spans lines only the first word is replaced, so the
+    script does not parse. A password on a later line is redacted only if it
+    has a key or form of its own. The same goes for one line of more than
+    4096 bytes.
+  - A command after `psk=` that ends in another credential assignment, as in
+    `PSK="$(tool TOKEN=x)"`, loses its closing quote.
+  - A password that has the form of a whole variable, as `${Birch9}`, is not
+    redacted outside the places above.
 - **sudo's own words**: in `/etc/sudoers`, a file in `/etc/sudoers.d/` or
   rpm's copy of one, the tag `PASSWD:` asks for a password and `rootpw` says
   whose, so what follows either stays. Any other credential in the file, on

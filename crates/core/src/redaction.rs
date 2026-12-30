@@ -193,6 +193,40 @@ pub fn is_compose_file_name(name: &str) -> bool {
         })
 }
 
+/// The length of the `${NAME}`, `${NAME:-}` or `${NAME:?message}` that opens
+/// `text`: a variable that holds no value of its own. With any other
+/// operator the braces can hold a password, as in `${NAME:-hunter2}`.
+pub fn variable_len(text: &str) -> Option<usize> {
+    let name = text.strip_prefix("${")?;
+    let after = name.trim_start_matches(|c: char| c.is_ascii_alphanumeric() || c == '_');
+    if after.len() == name.len() || name.starts_with(|c: char| c.is_ascii_digit()) {
+        return None;
+    }
+    let close = if after.starts_with(":?") {
+        after.find(['}', '\r', '\n'])?
+    } else if after.starts_with(":-") {
+        2
+    } else {
+        0
+    };
+    let end = text.len() - after.len() + close;
+    text[end..].starts_with('}').then_some(end + 1)
+}
+
+/// Whether a compose value is one variable ([`variable_len`]), which
+/// compose fills in, and nothing else but double quotes around it and a
+/// comment after it.
+fn is_compose_variable(value: &str) -> bool {
+    let quote = if value.starts_with('"') { "\"" } else { "" };
+    let text = &value[quote.len()..];
+    variable_len(text)
+        .and_then(|len| text[len..].strip_prefix(quote))
+        .is_some_and(|after| {
+            let comment = after.trim_start();
+            comment.is_empty() || (comment.len() < after.len() && comment.starts_with('#'))
+        })
+}
+
 /// Scrubs secret-like values from compose YAML content.
 ///
 /// Targets two categories of secrets:
@@ -200,6 +234,8 @@ pub fn is_compose_file_name(name: &str) -> bool {
 ///    the key matches secret patterns (PASSWORD, TOKEN, etc.).
 /// 2. **URL-embedded credentials:** Values containing `://user:pass@host`
 ///    DSN patterns (DATABASE_URL, REDIS_URL, etc.).
+///
+/// A value that is only a variable holds no secret and stays.
 ///
 /// Preserves compose YAML structure: top-level `secrets:` blocks and
 /// `file:` references are NOT redacted (they are compose structure, not
@@ -349,7 +385,7 @@ pub fn scrub_compose_secrets(content: &str) -> String {
         // `DATABASE_URL` with no secret-like word in its name is caught.
         let replacement = if has_url_credentials(value) {
             Some(scrub_url_credentials(value))
-        } else if matches_pattern {
+        } else if matches_pattern && !is_compose_variable(value) {
             Some("<REDACTED>".to_string())
         } else {
             None
@@ -1209,6 +1245,81 @@ mod tests {
             "colon-style secret pattern should be redacted: {scrubbed}"
         );
         assert!(!scrubbed.contains("hunter2"));
+    }
+
+    /// A compose variable stays, and nothing that can hold a value does.
+    #[test]
+    fn scrub_compose_secrets_keeps_a_variable() {
+        for value in [
+            "${DB_PASSWORD}",
+            "\"${DB_PASSWORD}\"",
+            "${DB_PASSWORD} # from .env",
+            "${DB_PASSWORD:?set DB_PASSWORD}",
+            "${DB_PASSWORD:-}",
+        ] {
+            for line in [
+                format!("      DB_PASSWORD: {value}\n"),
+                format!("      - DB_PASSWORD={value}\n"),
+            ] {
+                assert_eq!(scrub_compose_secrets(&line), line);
+            }
+        }
+        for value in [
+            "${DB_PASSWORD}hunter2",
+            "${DB_PASSWORD} hunter2",
+            "${DB_PASSWORD}#hunter2",
+            "\"${DB_PASSWORD} hunter2\"",
+            "\"${DB_PASSWORD}\"hunter2",
+            "\"${DB_PASSWORD}",
+            "hunter2${DB_PASSWORD}",
+            "${DB_PASSWORD:-hunter2}",
+            "${DB_PASSWORD:-${X}}",
+            "$(cat /run/db)",
+            "$hunter2",
+            "'${hunter2}'",
+        ] {
+            assert_eq!(
+                scrub_compose_secrets(&format!("      DB_PASSWORD: {value}\n")),
+                "      DB_PASSWORD: <REDACTED>\n",
+                "{value}"
+            );
+        }
+    }
+
+    #[test]
+    fn variable_len_takes_no_default() {
+        for text in [
+            "${PW}",
+            "${_pw2}",
+            "${PW:-}",
+            "${PW:?}",
+            "${PW:?set \"PW\"}",
+        ] {
+            for after in ["", "}", " x", "é"] {
+                assert_eq!(variable_len(&format!("{text}{after}")), Some(text.len()));
+            }
+        }
+        for text in [
+            "",
+            "$PW",
+            "$(PW)",
+            "x${PW}",
+            "${",
+            "${}",
+            "${PW",
+            "${1}",
+            "${!PW}",
+            "${PW:-x}",
+            "${PW-}",
+            "${PW:-$X}",
+            "${PW:=}",
+            "${PW:+x}",
+            "${PW%x}",
+            "${PW:?x",
+            "${PW:?x\n}",
+        ] {
+            assert_eq!(variable_len(text), None, "{text}");
+        }
     }
 
     #[test]

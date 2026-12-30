@@ -1264,7 +1264,7 @@ const QUADLET_PODMAN_ARGS: &str = "PodmanArgs=";
 
 /// How far back from a flag its command or line is read, so a long line of
 /// flags is read in bounded time.
-const COMMAND_MAX: usize = 4096;
+pub(crate) const COMMAND_MAX: usize = 4096;
 
 /// Whether `value`, the argument of a [`SECRET_FLAG`] at `flag` in
 /// `content`, names a secret podman holds or reads, and so is no
@@ -1300,7 +1300,7 @@ fn is_podman_secret(content: &str, flag: usize, value: &str) -> bool {
 
 /// The text before `at` on its line and the lines that `\` joins to it, no
 /// more than [`COMMAND_MAX`] bytes.
-fn joined_line_before(content: &str, at: usize) -> &str {
+pub(crate) fn joined_line_before(content: &str, at: usize) -> &str {
     let from = content.ceil_char_boundary(at.saturating_sub(COMMAND_MAX));
     let text = &content[from..at];
     let start = text
@@ -1415,7 +1415,8 @@ static SWITCH_VALUE: LazyLock<Regex> = LazyLock::new(|| {
 /// Whether the value under a credential key is neither another pattern's
 /// (a WireGuard key, which keeps its own name, and the comment after it)
 /// nor text known to be no credential: a `:` alone, which is markup
-/// (`with-custom-passwd::`), [`OPENSSL_CHALLENGE`], the value of
+/// (`with-custom-passwd::`), the quote that closes a prompt
+/// ([`closes_a_prompt`]), [`OPENSSL_CHALLENGE`], the value of
 /// [`ASK_PASSPHRASE`], or under a camelCase name a switch's
 /// (`usePassword: true`) or a Secret's name ([`SECRET_NAME_KEYS`]). It reads
 /// no further than the key, the match and the prompt, so a line of many keys
@@ -1449,8 +1450,31 @@ fn is_no_other_value(content: &str, caps: &Captures<'_>) -> bool {
             });
     let is_setting = caps.name(CAMEL_CASE_GROUP).is_some()
         && (SECRET_NAME_KEYS.contains(&name) || SWITCH_VALUE.is_match(value.as_str()));
-    let is_markup = value.as_str() == ":";
+    let is_markup = value.as_str() == ":" || closes_a_prompt(content, whole.start(), value.start());
     !is_wireguard_key && !is_prompt && !is_setting && !is_markup && name != ASK_PASSPHRASE
+}
+
+/// Whether the value at `value`, under the key at `key`, is the quote that
+/// closes a prompt the key ends (`read -sp "Password: " PW`,
+/// `$(systemd-ask-password "Password:")`): that quote is open at the key
+/// ([`closes_a_string`]), and after it comes the end of the line or of the
+/// command, or the names that `read -p` fills. Any other word there may be
+/// a password (`"password=" hunter2`).
+fn closes_a_prompt(content: &str, key: usize, value: usize) -> bool {
+    const ENDS_A_COMMAND: &[char] = &['\r', '\n', ')', ';', '&', '|', '>'];
+    // A quote that closes the key itself opens the value after it.
+    if content[key..value].contains(['"', '\'']) || !closes_a_string(content, key, value) {
+        return false;
+    }
+    let after = content[value..]
+        .trim_start_matches('\\')
+        .trim_start_matches(['"', '\''])
+        .trim_start_matches([' ', '\t']);
+    let command = joined_line_before(content, key);
+    let has = |test: fn(&str) -> bool| command.split_whitespace().any(test);
+    after.is_empty()
+        || after.starts_with(ENDS_A_COMMAND)
+        || (has(|word| word == "read") && has(|word| word.starts_with('-') && word.ends_with('p')))
 }
 
 /// The quadlet types with a `Secret=` key (podman-systemd.unit(5)).
