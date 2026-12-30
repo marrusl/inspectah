@@ -2799,11 +2799,12 @@ fn unclosed_private_key_bodies(content: &str) -> Vec<EligibleMatch> {
     found
 }
 
-/// The longest run of base64 characters a cut-off key in a config file must
-/// hold to be one, so that words after a marker someone wrote about
-/// (`some data but no end marker`) are not. A key's lines are 64 characters
-/// or more; one cut off inside its first 24 holds the key's type and
-/// length, and no secret.
+/// How many base64 characters in a row tell a cut-off key in a config file
+/// from text about keys (`some data but no end marker`). A key's lines are
+/// 64 characters or more. It says nothing about what a shorter run is
+/// worth: key material cut off before that, or broken into shorter pieces,
+/// is not found, which `docs/reference/inspector-coverage.md` states as a
+/// known limit.
 const UNCLOSED_KEY_RUN_MIN: usize = 24;
 
 /// [`unclosed_private_key_bodies`] in the text of a config file, as matches

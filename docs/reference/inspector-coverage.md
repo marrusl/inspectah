@@ -662,6 +662,11 @@ Compose files get two passes. The compose scrubber rewrites credentials by its o
   The vendor credentials in the table, from GitHub token to Bearer token,
   are the exception: they are redacted in comments too, because commenting
   a token out does not revoke it.
+- **Private keys with no `-----END` line**: in a configuration file, what
+  follows the `-----BEGIN` line is redacted only when it holds 24 or more
+  base64 characters in a row, which tells a key from text about keys. Known
+  limit: a cut-off key with less than that, or broken into shorter pieces,
+  is not redacted.
 - **Key names left as written**: the credential word must end the name, so
   `passwordFile`, `secretName`, `tokenUrl` and `accessKeyId` are not
   credentials. `PWD`, `OLDPWD` and `bypass` are not either. Under a
