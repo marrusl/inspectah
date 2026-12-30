@@ -142,7 +142,7 @@ const stages = [
     tooltip: 'Scans snapshot content in-place, replacing secrets with REDACTED_ tokens. Six pattern types with comment-line and false-positive filtering.',
     children: [
       { text: 'PasswordHash', detail: 'Shadow password hashes ($6$, $y$, etc.) replaced with REDACTED tokens' },
-      { text: 'PEM blocks', detail: 'Private key and certificate PEM block detection and redaction' },
+      { text: 'PEM blocks', detail: 'Private key PEM block detection and redaction; certificates stay' },
       { text: 'Connection strings', detail: 'Database URLs, Redis URIs, and service connection strings with embedded credentials' },
       { text: 'NSS/PAM tokens', detail: 'NSS and PAM authentication tokens and module secrets' },
       { text: 'Comment-line filter', detail: 'Skips commented-out lines to avoid false positives on documentation' },

@@ -853,6 +853,14 @@ Compose files get two passes. The compose scrubber rewrites credentials by its o
   patterns, SSH key material). The redaction engine uses these hints to
   supplement pattern-based scanning. A hint whose flagged content survives
   the pattern pass is reported as unresolved.
+- **Where a finding is**: a line number in `secrets-review.md` is the line of
+  the file on the host. `--` in its place means the scan kept that text apart
+  from its file, as it does for `/etc/fstab` fields and the mount table. A
+  secret in a sudo rule or a timer's command is listed at its line of the
+  sudoers or service file when that is a carried configuration file. A sudo
+  rule from any other file is listed under
+  `sudo rules: /etc/sudoers and /etc/sudoers.d`: search both for the
+  finding's key.
 
 ### Redaction state
 
