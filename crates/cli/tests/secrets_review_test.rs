@@ -3,7 +3,10 @@
 //! line on how to supply the real value, the same file on every export
 //! path, and no byte of any secret in it.
 
-use crate::sysctl_hosts::{SysctlHost, export_session, reload, render_export, scan, session};
+use crate::sysctl_hosts::{
+    SysctlHost, export_session, reload, render_export, scan, scan_exec_raw, session,
+};
+use inspectah_collect::inspectors::{config::ConfigInspector, rpm::RpmInspector};
 use inspectah_core::aggregate::merge_snapshots;
 use inspectah_pipeline::staging::StagingDir;
 
@@ -229,5 +232,112 @@ fn a_registry_login_file_is_carried_without_its_credentials() {
                 "{section}"
             );
         }
+    }
+}
+
+/// The text of every file under `dir`, as one string.
+fn everything(dir: &std::path::Path) -> String {
+    let entries = std::fs::read_dir(dir).unwrap().map(|e| e.unwrap().path());
+    entries
+        .map(|path| {
+            if path.is_dir() {
+                everything(&path)
+            } else {
+                String::from_utf8_lossy(&std::fs::read(&path).unwrap()).into_owned()
+            }
+        })
+        .collect()
+}
+
+/// systemd reads each file in `/etc/credstore` as one credential, so
+/// redaction replaces the whole file whatever is in it, and lists it once: a
+/// bare password, one that starts as a comment does, a file other patterns
+/// match in, and a word NSS files use. An empty file has nothing to list, and
+/// neither has a file elsewhere, an encrypted credential included. A raw scan
+/// keeps the same files and lists them.
+#[test]
+fn a_plain_systemd_credential_is_one_secret() {
+    const PLAIN: &[(&str, &str)] = &[
+        ("bare", "canary-cred-bare"),
+        ("comment", "#canary-cred-comment\n"),
+        (
+            "keyed",
+            "user = canary-cred-user\n\npassword = canary-cred-keyed\nurl=https://canary-cred-login:canary-cred-url@db.example.com/\n",
+        ),
+        ("word", "files"),
+    ];
+    const OTHER: &[(&str, &str)] = &[
+        ("/etc/credstore/empty", ""),
+        ("/etc/credstore/below/note", "kept-below\n"),
+        ("/etc/credstore.encrypted/orders", "kept-encrypted\n"),
+        ("/etc/app/credstore/note", "kept-elsewhere\n"),
+    ];
+    let host = |name: &str| {
+        let host = SysctlHost::new().file("/etc/hostname", &format!("{name}\n"));
+        let plain = PLAIN.iter().map(|(file, text)| (plain(file), *text));
+        let other = OTHER.iter().map(|(path, text)| (path.to_string(), *text));
+        plain
+            .chain(other)
+            .fold(host, |host, (path, text)| host.file(&path, text))
+    };
+    fn plain(file: &str) -> String {
+        format!("/etc/credstore/{file}")
+    }
+
+    let one = reload(&scan(host("host-a")));
+    let two = scan(host("host-b").file(&plain("bare"), "canary-cred-other"));
+    let (fleet, _) = merge_snapshots(vec![one.clone(), reload(&two)], None, None).unwrap();
+    let fleet = reload(&inspectah_pipeline::defaults::decide_fleet(fleet));
+    for tree in [
+        render_export(&one),
+        export_session(&session(&one)),
+        render_export(&fleet),
+    ] {
+        let text = everything(tree.path());
+        assert!(!text.contains("canary-cred"), "{text}");
+        let md = read(&tree, "secrets-review.md");
+        for (file, _) in PLAIN {
+            let path = plain(file);
+            assert_eq!(
+                read(&tree, &format!("config{path}")),
+                "REDACTED_SYSTEMD_CREDENTIAL_1"
+            );
+            let section = file_section(&md, &path);
+            assert!(!rows(section).is_empty(), "{section}");
+            for row in rows(section) {
+                assert_eq!(
+                    row,
+                    "| 1 | `systemd_credential` | redacted inline | \
+                     `REDACTED_SYSTEMD_CREDENTIAL_<N>` | path-based |"
+                );
+            }
+        }
+        for (path, content) in OTHER {
+            assert_eq!(read(&tree, &format!("config{path}")), *content, "{path}");
+            assert!(!md.contains(path), "{path}: {md}");
+        }
+    }
+    assert_eq!(one.redactions.len(), PLAIN.len(), "{:?}", one.redactions);
+
+    let exec = host("host-a").build();
+    let mut raw = scan_exec_raw(
+        &exec,
+        vec![
+            Box::new(RpmInspector::new()),
+            Box::new(ConfigInspector::new()),
+        ],
+    );
+    raw.secrets_in_place = inspectah_pipeline::redaction::in_place::secrets_in_place(&raw);
+    assert_eq!(raw.secrets_in_place.len(), PLAIN.len());
+    let tree = render_export(&reload(&raw));
+    let md = read(&tree, "secrets-review.md");
+    assert!(!md.contains("canary-cred"), "{md}");
+    for (file, text) in PLAIN {
+        let path = plain(file);
+        assert_eq!(read(&tree, &format!("config{path}")), *text);
+        assert_eq!(
+            rows(file_section(&md, &path)),
+            ["| 1 | `systemd_credential` | known pattern |"]
+        );
     }
 }

@@ -189,6 +189,34 @@ pub(crate) fn redacted(path: &str, content: &str) -> (String, Vec<String>) {
     (text, names)
 }
 
+/// A plain systemd credential is one finding, named for what the file is,
+/// also when a vendor's token or a private key is all of it or part of it.
+#[test]
+fn a_systemd_credential_takes_every_other_match_in_its_file() {
+    let key = format!(
+        "-----BEGIN {0}-----\n{1}\n-----END {0}-----",
+        "PRIVATE KEY",
+        "Zm9v".repeat(16)
+    );
+    let mut texts: Vec<String> = FORMS
+        .iter()
+        .map(|form| (form.fake)("CREDSTORE").0)
+        .collect();
+    texts.push(key);
+    for text in texts {
+        for content in [text.clone(), format!("a = 1\n{text}\npassword=x\n")] {
+            assert_eq!(
+                redacted("/etc/credstore/api", &content),
+                (
+                    "REDACTED_SYSTEMD_CREDENTIAL_1".to_string(),
+                    vec!["systemd_credential".to_string()]
+                ),
+                "{content}"
+            );
+        }
+    }
+}
+
 /// Each vendor form in each kind of content-bearing field: a config file
 /// under a key no pattern knows and on a comment line, a unit's
 /// `ExecStart=`, a cron command and the service generated from it, a

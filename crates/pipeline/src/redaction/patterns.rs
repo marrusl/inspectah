@@ -76,7 +76,7 @@ pub(crate) enum Reach {
     DataLines,
     /// Every line, comment lines included: a bearer token found by its
     /// own prefix, with nothing around it to tell an example from a live
-    /// value.
+    /// value, or a file that is one credential.
     AnyHostText {
         /// The wire name of the credential, such as `gitlab_token`: what a
         /// finding's `pattern` and the placeholder say was found, where the
@@ -278,6 +278,17 @@ static WIREGUARD_KEY: LazyLock<Regex> = LazyLock::new(|| {
 pub(crate) static PATTERNS: LazyLock<Vec<SecretPattern>> = LazyLock::new(|| {
     let sep = SCHEME_SEPARATOR.as_str();
     vec![
+        // A plain systemd credential ([`is_plain_credential`]): the whole
+        // file is the secret, and it has no comments, so a first `#` is
+        // part of it. No match in the file is longer, so this one takes
+        // every other pattern's, and the file has one finding. First, so it
+        // keeps its name when the file is one vendor token or private key.
+        SecretPattern {
+            regex: Regex::new(r"(?s)\A(?P<secret>.+)\z").unwrap(),
+            detection_method: DetectionMethod::PathBased,
+            paths: Some(is_plain_credential),
+            ..vendor_credential("systemd_credential", "")
+        },
         // PEM private key blocks (full BEGIN...END matching with dotall).
         // Any label ending in PRIVATE KEY, as the machine-state class's
         // whole-file key rule reads it: `PRIVATE KEY` (PKCS#8),
@@ -2220,6 +2231,17 @@ fn holds_mount_options(path: &str) -> bool {
     name.starts_with("fstab")
         || rpm_backup_base(name).unwrap_or(name).ends_with(".mount")
         || dir.ends_with(".mount.d")
+}
+
+/// Where systemd looks up a plain credential by its name (systemd.exec(5),
+/// `LoadCredential=`). The encrypted ones are in `/etc/credstore.encrypted/`.
+const CREDENTIAL_DIR: &str = "/etc/credstore/";
+
+/// Whether the file at `path` is a plain systemd credential: one directly in
+/// [`CREDENTIAL_DIR`], since a credential's name has no `/`.
+fn is_plain_credential(path: &str) -> bool {
+    path.strip_prefix(CREDENTIAL_DIR)
+        .is_some_and(|name| !name.contains('/'))
 }
 
 /// Whether an assignment that opens a line in the file at `path` takes the

@@ -622,7 +622,7 @@ rendering. It is not an inspector but operates on inspector output.
 
 | Surface | What is scanned |
 |:--------|:----------------|
-| Configuration Files | File content, including drop-ins, `.env` files and repo files |
+| Configuration Files | File content, including drop-ins, `.env` files and repo files. A plain systemd credential, a file directly in `/etc/credstore/`, is replaced whole. |
 | RPM | Repo file content and GPG key content |
 | Services | Drop-in and full-shadow unit content |
 | Storage | Mount options, in `/etc/fstab` and the mount table (see "Mount options" below), and references to credentials files |
@@ -656,6 +656,7 @@ Compose files get two passes. The compose scrubber rewrites credentials by its o
 | JSON Web Token | A signed or encrypted token whose header names an algorithm, under any key or none | `eyJ....eyJ....` |
 | Registry login | The `auth` value of a containers `auth.json` or Docker `config.json`, under any quoting, when it decodes to `user:password` or, with no user name, `:password`; `identitytoken` and `registrytoken` beside it; and a whole login file in one line of base64, as a Kubernetes Secret holds it. The file is carried with placeholders, its registry names and credential helpers kept, so log in again on the image. | `"auth": "..."` |
 | Bearer token | The value after `Bearer` in an `Authorization` header, or after `Bearer` anywhere when it is 20 characters or more and holds a digit | `Authorization: Bearer ...` |
+| systemd credential | The whole of each file directly in `/etc/credstore/`, whatever it holds. Files in `/etc/credstore.encrypted/` stay as they are. Known limit: when a link under `/etc` connects such a file with one outside that directory, the text is also carried under the other path, where only the other patterns apply. | `/etc/credstore/db-password` |
 
 ### Behaviors
 

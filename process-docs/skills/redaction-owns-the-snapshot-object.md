@@ -837,6 +837,15 @@ generic pattern's wider claim still wins the span, but
 around that one credential are quotes and separators, so `token=ghp_...` reads
 `REDACTED_GITHUB_TOKEN_1`.
 
+**A file that is a secret by where it is takes a pattern too.** The entry
+for `/etc/credstore/` matches the whole text and is held to its directory by
+`paths`, so every pass that reads the file, the raw list and the review have
+it with no code of their own. Its match is the longest and it is first in
+`PATTERNS`, so the merge leaves one finding. It reads `AnyHostText`: a
+credential has no comments, and as `DataLines` one that starts with `#`
+ships. The path is the row's own, so a copy a collector reads through a link
+is not covered.
+
 **Build a fake vendor token from parts at run time.** GitHub's push
 protection blocks a push that holds a format-valid one, in a test as
 anywhere. `redaction_vendor_tokens_test.rs` has a table of them; a row
