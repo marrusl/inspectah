@@ -108,8 +108,6 @@ enum SupplyAdvice {
     KernelArgumentAsRead,
     /// Password hashes such a scan kept.
     AccountPasswordAsRead,
-    /// The check for secrets stopped, for this file or for every one.
-    CheckStopped,
     /// A file not matched to anything the export stages. The image may
     /// still carry it another way, so the line says what is not known
     /// instead of asserting it is absent.
@@ -254,9 +252,6 @@ impl SupplyAdvice {
             Self::AccountPasswordAsRead => "The host's real password hashes. Set each account's \
                  password at provisioning, for example with kickstart `user --password` or \
                  cloud-init, and leave the hash out of the image."
-                .into(),
-            Self::CheckStopped => "Nothing else is listed for what this row covers. Read it \
-                 yourself before you share or commit it."
                 .into(),
             Self::Unmatched => "Not matched to a file inspectah stages for the image, so check \
                  whether the image carries it another way. Wherever a deployed machine needs the \
@@ -455,9 +450,6 @@ impl Carriage {
             Some(SupplyAdvice::MachineStateCarried) => return SupplyAdvice::CarriedAsRead,
             Some(left_out) => return *left_out,
             None => {}
-        }
-        if rows.iter().any(|r| r.basis == InPlaceBasis::CheckStopped) {
-            return SupplyAdvice::CheckStopped;
         }
         if let Some((dest, _)) = self.unmanaged.get(key) {
             return SupplyAdvice::UnmanagedAsRead {
@@ -765,10 +757,6 @@ fn in_place_row(row: &SecretInPlace) -> String {
             md_code_cell(reason),
         ),
         InPlaceBasis::NotChecked { why } => ("not checked".into(), why.describe().into()),
-        InPlaceBasis::CheckStopped => (
-            "not checked".into(),
-            "the check stopped with an error".into(),
-        ),
     };
     format!("| {line} | {finding} | {why} |")
 }

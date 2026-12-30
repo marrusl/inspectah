@@ -175,8 +175,6 @@ pub enum InPlaceBasis {
     Suspected { reason: String },
     /// The export ships this file and nothing read it for secrets.
     NotChecked { why: UncheckedPayload },
-    /// The check of this path ended early, so it can hold more.
-    CheckStopped,
 }
 
 #[cfg(test)]
@@ -238,7 +236,6 @@ mod tests {
                 },
                 r#"{"kind":"not_checked","why":"not_utf8"}"#,
             ),
-            (InPlaceBasis::CheckStopped, r#"{"kind":"check_stopped"}"#),
         ] {
             let row = SecretInPlace {
                 path: "/etc/a".into(),

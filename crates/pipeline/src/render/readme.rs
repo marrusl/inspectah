@@ -175,9 +175,6 @@ pub fn render_readme(snap: &InspectionSnapshot) -> String {
                 in_place.unchecked
             ));
         }
-        if in_place.stopped {
-            lines.push("| Check for secrets | stopped early |".into());
-        }
     }
     lines.push(format!("| Warnings | {warning_count} |"));
     lines.push(String::new());

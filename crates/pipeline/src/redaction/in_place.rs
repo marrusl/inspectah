@@ -9,10 +9,7 @@
 //! finding for a value that is gone; nothing here settles
 //! `redaction_state`, which stays `Raw`.
 
-use std::cell::Cell;
 use std::collections::HashSet;
-use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::sync::Once;
 
 use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::types::nonrpm::{FileType, UncheckedPayload};
@@ -23,45 +20,20 @@ use inspectah_core::types::redaction::{
 
 use super::engine::{RedactOptions, SHADOW_PATH, redact, redact_payload, screen_link_target};
 
-/// The path of the row that says the check of the whole snapshot stopped:
-/// a label, as `container:web` is, because it is about no one file.
-pub(crate) const WHOLE_SCAN: &str = "scan:every file";
-
 /// The possible secrets `snapshot` holds, as [`redact`] finds them.
 ///
 /// `redact` works on a copy, which is dropped: it writes no file and prints
-/// nothing. Should it panic, the result is one
-/// [`InPlaceBasis::CheckStopped`] row, never an empty list, and the scan
-/// goes on.
+/// nothing.
 pub fn secrets_in_place(snapshot: &InspectionSnapshot) -> Vec<SecretInPlace> {
-    in_place_after(snapshot, |copy| redact(copy, &RedactOptions::default()))
-}
-
-/// [`secrets_in_place`] with `pass` as the redaction.
-fn in_place_after(
-    snapshot: &InspectionSnapshot,
-    pass: impl FnOnce(&mut InspectionSnapshot),
-) -> Vec<SecretInPlace> {
-    let mut rows = Vec::new();
-    let found = checked(|| {
-        let mut copy = snapshot.clone();
-        pass(&mut copy);
-        in_place(
-            copy.redactions
-                .into_iter()
-                // The scan keeps a hash of `/etc/shadow` only when asked to,
-                // but its hint is there either way.
-                .filter(|f| {
-                    snapshot.preserved_credentials
-                        || f.source != "inspector_hint"
-                        || f.path != SHADOW_PATH
-                }),
-        )
+    let mut copy = snapshot.clone();
+    redact(&mut copy, &RedactOptions::default());
+    // The scan keeps a hash of `/etc/shadow` only when asked to, but its
+    // hint is there either way.
+    let findings = copy.redactions.into_iter().filter(|f| {
+        snapshot.preserved_credentials || f.source != "inspector_hint" || f.path != SHADOW_PATH
     });
-    add_in_place(
-        &mut rows,
-        found.unwrap_or_else(|| vec![stopped(WHOLE_SCAN)]),
-    );
+    let mut rows = Vec::new();
+    add_in_place(&mut rows, in_place(findings));
     rows
 }
 
@@ -83,22 +55,24 @@ pub fn list_link_targets(snapshot: &mut InspectionSnapshot) {
 
 /// The row for the unmanaged link at `path`, if `target` holds a credential.
 pub(crate) fn link_in_place(path: &str, target: &str) -> Vec<SecretInPlace> {
-    checked(|| in_place(screen_link_target(path, target).map(|(_, finding)| finding)))
-        .unwrap_or_else(|| vec![stopped(path)])
+    in_place(screen_link_target(path, target).map(|(_, finding)| finding))
 }
 
 /// The rows for `text`, which the export ships as the unmanaged file at
 /// `path`.
 pub(crate) fn payload_in_place(path: &str, text: &str) -> Vec<SecretInPlace> {
-    checked(|| in_place(redact_payload(text, path).into_iter().flat_map(|(_, f)| f)))
-        .unwrap_or_else(|| vec![stopped(path)])
+    in_place(redact_payload(text, path).into_iter().flat_map(|(_, f)| f))
 }
 
 /// The row for an unmanaged file the export ships and nothing checked.
 pub(crate) fn unchecked_in_place(path: &str, why: UncheckedPayload) -> SecretInPlace {
     SecretInPlace {
+        path: masked(path.to_owned()),
+        line: None,
+        pattern: "unchecked_payload".into(),
         basis: InPlaceBasis::NotChecked { why },
-        ..stopped(path)
+        detection_method: DetectionMethod::PathBased,
+        confidence: None,
     }
 }
 
@@ -112,18 +86,6 @@ pub(crate) fn add_in_place(list: &mut Vec<SecretInPlace>, rows: Vec<SecretInPlac
     };
     let mut listed: HashSet<SecretInPlace> = list.iter().map(key).collect();
     list.extend(rows.into_iter().filter(|row| listed.insert(key(row))));
-}
-
-/// The row for `path` when its check stopped.
-fn stopped(path: &str) -> SecretInPlace {
-    SecretInPlace {
-        path: checked(|| masked(path.to_owned())).unwrap_or_else(|| WHOLE_SCAN.to_owned()),
-        line: None,
-        pattern: "unchecked_payload".into(),
-        basis: InPlaceBasis::CheckStopped,
-        detection_method: DetectionMethod::PathBased,
-        confidence: None,
-    }
 }
 
 /// `findings` as rows. A hint that redaction resolved is left out: the
@@ -162,44 +124,10 @@ fn masked(text: String) -> String {
     redact_payload(&text, "").map_or(text, |(masked, _)| masked)
 }
 
-thread_local! {
-    /// Whether this thread is in [`checked`].
-    static CHECKING: Cell<bool> = const { Cell::new(false) };
-}
-
-/// What `check` returns, or `None` when it panics. The panic's message can
-/// quote the text being read, so it is not printed.
-fn checked<T>(check: impl FnOnce() -> T) -> Option<T> {
-    static QUIET_HOOK: Once = Once::new();
-    QUIET_HOOK.call_once(|| {
-        let print = std::panic::take_hook();
-        std::panic::set_hook(Box::new(move |info| {
-            if !CHECKING.get() {
-                print(info);
-            }
-        }));
-    });
-    CHECKING.set(true);
-    let result = catch_unwind(AssertUnwindSafe(check)).ok();
-    CHECKING.set(false);
-    result
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use inspectah_core::types::redaction::RedactionHint;
-
-    /// A pass that panics gives one row that says so, not an empty list,
-    /// and what it panicked about is in no row.
-    #[test]
-    fn a_stopped_check_does_not_read_as_nothing_found() {
-        let rows = in_place_after(&InspectionSnapshot::new(), |_| panic!("hunter2"));
-        assert_eq!(rows, [stopped(WHOLE_SCAN)]);
-        assert_eq!(rows[0].basis, InPlaceBasis::CheckStopped);
-        assert_eq!(rows[0].path, WHOLE_SCAN, "the label holds no credential");
-        assert!(!CHECKING.get(), "a later panic prints its message");
-    }
 
     /// The scan stores a hash of `/etc/shadow` only with `--preserve`, so
     /// without it the hint names a value the export does not hold.
@@ -258,7 +186,7 @@ mod tests {
             basis: InPlaceBasis::Suspected {
                 reason: reason.into(),
             },
-            ..stopped(path)
+            ..unchecked_in_place(path, UncheckedPayload::NotUtf8)
         };
         let mut list = vec![row("/etc/a", Some(1), "x")];
         add_in_place(

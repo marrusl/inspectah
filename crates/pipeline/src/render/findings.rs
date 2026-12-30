@@ -122,36 +122,24 @@ pub struct InPlaceCounts {
     /// The files that hold them.
     files: usize,
     pub(super) unchecked: usize,
-    /// A check stopped, so the list is short by an unknown number.
-    pub(super) stopped: bool,
     is_fleet: bool,
 }
 
 impl InPlaceCounts {
     /// `None` when redaction ran on every host.
     pub fn of(snap: &InspectionSnapshot) -> Option<Self> {
-        let rows = &snap.secrets_in_place;
-        let possible = || {
-            rows.iter().filter(|row| {
-                matches!(
-                    row.basis,
-                    InPlaceBasis::Matched | InPlaceBasis::Suspected { .. }
-                )
-            })
-        };
-        let files: BTreeSet<&str> = possible()
+        let (unchecked, possible): (Vec<_>, Vec<_>) = snap
+            .secrets_in_place
+            .iter()
+            .partition(|row| matches!(row.basis, InPlaceBasis::NotChecked { .. }));
+        let files: BTreeSet<&str> = possible
+            .iter()
             .map(|row| row.path.trim_start_matches('/'))
             .collect();
         snap.is_unredacted().then(|| Self {
-            possible: possible().count(),
+            possible: possible.len(),
             files: files.len(),
-            unchecked: rows
-                .iter()
-                .filter(|row| matches!(row.basis, InPlaceBasis::NotChecked { .. }))
-                .count(),
-            stopped: rows
-                .iter()
-                .any(|row| row.basis == InPlaceBasis::CheckStopped),
+            unchecked: unchecked.len(),
             is_fleet: snap.aggregate_meta.is_some(),
         })
     }
@@ -160,8 +148,6 @@ impl InPlaceCounts {
     /// result.
     pub(super) fn summary(self) -> String {
         let mut text = match (self.possible, self.is_fleet) {
-            // It would read as a result the check never reached.
-            (0, _) if self.stopped => String::new(),
             (0, false) => {
                 "No known pattern matched. That does not prove there are no secrets.".into()
             }
@@ -182,10 +168,7 @@ impl InPlaceCounts {
         if self.unchecked > 0 {
             text.push_str(&format!(" {} not checked.", files(self.unchecked)));
         }
-        if self.stopped {
-            text.push_str(" The check for secrets stopped early, so the list is not complete.");
-        }
-        text.trim_start().to_string()
+        text
     }
 
     /// The short form for a badge; `None` with no row.
@@ -196,25 +179,18 @@ impl InPlaceCounts {
                 groups.push(format!("{n} {what}"));
             }
         }
-        if self.stopped {
-            groups.push("check stopped".into());
-        }
         (!groups.is_empty()).then(|| groups.join(", "))
     }
 
     /// What the scan's summary says after "Redaction: ".
     pub fn closing(self) -> String {
         let mut text = match self.possible {
-            0 if self.stopped => "off".to_string(),
-            0 => "off, no known pattern matched".into(),
+            0 => "off, no known pattern matched".to_string(),
             1 => "off, 1 possible secret listed in secrets-review.md".into(),
             n => format!("off, {n} possible secrets listed in secrets-review.md"),
         };
         if self.unchecked > 0 {
             text.push_str(&format!(", {} not checked", files(self.unchecked)));
-        }
-        if self.stopped {
-            text.push_str(", check stopped early");
         }
         text
     }
@@ -463,8 +439,8 @@ mod tests {
     }
 
     /// Every report and the scan's summary say the same about what a raw
-    /// scan left: one, several, none, only files nothing checked, or a
-    /// check that stopped. None of them reads as clean, or as redacted.
+    /// scan left: one, several, none, or only files nothing checked. None of
+    /// them reads as clean, or as redacted.
     #[test]
     fn every_report_counts_what_was_left_in_place() {
         let matched = |path: &str, line| row(path, Some(line), InPlaceBasis::Matched);
@@ -472,7 +448,6 @@ mod tests {
             let why = UncheckedPayload::TooLarge;
             row("/opt/big.log", None, InPlaceBasis::NotChecked { why })
         };
-        let stopped = || row("scan:every file", None, InPlaceBasis::CheckStopped);
         const NONE: &str = "No known pattern matched. That does not prove there are no secrets.";
         for (rows, summary, badge, closing) in [
             (
@@ -505,12 +480,6 @@ mod tests {
                 format!("{NONE} 1 file not checked."),
                 "1 not checked",
                 "off, no known pattern matched, 1 file not checked",
-            ),
-            (
-                vec![stopped()],
-                "The check for secrets stopped early, so the list is not complete.".into(),
-                "check stopped",
-                "off, check stopped early",
             ),
         ] {
             let mut snap = InspectionSnapshot::new();
