@@ -541,6 +541,9 @@ found nothing, the whole-value pass never ran, and the password reached
 both exports. `rd.iscsi.password=files` is a password on its own too.
 Nor does the NSS/PAM filter apply to a crontab (`is_crontab`): cron gives
 the words no meaning, and `PASSWORD=files` shipped.
+sudo's `PASSWD:` tag is spared by path too (`is_sudoers_word`).
+`users_groups.sudoers_rules` holds rules with no path of their own, so that
+pass goes through `redact_text` with `/etc/sudoers`, not `redact_string`.
 Before a new filter goes in, check it against the kernel command line
 and any other path whose format it does not describe
 (`nss_pam_and_comment_exemptions_do_not_apply_to_kernel_arguments`).

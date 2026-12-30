@@ -19,8 +19,9 @@ use std::sync::LazyLock;
 
 use crate::redaction::patterns::{
     GENERIC_CREDENTIAL_PATTERN, PATTERNS, Reach, SCHEME_SEPARATOR, SCHEME_SEPARATOR_RE,
-    SECRET_GROUP, SecretPattern, account_hash_finding, account_row_hash, is_credential_name,
-    is_crontab, is_nss_passwd_key, is_quadlet_secret_name, scan_shadow, value_runs_to_line_end,
+    SECRET_GROUP, SUDOERS_PATH, SecretPattern, account_hash_finding, account_row_hash,
+    is_credential_name, is_crontab, is_nss_passwd_key, is_quadlet_secret_name, is_sudoers_word,
+    scan_shadow, value_runs_to_line_end,
 };
 use crate::render::language_packages::scrub_manifest_auth;
 use crate::render::safety::{KernelArg, kernel_args, kernel_name_eq};
@@ -741,6 +742,7 @@ fn note_searched_bytes(bytes: usize) {
 ///   `filter_nss_pam_tokens` set, except on the kernel command line and
 ///   in a crontab
 /// - An NSS file's `passwd:` key ([`is_nss_passwd_key`])
+/// - sudo's own words in a sudoers file ([`is_sudoers_word`])
 /// - PasswordHash matches in the shadow pass's text ([`is_shadow_path`])
 ///
 /// Every pattern goes through this one path, with or without a
@@ -967,6 +969,12 @@ fn eligible_match(
         return None;
     }
 
+    // Filter 1e: skip sudo's own words in a sudoers file, its `PASSWD:`
+    // tag and `rootpw`. A placeholder there takes the command a rule is for.
+    if path.is_some_and(|path| is_sudoers_word(content, whole.range(), path)) {
+        return None;
+    }
+
     // No filter skips a value spelled like a redaction token. The
     // spelling is not provenance: `password=REDACTED_COMPANY_2026`
     // can be the host's real password. `redact()` runs once per
@@ -1140,6 +1148,12 @@ fn build_replacement(
 /// Apply pattern-based redaction to a string.
 /// Returns `Cow::Borrowed` if no findings — zero-copy for clean content.
 pub fn redact_string(content: &str) -> Cow<'_, str> {
+    redact_text(content, None)
+}
+
+/// [`redact_string`] for text of the file at `path`, whose format's rules
+/// apply to it.
+fn redact_text<'c>(content: &'c str, path: Option<&str>) -> Cow<'c, str> {
     let dracut = dracut_credential_matches(content);
     let mut has_match = !dracut.is_empty();
     for pat in PATTERNS.iter() {
@@ -1159,7 +1173,7 @@ pub fn redact_string(content: &str) -> Cow<'_, str> {
 
     let mut all_matches: Vec<(usize, EligibleMatch)> = dracut;
     for (idx, pat) in PATTERNS.iter().enumerate() {
-        for em in collect_eligible_matches(pat, &result, None) {
+        for em in collect_eligible_matches(pat, &result, path) {
             all_matches.push((idx, em));
         }
     }
@@ -3013,8 +3027,6 @@ const MOUNT_TABLE_PATH: &str = "/proc/self/mountinfo";
 const FIREWALL_DIRECT_PATH: &str = "/etc/firewalld/direct.xml";
 /// `network.hosts_additions`.
 const HOSTS_PATH: &str = "/etc/hosts";
-/// `users_groups.sudoers_rules`.
-const SUDOERS_PATH: &str = "/etc/sudoers";
 /// `rpm.versionlock_command_output`.
 const VERSIONLOCK_OUTPUT_PATH: &str = "dnf versionlock list";
 /// `selinux.fcontext_rules`, read from the policy store's
@@ -3681,8 +3693,8 @@ pub fn redact(snapshot: &mut InspectionSnapshot, _opts: &RedactOptions) {
                 .strip_prefix('#')
                 .map_or(0, |body| rule.len() - body.trim_start().len());
             let (prefix, body) = rule.split_at(prefix_len);
-            if let Cow::Owned(new_body) = redact_string(body) {
-                all_findings.extend(scan_content(body, "/etc/sudoers"));
+            if let Cow::Owned(new_body) = redact_text(body, Some(SUDOERS_PATH)) {
+                all_findings.extend(scan_content(body, SUDOERS_PATH));
                 *rule = format!("{prefix}{new_body}");
             }
             // A command in a rule can take a URL with a credential.
@@ -5904,6 +5916,107 @@ subid:      sss {include if "with-subid"}
             ] {
                 assert_eq!(redacted_config(path, text), text, "{path}");
             }
+        }
+    }
+
+    const SUDOERS_FILES: [&str; 4] = [
+        "/etc/sudoers",
+        "/etc/sudoers.rpmnew",
+        "/etc/sudoers.d/ops",
+        "/etc/sudoers.d/ops.rpmsave",
+    ];
+
+    /// What `redact()` makes of `rule` in `users_groups.sudoers_rules`.
+    fn redacted_sudoers_rule(rule: &str) -> String {
+        let mut snap = InspectionSnapshot::new();
+        snap.users_groups = Some(inspectah_core::types::users::UserGroupSection {
+            sudoers_rules: vec![rule.to_string()],
+            ..Default::default()
+        });
+        redact(&mut snap, &RedactOptions::default());
+        snap.users_groups.unwrap().sudoers_rules.remove(0)
+    }
+
+    /// sudo's `PASSWD:` tag asks for a password and `rootpw` says whose, so
+    /// neither has a credential after it, in a file or in the rules the
+    /// users section lists, commented rules included.
+    #[test]
+    fn a_sudoers_file_keeps_its_passwd_tag() {
+        let rules = [
+            "bob ALL=(root) PASSWD: ALL",
+            "bob ALL=(root) PASSWD:ALL",
+            "bob ALL=(root) PASSWD : ALL",
+            "bob ALL=PASSWD: ALL",
+            "bob ALL=(root)PASSWD: /usr/bin/id",
+            "bob ALL=(root) NOPASSWD: ALL",
+            "bob ALL=(root) NOPASSWD: /usr/bin/true, PASSWD: /usr/bin/false",
+            "bob ALL=(root) PASSWD: /usr/bin/a, NOPASSWD: /usr/bin/b, PASSWD: /usr/bin/c",
+            "bob ALL=(root) NOEXEC:PASSWD:SETENV: ALL",
+            "bob ALL=(root) PASSWD: \"/usr/bin/a b\"",
+            "# bob ALL=(root) PASSWD: ALL",
+            "#bob ALL=(root) PASSWD: ALL",
+        ];
+        let settings = [
+            "Defaults rootpw",
+            "Defaults rootpw, !targetpw",
+            "Defaults:bob rootpw",
+            "Defaults rootpw # for all",
+            "Defaults \\\n  rootpw \\\n",
+            "Defaults \\\n  rootpw # for all\n",
+            "Defaults !lecture, \\\n\trootpw, insults\n",
+            "bob ALL=(root) \\\n  PASSWD: ALL\n",
+        ];
+        let mut damaged = Vec::new();
+        for rule in rules {
+            let out = redacted_sudoers_rule(rule);
+            if out != rule {
+                damaged.push(format!("rule {rule:?} became {out:?}"));
+            }
+        }
+        for path in SUDOERS_FILES {
+            for text in rules.iter().chain(&settings) {
+                let out = redacted_config(path, text);
+                if out != *text {
+                    damaged.push(format!("{path}: {text:?} became {out:?}"));
+                }
+            }
+        }
+        assert!(damaged.is_empty(), "{}", damaged.join("\n"));
+    }
+
+    /// Only the tag is spared: every other credential goes, on its line too.
+    #[test]
+    fn a_sudoers_file_loses_every_other_credential() {
+        let token = format!("ghp_{}", "a1B2c3D4e5".repeat(4));
+        let rules = [
+            "bob ALL=(root) PASSWD: /usr/bin/mysql --password hunter2".to_string(),
+            "bob ALL=(root) PASSWD: /usr/bin/mysql --password=hunter2".into(),
+            "bob ALL=(root) PASSWD: /usr/bin/env DB_PASSWORD=hunter2".into(),
+            "bob ALL=(root) PASSWD:DB_PASSWORD=hunter2".into(),
+            "bob ALL=(root) PASSWD: /usr/bin/a password: hunter2".into(),
+            "bob ALL=(root) PASSWD: /usr/bin/a passwd: hunter2".into(),
+            "bob ALL=(root) PASSWD: /usr/bin/a PASSWD=hunter2".into(),
+            "bob ALL=(root) PASSWD: /usr/bin/a DB_PASSWD: hunter2".into(),
+            "bob ALL=(root) PASSWD: /usr/bin/a x-PASSWD: hunter2".into(),
+            "rootpw = hunter2".into(),
+            "rootpw=hunter2".into(),
+            format!("bob ALL=(root) PASSWD: /usr/bin/a {token}"),
+            format!("bob ALL=(root) PASSWD:{token}"),
+        ];
+        let secret = |text: &str| text.contains("hunter2") || text.contains(&token);
+        for rule in &rules {
+            for rule in [rule.clone(), format!("# {rule}")] {
+                let out = redacted_sudoers_rule(&rule);
+                assert!(!secret(&out), "{rule:?} became {out:?}");
+            }
+            for path in SUDOERS_FILES {
+                let out = redacted_config(path, rule);
+                assert!(!secret(&out), "{path}: {rule:?} became {out:?}");
+            }
+        }
+        for path in ["/etc/app.conf", "/etc/sudoers.yml", "/etc/sudo.conf"] {
+            let out = redacted_config(path, "PASSWD: hunter2\n");
+            assert!(!secret(&out), "{path}: {out:?}");
         }
     }
 

@@ -718,6 +718,10 @@ Compose files get two passes. The compose scrubber rewrites credentials by its o
   expansion stays in single quotes too when it has brackets, as in
   `'$(TOKEN)'`. Known limits: an argument after a blank or a comment line,
   and one written as a block scalar (`|`), are not redacted.
+- **sudo's own words**: in `/etc/sudoers`, a file in `/etc/sudoers.d/` or
+  rpm's copy of one, the tag `PASSWD:` asks for a password and `rootpw` says
+  whose, so what follows either stays. Any other credential in the file, on
+  the same line too, is redacted.
 - **Where a flag's argument ends**: a string that ends right after the flag,
   as in `"agent --password " + pw`, stays as written: the flag has no
   argument there. `&&` or `||` ends an argument, and so does `;`, `)`, `&`

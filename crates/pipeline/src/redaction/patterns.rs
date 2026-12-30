@@ -2025,6 +2025,38 @@ pub(crate) fn is_nss_passwd_key(content: &str, whole: Range<usize>, path: &str) 
             .is_some_and(|before| before.trim().is_empty())
 }
 
+/// The main sudoers file, and the directory of its drop-ins.
+pub(crate) const SUDOERS_PATH: &str = "/etc/sudoers";
+const SUDOERS_DIR: &str = "/etc/sudoers.d/";
+/// sudo's tag for a rule that asks for a password (sudoers(5)), and its
+/// setting that says the password is root's.
+const SUDO_PASSWD_TAG: &str = "PASSWD";
+const SUDO_ROOTPW: &str = "rootpw";
+
+/// Whether the match `whole` in the sudoers file at `path`, or in rpm's
+/// copy of one, is sudo's own word and no credential key: the
+/// [`SUDO_PASSWD_TAG`] of a rule, which a command follows, or
+/// [`SUDO_ROOTPW`] at the start of a joined line, which takes no value.
+/// `PASSWD=`, `DB_PASSWD:` and a lower-case `passwd:` are no tag.
+pub(crate) fn is_sudoers_word(content: &str, whole: Range<usize>, path: &str) -> bool {
+    let path = rpm_backup_base(path).unwrap_or(path);
+    if path != SUDOERS_PATH && !path.starts_with(SUDOERS_DIR) {
+        return false;
+    }
+    let blanks = [' ', '\t'];
+    let text = content[whole.clone()].trim_start();
+    if let Some(rest) = text.strip_prefix(SUDO_PASSWD_TAG) {
+        let opens_a_word = content[..whole.start]
+            .chars()
+            .next_back()
+            .is_none_or(|c| c.is_whitespace() || matches!(c, '=' | ')' | ',' | ':'));
+        return opens_a_word && rest.trim_start_matches(blanks).starts_with(':');
+    }
+    text.strip_prefix(SUDO_ROOTPW).is_some_and(|rest| {
+        rest.starts_with(blanks) && !rest.trim_start_matches(blanks).starts_with(['=', ':'])
+    })
+}
+
 /// The system crontab.
 const SYSTEM_CRONTAB: &str = "/etc/crontab";
 /// The directories whose files cron reads as crontabs: the system's, and
