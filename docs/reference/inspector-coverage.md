@@ -708,6 +708,14 @@ Compose files get two passes. The compose scrubber rewrites credentials by its o
   - A YAML list item that is a command starting with such an assignment is
     replaced to its closing quote, unless the item before it is `-c`.
   - A value of one word loses its closing quote.
+- **`SetCredential=` in a unit or drop-in**: in `SetCredential=NAME:VALUE`,
+  the value is redacted only when NAME ends in a credential word, as
+  `db_password` does, and only up to the first space unless quotes enclose
+  the value. Known limit: the value in `SetCredential=api:hunter2` stays, and
+  so does `words` in `SetCredential=db_password:two words`. A token with a
+  form of its own, such as a GitHub token, is redacted under any name.
+  systemd.exec(5) says not to use this setting for secrets, because
+  unprivileged processes can read the value over IPC.
 - **Flags left as written**: the argument of a credential flag stays when
   it is a variable such as `$TOKEN`, an unquoted word that starts with `-`
   (it reads as the next flag), a slot in a template or usage text
