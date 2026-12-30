@@ -753,6 +753,15 @@ pub(crate) static PATTERNS: LazyLock<Vec<SecretPattern>> = LazyLock::new(|| {
             r#"\\+""#,
             &format!(r#"[^"\\\r\n]|\\+[^"\\\r\n]|\\+"{AFTER_QUOTE}"#),
         )),
+        // The two as neighbors in a YAML block list, the flag on one line and
+        // the argument on the next, double-quoted, single-quoted or plain.
+        // YAML ends a plain one at ` #` or the end of its line, and starts
+        // none with a `*`, an alias, or with a `|` or `>`, whose text is on
+        // the lines after. None here starts with a `-`: that is the next
+        // flag, and the search must find it as the flag of its own pair.
+        block_list_flag(r#""(?P<secret>(?:[^"\\\r\n\-]|\\[^\r\n])(?:[^"\\\r\n]|\\[^\r\n])*)"#),
+        block_list_flag(r"'(?P<secret>(?:[^'\r\n\-]|'')(?:[^'\r\n]|'')*)"),
+        block_list_flag(r#"(?P<secret>[^\s"'*|>#\-]\S*(?:[ \t]+[^\s#]\S*)*)"#),
         // GitLab tokens. Prefixes from GitLab's token prefix table
         // (docs.gitlab.com/security/tokens), every row but the session
         // cookie. The page gives no length. A classic body is 20
@@ -1087,6 +1096,39 @@ fn flag_in_list(quote: &str, character: &str) -> String {
         r#"["']{}\\*["'][ \t]*,[ \t]*{quote}(?P<{SECRET_GROUP}>(?:{character})+)"#,
         *FLAG_NAME
     )
+}
+
+/// Names of the capture groups holding the indentation of a flag's item in
+/// a YAML block list and of the item after it.
+const FLAG_INDENT_GROUP: &str = "flag_indent";
+const VALUE_INDENT_GROUP: &str = "value_indent";
+
+/// A pattern for a flag that is an item of a YAML block list and its
+/// argument in the item on the next line, written as `argument`.
+///
+/// Known limits: an argument after a blank or a comment line stays, and so
+/// does a block scalar (`|`), whose text is on lines of its own.
+fn block_list_flag(argument: &str) -> SecretPattern {
+    let form = format!(
+        r#"(?m)^(?P<{FLAG_INDENT_GROUP}>[ \t]*)-[ \t]+["']?{}["']?(?:[ \t]+#[^\r\n]*)?[ \t]*\r?\n(?P<{VALUE_INDENT_GROUP}>[ \t]*)-[ \t]+{argument}"#,
+        *FLAG_NAME
+    );
+    SecretPattern {
+        accept: Some(is_next_item_value),
+        ..credential_flag(&form)
+    }
+}
+
+/// Whether the item after a flag's in a block list is in the same list, so
+/// at the same indentation, and a value ([`is_flag_value`]). YAML's single
+/// quotes are not the shell's: Kubernetes expands `'$(TOKEN)'` and compose
+/// `'${TOKEN}'`.
+fn is_next_item_value(content: &str, caps: &Captures<'_>) -> bool {
+    let text = |group: &str| caps.name(group).map(|found| found.as_str());
+    text(FLAG_INDENT_GROUP) == text(VALUE_INDENT_GROUP)
+        && !text(SECRET_GROUP)
+            .is_some_and(|value| value.starts_with("$(") || value.starts_with("${"))
+        && is_flag_value(content, caps)
 }
 
 /// Whether the argument after a credential flag is a value written in

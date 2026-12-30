@@ -781,10 +781,11 @@ fn note_searched_bytes(bytes: usize) {
 ///   that overlap form one range. A secret inside it adds no byte, and its
 ///   whole match is shorter than that of the secret it sits in, so it
 ///   would lose the merge and change neither the span nor the token.
-/// - **A covered line is not searched again.** No keyed pattern's match
-///   or secret crosses a line break, so once that range reaches the break
-///   ending the line, nothing found later on the line can add to it, and
-///   the search moves to the break.
+/// - **A covered line is not searched again.** No keyed pattern's secret
+///   crosses a line break, and a match that does (a flag and its value in a
+///   YAML block list) opens its line with a flag, which no value is. So
+///   once that range reaches the break ending the line, nothing found later
+///   on the line can add to it, and the search moves to the break.
 ///
 /// Those leave a value that stops before the end of the line, as in
 /// `password=password=...x tail`, where the keys inside it still each read
@@ -4999,6 +5000,39 @@ baseurl = https://cdn.redhat.com
                 snap.redaction_state,
                 Some(RedactionState::FullyRedacted { .. })
             ));
+        }
+    }
+
+    /// A YAML block list under the collector's size limit costs a pattern
+    /// no more passes than [`test_dense_repeated_keys_redact_in_bounded_time`]
+    /// allows one: a run of flags with one value at its end, and one value
+    /// of many words.
+    #[test]
+    fn a_long_block_list_is_read_in_bounded_work() {
+        const PASSES_PER_PATTERN: usize = 6;
+        let flags = "- --password\n".repeat(20_000);
+        let words = "zq ".repeat(80_000);
+        for (input, want) in [
+            (
+                format!("{flags}- zq\n"),
+                format!("{flags}- REDACTED_PASSWORD_1\n"),
+            ),
+            (
+                format!("- --password\n- {words}zq\n"),
+                "- --password\n- REDACTED_PASSWORD_1\n".to_string(),
+            ),
+        ] {
+            for (idx, pat) in PATTERNS.iter().enumerate() {
+                SEARCHED_BYTES.with(|n| n.set(0));
+                collect_eligible_matches(pat, &input, None);
+                let read = SEARCHED_BYTES.with(|n| n.get());
+                assert!(
+                    read <= PASSES_PER_PATTERN * input.len(),
+                    "pattern {idx} read {read} bytes of {}",
+                    input.len()
+                );
+            }
+            assert!(redact_string(&input) == want);
         }
     }
 
