@@ -761,8 +761,11 @@ fn in_place_section(
              them can repeat it. This export can keep more than one copy of a file, in \
              `config/`, `drop-ins/`, `quadlet/`, `compose/`, `env-files/`, `flatpak/`, \
              `language-packages/`, `selinux/`, `base-links/` and `unmanaged/`, and for a fleet \
-             in `aggregate/variants/` and `aggregate/unmanaged/`. Search the whole export for \
-             each value you take out before you commit or share any of it."
+             in `aggregate/variants/` and `aggregate/unmanaged/`. A link's target can be in \
+             `unmanaged-links.tar` and `unmanaged-links.txt`. A mount unit moved under `/var` \
+             has a new name to match, and a personal crontab is in \
+             `config/usr/share/inspectah/crontabs/`. Search the whole export for each value you \
+             take out before you commit or share any of it."
                 .into(),
         );
     }
