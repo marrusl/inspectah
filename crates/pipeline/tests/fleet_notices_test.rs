@@ -514,6 +514,63 @@ fn a_raw_host_with_nothing_listed_still_makes_a_fleet_mixed() {
     }
 }
 
+/// In a mixed fleet, a file the export does not carry has no copy there to
+/// check, so its line does not say that one can hold real values. Nor does it
+/// say that nothing was replaced: another host's version can have had a
+/// value replaced, which the first part of the review lists.
+#[test]
+fn a_mixed_fleet_names_no_copy_of_a_file_it_does_not_carry() {
+    use inspectah_core::types::redaction::{Confidence, RedactionHint, RedactionState};
+    use inspectah_core::types::scheduled::{AtJob, ScheduledTaskSection};
+    use inspectah_pipeline::redaction::{RedactOptions, in_place::secrets_in_place, redact};
+    const SHADOW: &str = "/etc/shadow";
+    const AT_JOB: &str = "/var/spool/at/a00001";
+    let host = |name, command: &str| {
+        let mut snap = Host::new(name).config(APP, "password = fleet-0-secret\n").0;
+        snap.scheduled_tasks = Some(ScheduledTaskSection {
+            at_jobs: vec![AtJob {
+                file: AT_JOB.into(),
+                command: command.into(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        });
+        snap.redaction_hints = [SHADOW, AT_JOB]
+            .map(|path| RedactionHint {
+                path: path.into(),
+                reason: "may hold a secret".into(),
+                confidence: Some(Confidence::Medium),
+            })
+            .to_vec();
+        snap
+    };
+    let mut raw = host("web-1", "maybe");
+    raw.sensitive_snapshot = true;
+    raw.redaction_state = Some(RedactionState::Raw);
+    raw.secrets_in_place = secrets_in_place(&raw);
+    let mut redacted = host("web-2", "agent --password fleet-1-secret");
+    redact(&mut redacted, &RedactOptions::default());
+
+    let snap = fleet(vec![Host(raw), Host(redacted)]);
+    let review = inspectah_pipeline::render::secrets::render_secrets_review(&snap);
+    let sections = |path: &str| -> Vec<&str> {
+        review
+            .split("## `")
+            .filter(|s| s.starts_with(&format!("{path}`")))
+            .collect()
+    };
+    assert_eq!(sections(SHADOW).len(), 1, "{review}");
+    assert_eq!(sections(AT_JOB).len(), 2, "{review}");
+    for section in [sections(SHADOW)[0], sections(AT_JOB)[1]] {
+        assert!(
+            section.contains("Check the flagged lines: if one holds a real secret"),
+            "{section}"
+        );
+        assert!(!section.contains("a copy of this file"), "{section}");
+        assert!(!section.contains("Nothing was replaced"), "{section}");
+    }
+}
+
 /// Two raw hosts found the same thing in one file, and the section that
 /// holds it on one of them keeps the path without its `/`. The fleet lists
 /// it once, whichever host comes first.

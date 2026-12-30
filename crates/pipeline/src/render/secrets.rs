@@ -65,9 +65,10 @@ enum SupplyAdvice {
     MachineStateCarried,
     /// Every finding left the whole file out.
     NotInImage,
-    /// Nothing was replaced: every finding is flagged for review.
-    /// `carried` when the export stages the file; otherwise where it goes
-    /// is not known here.
+    /// Every finding is flagged for review. `carried` when the export
+    /// stages the file; otherwise where it goes is not known here, and the
+    /// line does not say that nothing was replaced: in a mixed fleet,
+    /// another host's version can have had a value replaced.
     ReviewOnly { carried: bool },
     /// The kernel command line; `owed` when the kargs file leaves out
     /// an operator argument because redaction replaced its value, which
@@ -148,12 +149,10 @@ impl SupplyAdvice {
                  this file. Check the flagged lines, and move any real secret out of the image \
                  into a deploy-time step."
                 .into(),
-            Self::ReviewOnly { carried: false } => {
-                "Nothing was replaced. Check the flagged lines: \
+            Self::ReviewOnly { carried: false } => "Check the flagged lines: \
                  if one holds a real secret and the image carries this file, move the value out \
                  of the image into a deploy-time step."
-                    .into()
-            }
+                .into(),
             Self::KernelArgument { owed: true } => format!(
                 "A kernel argument whose value was redacted is left out of the image's kernel \
                  arguments file {}: pass each with its real value at install time, for example \
@@ -283,11 +282,12 @@ impl SupplyAdvice {
 impl SupplyAdvice {
     /// This advice in a fleet of raw and redacted hosts, where a finding
     /// does not say which host's copy ships: a line that says whether that
-    /// copy has placeholders becomes one that is true of both. A carried
-    /// crontab stays: hosts whose texts differ carry none.
+    /// copy has placeholders becomes one that is true of both. A file with
+    /// no copy known in the export keeps its line, which claims neither. A
+    /// carried crontab stays: hosts whose texts differ carry none.
     fn for_either_copy(self) -> Self {
         match self {
-            Self::MachineStateCarried | Self::ReviewOnly { .. } | Self::Carried => {
+            Self::MachineStateCarried | Self::ReviewOnly { carried: true } | Self::Carried => {
                 Self::EitherCopy { unmanaged: false }
             }
             Self::UnmanagedRedacted { .. } | Self::UnmanagedAsRead { .. } => {
