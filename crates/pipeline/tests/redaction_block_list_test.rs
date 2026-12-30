@@ -1,5 +1,6 @@
-//! A credential flag and its value as neighboring items of a YAML block
-//! list, checked through the whole `redact()` pass.
+//! A credential flag and its value as neighboring items of a list, on two
+//! lines, checked through the whole `redact()` pass: a YAML block list, or a
+//! list of quoted strings as JSON and TOML have it.
 
 use crate::redaction_vendor_tokens_test::{config_snapshot, redacted, survivors};
 use inspectah_pipeline::redaction::engine::{RedactOptions, redact};
@@ -156,6 +157,159 @@ fn a_next_item_that_is_no_value_is_left_alone() {
         "- agent --password\n- web\n",
     ] {
         let (after, names) = redacted(YAML, text);
+        if after != text || !names.is_empty() {
+            failures.push(format!("{text:?}\n  gave {after:?}\n  with {names:?}"));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+const JSON: &str = "/etc/myapp/app.json";
+const TOML: &str = "/etc/myapp/app.toml";
+
+/// A line break around the comma changes nothing: the value goes and its
+/// quotes, the comma and the layout stay.
+#[test]
+fn a_flag_s_value_on_the_next_line_of_a_list_is_redacted() {
+    let mut failures = Vec::new();
+    for (path, input, want) in [
+        (
+            JSON,
+            "{\n  \"args\": [\n    \"--password\",\n    \"CEDAR9 MAPLE9\",\n    \"-v\"\n  ]\n}\n",
+            "{\n  \"args\": [\n    \"--password\",\n    \"@\",\n    \"-v\"\n  ]\n}\n",
+        ),
+        // CRLF, tabs, a blank line, and the comma on the value's line.
+        (
+            JSON,
+            "[\r\n\t\"--password\",\r\n\t\"CEDAR9\"\r\n]\r\n",
+            "[\r\n\t\"--password\",\r\n\t\"@\"\r\n]\r\n",
+        ),
+        (
+            JSON,
+            "[\"--password\" ,\n\n\"CEDAR9\"]",
+            "[\"--password\" ,\n\n\"@\"]",
+        ),
+        (
+            JSON,
+            "[\n  \"--password\"\n  , \"CEDAR9\"\n]",
+            "[\n  \"--password\"\n  , \"@\"\n]",
+        ),
+        // Another item, or a comment, before the flag on its line.
+        (
+            JSON,
+            "[\"-c\", \"--password\",\n \"CEDAR9\\\" MAPLE9\"]",
+            "[\"-c\", \"--password\",\n \"@\"]",
+        ),
+        (
+            TOML,
+            "# the login\nargs = [\n  '--password',\n  'CEDAR9 MAPLE9', # x\n]\n",
+            "# the login\nargs = [\n  '--password',\n  '@', # x\n]\n",
+        ),
+        (
+            TOML,
+            "args = [\n\t'--token',\r\n\t\"CEDAR9\",\n]\n",
+            "args = [\n\t'--token',\r\n\t\"@\",\n]\n",
+        ),
+        // Two flags in a row: the second one's value goes, on one line too.
+        (
+            JSON,
+            "[\n  \"--password\",\n  \"--token\",\n  \"CEDAR9\"\n]\n",
+            "[\n  \"--password\",\n  \"--token\",\n  \"@\"\n]\n",
+        ),
+        (
+            JSON,
+            "[\"--password\", \"--token\", \"CEDAR9\"]",
+            "[\"--password\", \"--token\", \"@\"]",
+        ),
+        (
+            TOML,
+            "a = [\n  '--password',\n  '--token',\n  'CEDAR9',\n]\n",
+            "a = [\n  '--password',\n  '--token',\n  '@',\n]\n",
+        ),
+        (
+            JSON,
+            r#"{"cmd": "[\"--password\", \"--token\", \"CEDAR9\"]"}"#,
+            r#"{"cmd": "[\"--password\", \"--token\", \"@\"]"}"#,
+        ),
+        // An item that is no value does not hide the pair after it.
+        (
+            JSON,
+            "[\n\"--password\",\n\"$PW\",\n\"--token\",\n\"CEDAR9\"\n]",
+            "[\n\"--password\",\n\"$PW\",\n\"--token\",\n\"@\"\n]",
+        ),
+    ] {
+        let (text, names) = redacted(path, input);
+        if text != want.replace('@', PW) || names != ["password"] {
+            failures.push(format!("{input:?}\n  gave {text:?}\n  with {names:?}"));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// The same JSON on one line and on many loses the same values and still
+/// loads, and no copy of it keeps one.
+#[test]
+fn a_formatted_list_is_redacted_as_a_minified_one() {
+    let value = serde_json::json!({
+        "args": [
+            "agent", "--password", "CEDAR9 \"MAPLE9\"", "--user", "bob",
+            "--token", "--secret", "OAK9", "--api-key", "$KEY", "--passphrase", "",
+        ],
+        "flag": "--password",
+        "name": "web",
+    });
+    let mut want = value.clone();
+    want["args"][2] = "REDACTED_PASSWORD_2".into();
+    want["args"][7] = PW.into();
+    let secrets = ["CEDAR9", "MAPLE9", "OAK9"].map(str::to_owned);
+    for content in [
+        value.to_string(),
+        serde_json::to_string_pretty(&value).unwrap(),
+        serde_json::to_string_pretty(&value)
+            .unwrap()
+            .replace('\n', "\r\n"),
+    ] {
+        let (text, names) = redacted(JSON, &content);
+        let parsed: serde_json::Value = serde_json::from_str(&text).expect("still JSON");
+        assert_eq!(parsed, want, "{content}");
+        assert_eq!(names, ["password", "password"], "{content}");
+        let mut snapshot = config_snapshot(JSON, &content);
+        redact(&mut snapshot, &RedactOptions::default());
+        let survivors = survivors(&snapshot, &secrets);
+        assert!(survivors.is_empty(), "{}", survivors.join("\n"));
+    }
+}
+
+/// What is no value on one line is none on the next.
+#[test]
+fn a_string_on_the_next_line_that_is_no_value_is_left_alone() {
+    let mut failures = Vec::new();
+    for text in [
+        // Another flag, and a flag that takes no credential.
+        "[\n  \"--token\",\n  \"--verbose\"\n]\n",
+        "[\n  \"--password\",\n  \"-v\",\n  \"web\"\n]\n",
+        "[\n  \"--no-password\",\n  \"appdb\"\n]\n",
+        "[\n  \"--password-file\",\n  \"/etc/agent/pw\"\n]\n",
+        // An expansion, a slot, the flag's own name, an empty string.
+        "[\n  \"--password\",\n  \"$PW\"\n]\n",
+        "[\n  \"--password\",\n  \"$(cat /run/pw)\"\n]\n",
+        "[\n  \"--password\",\n  \"{{ pw }}\"\n]\n",
+        "[\n  '--password',\n  '<password>'\n]\n",
+        "[\n  \"--db-password\",\n  \"DB_PASSWORD\"\n]\n",
+        "[\n  \"--password\",\n  \"\",\n  \"web\"\n]\n",
+        // podman's options.
+        "[\n  \"--secret\",\n  \"db,type=env\"\n]\n",
+        // The next member's name, the end of the list, no comma or two.
+        "{\n  \"flag\": \"--password\",\n  \"name\": \"web\"\n}\n",
+        "[\n  [\"--password\"],\n  \"web\"\n]\n",
+        "a = \"--password\"\n\"web\"\n",
+        "[\n  \"--password\",,\n  \"web\"\n]\n",
+        // A comment line between the two, or a flag that is in a comment.
+        "[\n  \"--password\",\n  # the login\n  \"web\"\n]\n",
+        "[\n  # \"--password\",\n  \"web\"\n]\n",
+        "[\n  # \"--password\",\n  # \"example\",\n  \"web\"\n]\n",
+    ] {
+        let (after, names) = redacted(TOML, text);
         if after != text || !names.is_empty() {
             failures.push(format!("{text:?}\n  gave {after:?}\n  with {names:?}"));
         }

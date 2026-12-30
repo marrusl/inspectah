@@ -747,12 +747,12 @@ pub(crate) static PATTERNS: LazyLock<Vec<SecretPattern>> = LazyLock::new(|| {
         // The two as neighbors in a list (`["--token", "x"]`), for each way
         // to quote the argument: `"`, `'`, and `\"` for a list inside a JSON
         // string. The quotes stay, so the list keeps its syntax.
-        credential_flag(&flag_in_list("\"", r#"[^"\\\r\n]|\\[^\r\n]"#)),
-        credential_flag(&flag_in_list("'", r"[^'\\\r\n]|\\[^\r\n]|''")),
-        credential_flag(&flag_in_list(
+        flag_in_list("\"", r#"[^"\\\r\n]|\\[^\r\n]"#),
+        flag_in_list("'", r"[^'\\\r\n]|\\[^\r\n]|''"),
+        flag_in_list(
             r#"\\+""#,
             &format!(r#"[^"\\\r\n]|\\+[^"\\\r\n]|\\+"{AFTER_QUOTE}"#),
-        )),
+        ),
         // The two as neighbors in a YAML block list, the flag on one line and
         // the argument on the next, double-quoted, single-quoted or plain.
         // None starts with a `-`: that is the next flag, and the search must
@@ -1092,13 +1092,38 @@ fn credential_flag(form: &str) -> SecretPattern {
     }
 }
 
-/// The form of a flag and its argument as neighbors in a list of quoted
-/// words, the argument opened by `quote` and made of `character`s.
-fn flag_in_list(quote: &str, character: &str) -> String {
-    format!(
-        r#"["']{}\\*["'][ \t]*,[ \t]*{quote}(?P<{SECRET_GROUP}>(?:{character})+)"#,
+/// A pattern for a flag and its argument as neighbors in a list of quoted
+/// words, on one line or on two, the argument opened by `quote` and made of
+/// `character`s, which start with a `[^` class. An argument that starts with
+/// a `-` is the next flag, and the search must find it as the flag of its
+/// own pair.
+///
+/// Known limits: an argument after a comment stays, and one in a list inside
+/// a JSON string that has its line breaks written as `\n`.
+fn flag_in_list(quote: &str, character: &str) -> SecretPattern {
+    let first = character.replacen("[^", r"[^\-", 1);
+    let form = format!(
+        r#"["']{}\\*["'][ \t\r\n]*,[ \t\r\n]*{quote}(?P<{SECRET_GROUP}>(?:{first})(?:{character})*)"#,
         *FLAG_NAME
-    )
+    );
+    SecretPattern {
+        accept: Some(is_next_string_value),
+        ..credential_flag(&form)
+    }
+}
+
+/// Whether the string after a flag's in a list is its value
+/// ([`is_flag_value`]). A flag on a comment line has none on a later line.
+fn is_next_string_value(content: &str, caps: &Captures<'_>) -> bool {
+    let is_commented_out = caps.get(0).is_some_and(|pair| {
+        // Read back only where the pair has two lines, so once a line.
+        pair.as_str().contains('\n')
+            && content[..pair.start()]
+                .rsplit('\n')
+                .next()
+                .is_some_and(|line| line.trim_start().starts_with('#'))
+    });
+    !is_commented_out && is_flag_value(content, caps)
 }
 
 /// A YAML scalar in `quote`, or a plain one when that is empty, that starts

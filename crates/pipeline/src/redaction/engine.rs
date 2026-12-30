@@ -788,9 +788,12 @@ pub(crate) fn note_searched_bytes(bytes: usize) {
 /// - **A covered line is not searched again.** No keyed pattern's secret
 ///   crosses a line break, and a match that does (a flag and its value in a
 ///   YAML block list, or an entry's `name:` and `value:`) opens its line
-///   with the flag or the name, which no value is. So once that range
-///   reaches the break ending the line, nothing found later on the line can
-///   add to it, and the search moves to the break.
+///   with the flag or the name, which no value is. In a list of quoted
+///   strings the flag can be anywhere on its line, but a value reaches the
+///   break there only as a string that is still open, and no list item is
+///   inside one. So once that range reaches the break ending the line,
+///   nothing found later on the line can add to it, and the search moves to
+///   the break.
 ///
 /// Those leave a value that stops before the end of the line, as in
 /// `password=password=...x tail`, where the keys inside it still each read
@@ -5041,7 +5044,8 @@ baseurl = https://cdn.redhat.com
     /// A YAML block list under the collector's size limit costs a pattern
     /// no more passes than [`test_dense_repeated_keys_redact_in_bounded_time`]
     /// allows one: a run of flags with one value at its end, and one value
-    /// of many words. So does a list of `name:` and `value:` entries.
+    /// of many words. So does a list of `name:` and `value:` entries, and a
+    /// JSON list with an item on each line.
     #[test]
     fn a_long_block_list_is_read_in_bounded_work() {
         const PASSES_PER_PATTERN: usize = 6;
@@ -5049,7 +5053,17 @@ baseurl = https://cdn.redhat.com
         let words = "zq ".repeat(80_000);
         let names = "- name: PASSWORD\n".repeat(15_000);
         let entries = "- name: LOG\n  value: x\n".repeat(10_000);
+        let strings = "  \"--password\",\n".repeat(15_000);
+        let blank = " \n".repeat(60_000);
         for (input, want) in [
+            (
+                format!("[\n{strings}  \"zq\"\n]"),
+                format!("[\n{strings}  \"REDACTED_PASSWORD_1\"\n]"),
+            ),
+            (
+                format!("[\"--password\"{blank},{blank}\"zq\"]"),
+                format!("[\"--password\"{blank},{blank}\"REDACTED_PASSWORD_1\"]"),
+            ),
             (
                 format!("{names}  value: zq\n"),
                 format!("{names}  value: REDACTED_PASSWORD_1\n"),
@@ -5078,6 +5092,28 @@ baseurl = https://cdn.redhat.com
                 );
             }
             assert!(redact_string(&input) == want);
+        }
+    }
+
+    /// A formatted list of flags and their values takes no more passes than
+    /// the same list on one line, whether its values go or stay.
+    #[test]
+    fn a_formatted_list_is_read_in_the_work_of_a_minified_one() {
+        for value in ["zq", "$PW"] {
+            let minified = format!("\"--password\",\"{value}\",").repeat(5_000);
+            let formatted = minified.replace(',', ",\n  ");
+            for (idx, pat) in PATTERNS.iter().enumerate() {
+                let passes = |list: &str| {
+                    SEARCHED_BYTES.with(|n| n.set(0));
+                    collect_eligible_matches(pat, list, None);
+                    SEARCHED_BYTES.with(|n| n.get()).div_ceil(list.len())
+                };
+                let (many_lines, one_line) = (passes(&formatted), passes(&minified));
+                assert!(
+                    many_lines <= one_line + 1,
+                    "pattern {idx} takes {many_lines} passes of {value} on lines, {one_line} on one"
+                );
+            }
         }
     }
 
