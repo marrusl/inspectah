@@ -4370,6 +4370,41 @@ fn an_instance_disable_or_mask_is_planned_like_any_row() {
     }
 }
 
+/// What a raw scan lists changes no command: the instance is enabled, as
+/// its configuration is in the export as the host had it. The same finding
+/// from a redacted scan declines it, so the plan would show a list that
+/// reached `redactions`.
+#[test]
+fn the_list_of_secrets_left_in_place_does_not_change_the_plan() {
+    use inspectah_core::types::redaction::RedactionState;
+    use inspectah_pipeline::redaction::{RedactOptions, in_place::secrets_in_place, redact};
+    const CONF: &str = "/etc/w/a.conf";
+    let plan =
+        |snap: &InspectionSnapshot| plan_units(snap, &staged_writes(snap), &Default::default());
+    for content in [
+        "password = plan-0-pw\n",
+        "url = https://u:plan-1-pw@h.example/\n",
+    ] {
+        let mut change = change_with("w@a.service", vendor("w@.service"), UnitState::Enabled);
+        change.required_config = vec![CONF.into()];
+        let mut without = units_snapshot(vec![change], vec![(CONF, content)]);
+        let mut redacted = without.clone();
+        redact(&mut redacted, &RedactOptions::default());
+        without.redaction_state = Some(RedactionState::Raw);
+        let with = InspectionSnapshot {
+            secrets_in_place: secrets_in_place(&without),
+            ..without.clone()
+        };
+        assert!(!with.secrets_in_place.is_empty(), "{content}");
+        assert_eq!(plan(&with), plan(&without), "{content}");
+        assert_eq!(rule_5_outcome(&with, "w@a.service"), Ok(()), "{content}");
+        assert!(
+            rule_5_outcome(&redacted, "w@a.service").is_err(),
+            "{content}"
+        );
+    }
+}
+
 /// § 10.2 rule 6 and § 10.8's table, on the plan: an instance's `enable`
 /// is carried only when every `required_config` path is in the export as
 /// the host had it. Each failing case names the path; a directory passes

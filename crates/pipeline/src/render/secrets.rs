@@ -1062,6 +1062,97 @@ mod tests {
         }
     }
 
+    /// The line of a file whose secrets a scan left in place says what the
+    /// image does with the real value, and none says it was replaced.
+    #[test]
+    fn test_supply_advice_for_what_a_scan_left_in_place() {
+        use inspectah_core::types::config::{ConfigFileEntry, ConfigSection};
+        let mut snap = InspectionSnapshot::new();
+        snap.config = Some(ConfigSection {
+            withheld: Vec::new(),
+            files: vec![ConfigFileEntry {
+                path: "/etc/app/app.conf".into(),
+                content: "password = left-0-pw\n".into(),
+                ..Default::default()
+            }],
+        });
+        let carriage = Carriage::of(&snap);
+        for (path, pattern, want, says) in [
+            (
+                "etc/app/app.conf",
+                "password",
+                SupplyAdvice::CarriedAsRead,
+                "The image carries this file with the values in it.",
+            ),
+            (
+                "/etc/app/not-carried.conf",
+                "password",
+                SupplyAdvice::Unmatched,
+                "Not matched to a file inspectah stages",
+            ),
+            (
+                "/proc/cmdline",
+                "password",
+                SupplyAdvice::KernelArgumentAsRead,
+                "kargs.d",
+            ),
+            (
+                "/etc/shadow",
+                "shadow_hash",
+                SupplyAdvice::AccountPasswordAsRead,
+                "The host's real password hashes.",
+            ),
+            (
+                "/etc/passwd",
+                "shadow_hash",
+                SupplyAdvice::AccountPasswordAsRead,
+                "Set each account's password at provisioning",
+            ),
+            (
+                "container:web",
+                "password",
+                SupplyAdvice::ContainerEnvironment,
+                "`podman secret`",
+            ),
+            (
+                "/etc/fstab",
+                "mount_password",
+                SupplyAdvice::MountOption,
+                "`credentials=`",
+            ),
+            (
+                "/opt/app/package.json",
+                "manifest_registry_auth",
+                SupplyAdvice::PackageRegistry,
+                "never in the manifest",
+            ),
+            (
+                "/etc/yum.repos.d/corp.repo",
+                "url_credential",
+                SupplyAdvice::RepoCredential,
+                "A repository credential",
+            ),
+        ] {
+            let row = |basis| SecretInPlace {
+                path: path.into(),
+                line: None,
+                pattern: pattern.into(),
+                basis,
+                detection_method: DetectionMethod::Pattern,
+                confidence: None,
+            };
+            let key = group_key(path);
+            let advice = carriage.advice_in_place(&key, &[&row(InPlaceBasis::Matched)]);
+            assert_eq!(advice, want, "{path}");
+            let line = advice.line(&key);
+            assert!(line.contains(says), "{path}: {line}");
+            assert!(
+                !line.contains("placeholder") && !line.contains("replaced"),
+                "{line}"
+            );
+        }
+    }
+
     /// A file the config tree stages is carried; one under `/usr` is
     /// read-only on a deployed machine and says so.
     #[test]

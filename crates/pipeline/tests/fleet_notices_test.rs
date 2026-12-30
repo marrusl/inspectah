@@ -338,6 +338,58 @@ fn fleet(hosts: Vec<Host>) -> InspectionSnapshot {
     decide_fleet(facts)
 }
 
+/// A fleet of a raw host and a redacted one, merged from what their scans
+/// wrote: the review lists what was replaced and what was left apart, by
+/// the line on each host, and neither the review nor the audit report
+/// holds a value or says that nothing was replaced.
+#[test]
+fn a_mixed_fleet_keeps_replaced_and_left_apart() {
+    use inspectah_core::types::redaction::RedactionState;
+    use inspectah_pipeline::redaction::{RedactOptions, in_place::secrets_in_place, redact};
+    const RAW_ONLY: &str = "/etc/appsvc/raw-only.conf";
+    let mut raw = Host::new("web-1")
+        .config(APP, "# web-1\n# app\npassword = fleet-0-raw\n")
+        .config(RAW_ONLY, "token = fleet-1-raw\n")
+        .0;
+    raw.sensitive_snapshot = true;
+    raw.redaction_state = Some(RedactionState::Raw);
+    raw.secrets_in_place = secrets_in_place(&raw);
+    let mut redacted = Host::new("web-2")
+        .config(APP, "password = fleet-2-redacted\n")
+        .0;
+    redact(&mut redacted, &RedactOptions::default());
+
+    let snap = fleet(vec![Host(raw), Host(redacted)]);
+    let review = inspectah_pipeline::render::secrets::render_secrets_review(&snap);
+    let (replaced, left) = review
+        .split_once("\n## Left in place on at least one host scanned with `--no-redaction`\n")
+        .unwrap_or_else(|| panic!("the heading: {review}"));
+    for text in [
+        "\n## `/etc/appsvc/app.conf`\n",
+        "\n| 1 | `password` | redacted inline |",
+    ] {
+        assert!(replaced.contains(text), "{text}: {replaced}");
+    }
+    assert!(!replaced.contains(RAW_ONLY), "{replaced}");
+    for text in [
+        "\n### `/etc/appsvc/app.conf`\n",
+        "\n| 3 | `password` | known pattern |",
+        "\n### `/etc/appsvc/raw-only.conf`\n",
+    ] {
+        assert!(left.contains(text), "{text}: {left}");
+    }
+    let audit = render_audit(&snap, &VerifiedUploads::default());
+    let counts = "\n1 replaced with a placeholder. 2 possible secrets left in place, in 2 files, on \
+         hosts where redaction did not run. See `secrets-review.md` for details.\n";
+    assert!(audit.contains(counts), "{audit}");
+    for text in [&review, &audit] {
+        assert!(!text.contains("Nothing was replaced"), "{text}");
+        for secret in ["fleet-0", "fleet-1", "fleet-2"] {
+            assert!(!text.contains(secret), "{secret}: {text}");
+        }
+    }
+}
+
 /// `appsvc` at 1001 on web-1 and web-2 and at 2001 on db-3, owning a
 /// carried config file and its data directory under /var.
 fn account_fleet() -> InspectionSnapshot {

@@ -512,39 +512,6 @@ mod tests {
         assert_eq!(InPlaceCounts::of(&InspectionSnapshot::new()), None);
     }
 
-    /// In a fleet with a raw host and a redacted one, what was replaced and
-    /// what was left are apart, and nothing says that nothing was replaced.
-    #[test]
-    fn a_mixed_fleet_keeps_replaced_and_left_apart() {
-        let mut snap = snapshot([1, 0, 0, 0, 0, 0]);
-        snap.redaction_skipped = true;
-        snap.aggregate_meta = Some(AggregateSnapshotMeta {
-            label: "web".into(),
-            host_count: 2,
-            hostnames: vec!["web-1".into(), "web-2".into()],
-            merged_at: String::new(),
-            baseline_provisional: false,
-            section_host_counts: Default::default(),
-            hosts: Vec::new(),
-        });
-        snap.secrets_in_place = vec![row("/etc/replaced-0", Some(3), InPlaceBasis::Matched)];
-        let review = super::super::secrets::render_secrets_review(&snap);
-        let (replaced, left) = review
-            .split_once("## Left in place on at least one host scanned with `--no-redaction`")
-            .expect("the heading");
-        assert!(replaced.contains("## `/etc/replaced-0`") && replaced.contains("redacted inline"));
-        assert!(left.contains("### `/etc/replaced-0`") && left.contains("| 3 | `password` |"));
-        let audit = super::super::audit::render_audit(&snap, &Default::default());
-        assert!(
-            audit.contains(
-                "\n1 replaced with a placeholder. 1 possible secret left in place, in 1 file, on \
-                 hosts where redaction did not run. See `secrets-review.md`"
-            ),
-            "{audit}"
-        );
-        assert!(!review.contains("Nothing was replaced. "), "{review}");
-    }
-
     /// Files with the most rows come first, then by path; a row prints its
     /// line, kind and reason.
     #[test]

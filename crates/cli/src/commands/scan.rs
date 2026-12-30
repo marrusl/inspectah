@@ -885,7 +885,10 @@ pub fn run_scan(args: &ScanArgs, assume_yes: bool) -> Result<ScanOutcome> {
     // and the repo ownership reconciliation, which redaction made
     // necessary. After the unmanaged scan, which writes only `unmanaged_files`, and before the
     // --inspect-only branch, so its JSON and the tarball's snapshot are
-    // one value. Nothing after this point writes the snapshot.
+    // one value. Only what concerns the unmanaged files is written after
+    // this point: the prompt can drop them, `list_link_targets` adds to
+    // `secrets_in_place`, and the bundler records what it did with each and
+    // what it found in it.
     finish_scan(&mut snapshot, &executor);
 
     // Prompt for unmanaged file bundling if --include-unmanaged was used.
