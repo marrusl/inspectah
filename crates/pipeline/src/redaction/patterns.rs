@@ -283,7 +283,9 @@ pub(crate) static PATTERNS: LazyLock<Vec<SecretPattern>> = LazyLock::new(|| {
         // whole-file key rule reads it: `PRIVATE KEY` (PKCS#8),
         // `ENCRYPTED PRIVATE KEY`, `RSA`, `EC`, `DSA`, `OPENSSH`; and
         // OpenPGP secret key armor, `PGP PRIVATE KEY BLOCK` and PGP 2's
-        // `PGP SECRET KEY BLOCK`, which that rule reads too.
+        // `PGP SECRET KEY BLOCK`, which that rule reads too. A certificate
+        // is public and has no pattern: with a placeholder in it, whatever
+        // trusts it stops working.
         SecretPattern {
             regex: Regex::new(
                 r"(?s)-----BEGIN\s+(?:(?:[A-Z0-9]+ )*PRIVATE KEY|PGP (?:PRIVATE|SECRET) KEY BLOCK)-----.*?-----END\s+(?:(?:[A-Z0-9]+ )*PRIVATE KEY|PGP (?:PRIVATE|SECRET) KEY BLOCK)-----",
@@ -298,22 +300,6 @@ pub(crate) static PATTERNS: LazyLock<Vec<SecretPattern>> = LazyLock::new(|| {
             accept: None,
             paths: None,
             remediation: "Remove private key or exclude file from snapshot",
-        },
-        // PEM certificate blocks (full BEGIN...END matching)
-        SecretPattern {
-            regex: Regex::new(
-                r"(?s)-----BEGIN CERTIFICATE-----.*?-----END CERTIFICATE-----",
-            )
-            .unwrap(),
-            finding_kind: FindingKind::Certificate,
-            filter_nss_pam_tokens: false,
-            spares_repo_id_headers: false,
-            reach: Reach::DataLines,
-            detection_method: DetectionMethod::Pattern,
-            confidence: Confidence::High,
-            accept: None,
-            paths: None,
-            remediation: "Review whether certificate exposure is intended; check for adjacent private keys",
         },
         // Password hashes with a `$id$` prefix ([`Detection::Anywhere`])
         // anywhere in content. Shadow files are handled separately by
@@ -2470,15 +2456,14 @@ mod tests {
     #[test]
     fn test_pattern_count() {
         // Ensure all patterns compile and we have the expected count.
-        // 9 original + Certificate + PasswordHash = 11
-        assert!(PATTERNS.len() >= 11, "expected at least 11 secret patterns");
+        assert!(PATTERNS.len() >= 10, "expected at least 10 secret patterns");
     }
 
     // --- Expanded pattern coverage for KEY/CREDENTIAL surfaces ---
 
     #[test]
     fn test_credential_pattern_matches() {
-        let pat = &PATTERNS[3]; // Generic password/credential pattern
+        let pat = &PATTERNS[*GENERIC_CREDENTIAL_PATTERN];
         assert!(
             pat.regex.is_match("credential = s3cretValue"),
             "bare 'credential' must match"
@@ -2491,7 +2476,7 @@ mod tests {
 
     #[test]
     fn test_compound_key_patterns_match() {
-        let pat = &PATTERNS[3];
+        let pat = &PATTERNS[*GENERIC_CREDENTIAL_PATTERN];
         assert!(
             pat.regex.is_match("private_key = abc123"),
             "private_key must match"
@@ -2542,7 +2527,7 @@ mod tests {
 
     #[test]
     fn test_bare_key_does_not_match() {
-        let pat = &PATTERNS[3];
+        let pat = &PATTERNS[*GENERIC_CREDENTIAL_PATTERN];
         // Bare "key=value" must NOT match — too broad for config files
         assert!(
             !pat.regex.is_match("key = value"),
@@ -2554,17 +2539,49 @@ mod tests {
         );
     }
 
-    /// Index of each line-oriented `key = value` pattern in `PATTERNS`.
-    const GENERIC_PASSWORD: usize = 3;
-    const JDBC: usize = 5;
-    const POSTGRES: usize = 6;
-    const MONGODB: usize = 7;
-    const REDIS: usize = 8;
-    const WIREGUARD_KEY: usize = 9;
-    const WIFI_PSK: usize = 10;
-    const JSON_PASSWORD: usize = 11;
-    const QUOTED_PASSWORD: usize = 12;
-    const SSSD_AUTHTOK: usize = 13;
+    /// The index in `PATTERNS` of the first pattern of `kind` that reads
+    /// `secret` out of `text`: found by what it does, so a pattern added or
+    /// removed before it changes nothing here.
+    fn index_of(kind: FindingKind, text: &str, secret: &str) -> usize {
+        PATTERNS
+            .iter()
+            .position(|pat| {
+                pat.finding_kind == kind
+                    && pat
+                        .regex
+                        .captures(text)
+                        .is_some_and(|caps| &caps[SECRET_GROUP] == secret)
+            })
+            .unwrap_or_else(|| panic!("a {kind:?} pattern reads {text:?}"))
+    }
+
+    // Each line-oriented `key = value` pattern.
+    static GENERIC_PASSWORD: LazyLock<usize> =
+        LazyLock::new(|| index_of(FindingKind::Password, "password = a b", "a"));
+    static JDBC: LazyLock<usize> =
+        LazyLock::new(|| index_of(FindingKind::JdbcPassword, "jdbc:x://u:p@h", "u:p@h"));
+    static POSTGRES: LazyLock<usize> =
+        LazyLock::new(|| index_of(FindingKind::PostgresPassword, "postgres://u:p@h", "p"));
+    static MONGODB: LazyLock<usize> =
+        LazyLock::new(|| index_of(FindingKind::MongodbPassword, "mongodb://u:p@h", "p"));
+    static REDIS: LazyLock<usize> =
+        LazyLock::new(|| index_of(FindingKind::RedisPassword, "redis://:p@h", "p"));
+    static WIREGUARD_KEY: LazyLock<usize> = LazyLock::new(|| {
+        let key = "A".repeat(43) + "=";
+        index_of(
+            FindingKind::WireguardKey,
+            &format!("PrivateKey = {key}"),
+            &key,
+        )
+    });
+    static WIFI_PSK: LazyLock<usize> =
+        LazyLock::new(|| index_of(FindingKind::WifiPsk, "psk=x", "x"));
+    static JSON_PASSWORD: LazyLock<usize> =
+        LazyLock::new(|| index_of(FindingKind::Password, r#""password": "a b""#, r#""a b""#));
+    static QUOTED_PASSWORD: LazyLock<usize> =
+        LazyLock::new(|| index_of(FindingKind::Password, r#"password: "a b""#, r#""a b""#));
+    static SSSD_AUTHTOK: LazyLock<usize> =
+        LazyLock::new(|| index_of(FindingKind::Password, "x_authtok = a b", "a b"));
 
     #[test]
     fn test_key_value_patterns_never_cross_a_newline() {
@@ -2572,27 +2589,27 @@ mod tests {
         let cases: Vec<(usize, String)> = vec![
             // Empty value followed by a comment: the rhsm.conf case.
             (
-                GENERIC_PASSWORD,
+                *GENERIC_PASSWORD,
                 "proxy_password =\n\n# host/domain suffix".into(),
             ),
-            (GENERIC_PASSWORD, "proxy_password =   \nno_proxy =".into()),
-            (GENERIC_PASSWORD, "token:\n  - item".into()),
+            (*GENERIC_PASSWORD, "proxy_password =   \nno_proxy =".into()),
+            (*GENERIC_PASSWORD, "token:\n  - item".into()),
             // Newline between key and delimiter.
-            (GENERIC_PASSWORD, "password\n= hunter2".into()),
-            (WIFI_PSK, "psk=\n[ipv4]".into()),
-            (WIFI_PSK, "psk\n=secret".into()),
-            (JSON_PASSWORD, "\"password\": \"\nnext\"".into()),
-            (JSON_PASSWORD, "\"password\":\n\"hunter2\"".into()),
-            (QUOTED_PASSWORD, "password: \"\nnext\"".into()),
-            (QUOTED_PASSWORD, "password:\n'hunter2'".into()),
-            (WIREGUARD_KEY, format!("PrivateKey =\n{wg_key}")),
-            (WIREGUARD_KEY, format!("PrivateKey\n= {wg_key}")),
-            (SSSD_AUTHTOK, "ldap_default_authtok =\n[domain/b]".into()),
+            (*GENERIC_PASSWORD, "password\n= hunter2".into()),
+            (*WIFI_PSK, "psk=\n[ipv4]".into()),
+            (*WIFI_PSK, "psk\n=secret".into()),
+            (*JSON_PASSWORD, "\"password\": \"\nnext\"".into()),
+            (*JSON_PASSWORD, "\"password\":\n\"hunter2\"".into()),
+            (*QUOTED_PASSWORD, "password: \"\nnext\"".into()),
+            (*QUOTED_PASSWORD, "password:\n'hunter2'".into()),
+            (*WIREGUARD_KEY, format!("PrivateKey =\n{wg_key}")),
+            (*WIREGUARD_KEY, format!("PrivateKey\n= {wg_key}")),
+            (*SSSD_AUTHTOK, "ldap_default_authtok =\n[domain/b]".into()),
             (
-                SSSD_AUTHTOK,
+                *SSSD_AUTHTOK,
                 "ldap_default_authtok = \t \nid_provider = ldap".into(),
             ),
-            (SSSD_AUTHTOK, "ldap_default_authtok\n= secret".into()),
+            (*SSSD_AUTHTOK, "ldap_default_authtok\n= secret".into()),
         ];
         for (idx, text) in &cases {
             assert!(
@@ -2602,13 +2619,13 @@ mod tests {
         }
         // The same keys with a value on the same line still match.
         let same_line: Vec<(usize, String)> = vec![
-            (GENERIC_PASSWORD, "proxy_password = hunter2".into()),
-            (GENERIC_PASSWORD, "proxy_password =\thunter2".into()),
-            (WIFI_PSK, "psk=secret".into()),
-            (JSON_PASSWORD, "\"password\": \"hunter2".into()),
-            (QUOTED_PASSWORD, "password: \"hunter2".into()),
-            (WIREGUARD_KEY, format!("PrivateKey = {wg_key}")),
-            (SSSD_AUTHTOK, "ldap_default_authtok = secret".into()),
+            (*GENERIC_PASSWORD, "proxy_password = hunter2".into()),
+            (*GENERIC_PASSWORD, "proxy_password =\thunter2".into()),
+            (*WIFI_PSK, "psk=secret".into()),
+            (*JSON_PASSWORD, "\"password\": \"hunter2".into()),
+            (*QUOTED_PASSWORD, "password: \"hunter2".into()),
+            (*WIREGUARD_KEY, format!("PrivateKey = {wg_key}")),
+            (*SSSD_AUTHTOK, "ldap_default_authtok = secret".into()),
         ];
         for (idx, text) in &same_line {
             assert!(
@@ -2624,23 +2641,23 @@ mod tests {
             let cases = [
                 // A URI with no password, then an `x: y@z` line later.
                 (
-                    POSTGRES,
+                    *POSTGRES,
                     format!("url = postgres://db.example.com/app{nl}contact: ops@example.com"),
                 ),
-                (POSTGRES, format!("postgres://app:{nl}pw@db")),
+                (*POSTGRES, format!("postgres://app:{nl}pw@db")),
                 (
-                    MONGODB,
+                    *MONGODB,
                     format!("mongodb://db.example.com{nl}user: x@example.com"),
                 ),
-                (MONGODB, format!("mongodb+srv://u:{nl}pw@h")),
-                (REDIS, format!("redis://:secretpw{nl}mail = a@b")),
-                (JDBC, format!("jdbc:mysql://app:{nl}pw@db")),
+                (*MONGODB, format!("mongodb+srv://u:{nl}pw@h")),
+                (*REDIS, format!("redis://:secretpw{nl}mail = a@b")),
+                (*JDBC, format!("jdbc:mysql://app:{nl}pw@db")),
                 (
-                    JDBC,
+                    *JDBC,
                     format!("url=jdbc:mysql://db/app{nl}contact: ops@example.com"),
                 ),
                 (
-                    JDBC,
+                    *JDBC,
                     format!(
                         "primary=jdbc:mysql://db/one{nl}secondary=jdbc:mysql://db/two?password=hunter2"
                     ),
@@ -2658,36 +2675,36 @@ mod tests {
         }
         // Single-line URIs are still detected.
         let same_line = [
-            (POSTGRES, "postgres://app:pw@db.example.com/app", "pw"),
-            (POSTGRES, "postgresql://app:pw@db:5432/app", "pw"),
-            (MONGODB, "mongodb://app:pw@db.example.com/app", "pw"),
-            (MONGODB, "mongodb+srv://app:pw@cluster.example.com", "pw"),
-            (REDIS, "redis://:pw@cache:6379/0", "pw"),
+            (*POSTGRES, "postgres://app:pw@db.example.com/app", "pw"),
+            (*POSTGRES, "postgresql://app:pw@db:5432/app", "pw"),
+            (*MONGODB, "mongodb://app:pw@db.example.com/app", "pw"),
+            (*MONGODB, "mongodb+srv://app:pw@cluster.example.com", "pw"),
+            (*REDIS, "redis://:pw@cache:6379/0", "pw"),
             (
-                JDBC,
+                *JDBC,
                 "jdbc:mysql://db:3306/app?user=u&password=pw",
                 "db:3306/app?user=u&password=pw",
             ),
             (
-                JDBC,
+                *JDBC,
                 "jdbc:postgresql://db/app?ssl=true&password=pw\r",
                 "db/app?ssl=true&password=pw",
             ),
             (
-                JDBC,
+                *JDBC,
                 "jdbc:mysql://app:pw@db:3306/app",
                 "app:pw@db:3306/app",
             ),
             // A space or tab is not a line break.
-            (POSTGRES, "postgres://app:two words@db", "two words"),
-            (POSTGRES, "postgresql://app:tab\tbed@db", "tab\tbed"),
-            (MONGODB, "mongodb://app:two words@db", "two words"),
-            (MONGODB, "mongodb+srv://app:tab\tbed@db", "tab\tbed"),
-            (REDIS, "redis://:two words@cache", "two words"),
-            (REDIS, "redis://:tab\tbed@cache", "tab\tbed"),
-            (JDBC, "jdbc:mysql://app:two words@db", "app:two words@db"),
+            (*POSTGRES, "postgres://app:two words@db", "two words"),
+            (*POSTGRES, "postgresql://app:tab\tbed@db", "tab\tbed"),
+            (*MONGODB, "mongodb://app:two words@db", "two words"),
+            (*MONGODB, "mongodb+srv://app:tab\tbed@db", "tab\tbed"),
+            (*REDIS, "redis://:two words@cache", "two words"),
+            (*REDIS, "redis://:tab\tbed@cache", "tab\tbed"),
+            (*JDBC, "jdbc:mysql://app:two words@db", "app:two words@db"),
             (
-                JDBC,
+                *JDBC,
                 "jdbc:mysql://db/my app?password=pw",
                 "db/my app?password=pw",
             ),
@@ -2720,7 +2737,7 @@ mod tests {
             (r#""password_hint": "x""#, None),
         ];
         for (input, want) in cases {
-            let got = PATTERNS[JSON_PASSWORD]
+            let got = PATTERNS[*JSON_PASSWORD]
                 .regex
                 .captures(input)
                 .map(|c| c.name(SECRET_GROUP).unwrap().as_str());
@@ -2753,7 +2770,7 @@ mod tests {
             (r#"password_hint: "x""#, None),
         ];
         for (input, want) in cases {
-            let got = PATTERNS[QUOTED_PASSWORD]
+            let got = PATTERNS[*QUOTED_PASSWORD]
                 .regex
                 .captures(input)
                 .map(|c| c.name(SECRET_GROUP).unwrap().as_str());
@@ -2767,11 +2784,7 @@ mod tests {
         // other pattern must name the secret, or the key, delimiter or URI
         // around it is replaced too. Only a `$id$` hash is found with
         // nothing around it; the other hash patterns name theirs.
-        let whole_match_is_secret = [
-            FindingKind::PrivateKey,
-            FindingKind::Certificate,
-            FindingKind::PasswordHash,
-        ];
+        let whole_match_is_secret = [FindingKind::PrivateKey, FindingKind::PasswordHash];
         for (idx, pat) in PATTERNS.iter().enumerate() {
             let has_group = pat
                 .regex
@@ -2797,7 +2810,7 @@ mod tests {
         assert!(findings.is_empty(), "not a shadow file");
 
         // But the generic pattern should match credential references
-        let pat = &PATTERNS[3];
+        let pat = &PATTERNS[*GENERIC_CREDENTIAL_PATTERN];
         // The full line won't match directly because Environment= prefix
         // pushes the credential= out. But the pattern WILL catch:
         let env_content = "credential = /etc/secrets/db.key";

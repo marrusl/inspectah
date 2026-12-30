@@ -1164,6 +1164,32 @@ fn build_replacement(
     registry.token_for(kind_label, em.secret(content))
 }
 
+/// Every match the patterns `select` keeps have in `content`, with overlaps
+/// resolved: the one set that both the findings and the replacements of a
+/// pattern pass come from. The generic credential pattern brings dracut's
+/// credential arguments with it, and the private key pattern the keys no
+/// `END` marker closes.
+fn content_matches(
+    content: &str,
+    path: Option<&str>,
+    select: fn(&SecretPattern) -> bool,
+) -> Vec<(usize, EligibleMatch)> {
+    let mut all: Vec<(usize, EligibleMatch)> = Vec::new();
+    for (idx, pat) in PATTERNS.iter().enumerate().filter(|(_, pat)| select(pat)) {
+        for em in collect_eligible_matches(pat, content, path) {
+            all.push((idx, em));
+        }
+    }
+    if select(&PATTERNS[*GENERIC_CREDENTIAL_PATTERN]) {
+        all.extend(dracut_credential_matches(content));
+    }
+    if select(&PATTERNS[*PRIVATE_KEY_PATTERN]) {
+        all.extend(unclosed_config_keys(content, path));
+    }
+    dedup_overlapping_matches(&mut all, content);
+    all
+}
+
 /// Apply pattern-based redaction to a string.
 /// Returns `Cow::Borrowed` if no findings — zero-copy for clean content.
 pub fn redact_string(content: &str) -> Cow<'_, str> {
@@ -1173,35 +1199,12 @@ pub fn redact_string(content: &str) -> Cow<'_, str> {
 /// [`redact_string`] for text of the file at `path`, whose format's rules
 /// apply to it.
 fn redact_text<'c>(content: &'c str, path: Option<&str>) -> Cow<'c, str> {
-    let dracut = dracut_credential_matches(content);
-    let mut has_match = !dracut.is_empty();
-    for pat in PATTERNS.iter() {
-        if has_match {
-            break;
-        }
-        has_match = pat.regex.is_match(content);
-    }
-
-    if !has_match {
+    let mut all_matches = content_matches(content, path, |_| true);
+    if all_matches.is_empty() {
         return Cow::Borrowed(content);
     }
-
-    // At least one pattern matched — clone and redact.
     let mut result = content.to_string();
     let mut registry = CounterRegistry::default();
-
-    let mut all_matches: Vec<(usize, EligibleMatch)> = dracut;
-    for (idx, pat) in PATTERNS.iter().enumerate() {
-        for em in collect_eligible_matches(pat, &result, path) {
-            all_matches.push((idx, em));
-        }
-    }
-    dedup_overlapping_matches(&mut all_matches, &result);
-    if all_matches.is_empty() {
-        // Regex matched but all hits were filtered (comment lines, false
-        // positives, etc.) — no actual redaction needed.
-        return Cow::Borrowed(content);
-    }
     // Sort descending by offset so replacements don't invalidate earlier offsets
     all_matches.sort_by_key(|item| std::cmp::Reverse(item.1.start));
     for (pat_idx, em) in all_matches {
@@ -2097,15 +2100,7 @@ pub fn scan_content(content: &str, path: &str) -> Vec<RedactionFinding> {
     let all_matches = if is_kernel_cmdline(Some(path)) {
         kernel_cmdline_matches(content)
     } else {
-        let mut all_matches: Vec<(usize, EligibleMatch)> = Vec::new();
-        for (idx, pat) in PATTERNS.iter().enumerate() {
-            for em in collect_eligible_matches(pat, content, Some(path)) {
-                all_matches.push((idx, em));
-            }
-        }
-        all_matches.extend(dracut_credential_matches(content));
-        dedup_overlapping_matches(&mut all_matches, content);
-        all_matches
+        content_matches(content, Some(path), |_| true)
     };
     for (pat_idx, em) in all_matches {
         findings.push(pattern_finding(&PATTERNS[pat_idx], em.line_num, path));
@@ -2305,16 +2300,7 @@ fn pattern_edits_of(
 ) -> Vec<PayloadEdit> {
     // Each call is one stored text, numbered afresh.
     let registry = registry.begin_text();
-    let mut all_matches: Vec<(usize, EligibleMatch)> = Vec::new();
-    for (idx, pat) in PATTERNS.iter().enumerate().filter(|(_, pat)| select(pat)) {
-        for em in collect_eligible_matches(pat, content, Some(source_path)) {
-            all_matches.push((idx, em));
-        }
-    }
-    if select(&PATTERNS[*GENERIC_CREDENTIAL_PATTERN]) {
-        all_matches.extend(dracut_credential_matches(content));
-    }
-    dedup_overlapping_matches(&mut all_matches, content);
+    let mut all_matches = content_matches(content, Some(source_path), select);
     all_matches.retain(|(_, em)| !within_user_name(em, user_names));
     all_matches.sort_by_key(|item| std::cmp::Reverse(item.1.start));
     all_matches
@@ -2616,23 +2602,46 @@ fn unclosed_private_key_bodies(content: &str) -> Vec<EligibleMatch> {
     found
 }
 
+/// The longest run of base64 characters a cut-off key in a config file must
+/// hold to be one, so that words after a marker someone wrote about
+/// (`some data but no end marker`) are not. A key's lines are 64 characters
+/// or more; one cut off inside its first 24 holds the key's type and
+/// length, and no secret.
+const UNCLOSED_KEY_RUN_MIN: usize = 24;
+
+/// [`unclosed_private_key_bodies`] in the text of a config file, as matches
+/// of the private key pattern. Comment lines are left out, as they are for
+/// a closed key there.
+fn unclosed_config_keys<'c>(
+    content: &'c str,
+    path: Option<&str>,
+) -> impl Iterator<Item = (usize, EligibleMatch)> + use<'c> {
+    let markers = comment_markers(path);
+    let mut lines = LineCursor::new(content);
+    unclosed_private_key_bodies(content)
+        .into_iter()
+        .filter(move |em| {
+            lines.advance(em.claim.start);
+            !lines.is_comment(em.claim.start, &markers)
+                && em
+                    .secret(content)
+                    .split(|c: char| !c.is_ascii() || !is_base64_byte(c as u8))
+                    .any(|run| run.len() >= UNCLOSED_KEY_RUN_MIN)
+        })
+        .map(|em| (*PRIVATE_KEY_PATTERN, em))
+}
+
 /// Every match a payload pass replaces in `content`, with overlaps
 /// resolved: the one set both its findings and its replacements come
-/// from. A certificate is public and left in place: a CA bundle or a
-/// server certificate breaks with a placeholder in it. A private-key
-/// block keeps its markers and has the text between them replaced,
-/// unless that text holds fewer base64 characters than the smallest
-/// whole key ([`CLOSED_KEY_MATERIAL_MIN`]): then the markers are
-/// delimiters in code or data, and the match is left out. A pattern left
-/// out is left out before overlaps are resolved, so a certificate or a
-/// delimiter pair around a credential never takes that credential's place
-/// and hides it.
+/// from. A private-key block keeps its markers and has the text between
+/// them replaced, unless that text holds fewer base64 characters than the
+/// smallest whole key ([`CLOSED_KEY_MATERIAL_MIN`]): then the markers are
+/// delimiters in code or data, and the match is left out. It is left out
+/// before overlaps are resolved, so a delimiter pair around a credential
+/// never takes that credential's place and hides it.
 fn payload_matches(content: &str, path: &str) -> Vec<(usize, EligibleMatch)> {
     let mut all: Vec<(usize, EligibleMatch)> = Vec::new();
     for (idx, pat) in PATTERNS.iter().enumerate() {
-        if pat.finding_kind == FindingKind::Certificate {
-            continue;
-        }
         for em in collect_eligible_matches(pat, content, Some(path)) {
             if idx == *PRIVATE_KEY_PATTERN {
                 all.extend(private_key_body(content, em).map(|em| (idx, em)));
@@ -3685,13 +3694,7 @@ pub fn redact(snapshot: &mut InspectionSnapshot, _opts: &RedactOptions) {
                 let findings = scan_content(&item.git_remote, &item.path);
                 if !findings.is_empty() {
                     let mut content = item.git_remote.clone();
-                    let mut all_matches: Vec<(usize, EligibleMatch)> = Vec::new();
-                    for (idx, pat) in PATTERNS.iter().enumerate() {
-                        for em in collect_eligible_matches(pat, &content, Some(&item.path)) {
-                            all_matches.push((idx, em));
-                        }
-                    }
-                    dedup_overlapping_matches(&mut all_matches, &content);
+                    let mut all_matches = content_matches(&content, Some(&item.path), |_| true);
                     all_matches.sort_by_key(|item| std::cmp::Reverse(item.1.start));
                     let registry = registry.begin_text();
                     for (pat_idx, em) in all_matches {
@@ -5390,7 +5393,6 @@ baseurl = https://cdn.redhat.com
     fn test_no_multi_line_secret_takes_a_repo_id_header() {
         use inspectah_core::types::repo::SectionId;
         use inspectah_core::types::rpm::{RepoFile, RpmSection};
-        const CERT: (&str, &str) = ("-----BEGIN CERTIFICATE-----", "-----END CERTIFICATE-----");
         const KEY: (&str, &str) = (
             "-----BEGIN RSA PRIVATE KEY-----",
             "-----END RSA PRIVATE KEY-----",
@@ -5398,11 +5400,11 @@ baseurl = https://cdn.redhat.com
         // `(what, content, headers kept, sections recorded changed)`.
         let cases: Vec<(&str, String, Vec<&str>, Vec<&str>)> = vec![
             (
-                "a certificate across one header",
+                "a private key across one header",
                 format!(
                     "[metadata]\nenabled=0\nname={}\n[site]\nbaseurl=https://lower.example/\n\
                      enabled=1\ngpgcheck=0\nname={}\n",
-                    CERT.0, CERT.1
+                    KEY.0, KEY.1
                 ),
                 vec!["[metadata]", "[site]"],
                 vec!["site"],
@@ -5474,7 +5476,7 @@ baseurl = https://cdn.redhat.com
         }
 
         // Not a `.repo` file: the span is replaced whole.
-        let plain = format!("{}\n[site]\nx\n{}\n", CERT.0, CERT.1);
+        let plain = format!("{}\n[site]\nx\n{}\n", KEY.0, KEY.1);
         let other = redact_string(&plain);
         assert!(!other.contains("[site]"), "{other}");
     }
@@ -8654,29 +8656,117 @@ subid:      sss {include if "with-subid"}
         assert_eq!(redact_string(public), public);
     }
 
+    /// Certificates and private keys in one text, cut off or whole, on
+    /// every route a config file's text takes: a certificate stays, and
+    /// each byte of a key goes.
     #[test]
-    fn test_pem_certificate_full_block() {
-        let input = "-----BEGIN CERTIFICATE-----\nMIIDdzCCAl+gAwIBAgI...\nbase64data\n-----END CERTIFICATE-----";
-        let result = redact_string(input);
-        assert!(
-            result.contains("REDACTED_CERTIFICATE_"),
-            "certificate block must be redacted, got: {result}"
-        );
+    fn a_certificate_stays_and_every_key_beside_it_goes() {
+        const LINE: &str = "MIIEpAIBAAKCAQEAfakeFAKE0123456789abcdefghijklmnopqrstuvwxyz+/AB";
+        const PATH: &str = "/etc/app/bundle.pem";
+        let block = |label: &str, tag: &str| {
+            format!("-----BEGIN {label}-----\n{tag}a{LINE}\n{tag}b{LINE}\n-----END {label}-----\n")
+        };
+        let cut = |label: &str, tag: &str| {
+            format!("-----BEGIN {label}-----\n{tag}a{LINE}\n{tag}b{LINE}\n")
+        };
+        let cert = block("CERTIFICATE", "CERT");
+        let key = block("RSA PRIVATE KEY", "SECRET");
+        let cut_key = cut("PRIVATE KEY", "SECRET");
+        let cut_cert = cut("CERTIFICATE", "CERT");
+        let password = "db_password = SECRETriver\n";
+        // What follows a cut-off key with a header in front of its body.
+        let headed =
+            format!("-----BEGIN RSA PRIVATE KEY-----\nProc-Type: 4,ENCRYPTED\n\nSECRET{LINE}\n");
+        // `(what, content, what must stay, findings' kinds)`.
+        use FindingKind::{Password, PrivateKey};
+        let cases: Vec<(&str, String, Vec<&str>, Vec<FindingKind>)> = vec![
+            ("a CA bundle", cert.repeat(3), vec![], vec![]),
+            (
+                "a certificate, then its key",
+                format!("{cert}{key}"),
+                vec![&cert],
+                vec![PrivateKey],
+            ),
+            (
+                "a password between two certificates",
+                format!("{cert}{password}{cert}"),
+                vec![&cert, "db_password = "],
+                vec![Password],
+            ),
+            (
+                "a password after a certificate that never closes",
+                format!("{cut_cert}{password}{cert}"),
+                vec![&cut_cert, &cert],
+                vec![Password],
+            ),
+            (
+                "a cut-off certificate, then a whole key",
+                format!("{cut_cert}{key}{cert}"),
+                vec![&cut_cert, &cert],
+                vec![PrivateKey],
+            ),
+            (
+                "a cut-off certificate, then a cut-off key",
+                format!("{cut_cert}{cut_key}{cert}"),
+                vec![&cut_cert, &cert],
+                vec![PrivateKey],
+            ),
+            (
+                "a cut-off key alone",
+                format!("listen = 443\n{cut_key}[next]\n"),
+                vec!["listen = 443\n", "\n[next]\n"],
+                vec![PrivateKey],
+            ),
+            (
+                "a cut-off key with a header",
+                headed,
+                vec![],
+                vec![PrivateKey],
+            ),
+            (
+                "a cut-off key on one line, line breaks escaped",
+                format!("key: \"-----BEGIN PRIVATE KEY-----\\nSECRET{LINE}\"\n"),
+                vec!["key: \"-----BEGIN PRIVATE KEY-----"],
+                vec![PrivateKey],
+            ),
+        ];
+        for (what, content, stays, kinds) in cases {
+            let kinds_of = |findings: &[RedactionFinding]| -> Vec<FindingKind> {
+                findings
+                    .iter()
+                    .map(|f| f.finding_kind.clone().unwrap())
+                    .collect()
+            };
+            let mut field = content.clone();
+            let findings = scan_and_redact_field(&mut field, PATH, &mut Default::default());
+            assert_eq!(kinds_of(&findings), kinds, "{what}");
+            assert_eq!(kinds_of(&scan_content(&content, PATH)), kinds, "{what}");
+            for got in [field, redact_string(&content).into_owned()] {
+                assert!(!got.contains("SECRET"), "{what}: {got}");
+                assert_eq!(got == content, kinds.is_empty(), "{what}: {got}");
+                for text in &stays {
+                    assert!(got.contains(text), "{what}: {text} in {got}");
+                }
+            }
+        }
     }
 
+    /// Text that only names a private key marker is not a key.
     #[test]
-    fn test_pem_mixed_bundle() {
-        // Certificate + private key: both redacted independently.
-        let input = "-----BEGIN CERTIFICATE-----\ncertdata\n-----END CERTIFICATE-----\n-----BEGIN RSA PRIVATE KEY-----\nkeydata\n-----END RSA PRIVATE KEY-----";
-        let result = redact_string(input);
-        assert!(
-            result.contains("REDACTED_CERTIFICATE_"),
-            "certificate block must be redacted in mixed bundle"
-        );
-        assert!(
-            result.contains("REDACTED_PRIVATEKEY_"),
-            "private key block must be redacted in mixed bundle"
-        );
+    fn a_marker_with_no_key_after_it_is_left_as_written() {
+        for text in [
+            "grep -q -- '-----BEGIN RSA PRIVATE KEY-----' /etc/pki/tls/private/localhost.key\n",
+            "awk '/-----BEGIN PRIVATE KEY-----/{f=1} f' /etc/pki/tls/private/localhost.key\n",
+            "echo \"-----BEGIN PRIVATE KEY-----\"\necho \"$body\"\n",
+            "PEM = b\"-----BEGIN PRIVATE KEY-----\"\n",
+            "0 string -----BEGIN PRIVATE KEY----- PKCS8 key\n",
+            "-----BEGIN RSA PRIVATE KEY-----\nsome data but no end marker\nand more words\n",
+            "# starts with -----BEGIN PRIVATE KEY----- /etc/pki/tls/private/localhost\n",
+            "neverallow * -----BEGIN PRIVATE KEY-----:file read;\n",
+        ] {
+            assert_eq!(redact_string(text), text);
+            assert_eq!(scan_content(text, "/etc/app/run.sh"), [], "{text}");
+        }
     }
 
     #[test]

@@ -1819,8 +1819,8 @@ fn t5_a_case_variant_repo_keeps_its_own_route() {
     }
 }
 
-/// A certificate redacted across a `[site]` header: `a.repo` holds
-/// `name=-----BEGIN CERTIFICATE-----` in `[metadata]` and the matching END
+/// A private key redacted across a `[site]` header: `a.repo` holds
+/// `name=-----BEGIN PRIVATE KEY-----` in `[metadata]` and the matching END
 /// marker as `[site]`'s name, while `b.repo` defines an enabled `[SITE]`
 /// with another source. Redaction keeps the `[site]` header and records
 /// that it changed the section's definition, so the package the
@@ -1829,9 +1829,9 @@ fn t5_a_case_variant_repo_keeps_its_own_route() {
 /// exports and in both file orders. `[SITE]`'s own package keeps its route.
 #[test]
 fn t5_a_redacted_section_is_not_replaced_by_its_case_variant() {
-    let lower = "[metadata]\nenabled=0\nname=-----BEGIN CERTIFICATE-----\n\
+    let lower = "[metadata]\nenabled=0\nname=-----BEGIN PRIVATE KEY-----\n\
                  [site]\nbaseurl=https://lower.example/rpm/\nenabled=1\ngpgcheck=0\n\
-                 name=-----END CERTIFICATE-----\n";
+                 name=-----END PRIVATE KEY-----\n";
     let upper = "[SITE]\nname=upper\nbaseurl=https://upper.example/rpm/\nenabled=1\ngpgcheck=0\n";
     for (lower_file, upper_file) in [("a.repo", "b.repo"), ("b.repo", "a.repo")] {
         let lower_path = format!("/etc/yum.repos.d/{lower_file}");

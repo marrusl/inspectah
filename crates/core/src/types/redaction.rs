@@ -83,7 +83,6 @@ pub enum DetectionMethod {
 #[serde(rename_all = "snake_case")]
 pub enum FindingKind {
     PrivateKey,
-    Certificate,
     PasswordHash,
     Password,
     AwsKey,

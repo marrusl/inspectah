@@ -253,12 +253,12 @@ flagged `spares_repo_id_headers`, skips a header line whose id dnf
 accepts (`is_repo_id`, libdnf's `REPOID_CHARS`: letters, digits,
 `-_.:`). Exempting every `[...]` line from every detector kept
 `[{"token":"x"}]` whole: a bracketed line holding anything else is no
-repo to dnf, and every other pattern, private keys, certificates and
+repo to dnf, and every other pattern, private keys and
 JSON credentials among them, runs on every line. Elsewhere a YAML flow
 sequence `[token: x]` is a real secret, and nothing is spared.
 
-A secret that spans lines must not take a header either: a certificate
-from `name=-----BEGIN CERTIFICATE-----` in one section to its END marker
+A secret that spans lines must not take a header either: a private key
+from `name=-----BEGIN PRIVATE KEY-----` in one section to its END marker
 as a later section's `name=` removed the `[site]` between them. In a
 `.repo` file every match is cut around repo-id header lines
 (`around_repo_id_headers`), checking every line the match spans, not
@@ -466,6 +466,18 @@ group is replaced whole, which is right only when the whole match is the
 secret: a PEM block, a password hash.
 `test_every_pattern_with_context_declares_its_secret_group` fails when a
 new pattern forgets the group.
+
+**A certificate has no pattern.** It is public, and a placeholder in it
+breaks whatever trusts it. It also hid things: the block ran from a
+`BEGIN` that nothing closed to a later certificate's `END`, and what was
+between them was reported as a certificate. A private key that nothing
+closes is found by its own check, `unclosed_private_key_bodies`, in the
+payload pass and, through `content_matches`, in every config pass. A
+config pass asks for one unbroken run of base64 as well
+(`UNCLOSED_KEY_RUN_MIN`), because config files hold comments and
+messages about keys, and it leaves comment lines, as it does for a closed
+key. Find a pattern in a test by what it reads, never by its position in
+`PATTERNS`.
 
 This is one rule in the engine, not a per-pattern template:
 `collect_eligible_matches` sets `start..end` and `text` of every

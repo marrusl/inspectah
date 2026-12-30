@@ -180,7 +180,7 @@ Pipeline's modules:
 - **redaction/** -- Secret detection and redaction engine. Pattern-based
   scanning with configurable rules ensures credentials, API keys, and other
   sensitive values never appear in output artifacts. The engine matches
-  password hashes, PEM certificate blocks, database connection strings
+  password hashes, PEM private keys, database connection strings
   (including MongoDB URL structure preservation), and NSS/PAM tokens.
   Comment-line filtering and false-positive filtering reduce noise.
   Sub-modules: `engine.rs` (scan orchestration), `patterns.rs` (pattern

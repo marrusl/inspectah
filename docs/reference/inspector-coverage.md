@@ -637,8 +637,7 @@ Compose files get two passes. The compose scrubber rewrites credentials by its o
 
 | Pattern | What it matches | Example |
 |:--------|:---------------|:--------|
-| PEM private key | Full private key blocks (`-----BEGIN...-----END`), including RSA, EC, DSA and OpenSSH | Private keys |
-| PEM certificate | Full certificate blocks | Certificates |
+| PEM private key | Full private key blocks (`-----BEGIN...-----END`), including RSA, EC, DSA and OpenSSH, and the body of a key whose `-----END` line is missing. A certificate is public and stays as it is. | Private keys |
 | Password hash | Modular crypt hashes (`$1$`, `$2b$`, `$5$`, `$6$`, `$y$`, and others) anywhere in content | `$6$rounds=...` |
 | Credential assignment | `password`, `passwd`, `passphrase`, `secret`, `token`, `api_key`, `apikey`, `x-api-key`, `access_key`, `authToken` and similar keys, whole or at the end of a longer name (`db_password`, `dbPassword`, `ClientSecret`, `accessKey`), names ending in `_pass`, and `PGPASSWORD`, `MYSQL_PWD`, `bindpw`, `rootpw` and `requirepass`, followed by `=` or `:` and a value, or as a JSON key followed by a string. See "Key names left as written" below. | `db_password=...`, `"dbPassword": "..."`, `SMTP_PASS=...` |
 | Credential directive | The value after `bindpw` (`nslcd.conf`, `ldap.conf`), `rootpw` (`slapd.conf`, kickstart) or `requirepass` (`redis.conf`) and a space, at the start of a line. kickstart's options stay, and on a `rootpw` line with `--iscrypted` only a password hash is replaced. | `bindpw ...`, `rootpw --plaintext ...` |

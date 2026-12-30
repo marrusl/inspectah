@@ -25,6 +25,7 @@ use inspectah_core::types::units::{
 };
 use inspectah_core::types::{AdvisoryType, Disposition, ReportAdvisory};
 use inspectah_pipeline::defaults::decide_fleet;
+use inspectah_pipeline::redaction::engine::{RedactOptions, redact};
 
 /// A host snapshot that passes aggregate validation.
 fn host(name: &str) -> InspectionSnapshot {
@@ -96,6 +97,50 @@ fn package(name: &str, disposition: Disposition) -> PackageEntry {
         disposition,
         ..Default::default()
     }
+}
+
+/// Three hosts with a CA certificate each at one path stay three variants
+/// after redaction: a certificate is public, and a placeholder in its place
+/// made the three files read as one.
+#[test]
+fn hosts_with_different_certificates_at_one_path_stay_distinct() {
+    const CA: &str = "/etc/ipa/ca.crt";
+    let certificate = |host: &str| {
+        format!(
+            "-----BEGIN CERTIFICATE-----\nMIIDfake{}{}\n-----END CERTIFICATE-----\n",
+            host.replace('-', ""),
+            "A".repeat(48)
+        )
+    };
+    let names = ["host-a", "host-b", "host-c"];
+    let hosts = names
+        .iter()
+        .map(|name| {
+            let mut snapshot = host(name);
+            snapshot.config = Some(ConfigSection {
+                files: vec![ConfigFileEntry {
+                    path: CA.into(),
+                    content: certificate(name),
+                    ..Default::default()
+                }],
+                withheld: Vec::new(),
+            });
+            redact(&mut snapshot, &RedactOptions::default());
+            assert_eq!(snapshot.redactions, [], "{name}");
+            snapshot
+        })
+        .collect();
+    let merged = fleet(hosts);
+    let mut got: Vec<String> = merged
+        .config
+        .expect("a config section")
+        .files
+        .into_iter()
+        .filter(|f| f.path == CA)
+        .map(|f| f.content)
+        .collect();
+    got.sort();
+    assert_eq!(got, names.map(certificate));
 }
 
 /// Four hosts, written and read back, that decided one config file and one
