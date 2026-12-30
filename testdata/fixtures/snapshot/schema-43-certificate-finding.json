@@ -1,0 +1,17 @@
+{
+  "schema_version": 43,
+  "redactions": [
+    {
+      "path": "/etc/ipa/ca.crt",
+      "source": "pattern",
+      "kind": "inline",
+      "pattern": "certificate",
+      "remediation": "",
+      "line": 1,
+      "replacement": null,
+      "detection_method": "pattern",
+      "confidence": "high",
+      "finding_kind": "certificate"
+    }
+  ]
+}

@@ -9,11 +9,11 @@ description: Snapshot JSON schema is version-gated by exact match (MIN_SCHEMA ==
 `schema_version` field. The loading contract is an exact match:
 
 ```rust
-pub const SCHEMA_VERSION: u32 = 43;
+pub const SCHEMA_VERSION: u32 = 44;
 
 // ...
 
-const MIN_SCHEMA: u32 = 43;
+const MIN_SCHEMA: u32 = 44;
 
 // `schema_version` is read alone first, then the rest
 if !(Self::MIN_SCHEMA..=SCHEMA_VERSION).contains(&version) {
@@ -23,7 +23,7 @@ if !(Self::MIN_SCHEMA..=SCHEMA_VERSION).contains(&version) {
 
 `MIN_SCHEMA` and `SCHEMA_VERSION` are independent constants, not tied
 together by the type system -- they just currently hold the same value
-(both 43). Only `schema_version == 43` loads; any other value is
+(both 44). Only `schema_version == 44` loads; any other value is
 rejected. Snapshots on an older schema must be re-scanned -- there is no
 migration path, and with the window closed to an exact match there is no
 longer even a one-release grace period for a prior version.
@@ -33,7 +33,7 @@ Bumping `SCHEMA_VERSION` alone widens the window: 30 with `MIN_SCHEMA`
 still 29 accepts both. Ask what the prior version *is* before leaving it
 accepted, and derive the answer rather than reusing the last one.
 
-Twenty bumps, two different arguments, all landing on "reject":
+Twenty-one bumps, two different arguments, all landing on "reject":
 
 - 23 -> 24 added a cross-inspector annotation written once, at collect
   time, so a schema-23 snapshot is by definition one collected before
@@ -321,6 +321,15 @@ Twenty bumps, two different arguments, all landing on "reject":
   `testdata/fixtures/snapshot/schema-42-crontab-path-only.json`.
   Loading also checks each cron row (`CronJob::check_crontab`): a
   personal crontab's row holds a `crontab`, and no other row does.
+- 43 -> 44 removed the finding kind `certificate`, because redaction
+  leaves a certificate in place. A schema-43 finding of that kind does
+  not parse, and the certificate it names is a placeholder in the
+  snapshot, which only a scan of the host can undo. **Removed variant**
+  and stale content. The refusal tests (`schema_43_is_refused` in all
+  three loaders) read
+  `testdata/fixtures/snapshot/schema-43-certificate-finding.json`. No
+  released version wrote 43 or 44: a later change on the way to the next
+  release can ride 44.
 
 The second argument does not follow from the first. A renamed field
 would force the bump even if the data were recoverable, and stale
@@ -334,7 +343,9 @@ struct in a way that changes the JSON shape:
 - Adding a new `Option<T>` field with `#[serde(default)]` is safe
   without a bump (old JSON deserializes with `None`/default).
 - Removing a field, renaming a field, or changing a field's type
-  **requires** a bump.
+  **requires** a bump, and so does removing a variant of a serialized
+  enum: an old payload that holds it fails with a parse error, not with
+  the message to re-scan.
 - Adding a **variant to an existing serialized enum** requires a bump.
   Old readers reject the new string; and when the variant records a
   decision the collector makes, a snapshot without it is not merely

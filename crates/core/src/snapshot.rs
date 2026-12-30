@@ -19,7 +19,7 @@ use crate::types::warnings::Warning;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
-pub const SCHEMA_VERSION: u32 = 43;
+pub const SCHEMA_VERSION: u32 = 44;
 
 /// `meta["hostname_source"]` on a snapshot whose name was set by the
 /// `INSPECTAH_HOSTNAME` override rather than read from the host. The
@@ -313,7 +313,11 @@ impl InspectionSnapshot {
     /// Schema 43 gives a personal crontab's row the file's text, or why
     /// there is none. A schema-42 row holds neither, so the export would
     /// drop the crontab with nothing to say so. Only a re-scan reads it.
-    const MIN_SCHEMA: u32 = 43;
+    ///
+    /// Schema 44 has no certificate findings: redaction leaves a
+    /// certificate in place. A schema-43 snapshot with one does not parse,
+    /// and it holds placeholders where the host's certificates were.
+    const MIN_SCHEMA: u32 = 44;
 
     /// Loads a snapshot of exactly this schema version.
     ///
