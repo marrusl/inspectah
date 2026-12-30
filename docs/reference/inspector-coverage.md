@@ -623,7 +623,7 @@ rendering. It is not an inspector but operates on inspector output.
 | Configuration Files | File content, including drop-ins, `.env` files and repo files |
 | RPM | Repo file content and GPG key content |
 | Services | Drop-in and full-shadow unit content |
-| Storage | Mount options (inline `password=` values) and credential references |
+| Storage | Mount options, in `/etc/fstab` and the mount table (see "Mount options" below), and references to credentials files |
 | Kernel/Boot | The kernel command line, and the sysctl section: file content, link targets and running values. A running value with a match is removed, not scrubbed, and a changed file or a removed value leaves the host's sysctl values and drift unstated. |
 | Network | Proxy URLs with embedded credentials (a dedicated masker) |
 | Containers | Container environment variables, Quadlet unit content, and compose file content |
@@ -671,8 +671,8 @@ Compose files get two passes. The compose scrubber rewrites credentials by its o
   `certificatesSecret`, `tlsSecret` and `envFromSecret`, which name a
   Kubernetes Secret or a key in one. A value that is only `:`, as in
   `with-custom-passwd::`, is markup and stays. Known limits:
-  - Other abbreviations, such as `dbPass`, `DB_PWD` or a bare `pass`, are
-    not recognized.
+  - Other abbreviations, such as `dbPass`, `DB_PWD` or, outside mount
+    options, a bare `pass`, are not recognized.
   - Any other setting under such a name is replaced: a number or `yes`, a
     Secret's name under `pullSecret` or `secretKey`, which can hold the
     credential itself, and the path in `SecureBootPrivateKey=` in
@@ -807,6 +807,18 @@ Compose files get two passes. The compose scrubber rewrites credentials by its o
   the vendor credentials in the table and credential flags, so the password
   in a `package.json` script is redacted. Its other keys, such as
   `"password": "..."`, are left as written.
+- **Mount options**: the values of `password=`, `pass=`, `password2=` and
+  `pass2=` are redacted, and so is what follows `credentials=` when it is not
+  an absolute path. This applies to `/etc/fstab` and a copy of it such as
+  `fstab.rpmsave`, the mount table, and `.mount` units with their drop-ins.
+  The path of a credentials file stays, and `secrets-review.md` lists it for
+  you to check. Known limits:
+  - A credential written after `cred=`, the short form of `credentials=`,
+    is not redacted.
+  - A password in the user name (`user=name%password`), which current
+    `mount.cifs` no longer accepts, is not redacted.
+  - A value ends at a comma, as it does for `mount.cifs`.
+  - `pass=` anywhere else, as in an autofs map, is not redacted.
 - **Quadlet secrets**: `Secret=` in a `.container` or `.build` quadlet, or
   in a drop-in of one, takes the name of a secret podman holds, so the
   line stays as written. In any other file `Secret=` is redacted.

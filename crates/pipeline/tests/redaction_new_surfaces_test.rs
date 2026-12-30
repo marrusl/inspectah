@@ -338,10 +338,10 @@ fn test_secrets_review_reports_all_findings() {
 
     redact(&mut snapshot, &RedactOptions::default());
 
-    // At least: 1 drop-in + 1 fstab credential option + 1 credential ref + 1 cmdline + 1 dracut
+    // 1 drop-in, 1 credentials file in fstab, 1 cmdline, 1 dracut
     assert!(
-        snapshot.redactions.len() >= 5,
-        "expected at least 5 findings across all surfaces, got {}",
+        snapshot.redactions.len() >= 4,
+        "expected at least 4 findings across all surfaces, got {}",
         snapshot.redactions.len()
     );
 

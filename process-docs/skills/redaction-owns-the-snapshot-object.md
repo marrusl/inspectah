@@ -481,6 +481,15 @@ secret: a PEM block, a password hash.
 `test_every_pattern_with_context_declares_its_secret_group` fails when a
 new pattern forgets the group.
 
+**Mount options have one rule.** `is_inline_mount_credential` says which
+option holds a credential itself, for the fields of the storage section and
+for the pattern that reads `.mount` units and copies of `/etc/fstab`
+(`holds_mount_options`). Add an option there, not to the generic key list:
+`pass` means a password only in a list of mount options. Redaction, not the
+collector, reports an fstab line, because a hint beside the redaction's own
+finding made two of one line. `credentials=/path` is a file to check
+(`mount_credential_files`), never a replacement.
+
 **A certificate has no pattern.** It is public, and a placeholder in it
 breaks whatever trusts it. It also hid things: the block ran from a
 `BEGIN` that nothing closed to a later certificate's `END`, and what was

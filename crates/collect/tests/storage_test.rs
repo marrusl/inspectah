@@ -151,14 +151,9 @@ fn credential_detection() {
     assert_eq!(cred.credential_path, "/etc/cifs-creds");
     assert_eq!(cred.source, "fstab");
 
-    // Should also produce a RedactionHint
-    assert!(
-        !output.redaction_hints.is_empty(),
-        "credential reference should produce a redaction hint"
-    );
-    let hint = &output.redaction_hints[0];
-    assert!(hint.path.contains("/etc/fstab"));
-    assert!(hint.reason.contains("credential"));
+    // Redaction reports it from the options, so a hint would be a second
+    // finding for one line.
+    assert!(output.redaction_hints.is_empty());
 }
 
 // ── Test 3: findmnt failure returns degraded ──────────────────────────

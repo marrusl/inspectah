@@ -10,6 +10,7 @@ use inspectah_core::types::redaction::{
 };
 use inspectah_core::types::scheduled::{Crontab, SystemdTimer};
 use inspectah_core::types::selinux::FcontextRule;
+use inspectah_core::types::storage::StorageSection;
 use inspectah_core::types::sysctl::{SysctlFileBody, SysctlSection};
 use regex::{Captures, Regex};
 use std::borrow::Cow;
@@ -20,8 +21,8 @@ use std::sync::LazyLock;
 use crate::redaction::patterns::{
     GENERIC_CREDENTIAL_PATTERN, PATTERNS, Reach, SCHEME_SEPARATOR, SCHEME_SEPARATOR_RE,
     SECRET_GROUP, SUDOERS_PATH, SecretPattern, account_hash_finding, account_row_hash,
-    is_credential_name, is_crontab, is_nss_passwd_key, is_quadlet_secret_name, is_sudoers_file,
-    is_sudoers_word, scan_shadow, value_runs_to_line_end,
+    is_credential_name, is_crontab, is_inline_mount_credential, is_nss_passwd_key,
+    is_quadlet_secret_name, is_sudoers_file, is_sudoers_word, scan_shadow, value_runs_to_line_end,
 };
 use crate::redaction::references::credential_part;
 use crate::render::language_packages::scrub_manifest_auth;
@@ -2302,57 +2303,39 @@ fn scan_text(content: &str, source: Source<'_>) -> Vec<RedactionFinding> {
     findings
 }
 
-/// Redact inline secrets from fstab mount options.
-///
-/// Replaces `password=<value>` with `password=REDACTED_MOUNT_PASSWORD_N`
-/// and `credentials=<value>` containing inline passwords similarly.
-/// Other options are preserved verbatim.
-fn redact_mount_options(options: &str, registry: &mut CounterRegistry) -> String {
-    let registry = registry.begin_text();
-    options
-        .split(',')
-        .map(|opt| {
-            if let Some(value) = opt.strip_prefix("password=") {
-                let token = registry.token_for("mount_password", value);
-                format!("password={token}")
-            } else if let Some(value) = opt.strip_prefix("credentials=") {
-                // Credential path references are flagged but the path itself
-                // is not a secret — only redact if it looks like an inline
-                // password rather than a file path (no leading /).
-                if !value.starts_with('/') {
-                    let token = registry.token_for("mount_credential", value);
-                    format!("credentials={token}")
-                } else {
-                    opt.to_string()
-                }
-            } else {
-                opt.to_string()
-            }
-        })
-        .collect::<Vec<_>>()
-        .join(",")
-}
-
-/// Apply [`redact_mount_options`] to `options`, the option list of the
-/// mount at `mount_point` read from `path`, and return its finding when
-/// the list names `password=` or `credentials=`.
+/// Replace the credentials in `options`, the option list of the mount at
+/// `mount_point` read from `path` ([`is_inline_mount_credential`]), and
+/// return the finding for them. Every other option stays as written, and a
+/// list with nothing to replace has no finding.
 fn redact_mount_option_secrets(
     options: &mut String,
     path: &str,
     mount_point: &str,
     registry: &mut CounterRegistry,
 ) -> Option<RedactionFinding> {
-    if !(options.contains("credentials=") || options.contains("password=")) {
+    let registry = registry.begin_text();
+    let mut replaced = false;
+    let redacted: Vec<String> = options
+        .split(',')
+        .map(|option| match option.split_once('=') {
+            Some((name, value)) if is_inline_mount_credential(name, value) => {
+                replaced = true;
+                format!("{name}={}", registry.token_for("mount_password", value))
+            }
+            _ => option.to_owned(),
+        })
+        .collect();
+    if !replaced {
         return None;
     }
-    *options = redact_mount_options(options, registry);
+    *options = redacted.join(",");
     Some(RedactionFinding {
         path: path.to_string(),
         source: "mount_options".into(),
         kind: RedactionKind::Inline,
         pattern: "credential_mount_option".into(),
         remediation: format!(
-            "Mount point '{mount_point}': credential reference in mount options. Use systemd credentials or a mount helper"
+            "Mount point '{mount_point}': credential in mount options. Use systemd credentials or a mount helper"
         ),
         line: None,
         replacement: None,
@@ -2360,6 +2343,30 @@ fn redact_mount_option_secrets(
         confidence: Some(Confidence::High),
         finding_kind: Some(FindingKind::GenericCredential),
     })
+}
+
+/// The credentials files the storage section names, each once per mount
+/// point: `(where it is named, mount point, file)`. The mount table repeats
+/// what `/etc/fstab` says, so it adds only what is not there.
+fn mount_credential_files(storage: &StorageSection) -> Vec<(&'static str, String, String)> {
+    let in_options = |path, mount_point: &str, options: &str| -> Vec<_> {
+        options
+            .split(',')
+            .filter_map(|option| option.strip_prefix("credentials="))
+            .filter(|file| file.starts_with('/'))
+            .map(|file| (path, mount_point.to_owned(), file.to_owned()))
+            .collect()
+    };
+    let fstab = storage.fstab_entries.iter();
+    let refs = storage.credential_refs.iter();
+    let table = storage.mount_points.iter();
+    let mut seen = HashSet::new();
+    fstab
+        .flat_map(|entry| in_options(FSTAB_PATH, &entry.mount_point, &entry.options))
+        .chain(refs.map(|r| (FSTAB_PATH, r.mount_point.clone(), r.credential_path.clone())))
+        .chain(table.flat_map(|m| in_options(MOUNT_TABLE_PATH, &m.target, &m.options)))
+        .filter(|(_, mount_point, file)| seen.insert((mount_point.clone(), file.clone())))
+        .collect()
 }
 
 /// Extract a searchable keyword from a hint's reason string.
@@ -3525,6 +3532,7 @@ pub fn redact(snapshot: &mut InspectionSnapshot, _opts: &RedactOptions) {
     // CRITICAL: Actually redact inline secrets from entry.options so they
     // don't survive into exported artifacts (snapshot JSON, audit report, HTML).
     if let Some(ref mut storage) = snapshot.storage {
+        let credential_files = mount_credential_files(storage);
         for entry in &mut storage.fstab_entries {
             all_findings.extend(redact_mount_option_secrets(
                 &mut entry.options,
@@ -3534,7 +3542,7 @@ pub fn redact(snapshot: &mut InspectionSnapshot, _opts: &RedactOptions) {
             ));
             // A mount source can be a URL (`https://u:pw@host/share` for
             // davfs, `curlftpfs#ftp://u:pw@host/`), and an option can
-            // hold one; the option rule above reads `password=` only.
+            // hold one; the option rule above reads credential options only.
             all_findings.extend(redact_urls_and_tokens(
                 &mut entry.device,
                 FSTAB_PATH,
@@ -3547,7 +3555,7 @@ pub fn redact(snapshot: &mut InspectionSnapshot, _opts: &RedactOptions) {
             ));
         }
         // The runtime mount table repeats each source and its options.
-        // The `password=` rule runs on its options too: what the table
+        // The option rule runs on its options too: what the table
         // shows depends on the filesystem, and the snapshot's protection
         // must not.
         for mount in &mut storage.mount_points {
@@ -3568,15 +3576,14 @@ pub fn redact(snapshot: &mut InspectionSnapshot, _opts: &RedactOptions) {
                 &mut registry,
             ));
         }
-        for cred in &storage.credential_refs {
+        for (path, mount_point, file) in credential_files {
             all_findings.push(RedactionFinding {
-                path: "/etc/fstab".to_string(),
+                path: path.to_string(),
                 source: "credential_ref".into(),
                 kind: RedactionKind::Flagged,
                 pattern: "credential_file_ref".into(),
                 remediation: format!(
-                    "Mount point '{}': references credential file '{}'. Ensure it is not included in snapshot",
-                    cred.mount_point, cred.credential_path
+                    "Mount point '{mount_point}': references credential file '{file}'. Ensure it is not included in snapshot"
                 ),
                 line: None,
                 replacement: None,

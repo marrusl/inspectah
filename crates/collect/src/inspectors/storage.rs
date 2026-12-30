@@ -5,7 +5,6 @@ use inspectah_core::traits::inspector::{
 use inspectah_core::traits::progress::ProgressSink;
 use inspectah_core::types::Disposition;
 use inspectah_core::types::completeness::{InspectorId, SectionData, SourceSystemKind};
-use inspectah_core::types::redaction::{Confidence, RedactionHint};
 use inspectah_core::types::storage::{
     CredentialRef, FstabEntry, LvmVolume, MountPoint, StorageSection,
 };
@@ -96,7 +95,7 @@ impl Inspector for StorageInspector {
                 reason: format!("cannot read {FSTAB_PATH}: {e}"),
             })?;
 
-        let (fstab_entries, credential_refs, redaction_hints) = parse_fstab(&fstab_content);
+        let (fstab_entries, credential_refs) = parse_fstab(&fstab_content);
 
         // 2. Run findmnt --json — degraded if unavailable or malformed.
         let mount_points = match collect_findmnt(exec) {
@@ -111,7 +110,7 @@ impl Inspector for StorageInspector {
                             credential_refs,
                         }),
                         warnings: Vec::new(),
-                        redaction_hints,
+                        redaction_hints: Vec::new(),
                     }),
                     reason,
                 });
@@ -129,16 +128,15 @@ impl Inspector for StorageInspector {
                 credential_refs,
             }),
             warnings: Vec::new(),
-            redaction_hints,
+            redaction_hints: Vec::new(),
         })
     }
 }
 
-/// Parse /etc/fstab content into FstabEntry list, credential refs, and redaction hints.
-fn parse_fstab(content: &str) -> (Vec<FstabEntry>, Vec<CredentialRef>, Vec<RedactionHint>) {
+/// Parse /etc/fstab content into FstabEntry list and credential refs.
+fn parse_fstab(content: &str) -> (Vec<FstabEntry>, Vec<CredentialRef>) {
     let mut entries = Vec::new();
     let mut cred_refs = Vec::new();
-    let mut hints = Vec::new();
 
     for line in content.lines() {
         let line = line.trim();
@@ -157,41 +155,20 @@ fn parse_fstab(content: &str) -> (Vec<FstabEntry>, Vec<CredentialRef>, Vec<Redac
         let fstype = parts[2].to_string();
         let options = parts[3].to_string();
 
-        // Detect credential references in mount options
-        for opt in options.split(',') {
-            if let Some(cred_path) = opt.strip_prefix("credentials=") {
-                // Only an absolute path names a file, the rule redaction
-                // reads the option by: anything else is the credential
-                // itself, so it is reported and not recorded.
-                if !cred_path.starts_with('/') {
-                    hints.push(RedactionHint {
-                        path: FSTAB_PATH.into(),
-                        reason: format!("inline credential in mount options for {mount_point}"),
-                        confidence: Some(Confidence::High),
-                    });
-                    continue;
-                }
-                cred_refs.push(CredentialRef {
+        // Only an absolute path names a file, the rule redaction reads the
+        // option by: anything else is the credential itself, so it is not
+        // recorded here. Redaction reports both from the options.
+        cred_refs.extend(
+            options
+                .split(',')
+                .filter_map(|opt| opt.strip_prefix("credentials="))
+                .filter(|path| path.starts_with('/'))
+                .map(|path| CredentialRef {
                     mount_point: mount_point.clone(),
-                    credential_path: cred_path.to_string(),
+                    credential_path: path.to_string(),
                     source: "fstab".into(),
-                });
-                hints.push(RedactionHint {
-                    path: FSTAB_PATH.into(),
-                    reason: format!(
-                        "credential reference in mount options for {mount_point}: {cred_path}"
-                    ),
-                    confidence: Some(Confidence::High),
-                });
-            }
-            if opt.starts_with("password=") {
-                hints.push(RedactionHint {
-                    path: FSTAB_PATH.into(),
-                    reason: format!("inline password in mount options for {mount_point}"),
-                    confidence: Some(Confidence::High),
-                });
-            }
-        }
+                }),
+        );
 
         entries.push(FstabEntry {
             device,
@@ -206,7 +183,7 @@ fn parse_fstab(content: &str) -> (Vec<FstabEntry>, Vec<CredentialRef>, Vec<Redac
         });
     }
 
-    (entries, cred_refs, hints)
+    (entries, cred_refs)
 }
 
 /// Collect mount points from `findmnt --json`.
@@ -276,17 +253,10 @@ mod tests {
             ("etc/FakeSecret1", false),
             ("", false),
         ] {
-            let (entries, refs, hints) =
+            let (entries, refs) =
                 parse_fstab(&format!("//srv/a /mnt/a cifs ro,credentials={value} 0 0\n"));
             assert_eq!(entries.len(), 1);
-            assert_eq!(hints.len(), 1, "{value}");
             assert_eq!(refs.len(), usize::from(is_path), "{value}");
-            if !is_path {
-                assert_eq!(
-                    hints[0].reason,
-                    "inline credential in mount options for /mnt/a"
-                );
-            }
         }
     }
 }

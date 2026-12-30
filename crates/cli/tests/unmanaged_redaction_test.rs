@@ -1275,12 +1275,17 @@ fn a_hint_never_repeats_the_credential_it_is_about() {
     let env = &snap.non_rpm_software.as_ref().unwrap().env_files;
     assert_eq!(env.len(), 1, "{env:#?}");
     assert!(env[0].content.contains("REDACTED_"), "{env:#?}");
-    for path in ["/etc/fstab", &ENV_PATH[1..]] {
-        assert!(
-            snap.redaction_hints.iter().any(|h| h.path == path),
-            "no hint for {path}"
-        );
-    }
+    assert!(
+        snap.redaction_hints.iter().any(|h| h.path == ENV_PATH[1..]),
+        "no hint for {ENV_PATH}"
+    );
+    let fstab: Vec<&str> = snap
+        .redactions
+        .iter()
+        .filter(|f| f.path == "/etc/fstab")
+        .map(|f| f.pattern.as_str())
+        .collect();
+    assert_eq!(fstab, ["credential_mount_option", "credential_file_ref"]);
 
     let mut all = vec![("snapshot".to_string(), serde_json::to_vec(&snap).unwrap())];
     all.extend(files(scan_tree.path()));

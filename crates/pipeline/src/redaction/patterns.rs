@@ -926,6 +926,26 @@ pub(crate) static PATTERNS: LazyLock<Vec<SecretPattern>> = LazyLock::new(|| {
         name_value_entry(&yaml_scalar("\"", "")),
         name_value_entry(&yaml_scalar("'", "")),
         name_value_entry(&yaml_scalar("", "")),
+        // A credential in a list of mount options, in the files that hold
+        // one ([`holds_mount_options`]): after a comma or a blank, or first
+        // in its line or its `Options=`. The value ends at the next comma,
+        // as mount.cifs reads it.
+        SecretPattern {
+            regex: Regex::new(&format!(
+                r"(?m)(?:[, \t]|^(?:[ \t]*Options[ \t]*=[ \t]*)?)(?P<option>{}|credentials)=(?P<{SECRET_GROUP}>[^,\s]+)",
+                MOUNT_PASSWORD_OPTIONS.join("|")
+            ))
+            .unwrap(),
+            finding_kind: FindingKind::Password,
+            filter_nss_pam_tokens: false,
+            spares_repo_id_headers: false,
+            reach: Reach::DataLines,
+            detection_method: DetectionMethod::Pattern,
+            confidence: Confidence::High,
+            accept: Some(|_, caps| is_inline_mount_credential(&caps["option"], &caps[SECRET_GROUP])),
+            paths: Some(holds_mount_options),
+            remediation: "Keep the credential in a file that the credentials= mount option names",
+        },
     ]
 });
 
@@ -2175,6 +2195,31 @@ const CRONTAB_DIRS: &[&str] = &["/etc/cron.d/", "/var/spool/cron/"];
 /// A job line opens with its schedule, so no key opens it.
 pub(crate) fn is_crontab(path: &str) -> bool {
     path == SYSTEM_CRONTAB || CRONTAB_DIRS.iter().any(|dir| path.starts_with(dir))
+}
+
+/// The mount options whose value is a password: mount.cifs(8)'s
+/// `password=` and `password2=`, and the short form the kernel's cifs
+/// client takes for each. Whole names only: `pass` is too short a word to
+/// look for in other text.
+const MOUNT_PASSWORD_OPTIONS: &[&str] = &["password", "pass", "password2", "pass2"];
+
+/// Whether `value` of the mount option `name` is a credential itself. After
+/// `credentials=`, an absolute path names the file that holds it, and
+/// anything else is the credential, written where the path belongs.
+pub(crate) fn is_inline_mount_credential(name: &str, value: &str) -> bool {
+    !value.is_empty()
+        && (MOUNT_PASSWORD_OPTIONS.contains(&name)
+            || (name == "credentials" && !value.starts_with('/')))
+}
+
+/// Whether the file at `path` holds mount options as text: a `.mount` unit,
+/// a drop-in of one, or a copy of `/etc/fstab` (`fstab.rpmsave`,
+/// `fstab.bak`). The storage section holds `/etc/fstab` itself, by field.
+fn holds_mount_options(path: &str) -> bool {
+    let (dir, name) = path.rsplit_once('/').unwrap_or(("", path));
+    name.starts_with("fstab")
+        || rpm_backup_base(name).unwrap_or(name).ends_with(".mount")
+        || dir.ends_with(".mount.d")
 }
 
 /// Whether an assignment that opens a line in the file at `path` takes the

@@ -5,6 +5,7 @@
 //! or it never builds or runs. `test_files_declared` fails when one is
 //! missing.
 
+mod mount_credentials_test;
 mod selinux_support;
 
 #[path = "../../core/tests/support/test_files_declared.rs"]
