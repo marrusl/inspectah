@@ -65,8 +65,8 @@ enum SupplyAdvice {
     /// Every finding left the whole file out.
     NotInImage,
     /// Nothing was replaced: every finding is flagged for review.
-    /// `carried` when the export stages the file, so it ships as the host
-    /// had it; otherwise where it goes is not known here.
+    /// `carried` when the export stages the file; otherwise where it goes
+    /// is not known here.
     ReviewOnly { carried: bool },
     /// The kernel command line; `owed` when the kargs file leaves out
     /// an operator argument because redaction replaced its value, which
@@ -140,8 +140,8 @@ impl SupplyAdvice {
                  needs this file, provision it at deploy time."
                 .into(),
             Self::ReviewOnly { carried: true } => "Nothing was replaced, and the image carries \
-                 this file as the host had it. Check the flagged lines, and move any real secret \
-                 out of the image into a deploy-time step."
+                 this file. Check the flagged lines, and move any real secret out of the image \
+                 into a deploy-time step."
                 .into(),
             Self::ReviewOnly { carried: false } => {
                 "Nothing was replaced. Check the flagged lines: \
@@ -222,8 +222,8 @@ impl SupplyAdvice {
                 md_code(&shipped_copy(key))
             ),
             Self::UnmanagedAsRead { var_srv } => format!(
-                "Shipped in this export as {}, as the scan read it, with nothing replaced in \
-                 that copy{}. Check it, and supply any real value at deploy time with a mounted \
+                "One copy in this export is {}, as the scan read it, with nothing replaced in \
+                 it{}. Check it, and supply any real value at deploy time with a mounted \
                  secret or a provisioning step.",
                 md_code(&shipped_copy(key)),
                 if var_srv {
@@ -239,20 +239,24 @@ impl SupplyAdvice {
                  provisioning step.",
                 reason.describe()
             ),
-            Self::CarriedAsRead => "The image carries this file with the values in it. Have each \
-                 machine get them at deploy time, from a drop-in, a mounted secret or a \
-                 provisioning step, and take them out of this export's copy."
-                .into(),
+            Self::CarriedAsRead => {
+                "The image carries this file. If a value listed here is still in \
+                 it, have each machine get that value at deploy time, from a drop-in, a mounted \
+                 secret or a provisioning step, and take it out of this export."
+                    .into()
+            }
             Self::KernelArgumentAsRead => format!(
                 "A kernel argument, not a file. The image's kernel arguments file {} can hold it \
-                 with its value: take it out there, and pass it at install time, for example \
-                 with `bootc install to-disk --karg`.",
+                 with its value. If it is still there, take it out, and pass it at install time, \
+                 for example with `bootc install to-disk --karg`.",
                 md_code(KARGS_PATH)
             ),
-            Self::AccountPasswordAsRead => "The host's real password hashes. Set each account's \
-                 password at provisioning, for example with kickstart `user --password` or \
-                 cloud-init, and leave the hash out of the image."
-                .into(),
+            Self::AccountPasswordAsRead => {
+                "The host's real password hashes, as found at scan time. Set \
+                 each account's password at provisioning, for example with kickstart `user \
+                 --password` or cloud-init, and leave any hash that is still here out of the image."
+                    .into()
+            }
             Self::Unmatched => "Not matched to a file inspectah stages for the image, so check \
                  whether the image carries it another way. Wherever a deployed machine needs the \
                  value, supply it at deploy time with a mounted secret or a provisioning step."
@@ -696,22 +700,29 @@ fn in_place_section(
         paragraph(
             "Only known patterns are listed: a secret in another form is not. One finding can \
              stand for several secrets of the same kind on one line, or in the whole file where \
-             the line is `--`. The list was made when the host was scanned, and a line number is the one in the file as scanned. Any \
-             later edit, in refine too, can move it, so edit a file from the bottom up. Change \
-             each real secret where it is used as well: git history and older images keep the old \
-             value."
+             the line is `--`. The list was made when the host was scanned, and a line number is \
+             the one in the file as scanned. A later edit, in refine too, can move a line or take \
+             a value out of the file. Edit a file from the bottom up. Change each real secret \
+             where it is used as well: git history and older images keep the old value."
+                .into(),
+        );
+        paragraph(
+            "A value can be in more than one place, so an edit that takes it out of one can leave \
+             another. `inspection-snapshot.json` can hold it, and keeps the host's version of a \
+             file edited in refine. The `Containerfile`, the reports and the other files beside \
+             them can repeat it. This export can keep more than one copy of a file, in \
+             `config/`, `drop-ins/`, `quadlet/`, `compose/`, `env-files/`, `flatpak/`, \
+             `language-packages/`, `selinux/`, `base-links/` and `unmanaged/`, and for a fleet \
+             in `aggregate/variants/` and `aggregate/unmanaged/`. Search the whole export for \
+             each value you take out before you commit or share any of it."
                 .into(),
         );
     }
-    paragraph(
-        "`inspection-snapshot.json` holds the same values, and the reports can repeat a command. \
-         Do not commit them with the files you clean."
-            .into(),
-    );
     paragraph(format!(
         "Every scan leaves out files that are a private key, a keytab or a key store, SSH host \
-         keys and the machine ID. It leaves out the hashes in `/etc/shadow` and users' SSH keys \
-         unless `--preserve` keeps them{}.",
+         keys and the machine ID, with one exception: `--preserve subscription` keeps the RHEL \
+         entitlement keys, in `inspection-snapshot.json` and under `subscription/`. A scan leaves \
+         out the hashes in `/etc/shadow` and users' SSH keys unless `--preserve` keeps them{}.",
         if snap.preserved_ssh_keys {
             ", and SSH keys it kept are in this export but not in this list"
         } else {
@@ -1084,7 +1095,7 @@ mod tests {
                 "etc/app/app.conf",
                 "password",
                 SupplyAdvice::CarriedAsRead,
-                "The image carries this file with the values in it.",
+                "If a value listed here is still in it, have each machine get that value",
             ),
             (
                 "/etc/app/not-carried.conf",
@@ -1096,13 +1107,13 @@ mod tests {
                 "/proc/cmdline",
                 "password",
                 SupplyAdvice::KernelArgumentAsRead,
-                "kargs.d",
+                "If it is still there, take it out, and pass it at install time",
             ),
             (
                 "/etc/shadow",
                 "shadow_hash",
                 SupplyAdvice::AccountPasswordAsRead,
-                "The host's real password hashes.",
+                "The host's real password hashes, as found at scan time.",
             ),
             (
                 "/etc/passwd",
@@ -1181,7 +1192,7 @@ mod tests {
         assert_eq!(usr.advice(&f.path, &[&f]), SupplyAdvice::CarriedInUsr);
     }
 
-    /// A file with only flagged findings says it ships as the host had it
+    /// A file with only flagged findings says that the image carries it
     /// only when the export stages it: refine can exclude it, and then it
     /// does not ship.
     #[test]
@@ -1208,11 +1219,11 @@ mod tests {
         );
         let included = with_file(Disposition::included()).advice(&f.path, &[&f]);
         assert_eq!(included, SupplyAdvice::ReviewOnly { carried: true });
-        assert!(included.line("").contains("as the host had it"));
+        assert!(included.line("").contains("the image carries this file. "));
         let excluded = with_file(Disposition::excluded()).advice(&f.path, &[&f]);
         assert_eq!(excluded, SupplyAdvice::ReviewOnly { carried: false });
         assert!(
-            !excluded.line("").contains("as the host had it"),
+            !excluded.line("").contains("the image carries this file. "),
             "{}",
             excluded.line("")
         );

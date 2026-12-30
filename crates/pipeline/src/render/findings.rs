@@ -552,13 +552,98 @@ mod tests {
         );
         let review = super::super::secrets::render_secrets_review(&snap);
         assert!(
-            review.contains("One finding can stand for several secrets of the same kind"),
+            review
+                .contains("One finding can stand for several secrets of the same kind on one line"),
             "{review}"
         );
         snap.redaction_state = None;
         redact(&mut snap, &RedactOptions::default());
         assert_eq!(snap.redactions.len(), 2, "{:#?}", snap.redactions);
     }
+
+    /// The whole review of a raw scan. It dates the list, sends the reader
+    /// to every copy, and names the keys that `--preserve` keeps.
+    #[test]
+    fn the_review_of_a_raw_scan_reads_as_a_whole() {
+        use crate::redaction::in_place::secrets_in_place;
+        use inspectah_core::types::Disposition;
+        use inspectah_core::types::config::{ConfigFileEntry, ConfigSection};
+        use inspectah_core::types::nonrpm::{
+            FileType, NonRpmSoftwareSection, UnmanagedFile, UnmanagedFileSection,
+        };
+        let file = |path: &str, content: &str| ConfigFileEntry {
+            path: path.into(),
+            content: content.into(),
+            ..Default::default()
+        };
+        let mut snap = InspectionSnapshot::new();
+        snap.sensitive_snapshot = true;
+        snap.redaction_state = Some(RedactionState::Raw);
+        snap.config = Some(ConfigSection {
+            withheld: Vec::new(),
+            files: vec![file(
+                "/etc/myapp/app.conf",
+                "# app\npassword = fake-0-pw\nurl = https://svc:fake-1-pw@db.example/x\n",
+            )],
+        });
+        snap.non_rpm_software = Some(NonRpmSoftwareSection {
+            env_files: vec![file("opt/app/.env", "DB_PASSWORD=fake-2-pw\n")],
+            ..Default::default()
+        });
+        snap.unmanaged_files = Some(UnmanagedFileSection {
+            items: vec![UnmanagedFile {
+                path: "/opt/app/.env".into(),
+                file_type: FileType::DataFile,
+                disposition: Disposition::included(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        });
+        snap.secrets_in_place = secrets_in_place(&snap);
+        let review = super::super::secrets::render_secrets_review(&snap);
+        let (_, body) = review
+            .split_once("\nRedaction did not run.\n")
+            .expect("the note");
+        assert_eq!(body, RAW_REVIEW, "{body}");
+
+        snap.preserved_ssh_keys = true;
+        let review = super::super::secrets::render_secrets_review(&snap);
+        assert!(
+            review.contains(
+                "unless `--preserve` keeps them, and SSH keys it kept are in this export but not \
+                 in this list.\n"
+            ),
+            "{review}"
+        );
+    }
+
+    const RAW_REVIEW: &str = r#"
+> Possible secrets left in place: 4 findings in 2 files. Nothing was replaced.
+
+Only known patterns are listed: a secret in another form is not. One finding can stand for several secrets of the same kind on one line, or in the whole file where the line is `--`. The list was made when the host was scanned, and a line number is the one in the file as scanned. A later edit, in refine too, can move a line or take a value out of the file. Edit a file from the bottom up. Change each real secret where it is used as well: git history and older images keep the old value.
+
+A value can be in more than one place, so an edit that takes it out of one can leave another. `inspection-snapshot.json` can hold it, and keeps the host's version of a file edited in refine. The `Containerfile`, the reports and the other files beside them can repeat it. This export can keep more than one copy of a file, in `config/`, `drop-ins/`, `quadlet/`, `compose/`, `env-files/`, `flatpak/`, `language-packages/`, `selinux/`, `base-links/` and `unmanaged/`, and for a fleet in `aggregate/variants/` and `aggregate/unmanaged/`. Search the whole export for each value you take out before you commit or share any of it.
+
+Every scan leaves out files that are a private key, a keytab or a key store, SSH host keys and the machine ID, with one exception: `--preserve subscription` keeps the RHEL entitlement keys, in `inspection-snapshot.json` and under `subscription/`. A scan leaves out the hashes in `/etc/shadow` and users' SSH keys unless `--preserve` keeps them.
+
+## `/etc/myapp/app.conf`
+
+**To move it out:** The image carries this file. If a value listed here is still in it, have each machine get that value at deploy time, from a drop-in, a mounted secret or a provisioning step, and take it out of this export.
+
+| Line | Finding | Why it is listed |
+|------|---------|------------------|
+| 2 | `password` | known pattern |
+| 3 | `url_user_name` | known pattern |
+| 3 | `proxy_password` | known pattern |
+
+## `/opt/app/.env`
+
+**To move it out:** One copy in this export is `unmanaged/opt/app/.env`, as the scan read it, with nothing replaced in it, and the Containerfile copies it into the image. Check it, and supply any real value at deploy time with a mounted secret or a provisioning step.
+
+| Line | Finding | Why it is listed |
+|------|---------|------------------|
+| 1 | `password` | known pattern |
+"#;
 
     /// Files with the most rows come first, then by path; a row prints its
     /// line, kind and reason.

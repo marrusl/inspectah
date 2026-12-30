@@ -328,10 +328,15 @@ fn no_redaction_ships_unmanaged_payloads_raw() {
 /// A raw scan lists the credentials in what it bundles, each with its line,
 /// and a file it could not read as text as not checked. Every payload still
 /// ships as read, the snapshot stays raw with no redaction recorded, and
-/// refine's export keeps the list.
+/// refine's export keeps the list. An edit there takes a value out of the
+/// image's file and not out of the snapshot: the review still lists it, says
+/// that it was found at scan time and names the snapshot.
 #[test]
 fn no_redaction_lists_what_the_bundled_files_hold() {
     use inspectah_core::types::redaction::{InPlaceBasis, RedactionState};
+    use inspectah_refine::types::{ItemId, RefinementOp};
+    const EDITED: &str = "/etc/myapp/app.conf";
+    const AS_SCANNED: &str = "# app\npassword=raw-edited-0-pw\n";
     const TOOL: &str = "/opt/tool/bin/tool";
     const KEPT_CONF: &str = "/opt/app/kept.conf";
     let mut payloads = reproducers();
@@ -344,12 +349,10 @@ fn no_redaction_lists_what_the_bundled_files_hold() {
     ]);
     // Key material is withheld from every scan, raw or not.
     payloads.retain(|(path, _)| ![KEYED_ENV, TEMPLATE].contains(path));
-    let host = SysctlHost::new().link(CRED_LINK, CRED_LINK_TARGET).command(
-        &format!("test -L {CRED_LINK}"),
-        0,
-        "",
-        "",
-    );
+    let host = SysctlHost::new()
+        .file(EDITED, AS_SCANNED)
+        .link(CRED_LINK, CRED_LINK_TARGET)
+        .command(&format!("test -L {CRED_LINK}"), 0, "", "");
     let (exec, root) = host_with(host, &payloads);
     let on_disk = root.path().join(&CRED_LINK[1..]);
     std::fs::create_dir_all(on_disk.parent().unwrap()).unwrap();
@@ -357,7 +360,7 @@ fn no_redaction_lists_what_the_bundled_files_hold() {
     let Exported {
         snap,
         scan_tree,
-        session,
+        mut session,
         _packed,
     } = export(&exec, root.path(), true);
 
@@ -379,6 +382,7 @@ fn no_redaction_lists_what_the_bundled_files_hold() {
         (ENV_PATH, Some(2), InPlaceBasis::Matched),
         (COMPOSE_PATH, Some(6), InPlaceBasis::Matched),
         (KEPT_CONF, Some(4), InPlaceBasis::Matched),
+        (EDITED, Some(2), InPlaceBasis::Matched),
         (CRED_LINK, None, InPlaceBasis::Matched),
         (LATIN1_ENV, None, not_checked(UncheckedPayload::NotUtf8)),
         (HUGE_LOG, None, not_checked(UncheckedPayload::TooLarge)),
@@ -390,10 +394,34 @@ fn no_redaction_lists_what_the_bundled_files_hold() {
         assert!(!rows.iter().any(|(path, ..)| *path == &clean[1..]));
     }
 
+    session
+        .apply(RefinementOp::EditVariant {
+            item_id: ItemId::Config {
+                path: EDITED.into(),
+            },
+            content: "enabled=true\n".into(),
+            based_on: None,
+            acknowledged: false,
+        })
+        .expect("the edit applies");
     let refined = export_session(&session);
-    let json = std::fs::read_to_string(refined.path().join("inspection-snapshot.json")).unwrap();
+    let read = |name: &str| std::fs::read_to_string(refined.path().join(name)).unwrap();
+    assert_eq!(read(&format!("config{EDITED}")), "enabled=true\n");
+    let json = read("inspection-snapshot.json");
+    assert!(json.contains("raw-edited-0-pw"), "the host's version stays");
     let refined = InspectionSnapshot::load(&json).expect("the refined snapshot loads");
     assert_eq!(refined.secrets_in_place, snap.secrets_in_place);
+    let review = read("secrets-review.md");
+    for text in [
+        "A later edit, in refine too, can move a line or take a value out of the file.",
+        "`inspection-snapshot.json` can hold it, and keeps the host's version of a file edited in \
+         refine.",
+        "## `/etc/myapp/app.conf`\n\n**To move it out:** The image carries this file. If a value \
+         listed here is still in it, have each machine",
+        "| 2 | `password` | known pattern |",
+    ] {
+        assert!(review.contains(text), "{text}: {review}");
+    }
 }
 
 /// The token every reproducer holds, and a key body split into groups of

@@ -277,7 +277,9 @@ image by default. They are of two kinds:
 - **Withheld** files, credentials and registration state such as keytabs,
   SSH host keys, private keys, RHSM and Insights files and
   `/etc/machine-id`, are never copied. The scan does not keep their
-  contents at all.
+  contents at all, except with `--preserve subscription`: it then keeps the
+  RHEL entitlement certificates and keys and the RHSM configuration, in
+  `inspection-snapshot.json` and under `subscription/`.
 - **Carriable** files, such as `/etc/hostname`, the iSCSI initiator name,
   the Salt minion id, the NVMe host ids and `syspurpose.json`, keep their
   content and are excluded by default. Refine can include one, after a

@@ -148,8 +148,10 @@ patterns match, so it is not complete. [Use real values first](review-and-refine
 says how to work through it.
 
 Files that are a private key, a keytab or a key store, SSH host keys and the
-machine ID are left out of this scan as of every other. The hashes in
-`/etc/shadow` and users' SSH keys need `--preserve`.
+machine ID are left out of this scan as of every other, with one exception:
+`--preserve subscription` keeps the RHEL entitlement keys, in
+`inspection-snapshot.json` and under `subscription/`. The hashes in
+`/etc/shadow` and users' SSH keys need `--preserve` too.
 
 ### Acknowledge sensitive data
 

@@ -1757,6 +1757,26 @@ mod tests {
             assert!(json.contains(sentinel), "{sentinel} is not in the export");
             assert!(!review.contains(sentinel), "{sentinel} is in the review");
         }
+        // Whoever cleans the export is told each directory a value is in.
+        let mut exported = Vec::new();
+        walk_files(with.path(), &mut exported);
+        let holding: std::collections::BTreeSet<_> = exported
+            .iter()
+            .filter(|file| {
+                let bytes = std::fs::read(file).unwrap();
+                let text = String::from_utf8_lossy(&bytes);
+                SCRUBBED.iter().any(|sentinel| text.contains(sentinel))
+            })
+            .filter_map(|file| {
+                let below = file.strip_prefix(with.path()).unwrap();
+                let dir = below.parent()?.iter().next()?;
+                Some(format!("`{}/`", dir.to_str().unwrap()))
+            })
+            .collect();
+        assert!(holding.len() > 1, "{holding:?}");
+        for dir in &holding {
+            assert!(review.contains(dir), "{dir} of {holding:?}: {review}");
+        }
         // The other reports can hold a value of their own, a command say,
         // but the list adds none.
         for name in ["README.md", "audit-report.md", "audit-report.html"] {

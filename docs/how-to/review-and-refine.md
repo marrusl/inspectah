@@ -399,7 +399,10 @@ What you can do with a row depends on what it is:
 
 - **Host credentials** (keys, keytabs, certificates) are never carried.
   The scan does not keep their contents, so there is nothing to include.
-  Deliver them at deploy time. A PKCS#12 archive is withheld whether or
+  The exception is `--preserve subscription`, which keeps the RHEL
+  entitlement certificates and keys for the build, in
+  `inspection-snapshot.json` and under `subscription/`, not for the image.
+  Deliver the others at deploy time. A PKCS#12 archive is withheld whether or
   not it holds a private key, since an encrypted archive hides its
   entries, so a truststore is left out too: supply it yourself. A Java
   keystore (JKS or JCEKS) is listed as a Java keystore and is withheld
@@ -770,7 +773,13 @@ build from this scan, then work through the list without inspectah:
 1. Take the files in order. The ones with the most findings come first, and
    each says how to move its values out.
 2. Edit a file from the bottom up, so the line numbers above stay right.
-3. Change each real secret where it is used as well: git history and older
+3. Search the whole export for each value you took out, before you commit or
+   share any of it. There can be more than one copy of a file: a `.env` file
+   under `/opt` can be in both `env-files/` and `unmanaged/`, a compose file in
+   both `compose/` and `unmanaged/`, and an aggregate keeps the versions it did
+   not select in `aggregate/variants/`. `secrets-review.md` names the directories
+   to search. The `Containerfile` and the reports can repeat a command.
+4. Change each real secret where it is used as well: git history and older
    images keep the old value.
 
 Read the list with these limits in mind:
@@ -780,8 +789,11 @@ Read the list with these limits in mind:
 - **A finding is a place, not one secret.** It can stand for several secrets of
   the same kind on one line, or in the whole file where the line is `--`. Read
   all of the line.
-- **A line number is the one in the file as scanned.** A later edit, in refine
-  too, can move it. `--` means that the line is not known, so search the file.
+- **It says what the scan found.** A line number is the one in the file as
+  scanned. A later edit, in refine too, can move the line or take the value out
+  of the file, and the list stays the same. `inspection-snapshot.json` keeps the
+  host's version of a file you edit in refine. `--` means that the line is not
+  known, so search the file.
 - **"Not checked" files still ship.** With `--include-unmanaged`, a text file
   that is too large or not UTF-8 is in the export as it was on the host, and
   nothing read it for secrets. A redacted scan leaves such a file out. Check it
@@ -790,8 +802,8 @@ Read the list with these limits in mind:
   shows a `REDACTED_` placeholder or `[REDACTED]` there, so the path does not
   match the file's name exactly.
 - **The list is not for sharing.** It holds no values, but it says where they
-  are, and `inspection-snapshot.json` beside it holds values. Do not commit
-  either with the files you clean.
+  are, and `inspection-snapshot.json` beside it can hold the values. Do not
+  commit either with the files you clean.
 
 You do not need a second scan for the list. A redacted scan of the same host is
 still useful when you want an export with the values it finds taken out. The

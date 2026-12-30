@@ -1136,8 +1136,13 @@ add a sentinel to `SCRUBBED`, give it a row there with its path and line.
   review groups by. The merge and the counts then compare plain paths: do not
   normalize there again.
 - **A row has no field for a value.** The path and the reason go through
-  `masked`, since a directory can be named `token=...`. The advice line comes
-  from `advice_in_place`, whose lines must not say that a value was replaced.
+  `masked`, since a directory can be named `token=...`.
+- **The review dates what it says.** The list is from scan time, and refine can
+  take a value out of a file after that, so a line from `advice_in_place` must
+  not say that a value was replaced, that it is still there, or that the copy it
+  names is the only one. The directories that can hold a copy are named once,
+  above the list. The sentinel test fails when an export directory holds a
+  sentinel and the review does not name it: add a new one there.
 - **A finding a pass forgets is worse here.** A redacted scan has still
   replaced the value; a raw one ships it unmentioned. The compose pass once
   recorded nothing beside another finding in the same file.
