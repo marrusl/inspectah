@@ -3119,6 +3119,9 @@ and then standard drift. What a later run needs to know:
   boot, as Anaconda leaves them. It does not test Anaconda itself. The
   stateroot's `/var` already holds the image's `/var/spool/cron`, so move
   that aside first to see `systemd-tmpfiles` create it.
+  On RHEL 10.2, `setfiles` refuses the RHEL 10.3 image's `file_contexts`
+  and leaves the account files as `etc_t`, so `chpasswd` on the booted
+  image cannot open `/etc/passwd`. Run `restorecon` on them there first.
 - **Standard drift stops root's ssh.** Driftify sets `PermitRootLogin no`,
   and the image carries it, so root keys given to `bootc install` do not
   let you in. Log in as the login user and use `sudo`.

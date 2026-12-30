@@ -203,3 +203,15 @@ rows. How to take a time and what each row needs is in
 | 2026-12-29 | `06190016a` | release, aarch64 musl | RHEL 10.2, aarch64, 4 vCPU, 9 GB | `to-existing-root` | 35 | Same. |
 | 2026-12-29 | `06190016a` | release, aarch64 musl | RHEL 9.8, aarch64, 4 vCPU, 9 GB | `aggregate` | 0.39 | 2 hosts: the clean scan and a drifted scan of the same guest. With a hand-planted scan in place of the clean one, 0.43. |
 | 2026-12-29 | `06190016a` | release, aarch64 musl | RHEL 10.2, aarch64, 4 vCPU, 9 GB | `aggregate` | 0.27 | Same; 0.33 with the hand-planted scan. |
+| 2026-12-29 | `8a7e7163f` | release, aarch64 musl | RHEL 9.8, aarch64, 4 vCPU, 9 GB | `scan` | 54 | Redaction re-check, clean host. First scan after a revert, so it includes pulling `rhel9/rhel-bootc:latest` (9.9). Printed `Inspected in 12s`. Both test guests running. |
+| 2026-12-29 | `8a7e7163f` | release, aarch64 musl | RHEL 10.2, aarch64, 4 vCPU, 9 GB | `scan` | 46 | Same, pulling `rhel10/rhel-bootc:latest` (10.3). Printed `Inspected in 11s`. |
+| 2026-12-29 | `8a7e7163f` | release, aarch64 musl | RHEL 9.8, aarch64, 4 vCPU, 9 GB | `scan` | 22 | Nine hand-planted files, two accounts and two authselect profiles, base in root's storage. Printed `Inspected in 10s`. |
+| 2026-12-29 | `8a7e7163f` | release, aarch64 musl | RHEL 10.2, aarch64, 4 vCPU, 9 GB | `scan` | 20 | Same. Printed `Inspected in 8s`. |
+| 2026-12-29 | `8a7e7163f` | release, aarch64 musl | RHEL 9.8, aarch64, 4 vCPU, 9 GB | `refine startup` | 0.13 | The planted scan, on the guest as the login user, `--fresh`, to the first `200` from `/api/view`. |
+| 2026-12-29 | `8a7e7163f` | release, aarch64 musl | RHEL 10.2, aarch64, 4 vCPU, 9 GB | `refine startup` | 0.13 | Same. |
+| 2026-12-29 | `8a7e7163f` | release, aarch64 musl | RHEL 9.8, aarch64, 4 vCPU, 9 GB | `export download` | 0.14 | Untouched export of the planted scan, `x-ack-sensitive: true`. |
+| 2026-12-29 | `8a7e7163f` | release, aarch64 musl | RHEL 10.2, aarch64, 4 vCPU, 9 GB | `export download` | 0.12 | Same. |
+| 2026-12-29 | `8a7e7163f` | release, aarch64 musl | RHEL 9.8, aarch64, 4 vCPU, 9 GB | `podman build` | 101 | That export, as root, unchanged. |
+| 2026-12-29 | `8a7e7163f` | release, aarch64 musl | RHEL 10.2, aarch64, 4 vCPU, 9 GB | `podman build` | 67 | That export with one account's ids edited, as root. The unchanged export stopped at `verify-base.sh` after 32. |
+| 2026-12-29 | `8a7e7163f` | release, aarch64 musl | RHEL 9.8, aarch64, 4 vCPU, 9 GB | `to-existing-root` | 41 | `bootc install to-existing-root` of that image. |
+| 2026-12-29 | `8a7e7163f` | release, aarch64 musl | RHEL 10.2, aarch64, 4 vCPU, 9 GB | `to-existing-root` | 23 | Same. |

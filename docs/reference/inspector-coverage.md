@@ -743,7 +743,9 @@ Compose files get two passes. The compose scrubber rewrites credentials by its o
   - A bare `$NAME` or `$1` is replaced, because `$Birch9` can be a password,
     and so is a default, as in `${NAME:-none}`. With `;` or `)` after its
     closing quote the placeholder takes that too, and the script may not
-    parse.
+    parse. Nor may it with an unquoted command as the default, as in
+    `PASSWORD=${PASSWORD:-$(cat f)}`, where the placeholder ends at the
+    first space.
   - Of a command that spans lines only the first word is replaced, so the
     script does not parse. A password on a later line is redacted only if it
     has a key or form of its own. The same goes for one line of more than
