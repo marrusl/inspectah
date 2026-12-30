@@ -716,6 +716,9 @@ Compose files get two passes. The compose scrubber rewrites credentials by its o
     in `podman run IMAGE --secret ...` or `podman exec` is not redacted.
   - In a list over several lines, `podman` on an earlier line is not seen, so
     the bare name after `--secret` is replaced.
+  - A short option (`mysql -pBirch9`, or `-p` and the password as list
+    items), `curl -u user:Birch9` and an `Authorization: Basic ...` header
+    are not redacted, unless a credential key is before them.
 - **A flag in a list of strings**: in JSON, TOML or a script, line breaks
   around the comma between the flag and its value change nothing. Known
   limit: with a comment between the two, the value is not redacted.
@@ -723,7 +726,8 @@ Compose files get two passes. The compose scrubber rewrites credentials by its o
   it is indented as the flag is. Its quotes and a comment after it stay. An
   expansion stays in single quotes too when it has brackets, as in
   `'$(TOKEN)'`. Known limits: an argument after a blank or a comment line,
-  and one written as a block scalar (`|`), are not redacted.
+  one written as a block scalar (`|`), and one in a list inside a list
+  (`- - --password`) are not redacted.
 - **A `name:` and `value:` entry**: in a YAML list, as in a container's
   `env:`, the `value:` on the line after `- name: DB_PASSWORD` is redacted
   as it is after `DB_PASSWORD:`. Its quotes and a comment after it stay, and
@@ -752,10 +756,11 @@ Compose files get two passes. The compose scrubber rewrites credentials by its o
     parse. Nor may it with an unquoted command as the default, as in
     `PASSWORD=${PASSWORD:-$(cat f)}`, where the placeholder ends at the
     first space.
-  - Of a command that spans lines only the first word is replaced, so the
-    script does not parse. A password on a later line is redacted only if it
-    has a key or form of its own. The same goes for one line of more than
-    4096 bytes.
+  - A command that goes on to the next line with a `\` at the line's end is
+    replaced whole. With any other line break outside single quotes, as
+    after a `|`, only its first word is, so the script does not parse, and a
+    password on a later line is redacted only if it has a key or form of its
+    own. The same goes for a command of more than 4096 bytes.
   - A command after `psk=` that ends in another credential assignment, as in
     `PSK="$(tool TOKEN=x)"`, loses its closing quote.
   - A password that has the form of a whole variable, as `${Birch9}`, is not
@@ -783,6 +788,8 @@ Compose files get two passes. The compose scrubber rewrites credentials by its o
     `f` or `rb`.
   - A password in a string added to the one with the flag
     (`"--password " + "Birch9"`) stays.
+  - A value on the line after the flag's in a script (`--password \`, then
+    the value) stays.
   - In a unit's `ExecStart=`, an unquoted value after a space that starts
     with `&&` or `||` stays as it is.
 
