@@ -63,9 +63,16 @@ pub enum RedactionState {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum RedactionKind {
+    /// The whole file is left out of the image.
     Excluded,
+    /// Nothing was changed for this finding.
     Flagged,
+    /// A placeholder stands where the value was.
     Inline,
+    /// The value is gone and nothing marks where it was.
+    Removed,
+    /// The value is still there, because the scan ran with `--preserve`.
+    Kept,
 }
 
 /// Typed detection method — how the finding was identified.

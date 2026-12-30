@@ -63,6 +63,10 @@ enum SupplyAdvice {
     KernelArgument { owed: bool },
     /// Password hashes in the account database.
     AccountPassword,
+    /// Password hashes there that `--preserve` kept, some or all.
+    AccountPasswordKept,
+    /// Values removed from the snapshot, which the image never held.
+    ValueRemoved,
     /// A running container's environment.
     ContainerEnvironment,
     /// Credentials in mount options.
@@ -141,6 +145,15 @@ impl SupplyAdvice {
             Self::AccountPassword => "The password hashes here were replaced: set each account's \
                  password at provisioning, for example with kickstart `user --password` or \
                  cloud-init."
+                .into(),
+            Self::AccountPasswordKept => "The hashes marked as kept are the host's real ones, \
+                 because a scan ran with `--preserve`: share this export only with people you \
+                 would give them to. For an account whose hash was replaced, set the password at \
+                 provisioning."
+                .into(),
+            Self::ValueRemoved => "Not in the image. inspectah removed these values from the \
+                 snapshot instead of replacing them: read them on the host, and set any that a \
+                 deployed machine needs there at deploy time."
                 .into(),
             Self::ContainerEnvironment => "A running container's environment, not a file: give \
                  the container the value at deploy time with `podman secret` or an environment \
@@ -353,6 +366,9 @@ impl Carriage {
                 carried: self.is_carried(key),
             };
         }
+        if findings.iter().all(|f| f.kind == RedactionKind::Removed) {
+            return SupplyAdvice::ValueRemoved;
+        }
         if key.starts_with(CONTAINER_PREFIX) {
             return SupplyAdvice::ContainerEnvironment;
         }
@@ -361,6 +377,9 @@ impl Carriage {
                 return SupplyAdvice::KernelArgument {
                     owed: self.owed_kargs,
                 };
+            }
+            SHADOW_PATH if findings.iter().any(|f| f.kind == RedactionKind::Kept) => {
+                return SupplyAdvice::AccountPasswordKept;
             }
             SHADOW_PATH => return SupplyAdvice::AccountPassword,
             FSTAB_PATH => return SupplyAdvice::MountOption,
@@ -457,17 +476,21 @@ pub fn render_secrets_review(snap: &InspectionSnapshot) -> String {
     }
 
     if !by_file.is_empty() {
-        lines.push(
-            format!(
-                "Each file below lists what was found and where, and says how to supply the real \
-                 value at deploy time. Secret values were replaced with tokens of the form \
-                 `REDACTED_<KIND>_<N>`, such as `REDACTED_PASSWORD_1`. A placeholder marks where \
-                 redacted material was, so search the export for one to find that place; the same \
-                 token in two files, containers or fleet variants does not prove the credentials \
-                 match, and one credential can appear under different tokens. A credential in a URL's user information may read `[REDACTED]`, `{URL_USERINFO_PLACEHOLDER}` or \
-                 `<REDACTED>` instead."
-            ),
-        );
+        let mut intro = "Each file below lists what was found and where, and says how to supply \
+                         the real value at deploy time."
+            .to_string();
+        if counts.replaced > 0 {
+            intro.push_str(&format!(
+                " Secret values were replaced with tokens of the form `REDACTED_<KIND>_<N>`, such \
+                 as `REDACTED_PASSWORD_1`. A placeholder marks where redacted material was, so \
+                 search the export for one to find that place; the same token in two files, \
+                 containers or fleet variants does not prove the credentials match, and one \
+                 credential can appear under different tokens. A credential in a URL's user \
+                 information may read `[REDACTED]`, `{URL_USERINFO_PLACEHOLDER}` or `<REDACTED>` \
+                 instead."
+            ));
+        }
+        lines.push(intro);
         lines.push(String::new());
         if counts.to_check > 0 {
             lines.push("Files with something for you to check come first.".into());
@@ -581,6 +604,8 @@ fn handling_cell(f: &RedactionFinding) -> String {
     };
     match Outcome::of(f) {
         Outcome::Replaced => "redacted inline".into(),
+        Outcome::Removed => "value removed".into(),
+        Outcome::Kept => "kept because of `--preserve`".into(),
         Outcome::LeftOut => format!(
             "file excluded: {}",
             md_code_cell(remediation_label(&f.remediation))
@@ -597,6 +622,7 @@ const TOKEN_NUMBER_HOLE: &str = "<N>";
 /// recorded the finding. Only the form: the token's number is per run.
 fn replaced_with(f: &RedactionFinding) -> String {
     match Outcome::of(f) {
+        Outcome::Removed | Outcome::Kept => return "nothing".into(),
         Outcome::LeftOut => return "whole file left out".into(),
         Outcome::ToCheck => return "not confirmed".into(),
         Outcome::AlreadyReplaced => return "see the other rows".into(),
@@ -1015,6 +1041,8 @@ mod tests {
             ("compose_env", RedactionKind::Inline, "`<REDACTED>`"),
             ("pattern", RedactionKind::Flagged, "not confirmed"),
             ("pattern", RedactionKind::Excluded, "whole file left out"),
+            ("pattern", RedactionKind::Removed, "nothing"),
+            ("shadow", RedactionKind::Kept, "nothing"),
         ];
         for (source, kind, want) in cases {
             let f = finding("/etc/x", source, kind.clone());

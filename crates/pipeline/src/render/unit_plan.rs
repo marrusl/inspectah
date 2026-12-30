@@ -2996,8 +2996,8 @@ fn holds_variants(snap: &InspectionSnapshot, dest: &Destination) -> bool {
 /// - an entry whose content was not captured: [`ConfigGap::NotCaptured`];
 /// - an entry the stager does not write, excluded, left out or withheld:
 ///   [`ConfigGap::Excluded`];
-/// - an entry `snapshot.redactions` holds an `Inline` or `Excluded`
-///   finding for: [`ConfigGap::Redacted`];
+/// - an entry `snapshot.redactions` holds an `Inline`, `Excluded` or
+///   `Removed` finding for: [`ConfigGap::Redacted`];
 /// - on a fleet aggregate, an entry whose path holds more than one content
 ///   variant, whichever is staged: [`ConfigGap::FleetVariants`], as rule 5
 ///   declines such an install file ([`one_variant`]).
@@ -3065,10 +3065,10 @@ fn rule_6_instance_config(
                 .filter(|f| Destination::new(&f.path).is_ok_and(|d| d == dest))
                 .map(|f| &f.kind)
                 .collect();
-            if findings
-                .iter()
-                .any(|kind| matches!(kind, RedactionKind::Inline | RedactionKind::Excluded))
-            {
+            if findings.iter().any(|kind| match kind {
+                RedactionKind::Inline | RedactionKind::Excluded | RedactionKind::Removed => true,
+                RedactionKind::Flagged | RedactionKind::Kept => false,
+            }) {
                 return Err(gap(path, ConfigGap::Redacted));
             }
             if holds_variants(snap, &dest) {

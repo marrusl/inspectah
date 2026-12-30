@@ -17,8 +17,12 @@ pub(super) const NOTHING_FOUND: &str =
 pub(super) enum Outcome {
     /// A placeholder stands where the value was.
     Replaced,
+    /// The value is gone and nothing marks where it was.
+    Removed,
     /// The whole file is left out of the image.
     LeftOut,
+    /// The value is still there, because `--preserve` asked for it.
+    Kept,
     /// Someone has to look: redaction did not confirm that it replaced the
     /// value, or that there is one.
     ToCheck,
@@ -31,7 +35,9 @@ impl Outcome {
     pub(super) fn of(finding: &RedactionFinding) -> Self {
         match finding.kind {
             RedactionKind::Inline => Self::Replaced,
+            RedactionKind::Removed => Self::Removed,
             RedactionKind::Excluded => Self::LeftOut,
+            RedactionKind::Kept => Self::Kept,
             // Redaction raises a hint to High only when it is resolved.
             RedactionKind::Flagged if finding.confidence == Some(Confidence::High) => {
                 Self::AlreadyReplaced
@@ -51,7 +57,9 @@ pub(super) fn listed(snap: &InspectionSnapshot) -> impl Iterator<Item = &Redacti
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(super) struct FindingCounts {
     pub(super) replaced: usize,
+    pub(super) removed: usize,
     pub(super) left_out: usize,
+    pub(super) kept: usize,
     pub(super) to_check: usize,
 }
 
@@ -61,7 +69,9 @@ impl FindingCounts {
         for finding in listed(snap) {
             match Outcome::of(finding) {
                 Outcome::Replaced => counts.replaced += 1,
+                Outcome::Removed => counts.removed += 1,
                 Outcome::LeftOut => counts.left_out += 1,
+                Outcome::Kept => counts.kept += 1,
                 Outcome::ToCheck => counts.to_check += 1,
                 Outcome::AlreadyReplaced => {}
             }
@@ -73,7 +83,9 @@ impl FindingCounts {
     pub(super) fn summary(self) -> Option<String> {
         let groups: Vec<String> = [
             (self.replaced, "replaced with a placeholder"),
+            (self.removed, "removed without a placeholder"),
             (self.left_out, "left out of the image"),
+            (self.kept, "kept because of --preserve"),
             (self.to_check, "for you to check"),
         ]
         .into_iter()
@@ -83,15 +95,21 @@ impl FindingCounts {
         (!groups.is_empty()).then(|| groups.join(", "))
     }
 
-    /// The short form for a badge: what was redacted, then what is left to
-    /// check, each only when there is some, and `0` for neither.
+    /// The short form for a badge: what was redacted, what was kept and
+    /// what is left to check, each only when there is some, and `0` for
+    /// none.
     pub(super) fn badge(self) -> String {
-        let redacted = self.replaced + self.left_out;
-        match (redacted, self.to_check) {
-            (_, 0) => redacted.to_string(),
-            (0, check) => format!("{check} to check"),
-            (_, check) => format!("{redacted}, {check} to check"),
+        let redacted = self.replaced + self.removed + self.left_out;
+        let mut groups = Vec::new();
+        if redacted > 0 || self.kept + self.to_check == 0 {
+            groups.push(redacted.to_string());
         }
+        for (n, what) in [(self.kept, "kept"), (self.to_check, "to check")] {
+            if n > 0 {
+                groups.push(format!("{n} {what}"));
+            }
+        }
+        groups.join(", ")
     }
 }
 
@@ -117,15 +135,19 @@ mod tests {
         }
     }
 
-    /// `replaced`, `left_out`, `to_check` and `already` findings, each in a
-    /// file of its own.
-    fn snapshot([replaced, left_out, to_check, already]: [usize; 4]) -> InspectionSnapshot {
+    /// `replaced`, `removed`, `left_out`, `kept`, `to_check` and `already`
+    /// findings, each in a file of its own.
+    fn snapshot(
+        [replaced, removed, left_out, kept, to_check, already]: [usize; 6],
+    ) -> InspectionSnapshot {
         use Confidence::{High, Medium};
-        use RedactionKind::{Excluded, Flagged, Inline};
+        use RedactionKind::{Excluded, Flagged, Inline, Kept, Removed};
         let mut snap = InspectionSnapshot::new();
         for (n, name, kind, confidence) in [
             (replaced, "replaced", Inline, High),
+            (removed, "removed", Removed, High),
             (left_out, "left-out", Excluded, High),
+            (kept, "kept", Kept, High),
             (to_check, "to-check", Flagged, Medium),
             (already, "already", Flagged, High),
         ] {
@@ -142,13 +164,16 @@ mod tests {
     fn every_report_counts_findings_the_same_way() {
         for (counts, summary, badge) in [
             (
-                [3, 2, 4, 1],
-                "3 replaced with a placeholder, 2 left out of the image, 4 for you to check",
-                "5, 4 to check",
+                [3, 1, 2, 5, 4, 1],
+                "3 replaced with a placeholder, 1 removed without a placeholder, 2 left out of \
+                 the image, 5 kept because of --preserve, 4 for you to check",
+                "6, 5 kept, 4 to check",
             ),
-            ([3, 0, 0, 2], "3 replaced with a placeholder", "3"),
-            ([0, 2, 0, 0], "2 left out of the image", "2"),
-            ([0, 0, 4, 0], "4 for you to check", "4 to check"),
+            ([3, 0, 0, 0, 0, 2], "3 replaced with a placeholder", "3"),
+            ([0, 1, 0, 0, 0, 0], "1 removed without a placeholder", "1"),
+            ([0, 0, 2, 0, 0, 0], "2 left out of the image", "2"),
+            ([0, 0, 0, 5, 0, 0], "5 kept because of --preserve", "5 kept"),
+            ([0, 0, 0, 0, 4, 0], "4 for you to check", "4 to check"),
         ] {
             let mut fleet = snapshot(counts);
             fleet.aggregate_meta = Some(AggregateSnapshotMeta {
@@ -181,13 +206,19 @@ mod tests {
                 let html = html.split_whitespace().collect::<Vec<_>>().join(" ");
                 assert!(html.contains(&format!(">{summary}. See secrets-review.md")));
                 assert!(html.contains(&format!(r#"Redactions <span class="badge">({badge})"#)));
-                let unit = if counts[2] == 0 { " items" } else { "" };
+                let unit = if counts[3] + counts[4] == 0 {
+                    " items"
+                } else {
+                    ""
+                };
                 assert!(html.contains(&format!("hidden> [{badge}{unit}] <")));
                 let readme = super::super::readme::render_readme(&snap);
                 for (label, n) in [
                     ("Secrets replaced with a placeholder", counts[0]),
-                    ("Secrets left out of the image", counts[1]),
-                    ("Possible secrets for you to check", counts[2]),
+                    ("Secrets removed without a placeholder", counts[1]),
+                    ("Secrets left out of the image", counts[2]),
+                    ("Secrets kept because of `--preserve`", counts[3]),
+                    ("Possible secrets for you to check", counts[4]),
                 ] {
                     assert_eq!(readme.contains(label), n > 0, "{readme}");
                     assert_eq!(readme.contains(&format!("| {label} | {n} |")), n > 0);
@@ -235,8 +266,8 @@ mod tests {
             FindingCounts::of(&snap),
             FindingCounts {
                 replaced: 1,
-                left_out: 0,
-                to_check: 1
+                to_check: 1,
+                ..Default::default()
             },
             "{:#?}",
             snap.redactions
@@ -250,6 +281,40 @@ mod tests {
         ] {
             assert!(review.contains(row), "{review}");
         }
+    }
+
+    /// A hash that `--preserve` kept is still in the export, so no report
+    /// says it was replaced.
+    #[test]
+    fn a_kept_hash_is_not_reported_as_replaced() {
+        use crate::redaction::{RedactOptions, redact};
+        use inspectah_core::types::users::UserGroupSection;
+        const ROW: &str = "alice:$6$FakeSalt$FakeHash0123456789:19000:0:99999:7:::";
+        let mut snap = InspectionSnapshot::new();
+        snap.sensitive_snapshot = true;
+        snap.preserved_credentials = true;
+        snap.users_groups = Some(UserGroupSection {
+            shadow_entries: vec![ROW.into()],
+            ..Default::default()
+        });
+        redact(&mut snap, &RedactOptions::default());
+        assert_eq!(snap.users_groups.as_ref().unwrap().shadow_entries, [ROW]);
+        assert_eq!(
+            FindingCounts::of(&snap),
+            FindingCounts {
+                kept: 1,
+                ..Default::default()
+            }
+        );
+        let review = super::super::secrets::render_secrets_review(&snap);
+        for text in [
+            "> 1 kept because of --preserve, in 1 file\n",
+            "| -- | `shadow_hash` | kept because of `--preserve` | nothing | pattern |",
+            "The hashes marked as kept are the host's real ones",
+        ] {
+            assert!(review.contains(text), "{review}");
+        }
+        assert!(!review.contains("REDACTED"), "{review}");
     }
 
     /// Files with something to check come first, each group by path, and a

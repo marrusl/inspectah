@@ -2980,7 +2980,7 @@ fn secrets_comment_lines(snap: &InspectionSnapshot) -> Vec<String> {
         match finding.kind {
             RedactionKind::Excluded => excluded.push(finding),
             RedactionKind::Flagged => flagged.push(finding),
-            RedactionKind::Inline => {}
+            RedactionKind::Inline | RedactionKind::Removed | RedactionKind::Kept => {}
         }
     }
 

@@ -327,7 +327,8 @@ Twenty-one bumps, two different arguments, all landing on "reject":
   snapshot, which only a scan of the host can undo. **Removed variant**
   and stale content. The refusal tests (`schema_43_is_refused` in all
   three loaders) read
-  `testdata/fixtures/snapshot/schema-43-certificate-finding.json`. No
+  `testdata/fixtures/snapshot/schema-43-certificate-finding.json`. The
+  same version adds the finding kinds `removed` and `kept`. No
   released version wrote 43 or 44: a later change on the way to the next
   release can ride 44.
 

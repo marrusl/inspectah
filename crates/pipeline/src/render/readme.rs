@@ -154,7 +154,9 @@ pub fn render_readme(snap: &InspectionSnapshot) -> String {
 
     for (label, count) in [
         ("Secrets replaced with a placeholder", findings.replaced),
+        ("Secrets removed without a placeholder", findings.removed),
         ("Secrets left out of the image", findings.left_out),
+        ("Secrets kept because of `--preserve`", findings.kept),
         ("Possible secrets for you to check", findings.to_check),
     ] {
         if count > 0 {

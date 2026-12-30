@@ -316,7 +316,9 @@ impl InspectionSnapshot {
     ///
     /// Schema 44 has no certificate findings: redaction leaves a
     /// certificate in place. A schema-43 snapshot with one does not parse,
-    /// and it holds placeholders where the host's certificates were.
+    /// and it holds placeholders where the host's certificates were. The
+    /// finding kinds `removed` and `kept` are new: schema 43 wrote both as
+    /// `inline`, which says a placeholder stands for the value.
     const MIN_SCHEMA: u32 = 44;
 
     /// Loads a snapshot of exactly this schema version.

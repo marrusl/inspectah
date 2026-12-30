@@ -3370,7 +3370,10 @@ fn redact_sysctl_section(
         if line_findings.is_empty() {
             return true;
         }
-        findings.extend(line_findings);
+        findings.extend(line_findings.into_iter().map(|finding| RedactionFinding {
+            kind: RedactionKind::Removed,
+            ..finding
+        }));
         removed.push(key.clone());
         false
     });
@@ -3993,21 +3996,34 @@ pub fn redact(snapshot: &mut InspectionSnapshot, _opts: &RedactOptions) {
 
     // Scan shadow entries in users_groups section.
     // When preserved_credentials is true, record findings but skip the
-    // actual hash replacement — the operator chose to retain credentials.
+    // actual hash replacement — the operator chose to retain credentials —
+    // and the findings say so.
     let skip_shadow_redaction = snapshot.preserved_credentials;
+    let hash_kind = if skip_shadow_redaction {
+        RedactionKind::Kept
+    } else {
+        RedactionKind::Inline
+    };
     if let Some(ref mut users) = snapshot.users_groups {
         // Collect scan results first, then mutate (avoids borrow conflict).
+        // The shadow scan alone: a pattern would read the row of a user
+        // named `token` as a credential, and nothing here replaces that.
         let scan_results: Vec<(usize, Vec<RedactionFinding>)> = users
             .shadow_entries
             .iter()
             .enumerate()
-            .map(|(i, entry)| (i, scan_text(entry, Source::Extract(SHADOW_PATH))))
+            .map(|(i, entry)| (i, Source::Extract(SHADOW_PATH).shadow_findings(entry)))
             .filter(|(_, findings)| !findings.is_empty())
             .collect();
 
         // The shadow entries are one file, numbered as one text.
         registry.begin_text();
-        for (i, findings) in scan_results {
+        for (i, mut findings) in scan_results {
+            for finding in &mut findings {
+                if finding.finding_kind == Some(FindingKind::ShadowHash) {
+                    finding.kind = hash_kind.clone();
+                }
+            }
             if !skip_shadow_redaction {
                 let mut content = users.shadow_entries[i].clone();
                 for finding in &findings {
@@ -4046,7 +4062,10 @@ pub fn redact(snapshot: &mut InspectionSnapshot, _opts: &RedactOptions) {
                     continue;
                 };
                 let name = row.split(':').next().unwrap_or_default();
-                all_findings.push(account_hash_finding(path, kind, name));
+                all_findings.push(RedactionFinding {
+                    kind: hash_kind.clone(),
+                    ..account_hash_finding(path, kind, name)
+                });
                 if !skip_shadow_redaction {
                     let token = registry.token_for(SHADOW_HASH_TOKEN, &row[hash.clone()]);
                     row.replace_range(hash, &token);
@@ -11774,6 +11793,23 @@ PORT=8080
                 &vec![row],
                 "{kind}"
             );
+            let kinds: Vec<_> = snapshot.redactions.iter().map(|f| f.kind.clone()).collect();
+            assert_eq!(kinds, [RedactionKind::Kept], "{kind}: nothing was replaced");
+        }
+    }
+
+    /// A shadow row's user name is no credential key: a user named `token`
+    /// has no finding, which said that something in the row was replaced.
+    #[test]
+    fn a_user_named_for_a_credential_has_no_finding() {
+        for name in ["token", "secret", "db_password"] {
+            let mut snapshot = InspectionSnapshot::new();
+            snapshot.users_groups = Some(UserGroupSection {
+                shadow_entries: vec![format!("{name}:!!:19000:0:99999:7:::")],
+                ..Default::default()
+            });
+            redact(&mut snapshot, &RedactOptions::default());
+            assert_eq!(snapshot.redactions, [], "{name}");
         }
     }
 }

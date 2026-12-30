@@ -1082,7 +1082,13 @@ so rather than promising one token per value.
 
 **Count outcomes, not entries.** `snapshot.redactions.len()` is not a
 number of redactions: a `Flagged` entry replaced nothing. Every count goes
-through `FindingCounts` (`crates/pipeline/src/render/findings.rs`). A
+through `FindingCounts` (`crates/pipeline/src/render/findings.rs`), which
+reads the finding's `RedactionKind`. So the pass that acts sets the kind
+that is true: `Inline` only when a placeholder stands where the value was,
+`Removed` when the value is gone with nothing in its place (a running
+sysctl value), and `Kept` when `--preserve` left it (a password hash). A
+pass that scans more than it replaces reports only what it replaces: the
+shadow pass takes hashes, so it does not run the patterns over a row. A
 `Flagged` entry at High confidence is a hint redaction resolved: its
 replacement has an entry of its own, so it is listed and not counted. One
 below High is "for you to check", never "left in place": a hint recorded

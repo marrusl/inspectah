@@ -25,6 +25,7 @@ use inspectah_core::types::sysctl::{
 };
 use inspectah_pipeline::render::audit::render_audit;
 use inspectah_pipeline::render::configtree::PathError;
+use inspectah_pipeline::render::readme::render_readme;
 use inspectah_pipeline::render::report::render_report;
 use inspectah_pipeline::render::secrets::render_secrets_review;
 use inspectah_pipeline::render::sysctl_report::AGGREGATE_LINE;
@@ -1340,6 +1341,36 @@ fn case_18_redaction_makes_the_explanation_unknown_snapshot() {
     assert!(!runtime_section.runtime.contains_key(&core_pattern));
     assert!(runtime_keys(&runtime_only).is_empty());
     assert_eq!(findings_at(&runtime_only, PROC_SYS), 1);
+    // The value is gone and no placeholder stands for it, so no report
+    // says that one does.
+    let summary = "1 removed without a placeholder";
+    let review = render_secrets_review(&runtime_only);
+    assert!(
+        review.contains(&format!("> {summary}, in 1 file\n")),
+        "{review}"
+    );
+    assert!(!review.contains("REDACTED"), "{review}");
+    assert_eq!(
+        review_rows(&runtime_only, PROC_SYS),
+        ["| -- | `password` | value removed | nothing | pattern |"]
+    );
+    let audit = audit(&runtime_only);
+    assert!(
+        audit.contains(&format!(
+            "\n{summary}. See `secrets-review.md` for details.\n"
+        )),
+        "{audit}"
+    );
+    let html = html(&runtime_only);
+    assert!(html.contains(&format!("{summary}. See secrets-review.md")));
+    let readme = render_readme(&runtime_only);
+    assert!(
+        readme.contains("| Secrets removed without a placeholder | 1 |"),
+        "{readme}"
+    );
+    for report in [&review, &audit, &html, &readme] {
+        assert!(!report.contains("replaced with a placeholder"), "{report}");
+    }
 
     // Secret only in the file, token-like runtime: the mirror.
     let file_only = scan_without_canary(
