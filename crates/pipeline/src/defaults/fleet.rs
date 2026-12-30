@@ -484,7 +484,7 @@ impl ItemPass<'_> {
 impl RowVisitorMut for ItemPass<'_> {
     /// Every item of one list: its rows grouped by identity key, the
     /// variants of one item together.
-    fn rows<T: AggregateMergeable>(&mut self, kind: RowKind, rows: &mut [T]) {
+    fn rows<T: AggregateMergeable>(&mut self, kind: RowKind, rows: &mut Vec<T>) {
         let mut items: BTreeMap<String, Vec<usize>> = BTreeMap::new();
         for (i, row) in rows.iter().enumerate() {
             items

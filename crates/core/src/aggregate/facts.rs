@@ -496,7 +496,7 @@ pub trait RowVisitor {
 
 /// Visits each list of rows the generic merge builds, by kind, mutably.
 pub trait RowVisitorMut {
-    fn rows<T: AggregateMergeable>(&mut self, kind: RowKind, rows: &mut [T]);
+    fn rows<T: AggregateMergeable>(&mut self, kind: RowKind, rows: &mut Vec<T>);
 }
 
 /// Every list [`RowKind`] names, in one place for both visitors.
@@ -558,7 +558,7 @@ pub fn visit_rows(snapshot: &InspectionSnapshot, visitor: &mut impl RowVisitor) 
 
 /// Visit every list of rows the generic merge builds, mutably.
 pub fn visit_rows_mut(snapshot: &mut InspectionSnapshot, visitor: &mut impl RowVisitorMut) {
-    visit_lists!(snapshot, visitor, as_mut, as_mut_slice);
+    visit_lists!(snapshot, visitor, as_mut, as_mut);
 }
 
 /// Records each host's contribution to every item, skipping the rows the
@@ -888,7 +888,7 @@ impl Tallier<'_> {
 }
 
 impl RowVisitorMut for Tallier<'_> {
-    fn rows<T: AggregateMergeable>(&mut self, kind: RowKind, rows: &mut [T]) {
+    fn rows<T: AggregateMergeable>(&mut self, kind: RowKind, rows: &mut Vec<T>) {
         for row in rows {
             let item = ItemKey {
                 kind,

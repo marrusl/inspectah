@@ -56,7 +56,10 @@ pub struct NonRpmItem {
     #[serde(default)]
     pub rpm_filtered: bool,
     pub files: Option<serde_json::Value>,
-    #[serde(default)]
+    /// Omitted when empty: `machine_state::validate` takes a row with a
+    /// path and a `content` for one that holds the file's text, and a
+    /// program found by its path is none.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub content: String,
     pub aggregate: Option<AggregatePrevalence>,
     #[serde(default, skip_serializing_if = "String::is_empty")]

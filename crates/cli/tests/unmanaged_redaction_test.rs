@@ -87,6 +87,16 @@ pub(crate) fn scan(
     raw: bool,
     extra: Vec<Box<dyn Inspector>>,
 ) -> InspectionSnapshot {
+    scan_with(exec, raw, extra, true)
+}
+
+/// [`scan`], with the unmanaged walk only when `include_unmanaged`.
+fn scan_with(
+    exec: &MockExecutor,
+    raw: bool,
+    extra: Vec<Box<dyn Inspector>>,
+    include_unmanaged: bool,
+) -> InspectionSnapshot {
     let mut inspectors: Vec<Box<dyn Inspector>> = vec![
         Box::new(RpmInspector::new()),
         Box::new(ConfigInspector::new()),
@@ -122,17 +132,20 @@ pub(crate) fn scan(
             &inspectah_pipeline::redaction::RedactOptions::default(),
         );
     }
-    snap.unmanaged_files = Some(inspectah_collect::inspectors::nonrpm::scan_unmanaged_files(
-        &gate,
-        &ownership,
-        &[],
-        &[],
-        &mut Vec::new(),
-    ));
-    // As the scan does: the walk runs after redaction.
-    inspectah_pipeline::redaction::engine::redact_unmanaged_link_targets(&mut snap);
+    if include_unmanaged {
+        snap.unmanaged_files = Some(inspectah_collect::inspectors::nonrpm::scan_unmanaged_files(
+            &gate,
+            &ownership,
+            &[],
+            &[],
+            &mut Vec::new(),
+        ));
+        // As the scan does: the walk runs after redaction.
+        inspectah_pipeline::redaction::engine::redact_unmanaged_link_targets(&mut snap);
+    }
     inspectah_pipeline::collect::finish_ownership(&mut snap, &gate, &accounts, ownership);
     inspectah_pipeline::orchestrate::finish_scan(&mut snap, exec);
+    inspectah_pipeline::redaction::engine::drop_rows_of_withheld_files(&mut snap);
     inspectah_pipeline::redaction::in_place::list_link_targets(&mut snap);
     reload(&snap)
 }
@@ -2614,4 +2627,157 @@ fn env_file_redacted_on_two_hosts_is_one_variant() {
         .collect();
     assert_eq!(rows.len(), 1, "{rows:#?}");
     assert_eq!(rows[0].aggregate.as_ref().expect("prevalence").count, 2);
+}
+
+/// The base64 line of [`pem_key`], in no other fixture.
+const PEM_KEY_BODY: &str = "MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQC7";
+const KEY_ENV: &str = "/opt/lines/.env";
+const ONE_LINE_KEY_ENV: &str = "/opt/oneline/.env";
+const KEY_COMPOSE: &str = "/opt/web/docker-compose.yml";
+const KEY_QUADLET: &str = "/opt/svc/.config/containers/systemd/web.container";
+const KEY_BINARY: &str = "/opt/tool/agent";
+
+/// Files other collectors also hold as rows, each with a private key in it.
+fn files_holding_a_key() -> Vec<(&'static str, Vec<u8>)> {
+    let key = pem_key();
+    let one_line = key.replace('\n', "\\n");
+    let indented = key.replace('\n', "\n      ");
+    let binary = [b"\x7fELF\x02\x01\x01\x00\xff\n", key.as_bytes()].concat();
+    vec![
+        (
+            KEY_ENV,
+            format!("PORT=8080\nJWT_KEY=\"{key}\"\nAPI_TOKEN={API_TOKEN}\n").into_bytes(),
+        ),
+        (
+            ONE_LINE_KEY_ENV,
+            format!("PORT=8080\nJWT_KEY=\"{one_line}\"\n").into_bytes(),
+        ),
+        (
+            KEY_COMPOSE,
+            format!(
+                "services:\n  web:\n    image: docker.io/library/nginx:1\n\
+                 configs:\n  tls:\n    content: |\n      {indented}\n"
+            )
+            .into_bytes(),
+        ),
+        (
+            KEY_QUADLET,
+            format!(
+                "[Container]\nImage=docker.io/library/nginx:1\nEnvironment=\"KEY={one_line}\"\n"
+            )
+            .into_bytes(),
+        ),
+        (KEY_BINARY, binary),
+        (ENV_PATH, env_file().into_bytes()),
+    ]
+}
+
+/// A host named `hostname` with [`files_holding_a_key`].
+fn key_host(hostname: &str) -> (MockExecutor, tempfile::TempDir) {
+    let host = SysctlHost::new()
+        .file("/etc/hostname", &format!("{hostname}\n"))
+        .file("/etc/passwd", "svc:x:1000:1000::/opt/svc:/bin/bash\n")
+        .command("readelf --version", 0, "GNU readelf version 2.40\n", "")
+        .command(
+            &format!("readelf -S {KEY_BINARY}"),
+            0,
+            include_str!("../../../testdata/fixtures/nonrpm/readelf-sections-c.txt"),
+            "",
+        );
+    host_with(host, &files_holding_a_key())
+}
+
+/// The paths of the rows other collectors hold a file's text in.
+fn text_rows(snap: &InspectionSnapshot) -> Vec<String> {
+    let env = snap.non_rpm_software.iter().flat_map(|s| &s.env_files);
+    let containers = || snap.containers.iter();
+    let mut paths: Vec<String> = env
+        .map(|f| &f.path)
+        .chain(containers().flat_map(|s| &s.compose_files).map(|f| &f.path))
+        .chain(containers().flat_map(|s| &s.quadlet_units).map(|f| &f.path))
+        .map(|p| format!("/{}", p.trim_start_matches('/')))
+        .collect();
+    paths.sort();
+    paths
+}
+
+/// A private key inside a file another collector also reads does not end
+/// the scan, redacted or raw, with or without `--include-unmanaged`. With
+/// it the file is left out and named, as any unmanaged file with a key in
+/// it is, and nothing else describes it. Without it the row stays, with a
+/// placeholder unless the scan is raw.
+#[test]
+fn a_private_key_in_a_file_another_collector_holds_does_not_end_the_scan() {
+    let (exec, root) = key_host("host-a");
+    let held = [KEY_ENV, ONE_LINE_KEY_ENV, KEY_QUADLET, KEY_COMPOSE];
+    for (raw, include_unmanaged) in [(false, true), (true, true), (false, false), (true, false)] {
+        let label = format!("raw: {raw}, unmanaged: {include_unmanaged}");
+        let Exported {
+            snap,
+            scan_tree,
+            session,
+            _packed,
+        } = export_snapshot(
+            scan_with(&exec, raw, Vec::new(), include_unmanaged),
+            &exec,
+            root.path(),
+        );
+        let rows = text_rows(&snap);
+        assert!(rows.contains(&ENV_PATH.into()), "{label}: {rows:?}");
+        for path in held {
+            assert_eq!(
+                rows.contains(&path.into()),
+                !include_unmanaged,
+                "{label}: {path} in {rows:?}"
+            );
+        }
+        let binaries = &snap.non_rpm_software.as_ref().expect("a section").items;
+        assert!(
+            binaries.iter().any(|i| KEY_BINARY.ends_with(&i.path)),
+            "{label}: the program is still in the inventory"
+        );
+
+        let refine_tree = export_session(&session);
+        for (via, tree) in [("scan", scan_tree.path()), ("refine", refine_tree.path())] {
+            let audit = std::fs::read_to_string(tree.join("audit-report.md")).unwrap();
+            let review = std::fs::read_to_string(tree.join("secrets-review.md")).unwrap();
+            for path in held.iter().chain([&KEY_BINARY]) {
+                let left_out = audit
+                    .lines()
+                    .any(|l| l.contains(&format!("`{path}` | host credential")));
+                assert_eq!(
+                    left_out, include_unmanaged,
+                    "{label}, {via}: {path}\n{audit}"
+                );
+                if include_unmanaged {
+                    assert!(!review.contains(path), "{label}, {via}: {path}\n{review}");
+                }
+            }
+            let holds_key = files(tree)
+                .into_iter()
+                .filter(|(_, bytes)| contains(bytes, PEM_KEY_BODY))
+                .count();
+            assert_eq!(
+                holds_key > 0,
+                raw && !include_unmanaged,
+                "{label}, {via}: files with the key"
+            );
+        }
+    }
+}
+
+/// Hosts that hold one path differently still aggregate: left out on the
+/// host scanned with `--include-unmanaged`, a row on the one without it.
+#[test]
+fn a_file_left_out_on_one_host_is_left_out_of_the_fleet() {
+    let hosts = [("host-a", true), ("host-b", false)]
+        .map(|(name, include_unmanaged)| {
+            let (exec, _root) = key_host(name);
+            scan_with(&exec, false, Vec::new(), include_unmanaged)
+        })
+        .to_vec();
+    let (merged, _) =
+        inspectah_core::aggregate::merge_snapshots(hosts, None, None).expect("the hosts merge");
+    let fleet = reload(&inspectah_pipeline::defaults::decide_fleet(merged));
+    assert_eq!(text_rows(&fleet), [ENV_PATH]);
 }

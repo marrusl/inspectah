@@ -486,6 +486,21 @@ redaction pattern read the same labels; `PGP PUBLIC KEY BLOCK` is a
 companion there, so a public block beside a secret one is still a key
 file, and a public block alone is not.
 
+### A withheld unmanaged file leaves every other section
+
+The gate's `read_file` refuses only a file that is a key as a whole, while
+the walk withholds a file with a key anywhere in it, so a `.env`, compose
+file, quadlet or drop-in below an unmanaged root can be both a row with text
+and a withheld path, which `validate` refuses.
+`redaction::engine::drop_rows_of_withheld_files` drops every row whose
+`destination()` is a withheld path, as the fleet merge does, with the
+findings and hints about it. It must run after the size prompt: answering
+"no" drops the unmanaged section, and then the redacted row is the only
+record of the file. A row that stages no file (`NonRpmItem`, a program found
+by its path) is kept, so it must not serialize an empty `content`, which
+`validate` reads as file text. Test:
+`a_private_key_in_a_file_another_collector_holds_does_not_end_the_scan`.
+
 ## Unmanaged text is redacted or withheld before it ships
 
 `bundle_unmanaged_files` runs before `render_all` and mutates the

@@ -1,4 +1,6 @@
-use inspectah_core::machine_state::{CLOSED_KEY_MATERIAL_MIN, rpm_backup_base};
+use inspectah_core::aggregate::facts::{RowKind, RowVisitorMut, visit_rows_mut};
+use inspectah_core::aggregate::merge::AggregateMergeable;
+use inspectah_core::machine_state::{CLOSED_KEY_MATERIAL_MIN, normal_path, rpm_backup_base};
 use inspectah_core::redaction::{
     URL_CREDENTIAL_MASK, URL_USERINFO_PLACEHOLDER, is_compose_file_name, redaction_token,
     redaction_tokens, repo_credential_spans, scrub_compose_secrets, scrub_repo_credentials,
@@ -18,6 +20,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::ops::Range;
 use std::sync::LazyLock;
 
+use crate::redaction::in_place::row_path;
 use crate::redaction::patterns::{
     GENERIC_CREDENTIAL_PATTERN, PATTERNS, Reach, SCHEME_SEPARATOR, SCHEME_SEPARATOR_RE,
     SECRET_GROUP, SUDOERS_PATH, SecretPattern, account_hash_finding, account_row_hash,
@@ -3234,6 +3237,57 @@ pub fn redact_unmanaged_link_targets(snapshot: &mut InspectionSnapshot) {
         }
     }
     record_late_findings(snapshot, findings);
+}
+
+/// Leave each file the unmanaged walk withheld out of every other section.
+///
+/// A `.env` file, a compose file or a quadlet below `/opt` has a row of its
+/// own, with its text redacted. When the file has a private key in it, the
+/// walk withholds the whole file, and a withheld path has no other row
+/// ([`machine_state::validate`]), as the fleet merge also has it. Findings
+/// and hints about the file go with the row: the export has no copy of it.
+///
+/// The scan calls this after the prompt that can drop the unmanaged files:
+/// without them the row is all the export has of the file, and it stays.
+///
+/// [`machine_state::validate`]: inspectah_core::machine_state::validate
+pub fn drop_rows_of_withheld_files(snapshot: &mut InspectionSnapshot) {
+    let key = |path: &str| normal_path(path).unwrap_or_else(|| path.to_owned());
+    let unmanaged = snapshot.unmanaged_files.iter();
+    let withheld: BTreeSet<String> = unmanaged
+        .flat_map(|s| &s.withheld)
+        .map(|w| key(&w.path))
+        .collect();
+    if withheld.is_empty() {
+        return;
+    }
+
+    struct RowsAt<F>(F);
+    impl<F: Fn(&str) -> bool> RowVisitorMut for RowsAt<F> {
+        fn rows<T: AggregateMergeable>(&mut self, _: RowKind, rows: &mut Vec<T>) {
+            rows.retain(|row| !row.destination().is_some_and(&self.0));
+        }
+    }
+    visit_rows_mut(
+        snapshot,
+        &mut RowsAt(|path: &str| withheld.contains(&key(path))),
+    );
+
+    snapshot
+        .redaction_hints
+        .retain(|hint| !withheld.contains(&key(&hint.path)));
+    let listed: BTreeSet<String> = withheld.iter().cloned().map(row_path).collect();
+    snapshot
+        .secrets_in_place
+        .retain(|row| !listed.contains(&row.path));
+    let found = snapshot.redactions.len();
+    let mut findings = std::mem::take(&mut snapshot.redactions);
+    findings.retain(|finding| !withheld.contains(&key(&finding.path)));
+    if findings.len() < found {
+        settle_redaction_state(snapshot, findings);
+    } else {
+        snapshot.redactions = findings;
+    }
 }
 
 /// Append findings recorded after `redact` ran, such as an unmanaged

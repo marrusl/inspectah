@@ -53,7 +53,9 @@ use inspectah_core::types::verified_upload::VerifiedUploads;
 use inspectah_pipeline::archive::{ArchiveLimits, LimitAt, LimitKind};
 use inspectah_pipeline::collect::{collect_shared, finish_ownership};
 use inspectah_pipeline::orchestrate::finish_scan;
-use inspectah_pipeline::redaction::engine::{RedactOptions, redact, redact_unmanaged_link_targets};
+use inspectah_pipeline::redaction::engine::{
+    RedactOptions, drop_rows_of_withheld_files, redact, redact_unmanaged_link_targets,
+};
 use inspectah_pipeline::redaction::in_place::{list_link_targets, secrets_in_place};
 use inspectah_pipeline::render;
 use inspectah_pipeline::render::baseline_fmt;
@@ -886,7 +888,8 @@ pub fn run_scan(args: &ScanArgs, assume_yes: bool) -> Result<ScanOutcome> {
     // necessary. After the unmanaged scan, which writes only `unmanaged_files`, and before the
     // --inspect-only branch, so its JSON and the tarball's snapshot are
     // one value. Only what concerns the unmanaged files is written after
-    // this point: the prompt can drop them, `list_link_targets` adds to
+    // this point: the prompt can drop them, `drop_rows_of_withheld_files`
+    // drops the other rows of a withheld one, `list_link_targets` adds to
     // `secrets_in_place`, and the bundler records what it did with each and
     // what it found in it.
     finish_scan(&mut snapshot, &executor);
@@ -918,6 +921,10 @@ pub fn run_scan(args: &ScanArgs, assume_yes: bool) -> Result<ScanOutcome> {
             }
         }
     }
+
+    // A file the walk withheld has no row in another section, once the
+    // prompt has settled whether the export has the unmanaged files at all.
+    drop_rows_of_withheld_files(&mut snapshot);
 
     // A raw scan lists the unmanaged links that hold a credential, once the
     // prompt has settled whether the export has the section at all.

@@ -488,10 +488,12 @@ pub enum SnapshotError {
     #[error("io error: {0}")]
     Io(#[from] std::io::Error),
     /// The snapshot holds a credential, or a file row at a machine-state
-    /// path. Never repaired: re-scan the host.
+    /// path. Never repaired. Both the writer and the loader raise it, and a
+    /// new scan helps only the second.
     #[error(
-        "machine-state check failed at {path} ({section}): {why}; re-scan the host to produce a \
-         snapshot that can be refined or rendered"
+        "machine-state check failed at {path} ({section}): {why}. If this snapshot was edited or \
+         written by another version, re-scan the host. If a scan or an aggregate stopped here, \
+         running it again gives the same result: please report it as a bug, with this message"
     )]
     MachineState {
         path: String,

@@ -402,6 +402,9 @@ What you can do with a row depends on what it is:
   The exception is `--preserve subscription`, which keeps the RHEL
   entitlement certificates and keys for the build, in
   `inspection-snapshot.json` and under `subscription/`, not for the image.
+  With `--include-unmanaged`, a `.env` or compose file under `/opt`, `/srv`
+  or `/usr/local` with a private key in it is one of these too: the whole
+  file is left out, its other settings included.
   Deliver the others at deploy time. A PKCS#12 archive is withheld whether or
   not it holds a private key, since an encrypted archive hides its
   entries, so a truststore is left out too: supply it yourself. A Java
