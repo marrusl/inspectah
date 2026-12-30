@@ -19,6 +19,7 @@ use inspectah_core::types::redaction::{
 };
 
 use super::engine::{RedactOptions, SHADOW_PATH, redact, redact_payload, screen_link_target};
+use crate::render::secrets::group_key;
 
 /// The possible secrets `snapshot` holds, as [`redact`] finds them.
 ///
@@ -67,7 +68,7 @@ pub(crate) fn payload_in_place(path: &str, text: &str) -> Vec<SecretInPlace> {
 /// The row for an unmanaged file the export ships and nothing checked.
 pub(crate) fn unchecked_in_place(path: &str, why: UncheckedPayload) -> SecretInPlace {
     SecretInPlace {
-        path: masked(path.to_owned()),
+        path: row_path(path.to_owned()),
         line: None,
         pattern: "unchecked_payload".into(),
         basis: InPlaceBasis::NotChecked { why },
@@ -79,13 +80,8 @@ pub(crate) fn unchecked_in_place(path: &str, why: UncheckedPayload) -> SecretInP
 /// Add `rows` to `list`, one for each file, line, pattern and basis: a file
 /// that two sections hold is read twice.
 pub(crate) fn add_in_place(list: &mut Vec<SecretInPlace>, rows: Vec<SecretInPlace>) {
-    // Some sections keep a path without its leading `/`.
-    let key = |row: &SecretInPlace| SecretInPlace {
-        path: row.path.trim_start_matches('/').to_owned(),
-        ..row.clone()
-    };
-    let mut listed: HashSet<SecretInPlace> = list.iter().map(key).collect();
-    list.extend(rows.into_iter().filter(|row| listed.insert(key(row))));
+    let mut listed: HashSet<SecretInPlace> = list.iter().cloned().collect();
+    list.extend(rows.into_iter().filter(|row| listed.insert(row.clone())));
 }
 
 /// `findings` as rows. A hint that redaction resolved is left out: the
@@ -107,7 +103,7 @@ fn in_place(findings: impl IntoIterator<Item = RedactionFinding>) -> Vec<SecretI
                 },
             };
             Some(SecretInPlace {
-                path: masked(finding.path),
+                path: row_path(finding.path),
                 line: finding.line,
                 pattern: finding.pattern,
                 basis,
@@ -116,6 +112,13 @@ fn in_place(findings: impl IntoIterator<Item = RedactionFinding>) -> Vec<SecretI
             })
         })
         .collect()
+}
+
+/// The path of a row: masked, then spelled as the review groups it, since
+/// some sections keep a path without its leading `/`. Masking comes first
+/// because the spelling joins the `//` a URL credential is found by.
+fn row_path(path: String) -> String {
+    group_key(&masked(path))
 }
 
 /// `text`, a path or a reason, with any credential in it masked: a
@@ -188,6 +191,18 @@ mod tests {
             },
             ..unchecked_in_place(path, UncheckedPayload::NotUtf8)
         };
+        for (path, spelled) in [
+            ("etc/a", "/etc/a"),
+            ("/etc//./a", "/etc/a"),
+            ("container:web", "container:web"),
+            ("dnf versionlock list", "dnf versionlock list"),
+            (
+                "https://u:canary-2@h.example/x",
+                "https://[REDACTED]:[REDACTED]@h.example/x",
+            ),
+        ] {
+            assert_eq!(row(path, None, "x").path, spelled);
+        }
         let mut list = vec![row("/etc/a", Some(1), "x")];
         add_in_place(
             &mut list,

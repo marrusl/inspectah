@@ -152,8 +152,8 @@ pub struct RedactionFinding {
 /// replacement.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct SecretInPlace {
-    /// The file, or a label for text from no file. A credential in the
-    /// path itself is masked.
+    /// The file's absolute path, or a label for text from no file. A
+    /// credential in the path itself is masked.
     pub path: String,
     /// The line of that file as scanned, when known.
     #[serde(default, skip_serializing_if = "Option::is_none")]

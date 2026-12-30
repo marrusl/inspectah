@@ -493,11 +493,12 @@ fn is_repo_file(key: &str) -> bool {
 
 /// The key a finding is grouped under: its destination in the image, so
 /// `etc/x` and `/etc/x` are one file. A label with no path (`container:web`,
-/// `quadlet:app`) is kept as written.
-fn group_key(path: &str) -> String {
-    let is_label = path
-        .split_once(':')
-        .is_some_and(|(prefix, _)| !prefix.is_empty() && !prefix.contains('/'));
+/// `dnf versionlock list`) is kept as written.
+pub(crate) fn group_key(path: &str) -> String {
+    let is_label = !path.contains('/')
+        || path
+            .split_once(':')
+            .is_some_and(|(prefix, _)| !prefix.is_empty() && !prefix.contains('/'));
     if is_label {
         return path.to_owned();
     }
@@ -717,9 +718,9 @@ fn in_place_section(
         }
     ));
 
-    let mut by_file: BTreeMap<String, Vec<&SecretInPlace>> = BTreeMap::new();
+    let mut by_file: BTreeMap<&str, Vec<&SecretInPlace>> = BTreeMap::new();
     for row in &snap.secrets_in_place {
-        by_file.entry(group_key(&row.path)).or_default().push(row);
+        by_file.entry(&row.path).or_default().push(row);
     }
     let mut by_file: Vec<_> = by_file.into_iter().collect();
     by_file.sort_by_key(|(_, rows)| std::cmp::Reverse(rows.len()));
@@ -727,11 +728,11 @@ fn in_place_section(
         rows.sort_by_key(|row| row.line.unwrap_or(i32::MAX));
         let level = if is_fleet { "###" } else { "##" };
         lines.extend([
-            format!("{level} {}", md_code(&key)),
+            format!("{level} {}", md_code(key)),
             String::new(),
             format!(
                 "**To move it out:** {}",
-                carriage.advice_in_place(&key, &rows).line(&key)
+                carriage.advice_in_place(key, &rows).line(key)
             ),
             String::new(),
             "| Line | Finding | Why it is listed |".into(),

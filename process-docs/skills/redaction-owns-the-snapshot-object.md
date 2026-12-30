@@ -1131,6 +1131,10 @@ add a sentinel to `SCRUBBED`, give it a row there with its path and line.
   before the tarball or the `--inspect-only` JSON is written, so there is no
   export with a short list. Do
   not catch it: a list that lost a pass reads as clean.
+- **A row's path is spelled when the row is made.** Some sections keep a path
+  without its leading `/`, and `row_path` gives every row the spelling the
+  review groups by. The merge and the counts then compare plain paths: do not
+  normalize there again.
 - **A row has no field for a value.** The path and the reason go through
   `masked`, since a directory can be named `token=...`. The advice line comes
   from `advice_in_place`, whose lines must not say that a value was replaced.

@@ -390,6 +390,42 @@ fn a_mixed_fleet_keeps_replaced_and_left_apart() {
     }
 }
 
+/// Two raw hosts found the same thing in one file, and the section that
+/// holds it on one of them keeps the path without its `/`. The fleet lists
+/// it once, whichever host comes first.
+#[test]
+fn one_file_spelled_two_ways_is_listed_once_in_a_fleet() {
+    use inspectah_core::types::nonrpm::NonRpmSoftwareSection;
+    use inspectah_core::types::redaction::RedactionState;
+    use inspectah_pipeline::redaction::in_place::secrets_in_place;
+    const TEXT: &str = "password = fleet-0-raw\n";
+    for [config_host, env_host] in [["web-1", "web-2"], ["web-2", "web-1"]] {
+        let as_config = Host::new(config_host).config("/etc/appsvc/.env", TEXT);
+        let mut as_env = Host::new(env_host);
+        as_env.0.non_rpm_software = Some(NonRpmSoftwareSection {
+            env_files: vec![ConfigFileEntry {
+                path: "etc/appsvc/.env".into(),
+                content: TEXT.into(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        });
+        let hosts = [as_config, as_env].map(|Host(mut raw)| {
+            raw.sensitive_snapshot = true;
+            raw.redaction_state = Some(RedactionState::Raw);
+            raw.secrets_in_place = secrets_in_place(&raw);
+            Host(raw)
+        });
+        let snap = fleet(hosts.into());
+        let rows: Vec<_> = snap
+            .secrets_in_place
+            .iter()
+            .map(|row| (row.path.as_str(), row.line, row.pattern.as_str()))
+            .collect();
+        assert_eq!(rows, [("/etc/appsvc/.env", Some(1), "password")]);
+    }
+}
+
 /// `appsvc` at 1001 on web-1 and web-2 and at 2001 on db-3, owning a
 /// carried config file and its data directory under /var.
 fn account_fleet() -> InspectionSnapshot {

@@ -132,10 +132,7 @@ impl InPlaceCounts {
             .secrets_in_place
             .iter()
             .partition(|row| matches!(row.basis, InPlaceBasis::NotChecked { .. }));
-        let files: BTreeSet<&str> = possible
-            .iter()
-            .map(|row| row.path.trim_start_matches('/'))
-            .collect();
+        let files: BTreeSet<&str> = possible.iter().map(|row| row.path.as_str()).collect();
         snap.is_unredacted().then(|| Self {
             possible: possible.len(),
             files: files.len(),
@@ -465,7 +462,7 @@ mod tests {
             (
                 vec![
                     matched("/etc/a", 1),
-                    matched("etc/a", 2),
+                    matched("/etc/a", 2),
                     matched("/etc/b", 1),
                     unchecked(),
                 ],

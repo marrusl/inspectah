@@ -1601,7 +1601,7 @@ mod tests {
             ),
             ("SENTINEL-SYSCTL-RUNTIME", "/proc/sys", None),
             ("SENTINEL-URL-SYSCTL-RUNTIME", "/proc/sys", None),
-            ("SENTINEL-URL-PROXYTOKEN", "etc/environment", None),
+            ("SENTINEL-URL-PROXYTOKEN", "/etc/environment", None),
             (
                 "SENTINEL-FIREWALL",
                 "/etc/firewalld/zones/corp.xml",
@@ -1630,10 +1630,10 @@ mod tests {
                 "/etc/containers/systemd/app.container",
                 Some(4),
             ),
-            ("SENTINEL-COMPOSE", "opt/myapp/docker-compose.yml", Some(4)),
+            ("SENTINEL-COMPOSE", "/opt/myapp/docker-compose.yml", Some(4)),
             (
                 "SENTINEL-URL-COMPOSE",
-                "opt/myapp/docker-compose.yml",
+                "/opt/myapp/docker-compose.yml",
                 Some(5),
             ),
             ("SENTINEL-URL-FLATPAK", "flatpak-remote:corp", None),
@@ -1666,19 +1666,19 @@ mod tests {
                 "/etc/systemd/system/report.timer",
                 None,
             ),
-            ("SENTINEL-ENVFILE", "opt/webapp/.env", Some(1)),
-            ("SENTINEL-URL-ENVFILE", "opt/webapp/.env", Some(2)),
-            ("SENTINEL-MANIFEST", "opt/webapp/package-lock.json", None),
-            ("SENTINEL-URL-JSONDEP", "opt/webapp/package.json", Some(1)),
+            ("SENTINEL-ENVFILE", "/opt/webapp/.env", Some(1)),
+            ("SENTINEL-URL-ENVFILE", "/opt/webapp/.env", Some(2)),
+            ("SENTINEL-MANIFEST", "/opt/webapp/package-lock.json", None),
+            ("SENTINEL-URL-JSONDEP", "/opt/webapp/package.json", Some(1)),
             (
                 "SENTINEL-URL-REQUIREMENT",
-                "opt/webapp/requirements.txt",
+                "/opt/webapp/requirements.txt",
                 Some(1),
             ),
-            ("SENTINEL-GITREMOTE", "opt/webapp", None),
-            ("SENTINEL-URL-PKGVERSION", "opt/webapp", None),
-            ("SENTINEL-NRSCONTENT", "opt/webapp", Some(1)),
-            ("SENTINEL-URL-NRSCONTENT", "opt/webapp", Some(2)),
+            ("SENTINEL-GITREMOTE", "/opt/webapp", None),
+            ("SENTINEL-URL-PKGVERSION", "/opt/webapp", None),
+            ("SENTINEL-NRSCONTENT", "/opt/webapp", Some(1)),
+            ("SENTINEL-URL-NRSCONTENT", "/opt/webapp", Some(2)),
             (
                 "SENTINEL-URL-SUDOERS",
                 "sudo rules: /etc/sudoers and /etc/sudoers.d",
@@ -1719,21 +1719,25 @@ mod tests {
             serde_json::to_string(&before).unwrap()
         );
 
-        // The same places as the redacted scan, a resolved hint aside.
+        // The same places as the redacted scan, a resolved hint aside. A row
+        // stands for one kind of finding at one line, or in the file where the
+        // line is not known, so what redaction finds twice there is one row.
+        // The rows are compared as a list, which one row too many fails too.
         let mut redacted = before.clone();
         crate::redaction::engine::redact(&mut redacted, &Default::default());
         let reported: std::collections::BTreeSet<_> = redacted
             .redactions
             .iter()
             .filter(|f| f.kind != RedactionKind::Flagged || f.confidence != Some(Confidence::High))
-            .map(|f| (f.path.as_str(), f.line, f.pattern.as_str()))
+            .map(|f| (secrets::group_key(&f.path), f.line, f.pattern.clone()))
             .collect();
-        let listed: std::collections::BTreeSet<_> = raw
+        let mut listed: Vec<_> = raw
             .secrets_in_place
             .iter()
-            .map(|r| (r.path.as_str(), r.line, r.pattern.as_str()))
+            .map(|r| (r.path.clone(), r.line, r.pattern.clone()))
             .collect();
-        assert_eq!(listed, reported);
+        listed.sort();
+        assert_eq!(listed, Vec::from_iter(reported));
 
         let export = |snap: &InspectionSnapshot| {
             let dir = TempDir::new().unwrap();
