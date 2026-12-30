@@ -664,6 +664,10 @@ Compose files get two passes. The compose scrubber rewrites credentials by its o
   The vendor credentials in the table, from GitHub token to Bearer token,
   are the exception: they are redacted in comments too, because commenting
   a token out does not revoke it.
+- **Names of files and directories**: redaction reads what a file holds, not
+  what it is called. Known limit: a secret in a name, such as a directory
+  `/opt/app/password=hunter2/`, is not replaced. It stays in the exported
+  path, the snapshot, the Containerfile and the audit reports.
 - **Private keys with no `-----END` line**: in a configuration file, what
   follows the `-----BEGIN` line is redacted only when it holds 24 or more
   base64 characters in a row, which tells a key from text about keys. Known
