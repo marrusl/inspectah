@@ -2157,24 +2157,22 @@ impl Origin {
     }
 }
 
-/// The first line `is_line` accepts in the configuration files whose path,
-/// with its leading `/`, `is_file` accepts. Ask before the config pass
+/// The lines `is_line` accepts in the configuration files whose path, with
+/// its leading `/`, `is_file` accepts, in order. Ask before the config pass
 /// changes their text.
-fn config_line(
+fn config_lines(
     snapshot: &InspectionSnapshot,
     is_file: impl Fn(&str) -> bool,
     is_line: impl Fn(&str) -> bool,
-) -> Option<Origin> {
-    let files = &snapshot.config.as_ref()?.files;
+) -> impl Iterator<Item = Origin> {
+    let files = snapshot.config.iter().flat_map(|config| &config.files);
     files
-        .iter()
-        .filter(|file| is_file(&format!("/{}", file.path.trim_start_matches('/'))))
-        .find_map(|file| {
-            let line = file.content.lines().position(&is_line)? + 1;
-            Some(Origin {
-                path: file.path.clone(),
-                line: Some(line),
-            })
+        .filter(move |file| is_file(&format!("/{}", file.path.trim_start_matches('/'))))
+        .flat_map(|file| file.content.lines().zip(1..).map(move |line| (file, line)))
+        .filter(move |(_, (text, _))| is_line(text))
+        .map(|(file, (_, number))| Origin {
+            path: file.path.clone(),
+            line: Some(number),
         })
 }
 
@@ -2183,15 +2181,21 @@ fn config_line(
 const SUDO_RULES: &str = "sudo rules: /etc/sudoers and /etc/sudoers.d";
 
 /// Where each of the users section's sudo rules is from, in their order.
-/// A rule is one line of its file, trimmed.
+/// A rule is one line of its file, trimmed. Two files can hold the same
+/// rule and only one be a configuration file here, so a line answers for
+/// one rule: a repeat with no line of its own is reported under the label
+/// and not lost as already recorded.
 fn sudo_rule_origins(snapshot: &InspectionSnapshot) -> Vec<Origin> {
     let rules = snapshot.users_groups.iter().flat_map(|u| &u.sudoers_rules);
+    let mut taken = HashSet::new();
     rules
         .map(|rule| {
-            config_line(snapshot, is_sudoers_file, |line| line.trim() == rule).unwrap_or(Origin {
-                path: SUDO_RULES.into(),
-                line: None,
-            })
+            config_lines(snapshot, is_sudoers_file, |line| line.trim() == rule)
+                .find(|at| taken.insert((at.path.clone(), at.line)))
+                .unwrap_or(Origin {
+                    path: SUDO_RULES.into(),
+                    line: None,
+                })
         })
         .collect()
 }
@@ -2213,9 +2217,9 @@ fn unit_setting_origin(
     value: &str,
 ) -> Option<Origin> {
     let path = format!("/{}", path.trim_start_matches('/'));
-    config_line(
+    config_lines(
         snapshot,
-        |file| file == path,
+        move |file| file == path,
         |line| {
             line.trim()
                 .strip_prefix(key)
@@ -2223,6 +2227,7 @@ fn unit_setting_origin(
                 .is_some_and(|read| read.trim() == value)
         },
     )
+    .next()
 }
 
 /// Where a timer's description and command are from. The command is from a

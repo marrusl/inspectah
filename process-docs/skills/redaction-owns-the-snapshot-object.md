@@ -456,8 +456,10 @@ of nothing, and `secrets-review.md` sent people to it. So each pass takes a
 which gets no line. A scrubber that drops a line break makes the rest an
 extract too (`Source::rewritten`). Name the file the value is in: a
 timer's `ExecStart=` is in the service, and a sudo rule can be in any file
-of `/etc/sudoers.d`. `config_line` finds such a line in the configuration
-section, before the config pass changes the text. When nothing says which
+of `/etc/sudoers.d`. `config_lines` finds such a line in the configuration
+section, before the config pass changes the text. A line answers for one
+rule: with the same rule in two files and one of them captured, the other
+must still have its finding. When nothing says which
 file it was, use a label that says where to look, never the likeliest
 file.
 

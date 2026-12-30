@@ -109,6 +109,32 @@ fn a_sudo_rule_finding_names_the_file_the_rule_is_in() {
     assert!(!review.contains("| 1 |"), "{review}");
 }
 
+/// Two files with the same rule are two places to look, also when only
+/// one of them is a configuration file here: each line answers for one
+/// rule, and a rule with no line left goes under the label.
+#[test]
+fn a_rule_repeated_in_another_file_keeps_its_own_finding() {
+    const A: &str = "/etc/sudoers.d/a";
+    const B: &str = "/etc/sudoers.d/b";
+    let rule = format!("b5 ALL=(root) /usr/bin/sync --password {SECRET}");
+    let held = |path| (path, format!("{rule}\n"));
+    let twice = format!("{rule}\n# again\n{rule}\n");
+    let cases = [
+        (vec![held(A)], vec![at(A, 1), at(SUDO_RULES, None)]),
+        (vec![held(A), held(B)], vec![at(A, 1), at(B, 1)]),
+        (vec![(A, twice)], vec![at(A, 1), at(A, 3)]),
+        (vec![], vec![at(SUDO_RULES, None), at(SUDO_RULES, None)]),
+    ];
+    for (files, want) in cases {
+        let mut snapshot = with_files(&files);
+        snapshot.users_groups = Some(UserGroupSection {
+            sudoers_rules: vec![rule.clone(), rule.clone()],
+            ..Default::default()
+        });
+        assert_eq!(locations(&mut snapshot), want);
+    }
+}
+
 /// A timer's command is in a service file and its description in the timer
 /// file: each finding names that file, with the line when the
 /// configuration section holds it.
