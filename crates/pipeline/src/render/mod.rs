@@ -817,6 +817,7 @@ mod tests {
                 preflight: _,             // checks and their results
                 warnings: _,              // diagnostics, named from the raw value at collection
                 redactions: _,            // findings: path, pattern and placeholder
+                secrets_in_place: _,      // what a raw scan left: path, pattern and reason
                 redaction_hints: _,       // collector hints: path and reason
                 redaction_state: _,       // classification
                 completeness: _,          // section states and degraded reasons

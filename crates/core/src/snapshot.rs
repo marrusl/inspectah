@@ -8,7 +8,7 @@ use crate::types::nonrpm::{NonRpmSoftwareSection, UnmanagedFileSection};
 use crate::types::os::{OsRelease, SystemType};
 use crate::types::ownership::OwnershipSection;
 use crate::types::preflight::PreflightResult;
-use crate::types::redaction::{RedactionFinding, RedactionHint, RedactionState};
+use crate::types::redaction::{RedactionFinding, RedactionHint, RedactionState, SecretInPlace};
 use crate::types::rpm::RpmSection;
 use crate::types::scheduled::ScheduledTaskSection;
 use crate::types::selinux::SelinuxSection;
@@ -68,6 +68,10 @@ pub struct InspectionSnapshot {
     pub warnings: Vec<Warning>,
     #[serde(default)]
     pub redactions: Vec<RedactionFinding>,
+    /// What a `--no-redaction` scan found and left as it was, or such a
+    /// host of this fleet: `redactions` holds none of these.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub secrets_in_place: Vec<SecretInPlace>,
     /// Inspector-emitted hints about content that may need redaction.
     /// Consumed by the redaction engine to supplement pattern-based scanning.
     #[serde(default)]
@@ -139,6 +143,7 @@ impl InspectionSnapshot {
             preflight: PreflightResult::default(),
             warnings: Vec::new(),
             redactions: Vec::new(),
+            secrets_in_place: Vec::new(),
             redaction_hints: Vec::new(),
             redaction_state: None,
             completeness: Completeness::default(),

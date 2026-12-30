@@ -18,7 +18,7 @@ use crate::types::nonrpm::{NonRpmSoftwareSection, UnmanagedFileSection};
 use crate::types::os::{OsRelease, SystemType};
 use crate::types::ownership::OwnershipSection;
 use crate::types::preflight::PreflightResult;
-use crate::types::redaction::{RedactionFinding, RedactionHint, RedactionState};
+use crate::types::redaction::{RedactionFinding, RedactionHint, RedactionState, SecretInPlace};
 use crate::types::rpm::RpmSection;
 use crate::types::scheduled::ScheduledTaskSection;
 use crate::types::selinux::SelinuxSection;
@@ -65,6 +65,7 @@ pub struct MergedRows {
     pub preflight: PreflightResult,
     pub warnings: Vec<Warning>,
     pub redactions: Vec<RedactionFinding>,
+    pub secrets_in_place: Vec<SecretInPlace>,
     pub redaction_hints: Vec<RedactionHint>,
     pub redaction_state: Option<RedactionState>,
     pub completeness: Completeness,
@@ -106,6 +107,7 @@ impl MergedRows {
             preflight,
             warnings,
             redactions,
+            secrets_in_place,
             redaction_hints,
             redaction_state,
             completeness,
@@ -141,6 +143,7 @@ impl MergedRows {
             preflight,
             warnings,
             redactions,
+            secrets_in_place,
             redaction_hints,
             redaction_state,
             completeness,

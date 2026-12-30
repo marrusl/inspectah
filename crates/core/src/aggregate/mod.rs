@@ -322,6 +322,14 @@ pub fn merge_snapshots_with(
     }
     merged.redactions = merged_redactions;
 
+    // secrets_in_place: union all, equal rows once. Which host a row is
+    // from is not kept, as for redactions.
+    for row in sorted_snapshots.iter().flat_map(|s| &s.secrets_in_place) {
+        if !merged.secrets_in_place.contains(row) {
+            merged.secrets_in_place.push(row.clone());
+        }
+    }
+
     // redaction_hints: union all, dedup by PartialEq
     let mut merged_hints: Vec<crate::types::redaction::RedactionHint> = Vec::new();
     for snap in &sorted_snapshots {
@@ -1419,6 +1427,63 @@ mod tests {
             messages[0].contains("(host-a)") && messages[0].ends_with("not carried: myapp, other"),
             "{messages:?}"
         );
+    }
+
+    /// What raw hosts left in place merges beside what the others
+    /// redacted, a row two hosts share once, and neither list takes a row
+    /// of the other.
+    #[test]
+    fn a_fleet_keeps_what_was_left_in_place_apart_from_what_was_redacted() {
+        use crate::types::nonrpm::UncheckedPayload;
+        use crate::types::redaction::{
+            Confidence, DetectionMethod, InPlaceBasis, RedactionFinding, RedactionKind,
+            SecretInPlace,
+        };
+
+        let row = |line, basis| SecretInPlace {
+            path: "/etc/app.conf".into(),
+            line,
+            pattern: "password".into(),
+            basis,
+            detection_method: DetectionMethod::Pattern,
+            confidence: Some(Confidence::High),
+        };
+        let shared = row(Some(3), InPlaceBasis::Matched);
+        let moved = row(Some(4), InPlaceBasis::Matched);
+        let unchecked = row(
+            None,
+            InPlaceBasis::NotChecked {
+                why: UncheckedPayload::TooLarge,
+            },
+        );
+        let mut raw_a = valid_snap("host-a");
+        raw_a.redaction_state = Some(RedactionState::Raw);
+        raw_a.secrets_in_place = vec![shared.clone(), unchecked.clone()];
+        let mut raw_b = valid_snap("host-b");
+        raw_b.redaction_state = Some(RedactionState::Raw);
+        raw_b.secrets_in_place = vec![shared.clone(), moved.clone()];
+        let mut redacted = valid_snap("host-c");
+        redacted.redactions = vec![RedactionFinding {
+            path: "/etc/app.conf".into(),
+            source: "pattern".into(),
+            kind: RedactionKind::Inline,
+            pattern: "password".into(),
+            remediation: String::new(),
+            line: Some(3),
+            replacement: None,
+            detection_method: DetectionMethod::Pattern,
+            confidence: Some(Confidence::High),
+            finding_kind: None,
+        }];
+        let findings = redacted.redactions.clone();
+
+        let (merged, _) =
+            crate::own_base::merge_snapshots(vec![raw_a, raw_b, redacted], None, None)
+                .expect("merge should succeed");
+        let merged = merged.rows();
+        assert_eq!(merged.secrets_in_place, [shared, unchecked, moved]);
+        assert_eq!(merged.redactions, findings);
+        assert!(merged.redaction_skipped);
     }
 
     #[test]

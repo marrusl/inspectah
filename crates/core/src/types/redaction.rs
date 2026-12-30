@@ -1,5 +1,7 @@
 use serde::{Deserialize, Serialize};
 
+use crate::types::nonrpm::UncheckedPayload;
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SecretKind {
@@ -142,6 +144,41 @@ pub struct RedactionFinding {
     pub finding_kind: Option<FindingKind>,
 }
 
+/// A possible secret that a scan run with `--no-redaction` left in place:
+/// what redaction would have found, with nothing replaced.
+///
+/// It is not a [`RedactionFinding`], so no reader of `redactions` takes the
+/// value for replaced, and it has no field for the value or for a
+/// replacement.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SecretInPlace {
+    /// The file, or a label for text from no file. A credential in the
+    /// path itself is masked.
+    pub path: String,
+    /// The line of that file as scanned, when known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub line: Option<i32>,
+    pub pattern: String,
+    pub basis: InPlaceBasis,
+    pub detection_method: DetectionMethod,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub confidence: Option<Confidence>,
+}
+
+/// Why a [`SecretInPlace`] is listed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum InPlaceBasis {
+    /// Redaction would have replaced, removed or left this out.
+    Matched,
+    /// Someone has to look; `reason` repeats no text of the file.
+    Suspected { reason: String },
+    /// The export ships this file and nothing read it for secrets.
+    NotChecked { why: UncheckedPayload },
+    /// The check of this path ended early, so it can hold more.
+    CheckStopped,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -183,6 +220,38 @@ mod tests {
         assert_eq!(finding.path, "/etc/shadow");
         assert_eq!(finding.kind, RedactionKind::Excluded);
         assert_eq!(finding.detection_method, DetectionMethod::Pattern);
+    }
+
+    /// Each basis survives the snapshot's JSON, whose keys are the wire
+    /// names a script reads.
+    #[test]
+    fn a_secret_in_place_round_trips() {
+        for (basis, json) in [
+            (InPlaceBasis::Matched, r#"{"kind":"matched"}"#),
+            (
+                InPlaceBasis::Suspected { reason: "r".into() },
+                r#"{"kind":"suspected","reason":"r"}"#,
+            ),
+            (
+                InPlaceBasis::NotChecked {
+                    why: UncheckedPayload::NotUtf8,
+                },
+                r#"{"kind":"not_checked","why":"not_utf8"}"#,
+            ),
+            (InPlaceBasis::CheckStopped, r#"{"kind":"check_stopped"}"#),
+        ] {
+            let row = SecretInPlace {
+                path: "/etc/a".into(),
+                line: Some(2),
+                pattern: "password".into(),
+                basis,
+                detection_method: DetectionMethod::Pattern,
+                confidence: Some(Confidence::High),
+            };
+            let text = serde_json::to_string(&row).unwrap();
+            assert!(text.contains(json), "{text}");
+            assert_eq!(serde_json::from_str::<SecretInPlace>(&text).unwrap(), row);
+        }
     }
 
     #[test]
