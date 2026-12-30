@@ -811,8 +811,10 @@ Compose files get two passes. The compose scrubber rewrites credentials by its o
   `pass2=` are redacted, and so is what follows `credentials=` when it is not
   an absolute path. This applies to `/etc/fstab` and a copy of it such as
   `fstab.rpmsave`, the mount table, and `.mount` units with their drop-ins.
-  The path of a credentials file stays, and `secrets-review.md` lists it for
-  you to check. Known limits:
+  The path of a credentials file stays. `secrets-review.md` lists it for you
+  to check when `/etc/fstab` or the mount table names it. Known limits:
+  - A credentials file that only a `.mount` unit, a drop-in or a copy of
+    `/etc/fstab` names is not listed.
   - A credential written after `cred=`, the short form of `credentials=`,
     is not redacted.
   - A password in the user name (`user=name%password`), which current
