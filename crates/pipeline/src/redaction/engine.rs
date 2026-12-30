@@ -787,9 +787,10 @@ pub(crate) fn note_searched_bytes(bytes: usize) {
 ///   would lose the merge and change neither the span nor the token.
 /// - **A covered line is not searched again.** No keyed pattern's secret
 ///   crosses a line break, and a match that does (a flag and its value in a
-///   YAML block list) opens its line with a flag, which no value is. So
-///   once that range reaches the break ending the line, nothing found later
-///   on the line can add to it, and the search moves to the break.
+///   YAML block list, or an entry's `name:` and `value:`) opens its line
+///   with the flag or the name, which no value is. So once that range
+///   reaches the break ending the line, nothing found later on the line can
+///   add to it, and the search moves to the break.
 ///
 /// Those leave a value that stops before the end of the line, as in
 /// `password=password=...x tail`, where the keys inside it still each read
@@ -5040,13 +5041,23 @@ baseurl = https://cdn.redhat.com
     /// A YAML block list under the collector's size limit costs a pattern
     /// no more passes than [`test_dense_repeated_keys_redact_in_bounded_time`]
     /// allows one: a run of flags with one value at its end, and one value
-    /// of many words.
+    /// of many words. So does a list of `name:` and `value:` entries.
     #[test]
     fn a_long_block_list_is_read_in_bounded_work() {
         const PASSES_PER_PATTERN: usize = 6;
         let flags = "- --password\n".repeat(20_000);
         let words = "zq ".repeat(80_000);
+        let names = "- name: PASSWORD\n".repeat(15_000);
+        let entries = "- name: LOG\n  value: x\n".repeat(10_000);
         for (input, want) in [
+            (
+                format!("{names}  value: zq\n"),
+                format!("{names}  value: REDACTED_PASSWORD_1\n"),
+            ),
+            (
+                format!("{entries}- name: PASSWORD\n  value: {words}zq\n"),
+                format!("{entries}- name: PASSWORD\n  value: REDACTED_PASSWORD_1\n"),
+            ),
             (
                 format!("{flags}- zq\n"),
                 format!("{flags}- REDACTED_PASSWORD_1\n"),

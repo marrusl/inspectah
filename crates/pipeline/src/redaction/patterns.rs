@@ -7,7 +7,7 @@ use inspectah_core::types::account_name::AccountName;
 use inspectah_core::types::redaction::{
     Confidence, DetectionMethod, FindingKind, RedactionFinding, RedactionKind,
 };
-use regex::{Captures, Regex};
+use regex::{Captures, Match, Regex};
 use std::ops::Range;
 use std::sync::LazyLock;
 
@@ -755,13 +755,11 @@ pub(crate) static PATTERNS: LazyLock<Vec<SecretPattern>> = LazyLock::new(|| {
         )),
         // The two as neighbors in a YAML block list, the flag on one line and
         // the argument on the next, double-quoted, single-quoted or plain.
-        // YAML ends a plain one at ` #` or the end of its line, and starts
-        // none with a `*`, an alias, or with a `|` or `>`, whose text is on
-        // the lines after. None here starts with a `-`: that is the next
-        // flag, and the search must find it as the flag of its own pair.
-        block_list_flag(r#""(?P<secret>(?:[^"\\\r\n\-]|\\[^\r\n])(?:[^"\\\r\n]|\\[^\r\n])*)"#),
-        block_list_flag(r"'(?P<secret>(?:[^'\r\n\-]|'')(?:[^'\r\n]|'')*)"),
-        block_list_flag(r#"(?P<secret>[^\s"'*|>#\-]\S*(?:[ \t]+[^\s#]\S*)*)"#),
+        // None starts with a `-`: that is the next flag, and the search must
+        // find it as the flag of its own pair.
+        block_list_flag(&yaml_scalar("\"", r"\-")),
+        block_list_flag(&yaml_scalar("'", r"\-")),
+        block_list_flag(&yaml_scalar("", r"\-")),
         // GitLab tokens. Prefixes from GitLab's token prefix table
         // (docs.gitlab.com/security/tokens), every row but the session
         // cookie. The page gives no length. A classic body is 20
@@ -937,6 +935,11 @@ pub(crate) static PATTERNS: LazyLock<Vec<SecretPattern>> = LazyLock::new(|| {
         // loses that quote to the generic pattern.
         quoted_assignment("\"", r#"[^"\\\r\n]|\\[^\r\n]?"#),
         quoted_assignment("'", r"[^'\\\r\n]|\\[^\r\n]?|''"),
+        // A YAML list entry that has its key and its value under `name:` and
+        // `value:`, as in a container's environment.
+        name_value_entry(&yaml_scalar("\"", "")),
+        name_value_entry(&yaml_scalar("'", "")),
+        name_value_entry(&yaml_scalar("", "")),
     ]
 });
 
@@ -1098,6 +1101,22 @@ fn flag_in_list(quote: &str, character: &str) -> String {
     )
 }
 
+/// A YAML scalar in `quote`, or a plain one when that is empty, that starts
+/// with none of the characters in `barred`. The quotes are not in the
+/// secret, and one that goes on to the next line is taken to the end of its
+/// first. YAML ends a plain one at ` #` or the end of its line, and starts
+/// none with a `*`, an alias, or with a `|` or `>`, whose text is on the
+/// lines after.
+fn yaml_scalar(quote: &str, barred: &str) -> String {
+    match quote {
+        "\"" => format!(
+            r#""(?P<{SECRET_GROUP}>(?:[^"\\\r\n{barred}]|\\[^\r\n])(?:[^"\\\r\n]|\\[^\r\n])*)"#
+        ),
+        "'" => format!(r"'(?P<{SECRET_GROUP}>(?:[^'\r\n{barred}]|'')(?:[^'\r\n]|'')*)"),
+        _ => format!(r#"(?P<{SECRET_GROUP}>[^\s"'*|>#{barred}]\S*(?:[ \t]+[^\s#]\S*)*)"#),
+    }
+}
+
 /// Names of the capture groups holding the indentation of a flag's item in
 /// a YAML block list and of the item after it.
 const FLAG_INDENT_GROUP: &str = "flag_indent";
@@ -1129,6 +1148,40 @@ fn is_next_item_value(content: &str, caps: &Captures<'_>) -> bool {
         && !text(SECRET_GROUP)
             .is_some_and(|value| value.starts_with("$(") || value.starts_with("${"))
         && is_flag_value(content, caps)
+}
+
+/// Names of the capture groups holding what is before `name:` and `value:`
+/// in a YAML list entry, and the text of its `name:`.
+const ENTRY_OPENING_GROUP: &str = "entry_opening";
+const ENTRY_INDENT_GROUP: &str = "entry_indent";
+const ENTRY_NAME_GROUP: &str = "entry_name";
+
+/// A pattern for a list entry whose `name:` is a credential key and whose
+/// next line is its `value:`, written as `value`.
+///
+/// Known limits: `value:` before `name:`, another line between them, an
+/// entry on one line (`{name: X, value: y}`) and a block scalar stay.
+fn name_value_entry(value: &str) -> SecretPattern {
+    let key = concat!(
+        r"(?:[a-z0-9_.\-]*",
+        credential_key!(),
+        r"|(?:[a-z0-9_.\-]*[_.\-])?psk)"
+    );
+    let form = format!(
+        r#"(?im)^(?P<{ENTRY_OPENING_GROUP}>[ \t]*-[ \t]+)name:[ \t]+["']?(?P<{ENTRY_NAME_GROUP}>{key})["']?(?:[ \t]+#[^\r\n]*)?[ \t]*\r?\n(?P<{ENTRY_INDENT_GROUP}>[ \t]*)value:[ \t]+{value}"#
+    );
+    SecretPattern {
+        regex: Regex::new(&form).expect("a name and value pattern compiles"),
+        accept: Some(|content, caps| {
+            let column = |group: &str| caps.name(group).map(|before| before.len());
+            // `''` is an empty value.
+            let is_empty = |value: Match<'_>| value.as_str().trim_matches('\'').is_empty();
+            column(ENTRY_OPENING_GROUP) == column(ENTRY_INDENT_GROUP)
+                && !caps.name(SECRET_GROUP).is_some_and(is_empty)
+                && is_no_other_value(content, caps)
+        }),
+        ..credential_directive("", "")
+    }
 }
 
 /// Whether the argument after a credential flag is a value written in
@@ -1439,7 +1492,9 @@ fn is_no_other_value(content: &str, caps: &Captures<'_>) -> bool {
     let name = before
         .trim_end_matches(|c: char| c.is_ascii_alphanumeric() || c == '_')
         .len();
-    let name = &before[name..];
+    let name = caps
+        .name(ENTRY_NAME_GROUP)
+        .map_or(&before[name..], |entry| entry.as_str());
     let (challenge, prompt) = OPENSSL_CHALLENGE;
     let is_prompt = name == challenge
         && content[value.start()..]

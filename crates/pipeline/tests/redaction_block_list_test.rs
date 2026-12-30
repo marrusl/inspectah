@@ -74,6 +74,15 @@ fn a_flag_s_value_in_the_next_item_is_redacted() {
         // YAML's quotes are not the shell's, but a bare `$` in single ones
         // stays a character, as in a list on one line.
         ("- --password\n- '$CEDAR9'\n", "- --password\n- '@'\n"),
+        // A quoted value that goes on to the next line loses its first.
+        (
+            "- --password\n- \"CEDAR9 MAPLE9\n  x\"\n",
+            "- --password\n- \"@\n  x\"\n",
+        ),
+        (
+            "- --password\n- 'CEDAR9 MAPLE9\n  x'\n",
+            "- --password\n- '@\n  x'\n",
+        ),
         // Characters that a plain value can start with.
         ("- --password\n- {CEDAR9!}\n", "- --password\n- @\n"),
         ("- --password\n- !CEDAR9\n", "- --password\n- @\n"),

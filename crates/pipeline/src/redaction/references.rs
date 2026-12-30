@@ -36,11 +36,13 @@ pub(crate) fn credential_part(
     value: Range<usize>,
 ) -> Option<Range<usize>> {
     let (before, rest) = content.split_at(value.start);
-    let quoted = rest.starts_with('"');
+    // A pattern can leave the opening quote out of the value.
+    let unquoted = before.strip_suffix('"').unwrap_or(before);
+    let quoted = rest.starts_with('"') || unquoted.len() < before.len();
     let start = match open_variable(before) {
         Some(start) => start,
-        None if before.trim_end_matches([' ', '\t']).ends_with(['=', ':']) => {
-            value.start + usize::from(quoted)
+        None if unquoted.trim_end_matches([' ', '\t']).ends_with(['=', ':']) => {
+            value.start + usize::from(rest.starts_with('"'))
         }
         None => return Some(value),
     };

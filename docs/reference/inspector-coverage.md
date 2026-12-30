@@ -719,6 +719,13 @@ Compose files get two passes. The compose scrubber rewrites credentials by its o
   expansion stays in single quotes too when it has brackets, as in
   `'$(TOKEN)'`. Known limits: an argument after a blank or a comment line,
   and one written as a block scalar (`|`), are not redacted.
+- **A `name:` and `value:` entry**: in a YAML list, as in a container's
+  `env:`, the `value:` on the line after `- name: DB_PASSWORD` is redacted
+  as it is after `DB_PASSWORD:`. Its quotes and a comment after it stay, and
+  so does `valueFrom:`. Known limits: an entry with `value:` first or with
+  another line between the two, on one line (`{name: X, value: y}`), in JSON
+  or with a block scalar (`|`) is not redacted, nor is a quoted value past
+  its first line.
 - **Variables and commands as a value**: after a credential key and its `=`
   or `:`, `${NAME}`, `${NAME:-}` and `${NAME:?message}` stay when they are
   the whole value, inside its double quotes if it has them. So does a

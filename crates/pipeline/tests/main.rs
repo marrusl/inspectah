@@ -45,6 +45,7 @@ mod redaction_2b_surfaces_test;
 mod redaction_2c_surfaces_test;
 mod redaction_block_list_test;
 mod redaction_key_names_test;
+mod redaction_name_value_test;
 mod redaction_new_surfaces_test;
 mod redaction_references_test;
 mod redaction_vendor_tokens_test;
