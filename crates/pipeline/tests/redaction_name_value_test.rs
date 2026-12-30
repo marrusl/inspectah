@@ -274,3 +274,46 @@ fn a_command_of_one_word_is_still_replaced_under_a_key() {
     );
     assert!(failures.is_empty(), "{failures}");
 }
+
+/// Text joined to a command in a quoted value goes with it, and a quote
+/// that opened the value is closed after it: both stay in an entry, both go
+/// under a key. In a block list an expansion stays as it is.
+#[test]
+fn a_value_with_a_command_in_it_keeps_both_quotes_or_neither() {
+    let mut rows = Vec::new();
+    for value in [
+        "$(A)$(B)",
+        "$(USER):$(PW)",
+        "$(A) x",
+        "x$(A)",
+        "$(get a)$(get b)",
+        "$(A) $(B) # x",
+        "$(A)-`b`",
+        "`a b`x",
+    ] {
+        let is_expansion = value.starts_with(['$', '`']);
+        for quote in ["\"", "'"] {
+            let quoted = format!("{quote}{value}{quote}");
+            for end in ["\n", " # y\n", "\r\n", ""] {
+                let entry = format!("- name: DB_PASSWORD\n  value: {quoted}{end}");
+                let want = entry.replace(value, "@");
+                rows.push((entry, want));
+                for key in ["PASSWORD=", "DB_PASSWORD: "] {
+                    let want = format!("{key}@{end}");
+                    rows.push((format!("{key}{quoted}{end}"), want));
+                }
+                let item = format!("- --password\n- {quoted}{end}");
+                let stays = is_expansion && (quote == "\"" || value.starts_with("$("));
+                let want = if stays {
+                    item.clone()
+                } else {
+                    item.replace(value, "@")
+                };
+                rows.push((item, want));
+            }
+        }
+    }
+    let rows: Vec<_> = rows.iter().map(|(a, b)| (a.as_str(), b.as_str())).collect();
+    let failures = failures(YAML, &rows);
+    assert!(failures.is_empty(), "{failures}");
+}

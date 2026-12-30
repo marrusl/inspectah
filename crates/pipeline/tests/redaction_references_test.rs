@@ -159,6 +159,42 @@ fn any_other_command_is_replaced_whole() {
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
+/// Text joined to a command in one string goes with it, and so do both
+/// quotes, also where the command has quotes of its own.
+#[test]
+fn a_string_with_a_command_in_it_goes_with_both_quotes() {
+    let mut rows = Vec::new();
+    for value in [
+        "$(get a)CEDAR9",
+        "$(get a)$(get b)",
+        "$(get \"a b\") CEDAR9",
+        "$(get \"a b\")CEDAR9 x",
+        "$(get \"a b\") $(get \"c d\") CEDAR9",
+        "$(get \"a b\") \\\"CEDAR9\\\" (x) it's",
+        "`get a` CEDAR9",
+        "$(get a)(CEDAR9)",
+        "$(get \"a b\")(CEDAR9) \u{e9}",
+    ] {
+        for key in KEYS {
+            for (line, want) in [
+                ("KEY=\"@\"\n", "KEY=@\n"),
+                ("export KEY=\"@\" # x\n", "export KEY=@ # x\n"),
+                ("KEY=\"@\" agent \"x y\"\n", "KEY=@ agent \"x y\"\n"),
+            ] {
+                let input = line.replace("KEY", key).replace('@', value);
+                let name = if *key == "PSK" {
+                    "REDACTED_WIFIPSK_1"
+                } else {
+                    PW
+                };
+                rows.push((SCRIPT, input, want.replace("KEY", key).replace('@', name)));
+            }
+        }
+    }
+    let failures = failures(rows);
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
 /// The literals a command was given leave the snapshot, the review and
 /// every exported file.
 #[test]

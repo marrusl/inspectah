@@ -618,6 +618,10 @@ line of a script.
 
 - The command is read from the content, not from the match: the pattern may
   have ended the value at a space inside it.
+- Text joined to a command in one string goes with it. The placeholder then
+  takes both quotes or neither: a pattern that leaves the opening quote out
+  of its secret (`name_value_entry`) keeps the closing one, and one that has
+  it in its secret takes the string to its end, past quotes in the command.
 - `${PASSWORD:?not set}` reads as a key, a `:` and a value, so the braces
   around the key are checked too (`open_variable`).
 - After a command the search goes on past its end. A key inside it would

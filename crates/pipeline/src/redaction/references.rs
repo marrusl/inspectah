@@ -76,8 +76,20 @@ pub(crate) fn credential_part(
     if is_whole {
         return Some(start..end);
     }
+    // The rest of the word goes too, and of the string if the value has its
+    // opening quote.
     let word = after.find(char::is_whitespace).unwrap_or(after.len());
-    Some(value.start..value.end.max(end + word))
+    let string = if rest.starts_with('"') {
+        closing_len(&near[len..], 0, vec![b'"'])
+    } else {
+        None
+    };
+    let end = value.end.max(end + word.max(string.unwrap_or(0)));
+    // The quote that closes the value stays where the one that opens it does.
+    if unquoted.len() < before.len() && &content[value.end..end] == "\"" {
+        return Some(value);
+    }
+    Some(value.start..end)
 }
 
 /// Where the `${` is when `before` ends in `${NAME:`: in `${PASSWORD:?not
@@ -94,14 +106,15 @@ fn open_variable(before: &str) -> Option<usize> {
 /// to the `)` that pairs with it by the shell's quoting. `None` when it
 /// does not close on its line.
 fn command_len(text: &str) -> Option<usize> {
+    (text.starts_with('`') || text.starts_with("$(")).then(|| closing_len(text, 1, Vec::new()))?
+}
+
+/// The length of `text` to the end of the command that opens it, or of the
+/// string it is in, read from `at`. `open` is what closes each string and
+/// parenthesis open there.
+fn closing_len(text: &str, mut at: usize, mut open: Vec<u8>) -> Option<usize> {
     let bytes = text.as_bytes();
-    let in_backticks = text.starts_with('`');
-    if !in_backticks && !text.starts_with("$(") {
-        return None;
-    }
-    // What closes each string and parenthesis still open.
-    let mut open: Vec<u8> = Vec::new();
-    let mut at = 1;
+    let in_backticks = open.is_empty() && text.starts_with('`');
     loop {
         let byte = *bytes.get(at)?;
         let in_string = open.last() == Some(&b'"');
@@ -111,9 +124,14 @@ fn command_len(text: &str) -> Option<usize> {
             b'`' if in_backticks => return Some(at + 1),
             _ if in_backticks => {}
             b'\'' if !in_string => at += 1 + bytes[at + 1..].iter().position(|b| *b == b'\'')?,
-            b'"' if in_string => _ = open.pop(),
+            b'"' if in_string => {
+                open.pop();
+                if open.is_empty() {
+                    return Some(at + 1);
+                }
+            }
             b'"' => open.push(b'"'),
-            b'(' if !in_string || bytes[at - 1] == b'$' => open.push(b')'),
+            b'(' if !in_string || text[..at].ends_with('$') => open.push(b')'),
             b')' if !in_string => {
                 open.pop();
                 if open.is_empty() {
