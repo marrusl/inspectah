@@ -1181,8 +1181,16 @@ const ENTRY_OPENING_GROUP: &str = "entry_opening";
 const ENTRY_INDENT_GROUP: &str = "entry_indent";
 const ENTRY_NAME_GROUP: &str = "entry_name";
 
+/// A reference to one variable of a container, as Kubernetes writes it.
+static POD_VARIABLE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"^\$\([A-Za-z_][A-Za-z0-9_.\-]*\)$").expect("the pod variable pattern compiles")
+});
+
 /// A pattern for a list entry whose `name:` is a credential key and whose
 /// next line is its `value:`, written as `value`.
+///
+/// A value that is `$(NAME)` and nothing else stays: Kubernetes puts another
+/// variable of the container there.
 ///
 /// Known limits: `value:` before `name:`, another line between them, an
 /// entry on one line (`{name: X, value: y}`) and a block scalar stay.
@@ -1201,8 +1209,10 @@ fn name_value_entry(value: &str) -> SecretPattern {
             let column = |group: &str| caps.name(group).map(|before| before.len());
             // `''` is an empty value.
             let is_empty = |value: Match<'_>| value.as_str().trim_matches('\'').is_empty();
+            let is_variable = |value: Match<'_>| POD_VARIABLE.is_match(value.as_str());
             column(ENTRY_OPENING_GROUP) == column(ENTRY_INDENT_GROUP)
                 && !caps.name(SECRET_GROUP).is_some_and(is_empty)
+                && !caps.name(SECRET_GROUP).is_some_and(is_variable)
                 && is_no_other_value(content, caps)
         }),
         ..credential_directive("", "")

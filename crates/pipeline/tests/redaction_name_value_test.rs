@@ -168,6 +168,36 @@ fn a_value_goes_in_each_form() {
             "- name: DB_PASSWORD\n  value: \"$(get CEDAR9)\"\n",
             "- name: DB_PASSWORD\n  value: \"@\"\n",
         ),
+        // More or less than one variable reference.
+        (
+            "- name: DB_PASSWORD\n  value: $(getpw)CEDAR9\n",
+            "- name: DB_PASSWORD\n  value: @\n",
+        ),
+        (
+            "- name: DB_PASSWORD\n  value: CEDAR9$(OTHER)\n",
+            "- name: DB_PASSWORD\n  value: @\n",
+        ),
+        (
+            "- name: DB_PASSWORD\n  value: '$(OTHER) CEDAR9'\n",
+            "- name: DB_PASSWORD\n  value: '@'\n",
+        ),
+        (
+            "- name: DB_PASSWORD\n  value: $(A)$(B)\n",
+            "- name: DB_PASSWORD\n  value: @\n",
+        ),
+        // `$$(NAME)` is Kubernetes's escape: the text itself.
+        (
+            "- name: DB_PASSWORD\n  value: $$(CEDAR9)\n",
+            "- name: DB_PASSWORD\n  value: @\n",
+        ),
+        (
+            "- name: DB_PASSWORD\n  value: $(9CEDAR9)\n",
+            "- name: DB_PASSWORD\n  value: @\n",
+        ),
+        (
+            "- name: DB_PASSWORD\n  value: $()\n",
+            "- name: DB_PASSWORD\n  value: @\n",
+        ),
     ];
     // A name of each family.
     let keys = [
@@ -211,6 +241,10 @@ fn an_entry_with_no_credential_stays() {
         "- name: DB_PASSWORD\n  valueFrom:\n    secretKeyRef: {name: a, key: b}\n",
         "- name: DB_PASSWORD\n  value: ${DB_PASSWORD}\n",
         "- name: DB_PASSWORD\n  value: \"${DB_PW}\" # x\n",
+        // Another variable of the pod.
+        "- name: DB_PASSWORD\n  value: $(OTHER)\n",
+        "- name: DB_PASSWORD\n  value: \"$(OTHER)\" # x\n",
+        "- name: DB_PASSWORD\r\n  value: '$(_db.other-pw2)'\r\n",
         "- name: DB_PASSWORD\n  value: \"\"\n",
         "- name: DB_PASSWORD\n  value: ''\n",
         "- name: DB_PASSWORD\n  value:\n- name: X\n",
@@ -223,5 +257,20 @@ fn an_entry_with_no_credential_stays() {
     ]
     .map(|text| (text, text));
     let failures = failures(YAML, &rows);
+    assert!(failures.is_empty(), "{failures}");
+}
+
+/// Only an entry reads `$(NAME)` as Kubernetes does. Under a key of its own
+/// it is a command.
+#[test]
+fn a_command_of_one_word_is_still_replaced_under_a_key() {
+    let failures = failures(
+        "/etc/app/run.sh",
+        &[
+            ("PASSWORD=$(getpw)\n", "PASSWORD=@\n"),
+            ("export PASSWORD=\"$(getpw)\"\n", "export PASSWORD=\"@\"\n"),
+            ("DB_PASSWORD: $(getpw)\n", "DB_PASSWORD: @\n"),
+        ],
+    );
     assert!(failures.is_empty(), "{failures}");
 }
