@@ -219,6 +219,13 @@ marked. When a host was scanned with `--preserve`, the reports open with a
 banner naming the kinds of data kept, and the name does not change. An
 aggregate made from a marked aggregate is marked too.
 
+When some hosts were scanned with redaction and some without, the aggregate's
+`secrets-review.md` keeps the two apart: first what was replaced, then, under
+its own heading, the possible secrets left in place on the hosts where
+redaction did not run. The list has each file, line and kind once and does not
+name the host. The image carries one host's version of a file, so it may not
+hold every value listed for that file.
+
 An unmarked aggregate is no promise that it is clean: `--output-file` or a
 rename drops the suffix, `--json-only` output has no marker, and redaction
 can miss a secret. See

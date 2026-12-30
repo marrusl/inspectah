@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **A `--no-redaction` scan lists the secrets it leaves in place**: `secrets-review.md` gives the file, line and kind of each one its patterns find, and says how to move it out, so one raw scan can be refined, built and cleaned up later. The README, the audit reports and the scan's summary give the count. A secret in another form is not listed. Re-scan to get the list.
+
 ### Changed
 - **Breaking: cron jobs are no longer converted to systemd timers**: they stay in cron. A cron file under `/etc` is carried as a configuration file, as before. A personal crontab in `/var/spool/cron` is now carried in the image and copied there at boot. In refine, Scheduled Tasks has a switch for each one that can be carried, and the Containerfile says why another cannot. Snapshots move to schema 44; re-scan the host.
 - **Scheduled Tasks says what the image does with each task**: in refine, cron jobs, at jobs, local timers and packages' own tasks are in four groups. Each row says what happens to the task and links to what decides it. "Nothing runs it" marks a copied cron file that no cron in the image runs. Details shows a timer's description and command. Users created only at provisioning are named: cron skips their jobs until then.

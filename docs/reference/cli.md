@@ -53,7 +53,7 @@ Usage: inspectah scan [OPTIONS]
 | `-o, --output <OUTPUT>` | path | none | Output file path (tarball). With `--inspect-only`, the JSON file, or a directory (an existing one, or a path ending in `/`) to write `inspection-snapshot.json` into |
 | `--base-image <BASE_IMAGE>` | string | none | Target base image for cross-distro conversion (e.g., `registry.redhat.io/rhel9/rhel-bootc:9.6`). Without it, a RHEL host resolves to the `:latest` tag of its major release, such as `registry.redhat.io/rhel9/rhel-bootc:latest`, so the image follows each new minor release. Pass a minor tag to pin one; see [CI Integration](../how-to/ci-integration.md#pin-a-base-image-minor) |
 | `--preserve <ITEM>` | enum | none | Preserve sensitive data in the snapshot: `password-hashes`, `ssh-keys`, `subscription`, or `all`. Comma-separated, repeatable |
-| `--no-redaction` | bool | `false` | Skip the redaction phase; secrets remain unmasked in output (requires `--ack-sensitive`) |
+| `--no-redaction` | bool | `false` | Replace nothing: secrets remain unmasked in output, and `secrets-review.md` lists the ones known patterns find (requires `--ack-sensitive`) |
 | `--ack-sensitive` | bool | `false` | Acknowledge sensitive data in the snapshot (required with `--preserve` or `--no-redaction`). Alias: `--acknowledge-sensitive` |
 | `--progress <MODE>` | enum | `(auto)` | Progress display mode: `pretty` or `flat`. Auto-detected: TTY → `pretty`, non-TTY/CI → `flat`. Override with `INSPECTAH_PROGRESS` env var. |
 | `-v, --verbose` | bool | `false` | Show sub-step detail for all inspectors, including fast ones (works with both pretty and flat modes). Conflicts with `-q` |

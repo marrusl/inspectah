@@ -137,9 +137,19 @@ actual key material is omitted.
 sudo inspectah scan --no-redaction --ack-sensitive
 ```
 
-The `--no-redaction` flag skips the entire redaction pipeline, retaining
-all raw secrets in the snapshot. This is the most permissive mode and
-should be used with extreme caution.
+The `--no-redaction` flag replaces nothing: every value the scan collects
+stays in the snapshot and the exported files. This is the most permissive mode
+and should be used with extreme caution.
+
+The scan still looks for secrets, and `secrets-review.md` lists the possible
+ones it left in place, by file and line, without their values. The scan's
+summary gives the count. The list holds what known patterns match, so it is not
+complete. [Use real values first](review-and-refine.md#use-real-values-first)
+says how to work through it.
+
+Files that are a private key, a keytab or a key store, SSH host keys and the
+machine ID are left out of this scan as of every other. The hashes in
+`/etc/shadow` and users' SSH keys need `--preserve`.
 
 ### Acknowledge sensitive data
 

@@ -868,6 +868,15 @@ Compose files get two passes. The compose scrubber rewrites credentials by its o
   rule from any other file is listed under
   `sudo rules: /etc/sudoers and /etc/sudoers.d`: search both for the
   finding's key.
+- **Without redaction**: a `--no-redaction` scan runs the same pass over a
+  copy, keeps only the findings and ships every value. Its list differs from a
+  redacted scan's in a few ways. An unmanaged text file that is too large or
+  not UTF-8 is "not checked" and still ships, where redaction leaves it out. A
+  credential in a file's own path is masked in the list. The same kind of
+  finding with no known line is one row for each file, so two passwords in
+  `/etc/fstab` can show once. The note that `/etc/shadow` holds password
+  hashes appears only with `--preserve password-hashes`. A binary file is not
+  read for secrets by either scan and is not listed.
 
 ### Redaction state
 
@@ -878,6 +887,6 @@ After the pass, the snapshot carries one of these states:
 | `FullyRedacted` | Every match was handled, or there were none. It does not mean that no secret remains: one in a form the patterns do not know is not found. |
 | `PartiallyRedacted` | At least one finding is unresolved, with a count and the hints. |
 | `SensitiveRetained` | You kept sensitive data on purpose (`--preserve`). |
-| `Raw` | Redaction did not run (`--no-redaction`). |
+| `Raw` | Redaction did not run (`--no-redaction`). The snapshot lists what the same patterns find in `secrets_in_place`, and `secrets-review.md` shows it. |
 
 A finding is unresolved when its confidence is below High. An unresolved scrubber finding downgrades the snapshot to `PartiallyRedacted`. For example, when a language-package manifest line matches a credential-bearing key but the scrubber cannot locate the value, the line is reported as a low-confidence finding with its line number rather than passed as clean. Review those lines by hand before sharing the export.

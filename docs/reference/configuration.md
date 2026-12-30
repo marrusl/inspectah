@@ -42,7 +42,7 @@ for the full command reference.
 | `-y, --yes` | Assume yes to all interactive prompts (for CI and automation). Suppresses the size prompt that `--include-unmanaged` shows before bundling. |
 | `--base-image <IMAGE>` | Target base image for cross-distro conversion (e.g., `registry.redhat.io/rhel9/rhel-bootc:9.6`). |
 | `--preserve <ITEM>` | Preserve sensitive data (password-hashes, ssh-keys, subscription, all). Comma-separated, repeatable. |
-| `--no-redaction` | Skip redaction pipeline, retaining raw secrets (requires `--ack-sensitive`). |
+| `--no-redaction` | Replace nothing, retaining raw secrets, and list the ones known patterns find in `secrets-review.md` (requires `--ack-sensitive`). |
 | `--ack-sensitive` | Acknowledge sensitive data in the snapshot (required with `--preserve` or `--no-redaction`). Alias: `--acknowledge-sensitive`. |
 | `--progress <MODE>` | Override progress display: `pretty` or `flat`. |
 | `-v, --verbose` | Show sub-step detail for all inspectors. Conflicts with `--quiet`. |

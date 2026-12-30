@@ -740,6 +740,7 @@ The redaction state records how complete the scrubbing was:
 - **Sensitive retained**: You kept sensitive data on purpose with
   `--preserve`.
 - **Raw**: The scan ran with `--no-redaction`, so nothing was scrubbed.
+  `secrets-review.md` lists what the patterns found and left in place.
 
 Review unresolved lines by hand before you share the export.
 
@@ -756,20 +757,42 @@ acknowledge it before it lets you export.
 
 A redacted export has placeholders where the passwords were, so a service
 that needs one does not work until you supply it. To build an image that
-works now and move the secrets out later, scan twice:
-
-1. Scan with redaction, the default, and keep `secrets-review.md` from this
-   export. It lists files, and line numbers where they are known, so it is
-   your roadmap for moving secrets out. Do not refine this scan: decisions
-   made in it do not carry over to another one.
-2. Scan again with `--no-redaction --ack-sensitive`, and refine and build
-   from this scan only. Its own `secrets-review.md` lists no findings, which
-   is why you keep the first one.
+works now and move the secrets out later, scan without redaction:
 
 ```bash
-sudo inspectah scan -o roadmap.tar.gz
-sudo inspectah scan --no-redaction --ack-sensitive -o real-values-UNREDACTED.tar.gz
+sudo inspectah scan --no-redaction --ack-sensitive
 ```
+
+Nothing is replaced. The scan lists what its patterns found in
+`secrets-review.md`, and an export from refine keeps that list. Refine and
+build from this scan, then work through the list without inspectah:
+
+1. Take the files in order. The ones with the most findings come first, and
+   each says how to move its values out.
+2. Edit a file from the bottom up, so the line numbers above stay right.
+3. Change each real secret where it is used as well: git history and older
+   images keep the old value.
+
+Read the list with these limits in mind:
+
+- **It is not complete.** It holds what known patterns match. A secret in
+  another form is not in it, and a binary file is not read at all.
+- **A line number is the one in the file as scanned.** A later edit, in refine
+  too, can move it. `--` means that the line is not known, so search the file.
+- **"Not checked" files still ship.** With `--include-unmanaged`, a text file
+  that is too large or not UTF-8 is in the export as it was on the host, and
+  nothing read it for secrets. A redacted scan leaves such a file out. Check it
+  yourself.
+- **A path can be masked.** When a file's own path holds a credential, the list
+  shows a `REDACTED_` placeholder or `[REDACTED]` there, so the path does not
+  match the file's name exactly.
+- **The list is not for sharing.** It holds no values, but it says where they
+  are, and `inspection-snapshot.json` beside it holds values. Do not commit
+  either with the files you clean.
+
+You do not need a second scan for the list. A redacted scan of the same host is
+still useful when you want an export with the values it finds taken out. The
+decisions you make in refine on one scan do not carry over to the other.
 
 Before you build, know who can read a secret in an image: everyone who can
 pull the image, and root on each host that runs it. Deleting the value later
