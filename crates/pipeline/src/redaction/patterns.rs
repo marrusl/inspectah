@@ -2238,9 +2238,11 @@ fn holds_mount_options(path: &str) -> bool {
 const CREDENTIAL_DIR: &str = "/etc/credstore/";
 
 /// Whether the file at `path` is a plain systemd credential: one directly in
-/// [`CREDENTIAL_DIR`], since a credential's name has no `/`.
+/// [`CREDENTIAL_DIR`], since a credential's name has no `/`. The non-RPM
+/// section keeps a `.env` file's path without its leading `/`.
 fn is_plain_credential(path: &str) -> bool {
-    path.strip_prefix(CREDENTIAL_DIR)
+    format!("/{}", path.trim_start_matches('/'))
+        .strip_prefix(CREDENTIAL_DIR)
         .is_some_and(|name| !name.contains('/'))
 }
 

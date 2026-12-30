@@ -4,10 +4,13 @@
 //! path, and no byte of any secret in it.
 
 use crate::sysctl_hosts::{
-    SysctlHost, export_session, reload, render_export, scan, scan_exec_raw, session,
+    SysctlHost, export_session, reload, render_export, scan, scan_exec_raw, scan_with, session,
 };
-use inspectah_collect::inspectors::{config::ConfigInspector, rpm::RpmInspector};
+use inspectah_collect::inspectors::{
+    config::ConfigInspector, nonrpm::NonRpmInspector, rpm::RpmInspector,
+};
 use inspectah_core::aggregate::merge_snapshots;
+use inspectah_core::traits::inspector::Inspector;
 use inspectah_pipeline::staging::StagingDir;
 
 /// A config file with two secrets the image carries.
@@ -265,6 +268,9 @@ fn a_plain_systemd_credential_is_one_secret() {
             "user = canary-cred-user\n\npassword = canary-cred-keyed\nurl=https://canary-cred-login:canary-cred-url@db.example.com/\n",
         ),
         ("word", "files"),
+        // With `--scan-path /etc/credstore`, the non-RPM section holds this
+        // one too, under a path with no leading `/`.
+        (".env", "canary-cred-env\n"),
     ];
     const OTHER: &[(&str, &str)] = &[
         ("/etc/credstore/empty", ""),
@@ -284,8 +290,17 @@ fn a_plain_systemd_credential_is_one_secret() {
         format!("/etc/credstore/{file}")
     }
 
-    let one = reload(&scan(host("host-a")));
-    let two = scan(host("host-b").file(&plain("bare"), "canary-cred-other"));
+    fn inspectors() -> Vec<Box<dyn Inspector>> {
+        vec![
+            Box::new(RpmInspector::new()),
+            Box::new(ConfigInspector::new()),
+            Box::new(NonRpmInspector::with_roots(vec!["/etc/credstore".into()])),
+        ]
+    }
+
+    let one = reload(&scan_with(host("host-a"), inspectors()));
+    let two = host("host-b").file(&plain("bare"), "canary-cred-other");
+    let two = scan_with(two, inspectors());
     let (fleet, _) = merge_snapshots(vec![one.clone(), reload(&two)], None, None).unwrap();
     let fleet = reload(&inspectah_pipeline::defaults::decide_fleet(fleet));
     for tree in [
@@ -293,6 +308,10 @@ fn a_plain_systemd_credential_is_one_secret() {
         export_session(&session(&one)),
         render_export(&fleet),
     ] {
+        assert_eq!(
+            read(&tree, "env-files/etc/credstore/.env"),
+            "REDACTED_SYSTEMD_CREDENTIAL_1"
+        );
         let text = everything(tree.path());
         assert!(!text.contains("canary-cred"), "{text}");
         let md = read(&tree, "secrets-review.md");
@@ -317,16 +336,12 @@ fn a_plain_systemd_credential_is_one_secret() {
             assert!(!md.contains(path), "{path}: {md}");
         }
     }
-    assert_eq!(one.redactions.len(), PLAIN.len(), "{:?}", one.redactions);
+    // The `.env` file is a finding in each of its two sections.
+    let found = PLAIN.len() + 1;
+    assert_eq!(one.redactions.len(), found, "{:?}", one.redactions);
 
     let exec = host("host-a").build();
-    let mut raw = scan_exec_raw(
-        &exec,
-        vec![
-            Box::new(RpmInspector::new()),
-            Box::new(ConfigInspector::new()),
-        ],
-    );
+    let mut raw = scan_exec_raw(&exec, inspectors());
     raw.secrets_in_place = inspectah_pipeline::redaction::in_place::secrets_in_place(&raw);
     assert_eq!(raw.secrets_in_place.len(), PLAIN.len());
     let tree = render_export(&reload(&raw));
