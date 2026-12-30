@@ -317,7 +317,8 @@ struct Carriage {
     unmanaged_withheld: BTreeMap<String, UncheckedPayload>,
     /// The kargs file leaves out a kernel argument redaction replaced.
     owed_kargs: bool,
-    /// A fleet with findings from raw and from redacted hosts.
+    /// A fleet with a raw host, listed secrets or not, and a value replaced
+    /// on another. With none replaced, no copy has a placeholder.
     mixed_fleet: bool,
 }
 
@@ -407,8 +408,8 @@ impl Carriage {
             unmanaged_withheld,
             owed_kargs: !owed_kernel_arguments(snap).is_empty(),
             mixed_fleet: snap.aggregate_meta.is_some()
-                && !snap.redactions.is_empty()
-                && !snap.secrets_in_place.is_empty(),
+                && snap.is_unredacted()
+                && FindingCounts::of(snap).replaced > 0,
         }
     }
 

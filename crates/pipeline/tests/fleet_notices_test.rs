@@ -447,6 +447,73 @@ fn a_mixed_fleet_keeps_replaced_and_left_apart() {
     }
 }
 
+/// A raw host with nothing listed still ships its copy as read, so beside a
+/// redacted host with a replaced value the advice is the one true of either
+/// copy. A fleet of one kind of host keeps its own line, and so does one
+/// where redaction ran in part and replaced nothing.
+#[test]
+fn a_raw_host_with_nothing_listed_still_makes_a_fleet_mixed() {
+    use inspectah_core::types::redaction::{Confidence, RedactionHint, RedactionState};
+    use inspectah_pipeline::redaction::{RedactOptions, in_place::secrets_in_place, redact};
+    const CLEAN: &str = "# app\n";
+    const SECRET: &str = "password = fleet-0-secret\n";
+    const EITHER: &str = "can hold real values or placeholders";
+    const REPLACED: &str = "with placeholders in place";
+    let raw = |name, text| {
+        let mut snap = Host::new(name).config(APP, text).0;
+        snap.sensitive_snapshot = true;
+        snap.redaction_state = Some(RedactionState::Raw);
+        snap.secrets_in_place = secrets_in_place(&snap);
+        Host(snap)
+    };
+    let redacted = |name, text| {
+        let mut snap = Host::new(name).config(APP, text).0;
+        redact(&mut snap, &RedactOptions::default());
+        Host(snap)
+    };
+    let hinted = |name| {
+        let mut snap = Host::new(name).config(APP, CLEAN).0;
+        snap.redaction_hints = vec![RedactionHint {
+            path: APP.into(),
+            reason: "may hold a secret".into(),
+            confidence: Some(Confidence::Medium),
+        }];
+        redact(&mut snap, &RedactOptions::default());
+        Host(snap)
+    };
+    for (case, hosts, line) in [
+        (
+            "mixed",
+            vec![raw("web-1", CLEAN), redacted("web-2", SECRET)],
+            EITHER,
+        ),
+        (
+            "mixed, nothing replaced",
+            vec![raw("web-1", CLEAN), hinted("web-2")],
+            "Nothing was replaced, and the image carries this file.",
+        ),
+        (
+            "all raw",
+            vec![raw("web-1", CLEAN), raw("web-2", SECRET)],
+            "The image carries this file. If a value listed here is still in it",
+        ),
+        (
+            "all redacted",
+            vec![redacted("web-1", CLEAN), redacted("web-2", SECRET)],
+            REPLACED,
+        ),
+    ] {
+        let snap = fleet(hosts);
+        assert_eq!(snap.secrets_in_place.is_empty(), case != "all raw");
+        assert_eq!(snap.redactions.is_empty(), case == "all raw");
+        let review = inspectah_pipeline::render::secrets::render_secrets_review(&snap);
+        assert!(review.contains(line), "{case}: {review}");
+        for other in [EITHER, REPLACED] {
+            assert_eq!(review.contains(other), other == line, "{case}: {review}");
+        }
+    }
+}
+
 /// Two raw hosts found the same thing in one file, and the section that
 /// holds it on one of them keeps the path without its `/`. The fleet lists
 /// it once, whichever host comes first.
