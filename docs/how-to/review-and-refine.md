@@ -785,6 +785,9 @@ build from this scan, then work through the list without inspectah:
 4. Change each real secret where it is used as well: git history and older
    images keep the old value.
 
+[Move a Secret Out of a Config File](move-secrets-out.md) works through one
+password from start to finish.
+
 Read the list with these limits in mind:
 
 - **It is not complete.** It holds what known patterns match. A secret in
