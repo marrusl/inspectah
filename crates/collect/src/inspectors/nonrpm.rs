@@ -67,6 +67,11 @@ const SECRET_PATTERNS: &[&str] = &[
     "REDIS_URL",
 ];
 
+/// The reason for a `.env` line that looks like a credential and assigns
+/// no variable: the line can be the credential, so none of it is repeated.
+const UNNAMED_ENV_LINE_REASON: &str =
+    "a line in this .env file that sets no variable may contain a secret";
+
 /// Why the ELF walk did not run on a host with `readelf`: the RPM file
 /// list could not be read, and without it every RPM-installed program
 /// under the scan roots would be reported as hand-installed.
@@ -2096,19 +2101,27 @@ fn collect_env_files(
                     if trimmed.is_empty() || trimmed.starts_with('#') {
                         continue;
                     }
-                    if let Some(var_name) = trimmed.split('=').next() {
-                        let upper = var_name.to_uppercase();
-                        if SECRET_PATTERNS.iter().any(|p| upper.contains(p)) {
-                            redaction_hints.push(RedactionHint {
-                                path: rel_path.clone(),
-                                reason: format!(
-                                    "environment variable '{}' in .env file may contain a secret",
-                                    var_name.trim()
-                                ),
-                                confidence: Some(Confidence::High),
-                            });
-                        }
+                    let before_value = trimmed.split('=').next().unwrap_or(trimmed);
+                    let upper = before_value.to_uppercase();
+                    if !SECRET_PATTERNS.iter().any(|p| upper.contains(p)) {
+                        continue;
                     }
+                    redaction_hints.push(match super::assigned_name(trimmed) {
+                        Some(name) => RedactionHint {
+                            path: rel_path.clone(),
+                            reason: format!(
+                                "environment variable '{name}' in .env file may contain a secret"
+                            ),
+                            confidence: Some(Confidence::High),
+                        },
+                        // Medium, which redaction never clears: with no
+                        // name it cannot check that the value was replaced.
+                        None => RedactionHint {
+                            path: rel_path.clone(),
+                            reason: UNNAMED_ENV_LINE_REASON.into(),
+                            confidence: Some(Confidence::Medium),
+                        },
+                    });
                 }
 
                 section.env_files.push(ConfigFileEntry {

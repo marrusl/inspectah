@@ -2475,10 +2475,13 @@ fn collect_drop_ins(exec: &dyn Executor) -> (Vec<SystemdDropIn>, Vec<RedactionHi
                     if SECRET_PATTERNS.iter().any(|p| upper.contains(p)) {
                         hints.push(RedactionHint {
                             path: path_str.clone(),
-                            reason: format!(
-                                "environment variable '{}' may contain a secret",
-                                var_name
-                            ),
+                            reason: match super::assigned_name(env_val) {
+                                Some(name) => {
+                                    format!("environment variable '{name}' may contain a secret")
+                                }
+                                // With no name, the text can be the secret.
+                                None => "an Environment= line may contain a secret".into(),
+                            },
                             confidence: Some(Confidence::Medium),
                         });
                     }

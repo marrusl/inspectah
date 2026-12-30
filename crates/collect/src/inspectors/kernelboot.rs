@@ -29,6 +29,38 @@ pub(crate) const OWNED_ETC_FILES: &[&str] = &[LOCALE_CONF_PATH];
 /// Secret-like patterns in the kernel cmdline.
 const CMDLINE_SECRET_PATTERNS: &[&str] = &["password=", "key=", "secret="];
 
+/// The hints for the arguments of `cmdline` that look like a credential.
+///
+/// Whitespace inside double quotes does not end an argument, so a word that
+/// starts inside them is part of a value: its hint repeats none of it, and
+/// is Medium, which redaction never clears.
+fn cmdline_hints(cmdline: &str) -> Vec<RedactionHint> {
+    let mut hints = Vec::new();
+    let mut in_quotes = false;
+    for word in cmdline.split_whitespace() {
+        let in_value = in_quotes;
+        in_quotes ^= word.matches('"').count() % 2 == 1;
+        let lower = word.to_lowercase();
+        if !CMDLINE_SECRET_PATTERNS.iter().any(|p| lower.contains(p)) {
+            continue;
+        }
+        let name = super::assigned_name(word).filter(|_| !in_value);
+        hints.push(RedactionHint {
+            path: "/proc/cmdline".into(),
+            reason: match name {
+                Some(name) => format!("kernel cmdline contains sensitive parameter: {name}"),
+                None => "the kernel cmdline may hold a credential inside a value".into(),
+            },
+            confidence: Some(if name.is_some() {
+                Confidence::High
+            } else {
+                Confidence::Medium
+            }),
+        });
+    }
+    hints
+}
+
 /// Inspects kernel boot configuration: cmdline, loaded modules, the sysctl
 /// search path and runtime values, locale, timezone, and the active tuned
 /// profile.
@@ -70,19 +102,7 @@ impl Inspector for KernelbootInspector {
             Ok(c) => {
                 let trimmed = c.trim().to_string();
                 // Check cmdline for secrets
-                for param in trimmed.split_whitespace() {
-                    let lower = param.to_lowercase();
-                    if CMDLINE_SECRET_PATTERNS.iter().any(|p| lower.contains(p)) {
-                        redaction_hints.push(RedactionHint {
-                            path: "/proc/cmdline".into(),
-                            reason: format!(
-                                "kernel cmdline contains sensitive parameter: {}",
-                                param.split('=').next().unwrap_or(param)
-                            ),
-                            confidence: Some(Confidence::High),
-                        });
-                    }
-                }
+                redaction_hints.extend(cmdline_hints(&trimmed));
                 trimmed
             }
             Err(e) => {
@@ -394,6 +414,39 @@ fn collect_tuned(exec: &dyn Executor) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A hint names the argument, and repeats nothing from inside a value.
+    #[test]
+    fn a_cmdline_hint_repeats_no_part_of_a_value() {
+        use Confidence::{High, Medium};
+        const NAMED: &str = "kernel cmdline contains sensitive parameter: ";
+        const UNNAMED: &str = "the kernel cmdline may hold a credential inside a value";
+        for (cmdline, want) in [
+            (
+                "ro password=hunter2",
+                vec![(format!("{NAMED}password"), High)],
+            ),
+            (
+                "rd.luks.key=/k \"db.password=a b\" quiet",
+                vec![
+                    (format!("{NAMED}rd.luks.key"), High),
+                    (format!("{NAMED}db.password"), High),
+                ],
+            ),
+            (
+                "x=\"two FakeSecret1password=y\" ro",
+                vec![(UNNAMED.to_string(), Medium)],
+            ),
+            ("FakeSecret1key=", vec![(UNNAMED.to_string(), Medium)]),
+            ("root=UUID=abc ro", vec![]),
+        ] {
+            let got: Vec<_> = cmdline_hints(cmdline)
+                .into_iter()
+                .map(|h| (h.reason, h.confidence.unwrap()))
+                .collect();
+            assert_eq!(got, want, "{cmdline}");
+        }
+    }
 
     #[test]
     fn test_parse_lsmod_basic() {

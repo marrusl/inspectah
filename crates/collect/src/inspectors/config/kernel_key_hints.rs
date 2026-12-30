@@ -47,8 +47,12 @@ static KEY_SETTING_RE: LazyLock<Regex> = LazyLock::new(|| {
         .expect("key setting regex")
 });
 
+/// What every hint here says, before the setting's name.
+const KEY_REASON: &str = "kernel module or initramfs setting may reference a key";
+
 /// The hints for the kernel module and initramfs files among `files`: one
-/// per distinct key name a file sets, in file order.
+/// per distinct key name a file sets, and one with no name for the settings
+/// whose name cannot be told from a value, in file order.
 pub fn kernel_key_hints(files: &[ConfigFileEntry]) -> Vec<RedactionHint> {
     files
         .iter()
@@ -63,10 +67,10 @@ pub fn kernel_key_hints(files: &[ConfigFileEntry]) -> Vec<RedactionHint> {
                 .into_iter()
                 .map(|name| RedactionHint {
                     path: f.path.clone(),
-                    reason: format!(
-                        "kernel module or initramfs setting may reference a key, \
-                         sensitive parameter: {name}"
-                    ),
+                    reason: match name {
+                        Some(name) => format!("{KEY_REASON}, sensitive parameter: {name}"),
+                        None => KEY_REASON.into(),
+                    },
                     // Medium, never High: see the module docs.
                     confidence: Some(Confidence::Medium),
                 })
@@ -78,13 +82,26 @@ pub fn kernel_key_hints(files: &[ConfigFileEntry]) -> Vec<RedactionHint> {
 /// bare `key`, and any `*_key` or `*.key` that is not one of
 /// [`GENERIC_PATTERN_KEY_NAMES`]. Comment lines are skipped, as the
 /// redaction pass skips them.
-fn unpatterned_key_names(content: &str) -> BTreeSet<String> {
+///
+/// `None` stands for a match right before `=` with nothing after it
+/// (`psk=c2VjcmV0X2tleQ_key=`): it can be the end of a base64 value rather
+/// than a name, so it is not repeated.
+fn unpatterned_key_names(content: &str) -> BTreeSet<Option<String>> {
     content
         .lines()
         .filter(|line| !line.trim_start().starts_with('#'))
-        .flat_map(|line| KEY_SETTING_RE.captures_iter(line))
-        .filter_map(|caps| caps.get(1).map(|m| m.as_str().to_owned()))
-        .filter(|name| is_unpatterned_key_name(name))
+        .flat_map(|line| {
+            KEY_SETTING_RE.captures_iter(line).filter_map(move |caps| {
+                let name = caps.get(1)?;
+                let after = &line[name.end()..];
+                let ends_a_value = after.starts_with('=')
+                    && !after
+                        .trim_start_matches('=')
+                        .starts_with(|c: char| !c.is_whitespace() && !matches!(c, '"' | '\''));
+                is_unpatterned_key_name(name.as_str())
+                    .then(|| (!ends_a_value).then(|| name.as_str().to_owned()))
+            })
+        })
         .collect()
 }
 
@@ -143,10 +160,32 @@ mod tests {
             ("add_dracutmodules+=\" crypt \"\nhostonly=\"yes\"\n", &[]),
         ];
         for &(content, want) in cases {
-            let got: Vec<String> = unpatterned_key_names(content).into_iter().collect();
+            let got: Vec<String> = unpatterned_key_names(content)
+                .into_iter()
+                .flatten()
+                .collect();
             let mut want: Vec<String> = want.iter().map(|s| s.to_string()).collect();
             want.sort();
             assert_eq!(got, want, "{content:?}");
+        }
+    }
+
+    /// The end of a base64 value reads like a name: the hint stays and
+    /// repeats none of it.
+    #[test]
+    fn the_end_of_a_value_is_not_repeated() {
+        for content in [
+            "options mymod psk=FakeSecret1_key=\n",
+            "options mymod psk=FakeSecret1_key== other=1\n",
+            "options mymod psk=\"FakeSecret1_key=\"\n",
+        ] {
+            let hints = kernel_key_hints(&[entry(
+                "/etc/modprobe.d/mymod.conf",
+                ConfigCategory::KernelModule,
+                content,
+            )]);
+            let reasons: Vec<&str> = hints.iter().map(|h| h.reason.as_str()).collect();
+            assert_eq!(reasons, [KEY_REASON], "{content:?}");
         }
     }
 

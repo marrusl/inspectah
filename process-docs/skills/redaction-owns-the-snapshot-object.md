@@ -984,6 +984,20 @@ twice in `secrets-review.md` and counted each match twice wherever
 `redactions` is counted. A new consumer that parses content after redaction follows
 the same rule: give the pass a flag to set, and read the flag.
 
+## A hint's reason repeats no file text
+
+A collector's `RedactionHint.reason` is copied into the finding's
+`remediation` and into `unresolved_hints`, and no redaction pass reads any
+of the three: text in a reason ships as it is. So a reason is fixed text,
+plus at most a path, an account name or a variable name. Take a variable
+name from a line with `assigned_name` (`crates/collect/src/inspectors/mod.rs`),
+never with `split('=').next()`, which returns the whole line when it has no
+`=`. Where it returns `None`, record a fixed reason at Medium confidence:
+at High, `extract_hint_keyword` would look for a word of the fixed text in
+the content, not find it, and call the hint resolved. The same holds for a
+field that is meant to hold a path: `credential_refs` takes an absolute
+path only, since anything else after `credentials=` is the credential.
+
 ## `secrets-review.md` reports findings, never content
 
 `render_secrets_review` (`crates/pipeline/src/render/secrets.rs`) groups

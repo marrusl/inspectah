@@ -1224,6 +1224,74 @@ fn every_credential_class_ships_masked_on_both_export_paths() {
     }
 }
 
+/// A mount option and an `.env` line that hold a credential where a path
+/// or a variable name is expected.
+const HINT_FSTAB: &str = "//srv/a /mnt/a cifs credentials=user:FakeFstabCred1,uid=0 0 0\n\
+     //srv/b /mnt/b cifs credentials=/etc/cifs-b,uid=0 0 0\n";
+const HINT_FINDMNT: &str = r#"{"filesystems":[{"target":"/mnt/a","source":"//srv/a","fstype":"cifs","options":"rw,credentials=user:FakeRuntimeCred2"}]}"#;
+const HINT_ENV: &str = "password: FakeColonPw3\n\
+     export DB_PASSWORD=FakeExportPw4\n";
+const HINT_SECRETS: &[&str] = &[
+    "FakeFstabCred1",
+    "FakeRuntimeCred2",
+    "FakeColonPw3",
+    "FakeExportPw4",
+];
+
+/// What a scan records about a possible secret never repeats it: not the
+/// snapshot's hints and findings, nor any report made from them.
+#[test]
+fn a_hint_never_repeats_the_credential_it_is_about() {
+    let host = SysctlHost::new().command("findmnt --json", 0, HINT_FINDMNT, "");
+    let (exec, root) = host_with(
+        host,
+        &[
+            (ENV_PATH, HINT_ENV.as_bytes().to_vec()),
+            ("/etc/fstab", HINT_FSTAB.as_bytes().to_vec()),
+        ],
+    );
+    let Exported {
+        snap,
+        scan_tree,
+        session,
+        _packed,
+    } = export_with(
+        &exec,
+        root.path(),
+        false,
+        vec![Box::new(StorageInspector::new())],
+    );
+    let refine_tree = export_session(&session);
+
+    let storage = snap.storage.as_ref().expect("a storage section");
+    assert_eq!(storage.fstab_entries.len(), 2, "{storage:#?}");
+    assert_eq!(storage.mount_points.len(), 1, "{storage:#?}");
+    let paths: Vec<&str> = storage
+        .credential_refs
+        .iter()
+        .map(|c| c.credential_path.as_str())
+        .collect();
+    assert_eq!(paths, ["/etc/cifs-b"]);
+    let env = &snap.non_rpm_software.as_ref().unwrap().env_files;
+    assert_eq!(env.len(), 1, "{env:#?}");
+    assert!(env[0].content.contains("REDACTED_"), "{env:#?}");
+    for path in ["/etc/fstab", &ENV_PATH[1..]] {
+        assert!(
+            snap.redaction_hints.iter().any(|h| h.path == path),
+            "no hint for {path}"
+        );
+    }
+
+    let mut all = vec![("snapshot".to_string(), serde_json::to_vec(&snap).unwrap())];
+    all.extend(files(scan_tree.path()));
+    all.extend(files(refine_tree.path()));
+    for secret in HINT_SECRETS {
+        for (where_, bytes) in &all {
+            assert!(!contains(bytes, secret), "{where_} holds {secret}");
+        }
+    }
+}
+
 /// A link alone in its directory, as driftify plants it: no regular file
 /// beside it, so no `COPY` creates the directory.
 const LONE_LINK: &str = "/opt/tool/bin/run";

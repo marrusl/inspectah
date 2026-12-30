@@ -714,9 +714,13 @@ fn parse_podman_inspect(
                 if var_name.contains(pattern) {
                     hints.push(RedactionHint {
                         path: format!("container:{name}"),
-                        reason: format!(
-                            "container env var '{var_name}' matches secret pattern '{pattern}'"
-                        ),
+                        reason: match super::assigned_name(entry) {
+                            Some(name) => format!(
+                                "container env var '{name}' matches secret pattern '{pattern}'"
+                            ),
+                            // With no name, the text can be the secret.
+                            None => format!("container env var matches secret pattern '{pattern}'"),
+                        },
                         confidence: None,
                     });
                     break;

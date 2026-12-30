@@ -160,6 +160,17 @@ fn parse_fstab(content: &str) -> (Vec<FstabEntry>, Vec<CredentialRef>, Vec<Redac
         // Detect credential references in mount options
         for opt in options.split(',') {
             if let Some(cred_path) = opt.strip_prefix("credentials=") {
+                // Only an absolute path names a file, the rule redaction
+                // reads the option by: anything else is the credential
+                // itself, so it is reported and not recorded.
+                if !cred_path.starts_with('/') {
+                    hints.push(RedactionHint {
+                        path: FSTAB_PATH.into(),
+                        reason: format!("inline credential in mount options for {mount_point}"),
+                        confidence: Some(Confidence::High),
+                    });
+                    continue;
+                }
                 cred_refs.push(CredentialRef {
                     mount_point: mount_point.clone(),
                     credential_path: cred_path.to_string(),
@@ -247,4 +258,35 @@ fn collect_lvs(exec: &dyn Executor) -> Result<Vec<LvmVolume>, String> {
             lv_size: lv.lv_size,
         })
         .collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Only an absolute path is recorded as one. Anything else after
+    /// `credentials=` is the credential, and no field but the options,
+    /// which redaction covers, repeats it.
+    #[test]
+    fn only_an_absolute_path_is_a_credential_reference() {
+        for (value, is_path) in [
+            ("/etc/cifs-creds", true),
+            ("user:FakeSecret1", false),
+            ("FakeSecret1", false),
+            ("etc/FakeSecret1", false),
+            ("", false),
+        ] {
+            let (entries, refs, hints) =
+                parse_fstab(&format!("//srv/a /mnt/a cifs ro,credentials={value} 0 0\n"));
+            assert_eq!(entries.len(), 1);
+            assert_eq!(hints.len(), 1, "{value}");
+            assert_eq!(refs.len(), usize::from(is_path), "{value}");
+            if !is_path {
+                assert_eq!(
+                    hints[0].reason,
+                    "inline credential in mount options for /mnt/a"
+                );
+            }
+        }
+    }
 }
