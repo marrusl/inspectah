@@ -1631,6 +1631,11 @@ mod tests {
                 Some(4),
             ),
             ("SENTINEL-COMPOSE", "opt/myapp/docker-compose.yml", Some(4)),
+            (
+                "SENTINEL-URL-COMPOSE",
+                "opt/myapp/docker-compose.yml",
+                Some(5),
+            ),
             ("SENTINEL-URL-FLATPAK", "flatpak-remote:corp", None),
             (
                 "SENTINEL-CRONTAB-VARIABLE",
@@ -1684,10 +1689,7 @@ mod tests {
             ("SENTINEL-URL-SELINUX", "selinux:local file contexts", None),
             ("SENTINEL-SELINUX", "selinux:local file contexts", None),
         ];
-        // Redaction replaces it and records nothing, beside another finding.
-        const UNREPORTED: &str = "SENTINEL-URL-COMPOSE";
         let mut planted: Vec<&str> = ROWS.iter().map(|(s, ..)| *s).collect();
-        planted.push(UNREPORTED);
         let mut scrubbed = SCRUBBED.to_vec();
         planted.sort_unstable();
         scrubbed.sort_unstable();

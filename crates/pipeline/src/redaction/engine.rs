@@ -2541,11 +2541,12 @@ fn within_user_name(em: &EligibleMatch, user_names: &[Range<usize>]) -> bool {
 /// scheme. It rewrites line by line, so each line is scrubbed alone; a
 /// line it only trims, or whose value is already its marker, is not an
 /// edit, which keeps a secret-free compose file byte-identical. Line
-/// endings are left as they are.
-fn compose_scrub_edits(content: &str) -> Vec<PayloadEdit> {
+/// endings are left as they are. Each edit carries a finding, which goes
+/// when another pass's token stands for the value.
+fn compose_scrub_edits(content: &str, source: Source<'_>) -> Vec<PayloadEdit> {
     let mut edits = Vec::new();
     let mut offset = 0;
-    for line in content.split_inclusive('\n') {
+    for (number, line) in content.split_inclusive('\n').enumerate() {
         let body = line.strip_suffix('\n').unwrap_or(line);
         let body = body.strip_suffix('\r').unwrap_or(body);
         let scrubbed = scrub_compose_secrets(body);
@@ -2555,7 +2556,7 @@ fn compose_scrub_edits(content: &str) -> Vec<PayloadEdit> {
                 range: offset + range.start..offset + range.end,
                 text,
                 token: false,
-                findings: Vec::new(),
+                findings: vec![compose_secret_finding(source, number + 1)],
             });
         }
         offset += line.len();
@@ -2563,18 +2564,18 @@ fn compose_scrub_edits(content: &str) -> Vec<PayloadEdit> {
     edits
 }
 
-/// The finding for a compose file whose credentials only the compose
-/// pass (`scrub_compose_secrets`) replaced.
-fn compose_secret_finding(path: &str) -> RedactionFinding {
+/// The finding for a credential on line `number` of a compose file that
+/// the compose pass (`scrub_compose_secrets`) replaced.
+fn compose_secret_finding(source: Source<'_>, number: usize) -> RedactionFinding {
     RedactionFinding {
-        path: path.to_owned(),
+        path: source.path().to_owned(),
         source: "compose_env".into(),
         kind: RedactionKind::Inline,
         pattern: "compose_secret_value".into(),
         remediation: "Move the secret out of the compose file: use a compose secret, an \
              env_file outside the image, or a systemd credential"
             .to_string(),
-        line: None,
+        line: source.line(number),
         replacement: None,
         detection_method: DetectionMethod::Pattern,
         confidence: Some(Confidence::High),
@@ -2610,10 +2611,7 @@ pub enum SnapshotText {
 /// is what the file holds: a masker's rewrite merged into a pattern edit
 /// is reported by the pattern's finding, under the token the file shows,
 /// and a pattern token merged under another token is not reported, since
-/// the file shows only the other. The compose pass emits no
-/// finding of its own: when it alone replaced something, the file gets
-/// one compose finding, so one secret is not reported twice and a file
-/// with a secret is never reported as clean.
+/// the file shows only the other.
 fn redact_snapshot_text(
     kind: SnapshotText,
     content: &mut String,
@@ -2624,19 +2622,13 @@ fn redact_snapshot_text(
     let (url_edits, mut findings) = url_credential_edits(content, source, &[]);
     let mut edits = pattern_edits(content, source, registry, &user_name_ranges(&url_edits));
     edits.extend(url_edits);
-    let mut compose_scrubbed = false;
     if kind == SnapshotText::ComposeFile {
-        let scrub_edits = compose_scrub_edits(content);
-        compose_scrubbed = !scrub_edits.is_empty();
-        edits.extend(scrub_edits);
+        edits.extend(compose_scrub_edits(content, source));
     }
     if !edits.is_empty() {
         let (text, kept) = apply_payload_edits(content, edits);
         *content = text;
         findings.extend(kept);
-    }
-    if compose_scrubbed && findings.is_empty() {
-        findings.push(compose_secret_finding(path));
     }
     findings
 }
@@ -3164,10 +3156,15 @@ pub fn redact_payload(content: &str, path: &str) -> Option<(String, Vec<Redactio
         if scrubbed.matches(COMPOSE_REDACTED_MARKER).count()
             > text.matches(COMPOSE_REDACTED_MARKER).count()
         {
-            text = scrubbed;
-            if findings.is_empty() {
-                findings.push(compose_secret_finding(path));
+            // A line with a finding has its credential reported already.
+            for edit in compose_scrub_edits(&text, Source::rewritten(path, content, &text)) {
+                for finding in edit.findings {
+                    if !findings.iter().any(|f| f.line == finding.line) {
+                        findings.push(finding);
+                    }
+                }
             }
+            text = scrubbed;
         }
     }
     (text != content).then_some((text, findings))
@@ -10902,8 +10899,26 @@ PORT=8080
         );
         assert_eq!(
             findings,
-            vec![compose_secret_finding("opt/app/docker-compose.yml")]
+            vec![compose_secret_finding(
+                Source::File("opt/app/docker-compose.yml"),
+                4
+            )]
         );
+
+        // And beside another credential, each value once, on its own line.
+        let compose = "services:\n  app:\n    environment:\n      \
+            POSTGRES_PASSWORD: compose-0-pw\n      AUTH_HEADER: Basic compose1\n";
+        let path = "opt/app/docker-compose.yml";
+        let payload = redact_payload(compose, path).expect("it is redacted");
+        for (out, findings) in [run(SnapshotText::ComposeFile, path, compose), payload] {
+            assert!(
+                !out.contains("compose-0") && !out.contains("compose1"),
+                "{out}"
+            );
+            let mut lines: Vec<_> = findings.iter().map(|f| f.line).collect();
+            lines.sort_unstable();
+            assert_eq!(lines, [Some(4), Some(5)], "{findings:?}");
+        }
 
         for (kind, path, text) in [
             (
