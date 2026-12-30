@@ -3026,8 +3026,9 @@ drift plus hand plants. What a later run needs to know:
   scan). A scan in that window reports its groups and repository
   contents as unknown.
 - **A browser on the Mac can drive a refine running on the guest**
-  through `ssh -N -f -L <local port>:localhost:8642 <host>`, then
-  `http://localhost:<local port>/`. Stop the tunnel afterwards with
+  through `ssh -N -f -L 8642:localhost:8642 <host>`, then
+  `http://localhost:8642/`. The local port must be refine's own, or every
+  change is refused with `403`. Stop the tunnel afterwards with
   `pkill -f` on its own command line, and check with `lsof`.
 - **`python3-psutil` arrives with the standard drift on both releases**
   as a weak dependency in cockpit's tree, not by name, so it sits in the
@@ -3080,6 +3081,58 @@ to know:
   order between two runs of the same binary on the same scan, while the
   parsed JSON was equal. Compare exports from different processes by
   parsed content, not bytes.
+
+### Measured, 2026-12-29: the beta.5 release pass
+
+At `06190016a` on the RHEL 9.8 and 10.2 guests, each reverted, hand plants
+and then standard drift. What a later run needs to know:
+
+- **A browser needs the same port on both ends of the tunnel.** Refine
+  refuses a write whose `Origin` is not its own address (`403`, "origin not
+  allowed"), and the port counts. Reads work through any local port, so
+  the page opens and looks healthy, and the first click fails. Use
+  `ssh -N -L 18609:localhost:18609 <host>` with `inspectah refine --port
+  18609`. `curl` sends no `Origin`, so it works either way.
+- **One `subscription-manager refresh` ends the entitlement wait.** Measured
+  on the RHEL 10 guest, 79 minutes after boot, with `dnf makecache` still
+  refused with `403` and the first cert check due at 160 minutes: the
+  refresh took 1.5 s, printed `1 local certificate has been deleted.`, and
+  the next `dnf makecache` worked. It is a change to the guest's
+  subscription data, so run it only with the guest owner's agreement. Not
+  measured: whether rhsmcertd replaces the certificate again at its own
+  check, since the guest was reinstalled first, and the refresh on RHEL 9.
+- **An auto-attach can end the wait early too.** The RHEL 9 guest's first
+  cert check was also due 160 minutes after boot, but `rhsmcertd.log`
+  announced an auto-attach check at 24 minutes, and `dnf` worked at 25.
+  RHEL 10 logged only the cert check. Read every `Waiting` line.
+- **Imitating a kickstart without boot media.** After `bootc install
+  to-existing-root` and before the reboot, bind the new deployment's `/var`
+  into it and run the export's `group` and `user` lines from
+  `inspectah-users.ks` there with `chroot <deployment> useradd`, then
+  relabel the account files and the homes. The accounts then exist at first
+  boot, as Anaconda leaves them. It does not test Anaconda itself. The
+  stateroot's `/var` already holds the image's `/var/spool/cron`, so move
+  that aside first to see `systemd-tmpfiles` create it.
+- **Standard drift stops root's ssh.** Driftify sets `PermitRootLogin no`,
+  and the image carries it, so root keys given to `bootc install` do not
+  let you in. Log in as the login user and use `sudo`.
+- **Some units fail on a booted image of a drifted host, and none is a
+  defect.** `sssd.service` has driftify's made-up IPA domain and no keytab,
+  because the keytab is machine state that the export leaves out. A quadlet
+  whose image is on a made-up registry cannot pull it.
+  On RHEL 10, `audit-rules.service` fails on aarch64 because a driftify
+  rule names the `open` system call, which aarch64 does not have; no rule
+  loads then. Restart `sssd` on the source before installing: it fails
+  there too.
+- **A wide check for damaged stock files is cheap.** Copy the host's own
+  text files from `/etc` and `/usr/share/doc` under one new folder in
+  `/etc`, scan, and compare each carried copy with its original. Every
+  difference is a redaction match in text that a distribution ships.
+- **Two scans of one guest are not a fleet.** `inspectah aggregate` refuses
+  two hosts with one hostname. Set a static one for the second scan
+  (`hostnamectl set-hostname <name>`). A transient name was reset during
+  the scan on both guests: the scan printed the new name and the snapshot
+  recorded the old one.
 
 ## A redaction test that checks for the secret proves nothing about the file
 

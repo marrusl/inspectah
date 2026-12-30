@@ -189,3 +189,17 @@ rows. How to take a time and what each row needs is in
 | 2026-12-29 | `9ac1540d0` | release, aarch64 musl | RHEL 10.2, aarch64, 4 vCPU, 9 GB | `podman build` | 112 | Same, with two account ids edited because the 10.3 base gives them to other accounts. The export of the third scan took 121. |
 | 2026-12-29 | `9ac1540d0` | release, aarch64 musl | RHEL 9.8, aarch64, 4 vCPU, 9 GB | `to-existing-root` | 42 | `bootc install to-existing-root` of the first image. |
 | 2026-12-29 | `9ac1540d0` | release, aarch64 musl | RHEL 10.2, aarch64, 4 vCPU, 9 GB | `to-existing-root` | 21 | Same. |
+| 2026-12-29 | `06190016a` | release, aarch64 musl | RHEL 9.8, aarch64, 4 vCPU, 9 GB | `scan` | 49 | Release pass, clean host. First scan after a revert, so it includes pulling `rhel9/rhel-bootc:latest` (9.9). Printed `Inspected in 7s`. Both test guests running. |
+| 2026-12-29 | `06190016a` | release, aarch64 musl | RHEL 10.2, aarch64, 4 vCPU, 9 GB | `scan` | 39 | Same, pulling `rhel10/rhel-bootc:latest` (10.3). Printed `Inspected in 7s`. |
+| 2026-12-29 | `06190016a` | release, aarch64 musl | RHEL 9.8, aarch64, 4 vCPU, 9 GB | `scan` | 28 | driftify `standard` and hand plants, base in root's storage. Printed `Inspected in 14s`. |
+| 2026-12-29 | `06190016a` | release, aarch64 musl | RHEL 10.2, aarch64, 4 vCPU, 9 GB | `scan` | 23 | Same. Printed `Inspected in 11s`. Two later scans of that host, with two more units, took 32 and 46. |
+| 2026-12-29 | `06190016a` | release, aarch64 musl | RHEL 9.8, aarch64, 4 vCPU, 9 GB | `refine startup` | 0.18 | The drifted scan, on the guest as the login user, `--fresh`, to the first `200` from `/api/view`. |
+| 2026-12-29 | `06190016a` | release, aarch64 musl | RHEL 10.2, aarch64, 4 vCPU, 9 GB | `refine startup` | 0.19 | Same. |
+| 2026-12-29 | `06190016a` | release, aarch64 musl | RHEL 9.8, aarch64, 4 vCPU, 9 GB | `export download` | 0.22 | Untouched export of the drifted scan, `x-ack-sensitive: true`. |
+| 2026-12-29 | `06190016a` | release, aarch64 musl | RHEL 10.2, aarch64, 4 vCPU, 9 GB | `export download` | 0.21 | Same. |
+| 2026-12-29 | `06190016a` | release, aarch64 musl | RHEL 9.8, aarch64, 4 vCPU, 9 GB | `podman build` | 249 | That export, as root, unchanged. A browser test ran against refine on the guest during the build. |
+| 2026-12-29 | `06190016a` | release, aarch64 musl | RHEL 10.2, aarch64, 4 vCPU, 9 GB | `podman build` | 182 | That export with one account's ids edited, as root. The unchanged export stopped at `verify-base.sh` after 68. |
+| 2026-12-29 | `06190016a` | release, aarch64 musl | RHEL 9.8, aarch64, 4 vCPU, 9 GB | `to-existing-root` | 69 | `bootc install to-existing-root` of that image. |
+| 2026-12-29 | `06190016a` | release, aarch64 musl | RHEL 10.2, aarch64, 4 vCPU, 9 GB | `to-existing-root` | 35 | Same. |
+| 2026-12-29 | `06190016a` | release, aarch64 musl | RHEL 9.8, aarch64, 4 vCPU, 9 GB | `aggregate` | 0.39 | 2 hosts: the clean scan and a drifted scan of the same guest. With a hand-planted scan in place of the clean one, 0.43. |
+| 2026-12-29 | `06190016a` | release, aarch64 musl | RHEL 10.2, aarch64, 4 vCPU, 9 GB | `aggregate` | 0.27 | Same; 0.33 with the hand-planted scan. |
