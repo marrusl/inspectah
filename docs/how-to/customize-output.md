@@ -143,8 +143,8 @@ and should be used with extreme caution.
 
 The scan still looks for secrets, and `secrets-review.md` lists the possible
 ones it left in place, by file and line, without their values. The scan's
-summary gives the count. The list holds what known patterns match, so it is not
-complete. [Use real values first](review-and-refine.md#use-real-values-first)
+summary counts the findings and the files they are in. The list holds what known
+patterns match, so it is not complete. [Use real values first](review-and-refine.md#use-real-values-first)
 says how to work through it.
 
 Files that are a private key, a keytab or a key store, SSH host keys and the

@@ -777,6 +777,9 @@ Read the list with these limits in mind:
 
 - **It is not complete.** It holds what known patterns match. A secret in
   another form is not in it, and a binary file is not read at all.
+- **A finding is a place, not one secret.** It can stand for several secrets of
+  the same kind on one line, or in the whole file where the line is `--`. Read
+  all of the line.
 - **A line number is the one in the file as scanned.** A later edit, in refine
   too, can move it. `--` means that the line is not known, so search the file.
 - **"Not checked" files still ship.** With `--include-unmanaged`, a text file

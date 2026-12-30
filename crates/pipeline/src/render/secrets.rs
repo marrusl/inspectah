@@ -694,8 +694,9 @@ fn in_place_section(
     }
     if !snap.secrets_in_place.is_empty() {
         paragraph(
-            "Only known patterns are listed: a secret in another form is not. The list was made \
-             when the host was scanned, and a line number is the one in the file as scanned. Any \
+            "Only known patterns are listed: a secret in another form is not. One finding can \
+             stand for several secrets of the same kind on one line, or in the whole file where \
+             the line is `--`. The list was made when the host was scanned, and a line number is the one in the file as scanned. Any \
              later edit, in refine too, can move it, so edit a file from the bottom up. Change \
              each real secret where it is used as well: git history and older images keep the old \
              value."

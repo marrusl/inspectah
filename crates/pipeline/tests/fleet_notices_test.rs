@@ -379,8 +379,8 @@ fn a_mixed_fleet_keeps_replaced_and_left_apart() {
         assert!(left.contains(text), "{text}: {left}");
     }
     let audit = render_audit(&snap, &VerifiedUploads::default());
-    let counts = "\n1 replaced with a placeholder. 2 possible secrets left in place, in 2 files, on \
-         hosts where redaction did not run. See `secrets-review.md` for details.\n";
+    let counts = "\n1 replaced with a placeholder. Possible secrets left in place: 2 findings in 2 \
+         files, on hosts where redaction did not run. See `secrets-review.md` for details.\n";
     assert!(audit.contains(counts), "{audit}");
     for text in [&review, &audit] {
         assert!(!text.contains("Nothing was replaced"), "{text}");

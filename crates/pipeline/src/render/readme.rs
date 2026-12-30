@@ -167,7 +167,7 @@ pub fn render_readme(snap: &InspectionSnapshot) -> String {
     if let Some(in_place) = in_place {
         lines.push(format!(
             "| Possible secrets left in place | {} |",
-            in_place.possible
+            in_place.count()
         ));
         if in_place.unchecked > 0 {
             lines.push(format!(

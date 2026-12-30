@@ -115,12 +115,14 @@ impl FindingCounts {
     }
 }
 
-/// What a scan with `--no-redaction` left in place, counted.
+/// What a scan with `--no-redaction` left in place, counted. A finding is
+/// one kind of secret at one place, and can stand for several values there.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct InPlaceCounts {
-    pub(super) possible: usize,
+    findings: usize,
     /// The files that hold them.
     files: usize,
+    /// The files nothing read for secrets.
     pub(super) unchecked: usize,
     is_fleet: bool,
 }
@@ -128,33 +130,46 @@ pub struct InPlaceCounts {
 impl InPlaceCounts {
     /// `None` when redaction ran on every host.
     pub fn of(snap: &InspectionSnapshot) -> Option<Self> {
-        let (unchecked, possible): (Vec<_>, Vec<_>) = snap
-            .secrets_in_place
-            .iter()
-            .partition(|row| matches!(row.basis, InPlaceBasis::NotChecked { .. }));
-        let files: BTreeSet<&str> = possible.iter().map(|row| row.path.as_str()).collect();
+        let mut findings = 0;
+        let (mut files, mut unchecked) = (BTreeSet::new(), BTreeSet::new());
+        for row in &snap.secrets_in_place {
+            if matches!(row.basis, InPlaceBasis::NotChecked { .. }) {
+                unchecked.insert(&row.path);
+            } else {
+                findings += 1;
+                files.insert(&row.path);
+            }
+        }
         snap.is_unredacted().then(|| Self {
-            possible: possible.len(),
+            findings,
             files: files.len(),
             unchecked: unchecked.len(),
             is_fleet: snap.aggregate_meta.is_some(),
         })
     }
 
+    /// The findings and the files they are in, as every report counts them.
+    pub(super) fn count(self) -> String {
+        match self.findings {
+            0 => "0 findings".into(),
+            1 => "1 finding in 1 file".into(),
+            n => format!("{n} findings in {}", files(self.files)),
+        }
+    }
+
     /// Whole sentences for the reports, never empty: no row is not a clean
     /// result.
     pub(super) fn summary(self) -> String {
-        let mut text = match (self.possible, self.is_fleet) {
+        let mut text = match (self.findings, self.is_fleet) {
             (0, false) => {
                 "No known pattern matched. That does not prove there are no secrets.".into()
             }
             (0, true) => "Nothing is listed for the hosts where redaction did not run. That does \
                  not prove there are no secrets."
                 .into(),
-            (n, is_fleet) => format!(
-                "{n} possible {} left in place, in {}{}",
-                if n == 1 { "secret" } else { "secrets" },
-                files(self.files),
+            (_, is_fleet) => format!(
+                "Possible secrets left in place: {}{}",
+                self.count(),
                 if is_fleet {
                     ", on hosts where redaction did not run."
                 } else {
@@ -171,7 +186,7 @@ impl InPlaceCounts {
     /// The short form for a badge; `None` with no row.
     pub(super) fn badge(self) -> Option<String> {
         let mut groups = Vec::new();
-        for (n, what) in [(self.possible, "in place"), (self.unchecked, "not checked")] {
+        for (n, what) in [(self.findings, "in place"), (self.unchecked, "not checked")] {
             if n > 0 {
                 groups.push(format!("{n} {what}"));
             }
@@ -181,10 +196,9 @@ impl InPlaceCounts {
 
     /// What the scan's summary says after "Redaction: ".
     pub fn closing(self) -> String {
-        let mut text = match self.possible {
+        let mut text = match self.findings {
             0 => "off, no known pattern matched".to_string(),
-            1 => "off, 1 possible secret listed in secrets-review.md".into(),
-            n => format!("off, {n} possible secrets listed in secrets-review.md"),
+            _ => format!("off, {} listed in secrets-review.md", self.count()),
         };
         if self.unchecked > 0 {
             text.push_str(&format!(", {} not checked", files(self.unchecked)));
@@ -441,40 +455,43 @@ mod tests {
     #[test]
     fn every_report_counts_what_was_left_in_place() {
         let matched = |path: &str, line| row(path, Some(line), InPlaceBasis::Matched);
-        let unchecked = || {
-            let why = UncheckedPayload::TooLarge;
-            row("/opt/big.log", None, InPlaceBasis::NotChecked { why })
-        };
+        let unchecked = |why| row("/opt/big.log", None, InPlaceBasis::NotChecked { why });
+        use UncheckedPayload::{NotUtf8, TooLarge};
         const NONE: &str = "No known pattern matched. That does not prove there are no secrets.";
-        for (rows, summary, badge, closing) in [
+        for (rows, summary, count, badge, closing) in [
             (
                 vec![],
                 NONE.to_string(),
+                "0 findings",
                 "skipped",
                 "off, no known pattern matched",
             ),
             (
                 vec![matched("/etc/a", 1)],
-                "1 possible secret left in place, in 1 file. Nothing was replaced.".into(),
+                "Possible secrets left in place: 1 finding in 1 file. Nothing was replaced.".into(),
+                "1 finding in 1 file",
                 "1 in place",
-                "off, 1 possible secret listed in secrets-review.md",
+                "off, 1 finding in 1 file listed in secrets-review.md",
             ),
             (
                 vec![
                     matched("/etc/a", 1),
                     matched("/etc/a", 2),
                     matched("/etc/b", 1),
-                    unchecked(),
+                    unchecked(TooLarge),
                 ],
-                "3 possible secrets left in place, in 2 files. Nothing was replaced. 1 file not \
-                 checked."
+                "Possible secrets left in place: 3 findings in 2 files. Nothing was replaced. 1 \
+                 file not checked."
                     .into(),
+                "3 findings in 2 files",
                 "3 in place, 1 not checked",
-                "off, 3 possible secrets listed in secrets-review.md, 1 file not checked",
+                "off, 3 findings in 2 files listed in secrets-review.md, 1 file not checked",
             ),
             (
-                vec![unchecked()],
+                // Two hosts of a fleet can give a reason each for one file.
+                vec![unchecked(TooLarge), unchecked(NotUtf8)],
                 format!("{NONE} 1 file not checked."),
+                "0 findings",
                 "1 not checked",
                 "off, no known pattern matched, 1 file not checked",
             ),
@@ -498,8 +515,10 @@ mod tests {
                 "{badge}"
             );
             let readme = super::super::readme::render_readme(&snap);
-            let count = format!("| Possible secrets left in place | {} |", counts.possible);
+            let count = format!("| Possible secrets left in place | {count} |");
             assert!(readme.contains(&count), "{readme}");
+            let unchecked = readme.contains("| Files not checked for secrets | 1 |");
+            assert_eq!(unchecked, summary.contains("not checked"), "{readme}");
             for text in [&review, &readme] {
                 for claim in ["placeholder", "REDACTED_", "manual handling"] {
                     assert!(!text.contains(claim), "{claim}: {text}");
@@ -507,6 +526,38 @@ mod tests {
             }
         }
         assert_eq!(InPlaceCounts::of(&InspectionSnapshot::new()), None);
+    }
+
+    /// Two logins on one line are one finding, and the counts call it that:
+    /// a redacted scan replaces both.
+    #[test]
+    fn a_finding_is_a_place_and_not_a_number_of_secrets() {
+        use crate::redaction::{RedactOptions, in_place::secrets_in_place, redact};
+        use inspectah_core::types::config::{ConfigFileEntry, ConfigSection};
+        let mut snap = InspectionSnapshot::new();
+        snap.redaction_state = Some(RedactionState::Raw);
+        snap.config = Some(ConfigSection {
+            withheld: Vec::new(),
+            files: vec![ConfigFileEntry {
+                path: "/etc/app.conf".into(),
+                content: "MIRRORS=https://alice@h1.example/r https://bob@h2.example/r\n".into(),
+                ..Default::default()
+            }],
+        });
+        snap.secrets_in_place = secrets_in_place(&snap);
+        let counts = InPlaceCounts::of(&snap).expect("a raw scan");
+        assert_eq!(
+            counts.closing(),
+            "off, 1 finding in 1 file listed in secrets-review.md"
+        );
+        let review = super::super::secrets::render_secrets_review(&snap);
+        assert!(
+            review.contains("One finding can stand for several secrets of the same kind"),
+            "{review}"
+        );
+        snap.redaction_state = None;
+        redact(&mut snap, &RedactOptions::default());
+        assert_eq!(snap.redactions.len(), 2, "{:#?}", snap.redactions);
     }
 
     /// Files with the most rows come first, then by path; a row prints its

@@ -873,10 +873,11 @@ Compose files get two passes. The compose scrubber rewrites credentials by its o
   redacted scan's in a few ways. An unmanaged text file that is too large or
   not UTF-8 is "not checked" and still ships, where redaction leaves it out. A
   credential in a file's own path is masked in the list. The same kind of
-  finding with no known line is one row for each file, so two passwords in
-  `/etc/fstab` can show once. The note that `/etc/shadow` holds password
-  hashes appears only with `--preserve password-hashes`. A binary file is not
-  read for secrets by either scan and is not listed.
+  finding is one row for each line, and one for the file where the line is not
+  known, so two logins on one line, or two passwords in `/etc/fstab`, can show
+  once. The note that `/etc/shadow` holds password hashes appears only with
+  `--preserve password-hashes`. A binary file is not read for secrets by either
+  scan and is not listed.
 
 ### Redaction state
 
