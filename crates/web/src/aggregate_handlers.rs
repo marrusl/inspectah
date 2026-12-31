@@ -321,6 +321,9 @@ enum HostCopies {
 /// its hosts hold more than one version or state, whichever is selected,
 /// otherwise the group of its host count. `None` where the page draws no
 /// groups: a fleet of two, and the System Tuning rows, which are one list.
+/// `fp` is what the scans recorded ([`recorded_prevalence`]); a row with
+/// none is known on no host, so it is in the first group, which starts
+/// open.
 ///
 /// A row that may differ unseen is never in the last group, which says the
 /// hosts are the same. A package goes by its host count alone, as its
@@ -337,8 +340,13 @@ fn row_zone(
     }
     match item_id {
         ItemId::TunedSelection | ItemId::KernelArgument { .. } => return None,
-        ItemId::Package { .. } => return fp.map(host_count_zone),
         _ => {}
+    }
+    let Some(fp) = fp else {
+        return Some(PrevalenceZone::Divergent);
+    };
+    if matches!(item_id, ItemId::Package { .. }) {
+        return Some(host_count_zone(fp));
     }
     let owners_differ = advisories.iter().any(|a| {
         matches!(
@@ -349,11 +357,21 @@ fn row_zone(
     if copies == HostCopies::Differ || owners_differ {
         return Some(PrevalenceZone::Divergent);
     }
-    let zone = classify_zone(fp?);
+    let zone = classify_zone(fp);
     Some(match copies {
         HostCopies::NotCompared => zone.min(PrevalenceZone::NearConsensus),
         _ => zone,
     })
+}
+
+/// What the scans recorded of the item `entries` are the versions of. A
+/// version the operator wrote has no prevalence, and every version the
+/// hosts hold says whether they differ and how many have the item, so the
+/// answer does not depend on which version is selected.
+fn recorded_prevalence<'a>(
+    entries: impl IntoIterator<Item = &'a Option<AggregatePrevalence>>,
+) -> Option<&'a AggregatePrevalence> {
+    entries.into_iter().find_map(Option::as_ref)
 }
 
 /// What the configuration rows say of a file another section lists without
@@ -369,7 +387,7 @@ fn config_copies(
         .config
         .iter()
         .flat_map(|c| &c.files)
-        .find(|f| f.path == path);
+        .find(|f| f.path == path && f.aggregate.is_some());
     match (entry.and_then(|e| e.aggregate.as_ref()), on) {
         (Some(config), _) if config.hosts_differ() => HostCopies::Differ,
         (Some(config), Some(on))
@@ -1522,10 +1540,13 @@ fn build_aggregate_sections_with(
                 let item_id = ItemId::Config {
                     path: cfg.entry.path.clone(),
                 };
-                let fp = cfg.entry.aggregate.as_ref();
-
                 // Build variant info if this path has multiple entries.
                 let path_entries = entries_by_path.get(cfg.entry.path.as_str());
+                let of_path = || path_entries.into_iter().flatten();
+                let fp = recorded_prevalence(of_path().map(|e| &e.aggregate));
+                let captured = of_path()
+                    .filter(|e| e.aggregate.is_some())
+                    .all(|e| e.content_captured());
                 let variants = path_entries
                     .filter(|entries| entries.len() >= 2)
                     .map(|entries| {
@@ -1542,10 +1563,7 @@ fn build_aggregate_sections_with(
                     // Every variant at a repo-owned destination is shadowed
                     // alike (`settle_repo_ownership`), so the row's is any
                     // variant's.
-                    shadowed_by: path_entries
-                        .into_iter()
-                        .flatten()
-                        .find_map(|e| e.shadowed_by.clone()),
+                    shadowed_by: of_path().find_map(|e| e.shadowed_by.clone()),
                     ..AggregateItem::new(
                         item_id,
                         &cfg.entry.disposition,
@@ -1556,7 +1574,7 @@ fn build_aggregate_sections_with(
                             Some(&cfg.entry.path),
                         ),
                         build_triage_dto(&cfg.triage),
-                        if cfg.entry.content_captured() {
+                        if captured {
                             HostCopies::Compared
                         } else {
                             HostCopies::NotCompared
@@ -1624,7 +1642,7 @@ fn build_aggregate_sections_with(
                 .find(|d| is_selected(d.entry.variant_selection))
                 .or_else(|| group.first());
             if let Some(d) = representative {
-                let fp = d.entry.aggregate.as_ref();
+                let fp = recorded_prevalence(group.iter().map(|d| &d.entry.aggregate));
                 let variants = (group.len() >= 2).then(|| {
                     build_content_variants(
                         &group
@@ -1710,7 +1728,7 @@ fn build_aggregate_sections_with(
                 .find(|q| is_selected(q.entry.variant_selection))
                 .or_else(|| group.first());
             if let Some(q) = representative {
-                let fp = q.entry.aggregate.as_ref();
+                let fp = recorded_prevalence(group.iter().map(|q| &q.entry.aggregate));
                 let variants = (group.len() >= 2).then(|| {
                     build_content_variants(
                         &group
@@ -1853,8 +1871,10 @@ fn build_section(id: &str, items: &[AggregateItem], ctx: &AggregateContext) -> A
                 Some(PrevalenceZone::Consensus) => consensus.push(item),
                 Some(PrevalenceZone::NearConsensus) => near_consensus.push(item),
                 Some(PrevalenceZone::Divergent) => divergent.push(item),
-                // The System Tuning rows, which are one list.
-                None => consensus.push(item),
+                // The System Tuning rows, which are one list, never drawn
+                // with a group's name. Not the last group, which says the
+                // hosts are the same.
+                None => near_consensus.push(item),
             }
         }
         // The rows that offer a version to choose first, each part in the

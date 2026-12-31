@@ -592,7 +592,11 @@ an operator sees them.
   row in `Divergent` (`AggregatePrevalence::hosts_differ`, or an
   ownership advisory); any other row goes by its host count. Packages go
   by host count alone, and the System Tuning rows and a two-host fleet
-  have no zone. A builder says what it knows through `HostCopies`: when
+  have no zone. A version the operator wrote has no prevalence, so a
+  builder of rows with versions passes `recorded_prevalence` of every
+  entry at the path, never the selected entry's own, or an edit would
+  move the row. A row no scan recorded is in the first group, and a row
+  with no zone is never sent in `consensus`. A builder says what it knows through `HostCopies`: when
   the merge does not compare what the hosts hold (a compose file's text, a
   program's bytes, a withheld file, a connection or `/etc` cron file with
   no configuration row to compare), pass `NotCompared`, which keeps the

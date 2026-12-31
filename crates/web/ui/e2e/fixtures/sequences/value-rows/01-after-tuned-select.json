@@ -649,6 +649,14 @@
       "id": "system_tuning",
       "zones": {
         "consensus": {
+          "count": 0,
+          "items": []
+        },
+        "divergent": {
+          "count": 0,
+          "items": []
+        },
+        "near_consensus": {
           "count": 2,
           "items": [
             {
@@ -777,14 +785,6 @@
               }
             }
           ]
-        },
-        "divergent": {
-          "count": 0,
-          "items": []
-        },
-        "near_consensus": {
-          "count": 0,
-          "items": []
         }
       }
     },

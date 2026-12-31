@@ -1984,8 +1984,9 @@ async fn every_row_kind_is_grouped_by_one_rule() {
             let zone = row["triage"]["zone"].as_str();
             let group = match zone {
                 FIRST => "divergent",
-                MIDDLE => "near_consensus",
-                _ => "consensus",
+                LAST => "consensus",
+                // The middle group, or a row in no group.
+                _ => "near_consensus",
             };
             let items = section(&view, id)["zones"][group]["items"].as_array();
             assert!(items.expect("a group").contains(row), "{row}");
@@ -2028,6 +2029,94 @@ async fn every_row_kind_is_grouped_by_one_rule() {
         assert_eq!(config["variants"]["selected"], target);
         assert_eq!(config["triage"]["zone"].as_str(), FIRST, "{config}");
     }
+}
+
+/// A version the operator writes says nothing of the hosts, so an edit,
+/// any later choice of version and an undo leave the row in the group the
+/// scans put it in, with the hosts the scans found it on.
+#[tokio::test]
+async fn an_operators_version_never_moves_a_row() {
+    const WRITTEN: &str = "written = by hand\n";
+    let written = inspectah_core::types::hash::ContentHash::from_content(WRITTEN.as_bytes());
+    let written = written.as_str();
+    let app = served(fleet((0..4).map(grouping_host).collect()));
+    let cases = [
+        ("config", "Config", "/etc/same.conf", "Consensus"),
+        ("config", "Config", "/etc/differs.conf", "Divergent"),
+        ("config", "Config", "/etc/half.conf", "NearConsensus"),
+        (
+            "units",
+            "DropIn",
+            "/etc/systemd/system/same.service.d/10.conf",
+            "Consensus",
+        ),
+        (
+            "units",
+            "DropIn",
+            "/etc/systemd/system/differs.service.d/10.conf",
+            "Divergent",
+        ),
+        (
+            "containers",
+            "Quadlet",
+            "/etc/containers/systemd/same.container",
+            "Consensus",
+        ),
+        (
+            "containers",
+            "Quadlet",
+            "/etc/containers/systemd/differs.container",
+            "Divergent",
+        ),
+    ];
+    let mut wrong = Vec::new();
+    for (id, kind, path, expected) in cases {
+        let item = json!({"kind": kind, "key": {"path": path}});
+        let (_, view) = send(&app, "GET", "/api/aggregate/view", Value::Null).await;
+        let hosts = row(&view, id, kind, json!({"path": path}))["prevalence"]["count"].clone();
+
+        let edit = json!({"item_id": item, "content": WRITTEN});
+        let (status, answer) = op(&app, "EditVariant", edit).await;
+        assert_eq!(status, StatusCode::OK, "{answer}");
+        let (_, view) = send(&app, "GET", "/api/aggregate/view", Value::Null).await;
+        let edited = row(&view, id, kind, json!({"path": path}));
+        assert_eq!(edited["variants"]["selected"], written);
+        let of_a_host = edited["variants"]["options"]
+            .as_array()
+            .expect("options")
+            .iter()
+            .find(|o| o["host_count"] != 0)
+            .expect("a host's version")["hash"]
+            .clone();
+        let choices = [
+            ("a host's version", of_a_host),
+            ("the edit again", json!(written)),
+        ];
+
+        let mut check = |step: &str, view: &Value| {
+            let row = row(view, id, kind, json!({"path": path}));
+            let zone = row["triage"]["zone"].as_str();
+            if zone != Some(expected) || row["prevalence"]["count"] != hosts {
+                let count = &row["prevalence"]["count"];
+                wrong.push(format!("{path}, {step}: {zone:?} on {count} hosts"));
+            }
+        };
+        check("edit", &view);
+        for (step, hash) in &choices {
+            let choice = json!({"item_id": item, "target": hash});
+            let (status, answer) = op(&app, "SelectVariant", choice).await;
+            assert_eq!(status, StatusCode::OK, "{answer}");
+            let (_, view) = send(&app, "GET", "/api/aggregate/view", Value::Null).await;
+            check(step, &view);
+        }
+        for _ in 0..=choices.len() {
+            let (status, answer) = send(&app, "POST", "/api/undo", json!({})).await;
+            assert_eq!(status, StatusCode::OK, "{answer}");
+            let (_, view) = send(&app, "GET", "/api/aggregate/view", Value::Null).await;
+            check("undo", &view);
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
 /// The first group lists the rows that offer a version to choose, then
