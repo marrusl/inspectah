@@ -324,10 +324,10 @@ literal backslash (`backup\x2djob.timer`), which a selector reads as an
 escape, so the link opens the section and focuses nothing.
 
 A package or a user has its own branch: `packages:<name.arch>` finds the
-package's row, else its row under Not carried, and `users:<name>` the
-user's card. The row must be on the page in the render that sets the
+package's row, else its row under Not carried, else its member line in a
+package group, and `users:<name>` the user's card. The row must be on the page in the render that sets the
 reveal: a collapsed group opens itself (`MachineStateGroup`,
-`NotCarriedGroup`, `ExcludedZone`, "From packages"), and `MainContent`
+`NotCarriedGroup`, `ExcludedZone`, `GroupRow`, "From packages"), and `MainContent`
 drops a repository filter that could hide a package.
 
 A fleet's package hit has its own reveal in `AggregateApp`, which clears
@@ -336,7 +336,13 @@ the repository filter. Both pages find the row with `findPackageRow`
 `excluded-package-row-<name.arch>` under "From excluded repos", whose
 checkbox or Upload button takes focus. Both hand `PackageList` the name as
 `revealPackage`, which opens that area when it is collapsed. A package with
-no row ends the reveal, so a later view that has one does not take focus.
+no row and no member line ends the reveal, so a later view that has one does not take focus.
+
+A single host draws the members of a `renderable` package group only inside
+its `GroupRow`, as `group-member-<name>`, with no arch. `revealPackage`
+opens the first such group that holds the package, all members shown when it
+is past the first five, and `findGroupMember` finds the member, which takes
+focus itself. The fleet view sends no package groups.
 
 The `units` section is the exception: it finds its row by `data-unit-key`
 (section 1c), and `REVEAL_TESTID_PREFIXES` does not apply to it. The

@@ -1,4 +1,4 @@
-import { useState, useCallback, useMemo, useRef, useId } from "react";
+import { useState, useCallback, useEffect, useMemo, useRef, useId } from "react";
 import { Button } from "@patternfly/react-core";
 import {
   AngleRightIcon,
@@ -6,6 +6,12 @@ import {
   LockIcon,
 } from "@patternfly/react-icons";
 import type { GroupInfo } from "../api/types";
+
+/** Prefix of a group member's test id; the package's bare name follows. */
+export const GROUP_MEMBER_TESTID_PREFIX = "group-member-";
+
+/** The members an expanded group shows before "Show all". */
+const COLLAPSED_MEMBER_COUNT = 5;
 
 export interface GroupRowProps {
   group: GroupInfo;
@@ -23,6 +29,8 @@ export interface GroupRowProps {
   announcement?: string;
   /** True while a request for this group is in flight. */
   isPending?: boolean;
+  /** The member (bare name) a navigation reveals; opens the group on it. */
+  revealMember?: string;
 }
 
 export function GroupRow({
@@ -36,6 +44,7 @@ export function GroupRow({
   onExpandChange,
   announcement,
   isPending = false,
+  revealMember,
 }: GroupRowProps) {
   const [localExpanded, setLocalExpanded] = useState(defaultExpanded);
   const [showAll, setShowAll] = useState(false);
@@ -44,6 +53,29 @@ export function GroupRow({
 
   // Group is visually expanded if user expanded it OR search forced it open
   const expanded = localExpanded || forceExpanded;
+
+  const sortedMembers = useMemo(
+    () => [...group.members].sort((a, b) => a.name.localeCompare(b.name)),
+    [group.members],
+  );
+
+  // Opened in the render that sets the reveal, so the member is on the
+  // page when the page looks it up to focus it.
+  const [lastRevealed, setLastRevealed] = useState<string>();
+  if (revealMember !== lastRevealed) {
+    setLastRevealed(revealMember);
+    if (revealMember !== undefined) {
+      setLocalExpanded(true);
+      if (
+        sortedMembers.findIndex((m) => m.name === revealMember) >= COLLAPSED_MEMBER_COUNT
+      ) {
+        setShowAll(true);
+      }
+    }
+  }
+  useEffect(() => {
+    if (revealMember !== undefined) onExpandChange?.(group.name, true);
+  }, [revealMember, onExpandChange, group.name]);
 
   const isDegraded = group.render_state === "degraded";
   const isInert = group.render_state === "inert";
@@ -75,17 +107,12 @@ export function GroupRow({
     [handleExpandToggle],
   );
 
-  const sortedMembers = useMemo(
-    () => [...group.members].sort((a, b) => a.name.localeCompare(b.name)),
-    [group.members],
-  );
-
   // Determine if search matches the group name itself
   const q = searchQuery?.trim().toLowerCase() ?? "";
   const groupNameMatches = q.length > 0 && group.name.toLowerCase().includes(q);
 
-  const visibleMembers = showAll ? sortedMembers : sortedMembers.slice(0, 5);
-  const hasMore = sortedMembers.length > 5;
+  const visibleMembers = showAll ? sortedMembers : sortedMembers.slice(0, COLLAPSED_MEMBER_COUNT);
+  const hasMore = sortedMembers.length > COLLAPSED_MEMBER_COUNT;
 
   const pkgLabel = useMemo(() => {
     if (group.added_count === 0) {
@@ -186,7 +213,7 @@ export function GroupRow({
             return (
               <div
                 key={member.name}
-                data-testid={`group-member-${member.name}`}
+                data-testid={`${GROUP_MEMBER_TESTID_PREFIX}${member.name}`}
                 className="inspectah-group-row__member"
                 role="listitem"
                 tabIndex={-1}

@@ -64,6 +64,21 @@ test.describe("Group rendering", () => {
     await expect(memberList).not.toBeVisible();
   });
 
+  test("a search hit for a member opens its group on it", async ({ page }) => {
+    await page.getByLabel("Search all sections").fill("mod_ssl");
+    await page.getByLabel("Search all sections").press("Enter");
+    const member = page.getByTestId("group-member-mod_ssl");
+    await expect(member).toBeFocused();
+    await expect(member).toBeInViewport();
+    // Nothing that runs later takes the focus away.
+    await page.waitForTimeout(300);
+    await expect(member).toBeFocused();
+    const { violations } = await new AxeBuilder({ page })
+      .include('[data-testid="group-row-Web Server"]')
+      .analyze();
+    expect(violations).toEqual([]);
+  });
+
   // ── 2. Ungroup converts to individual rows ────────────────────────
   test("ungroup converts to individual rows", async ({ page }) => {
     const groupRow = page.getByTestId("group-row-Web Server");

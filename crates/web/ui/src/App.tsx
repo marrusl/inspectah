@@ -42,7 +42,7 @@ import { Sidebar } from "./components/Sidebar";
 import { NAV_FOCUS_FRAMES, focusActiveNavItem } from "./components/navFocus";
 import { HEADING_FOCUS_SECTIONS, MainContent } from "./components/MainContent";
 import { PACKAGE_ITEM_PREFIX, PACKAGE_ROW_SELECTOR } from "./components/PackageList";
-import { elementByTestId, findPackageRow } from "./components/packageRow";
+import { elementByTestId, findGroupMember, findPackageRow } from "./components/packageRow";
 import { NOT_CARRIED_ROW_TESTID_PREFIX } from "./components/NotCarriedGroup";
 import { USER_CARD_TESTID_PREFIX, USER_ITEM_PREFIX } from "./components/UserCard";
 import { changedUsers } from "./components/userHistory";
@@ -797,7 +797,8 @@ function SingleHostApp({
           el?.querySelector<HTMLElement>("input[role='switch']") ?? null;
       } else if (itemId.startsWith(PACKAGE_ITEM_PREFIX)) {
         // A package's row in the list or under its excluded repo, else its
-        // row under Not carried, whose Include button takes focus.
+        // row under Not carried, whose Include button takes focus, else its
+        // place in the package group that shows it.
         const nameArch = itemId.slice(PACKAGE_ITEM_PREFIX.length);
         const found = findPackageRow(nameArch);
         el = found?.row ?? null;
@@ -806,6 +807,7 @@ function SingleHostApp({
           el = elementByTestId(`${NOT_CARRIED_ROW_TESTID_PREFIX}${nameArch}`);
           focusTarget = el?.querySelector("button") ?? null;
         }
+        el ??= findGroupMember(nameArch);
         // The view on screen has no row for it: the reveal ends here, or a
         // later view that has one would take focus from the operator.
         if (!el && activeSection === "packages" && view.data) {

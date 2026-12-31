@@ -121,8 +121,9 @@ export interface PackageListProps {
   onClearRepoFilter?: () => void;
   /**
    * The package (`name.arch`) a navigation reveals: when its repository is
-   * excluded, the collapsed area that lists it opens. The page finds and
-   * focuses the row (`findPackageRow`).
+   * excluded, the collapsed area that lists it opens, and when only a
+   * package group shows it, the group does. The page finds and focuses the
+   * row (`findPackageRow`, `findGroupMember`).
    */
   revealPackage?: string;
 }
@@ -391,6 +392,22 @@ export function PackageList({
     return set;
   }, [visibleGroups]);
 
+  // The group a navigation opens: the first that shows the package in place
+  // of a row of its own.
+  const revealMember =
+    revealPackage !== undefined &&
+    includedPackages.some((pkg) => pkg.name === revealPackage)
+      ? extractBareName(revealPackage)
+      : undefined;
+  const revealGroup =
+    revealMember === undefined
+      ? undefined
+      : visibleGroups.find(
+          (g) =>
+            g.render_state === "renderable" &&
+            g.members.some((m) => m.name === revealMember),
+        );
+
   // Compute which groups should be auto-expanded by search
   const searchLower = searchQuery.trim().toLowerCase();
   const autoExpandedGroups = useMemo(() => {
@@ -602,6 +619,7 @@ export function PackageList({
               onToggle={handleGroupToggle}
               onUngroup={handleGroupUngroup}
               isPending={pendingGroups?.has(group.name)}
+              revealMember={group === revealGroup ? revealMember : undefined}
             />
           ))}
         </div>
@@ -913,7 +931,7 @@ const RPM_ARCHES = new Set([
  * Falls back to the full string when no recognised arch suffix is present,
  * so plain bare names pass through unchanged.
  */
-function extractBareName(nameArch: string): string {
+export function extractBareName(nameArch: string): string {
   const dotIdx = nameArch.lastIndexOf(".");
   if (dotIdx === -1) return nameArch;
   const suffix = nameArch.slice(dotIdx + 1);

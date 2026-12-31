@@ -1,5 +1,6 @@
 import { EXCLUDED_PACKAGE_ROW_TESTID_PREFIX } from "./ExcludedZone";
-import { PACKAGE_ROW_TESTID_PREFIX } from "./PackageList";
+import { GROUP_MEMBER_TESTID_PREFIX } from "./GroupRow";
+import { extractBareName, PACKAGE_ROW_TESTID_PREFIX } from "./PackageList";
 
 /**
  * The element whose `data-testid` is exactly `testId`. Compared as a
@@ -40,4 +41,13 @@ export function findPackageRow(
     focusTarget:
       excluded.querySelector<HTMLElement>(EXCLUDED_ROW_CONTROL_SELECTOR) ?? excluded,
   };
+}
+
+/**
+ * The package `nameArch` as an open package group shows it, for a package
+ * with no row of its own: a single host's list draws a group's members only
+ * there. The member itself takes focus. `revealPackage` opens the group.
+ */
+export function findGroupMember(nameArch: string): HTMLElement | null {
+  return elementByTestId(`${GROUP_MEMBER_TESTID_PREFIX}${extractBareName(nameArch)}`);
 }
