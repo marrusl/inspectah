@@ -671,6 +671,24 @@ fn rpm_dispositions(snapshot: &InspectionSnapshot) -> Vec<Disposition> {
         .collect()
 }
 
+/// Every destination at which `rpm` includes a repo file or key: what the
+/// repo half of a projection says the export copies. The one rule for a
+/// destination with several entries, whatever made them: it is carried
+/// when any entry there is included, as the stager reads it. On a fleet the
+/// entries are versions of one file and only the chosen one is included
+/// (`variant_ops::carry_path_include`), so asking for every entry would
+/// read a file with two versions as left out; on either kind of snapshot
+/// they can be two spellings of one path. A file the stager then withholds
+/// is still carried here: no repo op could change that.
+fn carried_destinations(rpm: &RpmSection) -> BTreeSet<Destination> {
+    rpm.repo_files
+        .iter()
+        .chain(&rpm.gpg_keys)
+        .filter(|entry| entry.disposition.is_included())
+        .filter_map(|entry| Destination::new(&entry.path).ok())
+        .collect()
+}
+
 /// Whether the config path is included: any entry at it, since on a fleet
 /// aggregate the include sits on the selected variant, which need not be
 /// the first entry (`variant_ops::carry_path_include`). `None` when no
@@ -3814,13 +3832,14 @@ impl RefineSession {
     /// Refuses a repo `SetInclude` that changes nothing (§ 5.3 of the
     /// repo ownership spec). A repo is on when it is carried
     /// ([`RepoState::carried`]), as the UI's switch reads it, whatever its
-    /// packages' state: an include of one that is on is refused, and any
-    /// other include moves the decision, a file or a key. An exclude of a
-    /// kept repo moves the decision. An exclude of one already excluded is
-    /// replayed: the timeline up to the cursor with the op appended is
-    /// projected, as `project_snapshot` projects the timeline, and the op
-    /// is accepted when it moves an effective member or the disposition of
-    /// any `rpm.repo_files` or `rpm.gpg_keys` entry. Members are read from
+    /// packages' state: an include of one that is on is refused. An include
+    /// of an excluded repo and an exclude of a kept one move the decision.
+    /// Any other op, an include of a kept repo with a file or key left out
+    /// or an exclude of one already excluded, is replayed: the timeline up
+    /// to the cursor with the op appended is projected, as
+    /// `project_snapshot` projects the timeline, and the op is accepted
+    /// when it moves an effective member or the disposition of any
+    /// `rpm.repo_files` or `rpm.gpg_keys` entry. Members are read from
     /// the projection, never from history (position 29).
     fn check_repo_noop(&self, section_id: &str, include: bool) -> Result<(), RefineError> {
         let repo = self.repo_index.repo_identity(section_id);
@@ -3831,17 +3850,15 @@ impl RefineSession {
                  the export can carry"
             )));
         }
-        if include {
-            // Off either way: the include moves the decision, or a file or
-            // key the snapshot left out.
-            if !state.carried() {
-                return Ok(());
-            }
-            return Err(RefineError::NoopTarget(format!(
+        let already_kept = || {
+            RefineError::NoopTarget(format!(
                 "repo '{section_id}' is already kept, with its files and keys carried"
-            )));
+            ))
+        };
+        if include && state.carried() {
+            return Err(already_kept());
         }
-        if state.kept {
+        if state.kept != include {
             return Ok(());
         }
         let op = RefinementOp::SetInclude {
@@ -3855,6 +3872,9 @@ impl RefineSession {
             != rpm_dispositions(&self.project_ops(std::slice::from_ref(&op)))
         {
             return Ok(());
+        }
+        if include {
+            return Err(already_kept());
         }
         Err(RefineError::NoopTarget(format!(
             "repo '{section_id}' is already excluded, with no effective member included and \
@@ -4714,23 +4734,17 @@ impl RefineSession {
         let now = projected.rpm.as_ref().unwrap_or(&empty);
 
         // Carriable destinations, judged on the original snapshot (owned,
-        // not locked, not default, rejected or base-shipped), with whether
-        // the projection includes every carriable entry there.
-        let mut carriable: BTreeMap<Destination, bool> = BTreeMap::new();
-        for (kind, before, after) in [
-            (OwnedKind::RepoFile, &original.repo_files, &now.repo_files),
-            (OwnedKind::GpgKey, &original.gpg_keys, &now.gpg_keys),
-        ] {
-            for (entry, projected_entry) in before.iter().zip(after) {
-                if !ownership.carriable(kind, entry) {
-                    continue;
-                }
-                let Ok(dest) = Destination::new(&entry.path) else {
-                    continue;
-                };
-                *carriable.entry(dest).or_insert(true) &= projected_entry.disposition.is_included();
-            }
-        }
+        // not locked, not default, rejected or base-shipped).
+        let carriable: BTreeSet<Destination> = [
+            (OwnedKind::RepoFile, &original.repo_files),
+            (OwnedKind::GpgKey, &original.gpg_keys),
+        ]
+        .into_iter()
+        .flat_map(|(kind, list)| list.iter().map(move |entry| (kind, entry)))
+        .filter(|(kind, entry)| ownership.carriable(*kind, entry))
+        .filter_map(|(_, entry)| Destination::new(&entry.path).ok())
+        .collect();
+        let carried = carried_destinations(now);
 
         let mut ids: BTreeSet<String> = index.sections().map(|s| s.as_str().to_owned()).collect();
         ids.extend(effective.keys().cloned());
@@ -4750,7 +4764,7 @@ impl RefineSession {
             ownership
                 .owned_by(&SectionId::new(id))
                 .into_iter()
-                .filter(|d| carriable.contains_key(*d))
+                .filter(|d| carriable.contains(*d))
                 .collect()
         };
         let mut controls: BTreeMap<String, RepoControl> = BTreeMap::new();
@@ -4800,7 +4814,7 @@ impl RefineSession {
                     control: controls[&id],
                     kept: !excluded.contains(&id),
                     carriage_count: owned.len(),
-                    carriage_included: owned.iter().filter(|d| carriable[**d]).count(),
+                    carriage_included: owned.iter().filter(|d| carried.contains(**d)).count(),
                 };
                 (id, state)
             })
@@ -4825,6 +4839,7 @@ impl RefineSession {
         };
         let index = &self.repo_index;
         let excluded = self.excluded_sections_at(projected);
+        let carried = carried_destinations(rpm);
         let staged = staged_writes(projected);
         let redacted = inspectah_pipeline::render::repo_owned::redacted_repo_files(projected);
         let mut out = Vec::new();
@@ -4886,7 +4901,7 @@ impl RefineSession {
                         },
                     },
                 }
-            } else if !entries.iter().any(|e| e.disposition.is_included()) {
+            } else if !carried.contains(dest) {
                 RepoOwnedExport::NotShipped
             } else if let Some(write) = staged.writes.get(dest)
                 && matches!(

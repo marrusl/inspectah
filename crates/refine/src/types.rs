@@ -479,7 +479,8 @@ pub struct RepoState {
     pub kept: bool,
     /// The carriable destinations this repo owns.
     pub carriage_count: usize,
-    /// Of those, how many the projected snapshot includes.
+    /// Of those, how many the export copies: the ones with an included
+    /// entry, which on a fleet is the file's chosen version.
     pub carriage_included: usize,
 }
 

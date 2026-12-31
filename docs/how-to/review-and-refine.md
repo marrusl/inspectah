@@ -277,13 +277,14 @@ the repository:
 - ", excluded in refine" at the end once you have excluded the repository.
 
 The switch is on when the image has the repository: you have not excluded
-it, and every file and key it can copy is copied. Excluding some or all of
-its packages does not turn it off. Turning it off excludes the repository: a
-full switch excludes its packages, and both kinds leave out its `.repo` file
-and keys. Turning it on again restores the package selection the repository
+it, and every file and key it can copy is copied. In a fleet whose hosts
+have different versions of the `.repo` file, that is the version you chose,
+or the one most hosts have. Excluding some or all of its packages does not
+turn it off. Turning it off excludes the repository: a full switch excludes
+its packages, and both kinds leave out its `.repo` file and keys. Turning it on again restores the package selection the repository
 had when you turned it off, your earlier choices included, and includes its
-file and keys. A package you changed while the repository was off keeps your
-change.
+file, in the version chosen before, and its keys. A package you changed
+while the repository was off keeps your change.
 
 A repository can also be off when you open the scan: in a fleet, when not
 every host has its file or key, or when you excluded it before exporting

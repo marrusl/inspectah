@@ -359,7 +359,7 @@
   "repo_groups": [
     {
       "carriage_count": 1,
-      "carriage_included": 0,
+      "carriage_included": 1,
       "control": "carriage_only",
       "dependency_count": 0,
       "is_distro": false,
@@ -376,7 +376,7 @@
     },
     {
       "carriage_count": 1,
-      "carriage_included": 0,
+      "carriage_included": 1,
       "control": "full",
       "dependency_count": 0,
       "is_distro": false,
@@ -393,7 +393,7 @@
     },
     {
       "carriage_count": 1,
-      "carriage_included": 0,
+      "carriage_included": 1,
       "control": "full",
       "dependency_count": 0,
       "is_distro": false,

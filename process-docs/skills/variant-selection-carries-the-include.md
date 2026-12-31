@@ -43,6 +43,20 @@ So every writer of a variant-kind disposition sets the **path**:
   entry.
 - A no-op or already-held check reads the path's include (any entry), not
   the first entry: `config_path_included` in `session.rs`.
+- Any reader that asks whether a **destination** ships asks for any
+  included entry there, never every entry: on a fleet the entries are
+  versions of one file and exactly one is included, so "every" reads a file
+  with two versions as left out. For repo files and keys
+  `carried_destinations` in `session.rs` is that one rule, for versions and
+  for two spellings of one path alike. The repo switch's counts
+  (`RepoState`, and so `carried` and the no-op refusals) and the `repo_owned`
+  export state both read it. A reader that asks what a repo file *defines*
+  uses `selected_repo_files`. Limit: a file that is included but that the
+  stager withholds counts as carried, since no repo op could change that;
+  its `repo_owned` entry says it is withheld. `check_repo_noop` replays an
+  include of a repo that is kept but not fully carried, and refuses it when
+  no row moves, so a wrong count cannot record an empty Undo step. Test:
+  `crates/web/tests/fleet_repo_switch_test.rs`.
 - `SelectVariant` only changes `variant_selection`; the pass moves the
   include. Both op orders give the same projection. A selection or a
   content edit that changes which variant a path ships marks every

@@ -1935,6 +1935,97 @@ fn repo_toggles_follow_the_selected_repo_file_version() {
     assert_eq!(staged(&session).as_deref(), Some(b.as_str()));
 }
 
+/// A repo file the hosts hold in two versions is carried by its selected
+/// one, so its repo reads as carried and an include, which would change
+/// nothing, is refused and records no step.
+#[test]
+fn a_repo_file_in_two_versions_reads_as_carried() {
+    let (a, b) = (
+        "[app]\nbaseurl=https://a.example.com/\n",
+        "[app]\nbaseurl=https://b.example.com/\n",
+    );
+    let set_repo = |include| RefinementOp::SetInclude {
+        item_id: ItemId::Repo { path: "app".into() },
+        include,
+        acknowledged: false,
+    };
+    let mut session = RefineSession::new(repo_variant_snapshot(a, b));
+    for chosen in [a, b] {
+        session
+            .apply(RefinementOp::SelectVariant {
+                item_id: ItemId::RepoFile {
+                    path: REPO_PATH.into(),
+                },
+                target: ContentHash::from_content(chosen.as_bytes()),
+                acknowledged: false,
+            })
+            .expect("a repo-file variant can be selected");
+        let state = session.repo_state("app");
+        assert_eq!((state.carriage_included, state.carriage_count), (1, 1));
+        assert!(state.carried());
+        let steps = session.timeline_len();
+        let refused = session.apply(set_repo(true));
+        assert!(
+            matches!(&refused, Err(RefineError::NoopTarget(m)) if m.contains("already kept")),
+            "{refused:?}"
+        );
+        assert_eq!(session.timeline_len(), steps);
+    }
+
+    session
+        .apply(set_repo(false))
+        .expect("a carried repo turns off");
+    let state = session.repo_state("app");
+    assert!(!state.kept);
+    assert_eq!((state.carriage_included, state.carriage_count), (0, 1));
+}
+
+/// Two spellings of one path are one destination, which the export copies
+/// when either entry is included, so the repo reads as carried, as the
+/// entry's own export state does; turning the repo off drops both.
+#[test]
+fn a_key_under_two_spellings_is_carried_when_either_is_included() {
+    use inspectah_core::types::rpm::RepoFile;
+    use inspectah_refine::types::RepoOwnedExport;
+
+    const KEY: &str = "/etc/pki/rpm-gpg/RPM-GPG-KEY-app";
+    const OTHER_SPELLING: &str = "/etc/pki//rpm-gpg/RPM-GPG-KEY-app";
+    let content = format!(
+        "[app]\nbaseurl=https://a.example.com/\ngpgkey=file://{KEY} file://{OTHER_SPELLING}\n"
+    );
+    let mut snap = repo_variant_snapshot(&content, "[app]\nbaseurl=https://b.example.com/\n");
+    let key = |path: &str, include| RepoFile {
+        path: path.into(),
+        content: "-----BEGIN PGP PUBLIC KEY BLOCK-----\nkey\n".into(),
+        disposition: Disposition::from_bool(include),
+        ..Default::default()
+    };
+    snap.rpm.as_mut().unwrap().gpg_keys = vec![key(KEY, true), key(OTHER_SPELLING, false)];
+    let mut session = RefineSession::new(snap);
+    let export = |session: &RefineSession| {
+        let owned = session.repo_owned();
+        let entry = owned
+            .iter()
+            .find(|e| e.destination == KEY)
+            .expect("the key");
+        entry.export.clone()
+    };
+
+    let state = session.repo_state("app");
+    assert_eq!((state.carriage_included, state.carriage_count), (2, 2));
+    assert!(matches!(export(&session), RepoOwnedExport::Ships { .. }));
+
+    session
+        .apply(RefinementOp::SetInclude {
+            item_id: ItemId::Repo { path: "app".into() },
+            include: false,
+            acknowledged: false,
+        })
+        .expect("a carried repo turns off");
+    assert_eq!(session.repo_state("app").carriage_included, 0);
+    assert_eq!(export(&session), RepoOwnedExport::NotShipped);
+}
+
 /// A repo op is read with the repo index in force when it was made, by the
 /// export and the controls alike. Version A defines `[site]` and `[other]`,
 /// sharing a file and a key; `site` is excluded; version B, defining

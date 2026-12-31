@@ -62,9 +62,9 @@ fn shared_files(
     if excluded.is_empty() {
         return Vec::new();
     }
+    // A fleet file's versions the export does not copy define nothing.
     let spellings: Vec<String> = rpm
-        .repo_files
-        .iter()
+        .selected_repo_files()
         .flat_map(|f| parse_repo_sections(&f.content))
         .map(|s| s.id.as_str().to_owned())
         .collect();
@@ -317,6 +317,54 @@ mod tests {
             .expect("a text entry")
             .to_owned();
         assert!(unexplained.contains("its [section] headers were changed after the scan"));
+    }
+
+    /// A version of a fleet's repo file that the export does not copy adds
+    /// no spelling: `Site` still names the one `[site]` the copied version
+    /// defines, whose package keeps the file.
+    #[test]
+    fn an_unselected_version_does_not_hide_the_repo_that_keeps_a_file() {
+        use inspectah_core::types::Disposition;
+        use inspectah_core::types::aggregate::VariantSelection;
+        use inspectah_core::types::rpm::{PackageEntry, RpmSection};
+
+        let version = |site: &str, selection| RepoFile {
+            path: "/etc/yum.repos.d/x.repo".into(),
+            content: format!(
+                "[gone]\nbaseurl=https://gone.example.com/\n\
+                 [{site}]\nbaseurl=https://site.example.com/\nenabled=0\n"
+            ),
+            disposition: Disposition::from_bool(selection == VariantSelection::Selected),
+            variant_selection: selection,
+            ..Default::default()
+        };
+        let snap = InspectionSnapshot {
+            rpm: Some(RpmSection {
+                repo_files: vec![
+                    version("site", VariantSelection::Selected),
+                    version("SITE", VariantSelection::Alternative),
+                ],
+                packages_added: vec![PackageEntry {
+                    name: "tool".into(),
+                    arch: "x86_64".into(),
+                    source_repo: "Site".into(),
+                    disposition: Disposition::included(),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let staged = super::super::configtree::staged_writes(&snap);
+        let excluded = BTreeSet::from(["gone".to_owned()]);
+        assert_eq!(
+            shared_files(&snap, &staged, &excluded),
+            [(
+                "/etc/yum.repos.d/x.repo".to_owned(),
+                vec!["gone".to_owned()],
+                vec!["site".to_owned()]
+            )]
+        );
     }
 
     #[test]
