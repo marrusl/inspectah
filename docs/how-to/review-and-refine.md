@@ -855,6 +855,10 @@ suffix, a `--preserve` export has only the banner, and redaction can miss a
 secret. See
 [How an export is marked](customize-output.md#how-an-export-is-marked).
 
+Closing the dialog while an export is being prepared, with Cancel, Close or
+Escape, cancels the export, and no file is saved. Open the dialog again to
+retry.
+
 When the export leaves out packages that own a unit enabled on the
 source host, the dialog says so before you download, in a collapsed
 notice such as "2 packages that own enabled units will not be carried".
