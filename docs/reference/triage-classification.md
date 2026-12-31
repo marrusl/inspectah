@@ -138,13 +138,19 @@ every host defaults to excluded.
 ### Prevalence zones
 
 Aggregate classification is built on **prevalence zones**, which are computed
-from the ratio of hosts that have an item to the total host count:
+from the ratio of hosts that have an item to the total host count, and from
+whether those hosts hold the same thing:
 
 | Zone | Condition | Maps to aggregate bucket |
 |---|---|---|
+| **Divergent** | hosts hold more than one version or state, or count * 2 < total (present on fewer than half) | Divergent |
 | **Consensus** | count = total (present on every host) | Universal |
 | **NearConsensus** | count * 2 >= total (present on at least half) | Partial |
-| **Divergent** | count * 2 < total (present on fewer than half) | Divergent |
+
+The first row that applies decides. A package goes by its host count alone,
+whatever versions the hosts have. For the groups refine
+draws from these zones, see
+[Work with aggregate data](../how-to/review-and-refine.md#work-with-aggregate-data).
 
 A special case: if an item is in the Divergent zone but its prevalence count
 equals the total host count, it is promoted to **Investigate** instead of

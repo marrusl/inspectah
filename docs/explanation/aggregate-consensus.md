@@ -52,14 +52,17 @@ the aggregate as the pass left it and applies only your edits.
 ## Prevalence zones
 
 Once prevalence data exists, inspectah classifies every item into a
-**prevalence zone** based on how widely it appears across the hosts. The
-thresholds are simple and deliberate:
+**prevalence zone** based on whether its hosts agree and how widely it appears
+across them. The thresholds are simple and deliberate:
 
 | Zone | Condition | Meaning |
 |------|-----------|---------|
 | **Consensus** | count = total | Item appears on every host |
 | **NearConsensus** | count >= half of total | Item appears on at least half the hosts |
-| **Divergent** | count < half of total | Item appears on fewer than half the hosts |
+| **Divergent** | hosts hold more than one version or state, or count < half of total | Hosts disagree about the item, or fewer than half have it |
+
+A package is the exception: its zone comes from its host count alone, because
+a newer version on some hosts usually reflects when they were patched.
 
 The half-of-hosts boundary for NearConsensus is a practical threshold. An item
 present on 7 of 10 hosts is probably intentional infrastructure -- it belongs
@@ -67,9 +70,18 @@ in most places and is just missing from a few. An item present on 2 of 10
 hosts is more likely a role-specific addition or a leftover from manual
 configuration.
 
-Zone classification activates automatically when aggregating two or more
-hosts. The merge code does not enforce a minimum host count -- any multi-host
-aggregate gets prevalence zones.
+Refine groups a section's rows by zone when the aggregate has three or more
+hosts. With two, it shows one list. The groups are named for what they hold:
+
+| Zone | Group in refine |
+|------|-----------------|
+| **Divergent** | Versions differ, or on few hosts |
+| **NearConsensus** | On at least half the hosts |
+| **Consensus** | Same on every host |
+
+Refine puts an item that every host has under "On at least half the hosts"
+when the scans do not hold enough to say that the copies are the same. A
+compose file is one: only its images are compared.
 
 Zones group rows for review. They do not decide whether a row goes into the
 image: a NearConsensus row is excluded by default like any row that is not
@@ -309,8 +321,9 @@ layering?
 
 ### What Divergent means for migration
 
-Divergent items appear on only a minority of hosts. These split into two
-categories in practice:
+Divergent items are ones the hosts hold in different versions, or ones that
+only a minority of hosts have. The second kind splits into two categories in
+practice:
 
 - **Role-specific additions**: a monitoring agent on the two hosts that serve
   as Prometheus endpoints, a debug package left on a staging server. These are

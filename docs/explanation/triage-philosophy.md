@@ -151,9 +151,10 @@ one-off activity that needs a human decision).
 
 The prevalence calculation is straightforward:
 
-- **Consensus** -- the item appears on every host (count equals total)
-- **NearConsensus** -- the item appears on at least half the hosts
-- **Divergent** -- the item appears on fewer than half the hosts
+- **Divergent** -- the hosts hold more than one version or state of the item,
+  or fewer than half the hosts have it
+- **NearConsensus** -- at least half the hosts have the item
+- **Consensus** -- every host has the item (count equals total)
 
 The threshold at 50% is a pragmatic choice. Below half, an item is more likely
 noise than intent. Above half, it is more likely deliberate -- even if a few
@@ -186,8 +187,8 @@ because they represent different operational decisions that cannot be collapsed
 into a single image configuration.
 
 When a config path has multiple variants across an aggregate (3 hosts have version
-A of the file, 2 hosts have version B), the path's overall classification
-reflects the most divergent variant. The system does not hide the divergence
+A of the file, 2 hosts have version B), the path is Divergent however many
+hosts hold the selected version. The system does not hide the divergence
 by averaging -- it surfaces it, because config divergence is exactly the kind
 of detail a migration engineer needs to resolve.
 

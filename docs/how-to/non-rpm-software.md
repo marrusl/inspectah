@@ -342,5 +342,7 @@ to help you decide which files to carry forward.
 ## Aggregate mode
 
 In aggregate scans, both `language_packages` and `unmanaged_files`
-appear as aggregate sections with the same prevalence-zone grouping
-(Consensus, Near Consensus, Divergent) used by other sections.
+appear as aggregate sections with the same
+[groups](review-and-refine.md#work-with-aggregate-data) as other sections:
+"Versions differ, or on few hosts", "On at least half the hosts" and "Same on
+every host".

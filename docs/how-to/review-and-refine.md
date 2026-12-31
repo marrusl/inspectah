@@ -868,17 +868,24 @@ not-carried notice it showed before the download.
 When refining an aggregate scan (multiple hosts merged into one tarball), the
 dashboard switches to aggregate mode. An aggregate tarball loads under the
 same exact-match rule as a single-host one. Instead of single-host triage
-buckets, items are grouped by prevalence zones:
+buckets, the rows of a section are in up to three groups when the aggregate
+has three or more hosts. An aggregate of two hosts shows one list.
 
-**Consensus**: The item appears on all or nearly all hosts. Treat it
-like a Baseline item in single-host mode.
+**Versions differ, or on few hosts**: The hosts hold more than one version
+or state of the item, whichever one is selected, or fewer than half the
+hosts have it. Review these first. Rows with a version to choose are at the
+top.
 
-**Near consensus**: The item appears on most hosts but not all. Similar
-to Site classification: it likely belongs in the Containerfile but
-verify whether the partial coverage is intentional.
+**On at least half the hosts**: At least half the hosts have the item, and no
+difference between them is known. A row that every host has is here when the
+scan does not hold enough to compare the copies, such as a compose file or a
+program that no package owns. Check these before you rely on them.
 
-**Divergent**: The item differs significantly across hosts. These need
-investigation to decide which variant to include.
+**Same on every host**: Every host has the item, with no difference found.
+This group starts closed.
+
+A section whose rows are all in one group shows them as a plain list. Packages
+and System Tuning have no groups.
 
 The aggregate summary shows the total host count and highlights items with
 variant conflicts: cases where the same item exists in different versions
