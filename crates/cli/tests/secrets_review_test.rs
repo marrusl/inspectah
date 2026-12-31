@@ -13,6 +13,7 @@ use inspectah_collect::inspectors::{
     units::UnitsInspector, users::UsersGroupsInspector,
 };
 use inspectah_core::aggregate::merge_snapshots;
+use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::traits::inspector::Inspector;
 use inspectah_pipeline::staging::StagingDir;
 
@@ -603,4 +604,107 @@ fn the_review_links_to_the_how_to_once() {
     let clean = reload(&scan(SysctlHost::new()));
     let md = read(&render_export(&clean), "secrets-review.md");
     assert!(!md.contains(PAGE), "{md}");
+}
+
+/// The scan of `host` with `--no-redaction`, as it is written and loaded.
+fn raw_scan(host: SysctlHost, inspectors: Vec<Box<dyn Inspector>>) -> InspectionSnapshot {
+    let mut raw = scan_exec_raw(&host.build(), inspectors);
+    raw.secrets_in_place = inspectah_pipeline::redaction::in_place::secrets_in_place(&raw);
+    reload(&raw)
+}
+
+/// The fleet aggregate of `hosts`, as it is written and loaded.
+fn fleet_of(hosts: Vec<InspectionSnapshot>) -> InspectionSnapshot {
+    let (fleet, _) = merge_snapshots(hosts, None, None).expect("the hosts merge");
+    reload(&inspectah_pipeline::defaults::decide_fleet(fleet))
+}
+
+fn rpm_and_config() -> Vec<Box<dyn Inspector>> {
+    vec![
+        Box::new(RpmInspector::new()),
+        Box::new(ConfigInspector::new()),
+    ]
+}
+
+/// The section that names the credential files the scan could not read.
+fn unread_section(md: &str) -> &str {
+    md.split("\n## ")
+        .find(|section| section.starts_with("Credential files to supply\n"))
+        .unwrap_or_else(|| panic!("{md}"))
+}
+
+/// A file's name can hold a value. The list masks it, takes the advice from
+/// the real path, and says how many files a masked name stands for.
+#[test]
+fn a_value_in_the_name_of_an_unread_credential_is_masked() {
+    const LISTED: &[&str] = &[
+        "- `/etc/credstore.encrypted/token=REDACTED_PASSWORD_1`: encrypt it again on each deployed \
+         machine, because an encrypted credential opens only on the machine that made it.",
+        "- `/etc/credstore/plain`: supply it on each deployed machine at deploy time.",
+        "- `/etc/credstore/token=REDACTED_PASSWORD_1` (2 files): supply it on each deployed machine \
+         at deploy time.",
+    ];
+    let host = |name: &str| {
+        [
+            "/etc/credstore/token=canary-name-1",
+            "/etc/credstore/token=canary-name-2",
+            "/etc/credstore/plain",
+            "/etc/credstore.encrypted/token=canary-name-3",
+        ]
+        .iter()
+        .fold(
+            SysctlHost::new().file("/etc/hostname", &format!("{name}\n")),
+            |host, path| host.file_bytes(path, b"\xff\xfe"),
+        )
+    };
+    let redacted = reload(&scan_with(host("host-a"), rpm_and_config()));
+    let raw = raw_scan(host("host-b"), rpm_and_config());
+    let fleet = fleet_of(vec![redacted.clone(), raw.clone()]);
+    for tree in [
+        render_export(&redacted),
+        export_session(&session(&redacted)),
+        render_export(&raw),
+        render_export(&fleet),
+    ] {
+        let md = read(&tree, "secrets-review.md");
+        assert!(!md.contains("canary-name"), "{md}");
+        let listed: Vec<&str> = unread_section(&md)
+            .lines()
+            .filter(|l| l.starts_with("- "))
+            .collect();
+        assert_eq!(listed, LISTED);
+    }
+}
+
+/// A credential one host could not read and another could: the other host's
+/// copy is in the export, so the list does not say that no content is. The
+/// list of one host says it.
+#[test]
+fn a_credential_some_hosts_could_not_read_can_be_in_the_export() {
+    const KEY: &str = "/etc/credstore/api.key";
+    const NONE_COPIED: &str = "so it copied none of their content";
+    let host = |name: &str| SysctlHost::new().file("/etc/hostname", &format!("{name}\n"));
+    let unread = || host("host-a").file_bytes(KEY, b"\xff\xfe");
+    let readable = || host("host-b").file(KEY, "canary-read");
+    let redacted = [unread(), readable()].map(|h| reload(&scan_with(h, rpm_and_config())));
+    let raw = [unread(), readable()].map(|h| raw_scan(h, rpm_and_config()));
+    for (hosts, shipped) in [
+        (redacted, "REDACTED_SYSTEMD_CREDENTIAL_1"),
+        (raw, "canary-read"),
+    ] {
+        let alone = read(&render_export(&hosts[0]), "secrets-review.md");
+        assert!(unread_section(&alone).contains(NONE_COPIED), "{alone}");
+
+        let tree = render_export(&fleet_of(hosts.to_vec()));
+        assert_eq!(read(&tree, &format!("config{KEY}")), shipped);
+        let md = read(&tree, "secrets-review.md");
+        assert!(!md.contains("canary-read"), "{md}");
+        let section = unread_section(&md);
+        assert!(section.contains(&format!("\n- `{KEY}`: ")), "{md}");
+        assert!(!section.contains(NONE_COPIED), "{md}");
+        assert!(
+            section.contains("Another host's copy can be in this export."),
+            "{md}"
+        );
+    }
 }

@@ -1108,7 +1108,10 @@ through this one function.
 the directories) whose content was not captured is listed from its
 `ContentNotCaptured` row, under a heading of its own, and never counted. Its
 advice, there and in the audit report, comes from `CredentialStore::supply`:
-advice to add such a file to the image puts a credential in the image.
+advice to add such a file to the image puts a credential in the image. Its
+path goes through `row_path`, since a file can be named `token=...`: read the
+store off the real path first. In a fleet another host may have read the file,
+so never say there that the export holds none of its content.
 
 **A file held twice is listed once** (`crates/pipeline/src/redaction/copies.rs`).
 A finding carries no matched text, so two equal findings can be two values on

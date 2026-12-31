@@ -117,7 +117,7 @@ fn in_place(findings: impl IntoIterator<Item = RedactionFinding>) -> Vec<SecretI
 /// The path of a row: masked, then spelled as the review groups it, since
 /// some sections keep a path without its leading `/`. Masking comes first
 /// because the spelling joins the `//` a URL credential is found by.
-pub(super) fn row_path(path: String) -> String {
+pub(crate) fn row_path(path: String) -> String {
     group_key(&masked(path))
 }
 

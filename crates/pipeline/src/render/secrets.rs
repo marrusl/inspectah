@@ -6,7 +6,7 @@
 //! byte of a secret: every cell is a path, an enum-owned label or a
 //! finding's own text, and nothing is read from file content.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use inspectah_core::redaction::{
     CredentialStore, URL_CREDENTIAL_MASK, URL_USERINFO_PLACEHOLDER, redaction_token,
@@ -33,6 +33,7 @@ use super::md_literal::{md_code, md_code_cell};
 use super::mount_rename::MountDecision;
 use super::unmanaged::UnmanagedDestination;
 use crate::redaction::engine::VERSIONLOCK_OUTPUT_PATH;
+use crate::redaction::in_place::row_path;
 
 /// The published page on moving a secret out of a file and the image,
 /// `docs/how-to/move-secrets-out.md`.
@@ -568,20 +569,26 @@ pub(crate) fn group_key(path: &str) -> String {
 }
 
 /// The files in a systemd credential store whose content the scan could not
-/// capture, each with its store.
-fn unread_credentials(snap: &InspectionSnapshot) -> BTreeMap<String, CredentialStore> {
-    let files = snap.config.iter().flat_map(|config| &config.files);
-    files
-        .filter(|file| {
-            file.disposition
-                .advisory()
-                .is_some_and(|a| a.advisory_type == AdvisoryType::ContentNotCaptured)
-        })
-        .filter_map(|file| {
-            let (store, _) = CredentialStore::holding(&file.path)?;
-            Some((group_key(&file.path), store))
-        })
-        .collect()
+/// capture: each path with any value in it masked, and how to supply the
+/// file, with the files that pair stands for. Two names can mask to one.
+fn unread_credentials(
+    snap: &InspectionSnapshot,
+) -> BTreeMap<(String, &'static str), BTreeSet<String>> {
+    let mut unread: BTreeMap<_, BTreeSet<String>> = BTreeMap::new();
+    for file in snap.config.iter().flat_map(|config| &config.files) {
+        let not_captured = file
+            .disposition
+            .advisory()
+            .is_some_and(|a| a.advisory_type == AdvisoryType::ContentNotCaptured);
+        // The store is read off the path before a mask can change it.
+        if not_captured && let Some((store, _)) = CredentialStore::holding(&file.path) {
+            unread
+                .entry((row_path(file.path.clone()), store.supply()))
+                .or_default()
+                .insert(group_key(&file.path));
+        }
+    }
+    unread
 }
 
 /// Render the secrets review markdown from a snapshot.
@@ -703,18 +710,26 @@ pub fn render_secrets_review(snap: &InspectionSnapshot) -> String {
     if !unread.is_empty() {
         lines.push("## Credential files to supply".into());
         lines.push(String::new());
-        lines.push(format!(
-            "inspectah could not read these files{}, so it copied none of their content and did \
-             not look for a value in it. The audit report says why. Do not add them to the image.",
+        lines.push(
             if snap.aggregate_meta.is_some() {
-                " on at least one host"
+                "inspectah could not read these files on at least one host. It copied no content \
+                 from that host and did not look for a value there. Another host's copy can be in \
+                 this export. The audit report says why a file was not read. Do not add these \
+                 files to the image."
             } else {
-                ""
+                "inspectah could not read these files, so it copied none of their content and did \
+                 not look for a value in it. The audit report says why. Do not add them to the \
+                 image."
             }
-        ));
+            .into(),
+        );
         lines.push(String::new());
-        for (path, store) in unread {
-            lines.push(format!("- {}: {}.", md_code(&path), store.supply()));
+        for ((path, supply), named) in unread {
+            let count = match named.len() {
+                1 => String::new(),
+                n => format!(" ({})", files(n)),
+            };
+            lines.push(format!("- {}{count}: {supply}.", md_code(&path)));
         }
         lines.push(String::new());
     }

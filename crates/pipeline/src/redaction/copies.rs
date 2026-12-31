@@ -56,9 +56,14 @@ impl Copies {
 
 #[cfg(test)]
 mod tests {
+    use super::Copies;
     use crate::redaction::{RedactOptions, redact};
+    use crate::render::secrets::render_secrets_review;
     use inspectah_core::snapshot::InspectionSnapshot;
     use inspectah_core::types::config::{ConfigFileEntry, ConfigSection};
+    use inspectah_core::types::redaction::{
+        Confidence, DetectionMethod, RedactionFinding, RedactionKind,
+    };
     use inspectah_core::types::rpm::{RepoFile, RpmSection};
 
     fn file(path: &str, content: &str) -> ConfigFileEntry {
@@ -92,5 +97,57 @@ mod tests {
             redact(&mut snap, &RedactOptions::default());
             assert_eq!(snap.redactions.len(), findings, "{:?}", snap.redactions);
         }
+    }
+
+    /// A later copy of the same text can be scanned with more patterns, so
+    /// what only it finds is listed and counted, at the line of a value found
+    /// before too.
+    #[test]
+    fn a_later_scan_of_the_same_text_adds_what_only_it_finds() {
+        let found = |line, pattern: &str| RedactionFinding {
+            path: "/etc/app/app.conf".into(),
+            source: "pattern".into(),
+            kind: RedactionKind::Inline,
+            pattern: pattern.into(),
+            remediation: String::new(),
+            line: Some(line),
+            replacement: None,
+            detection_method: DetectionMethod::Pattern,
+            confidence: Some(Confidence::High),
+            finding_kind: None,
+        };
+        let mut copies = Copies::default();
+        let mut snap = InspectionSnapshot::new();
+        for scan in [
+            vec![found(1, "password")],
+            vec![
+                found(1, "password"),
+                found(1, "password"),
+                found(1, "awskey"),
+                found(3, "password"),
+            ],
+            vec![found(1, "awskey"), found(4, "password")],
+        ] {
+            let new = copies.not_yet_found("/etc/app/app.conf", "the same text", scan);
+            snap.redactions.extend(new);
+        }
+        let md = render_secrets_review(&snap);
+        let rows: Vec<&str> = md
+            .lines()
+            .filter(|l| l.contains("| redacted inline |"))
+            .map(|l| l.split(" | redacted").next().unwrap())
+            .collect();
+        let want = [
+            "| 1 | `password`",
+            "| 1 | `password`",
+            "| 1 | `awskey`",
+            "| 3 | `password`",
+            "| 4 | `password`",
+        ];
+        assert_eq!(rows, want, "{md}");
+        assert!(
+            md.contains("\n> 5 replaced with a placeholder, in 1 file\n"),
+            "{md}"
+        );
     }
 }
