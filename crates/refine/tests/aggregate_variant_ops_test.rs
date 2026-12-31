@@ -1141,6 +1141,39 @@ fn select_variant_compose_works() {
     assert_eq!(included, ["nginx:1.25"]);
 }
 
+/// Two compose versions with the same images are told apart by their text,
+/// when one is selected and when the changes are counted.
+#[test]
+fn select_variant_compose_goes_by_the_text() {
+    let path = "/opt/app/docker-compose.yml";
+    let mut snap = make_compose_variant_snapshot(path);
+    let texts = ["ports: [\"8080:80\"]\n", "ports: [\"9090:80\"]\n"];
+    let files = &mut snap.containers.as_mut().unwrap().compose_files;
+    for (file, text) in files.iter_mut().zip(texts) {
+        file.images.clear();
+        file.raw_content = Some(text.into());
+    }
+    let mut session = RefineSession::new(snap);
+    assert_eq!(session.pending_changes().variants_changed, 0);
+
+    for (target, changed) in [(1, 2), (0, 0)] {
+        session
+            .apply(RefinementOp::SelectVariant {
+                item_id: ItemId::Compose { path: path.into() },
+                target: ContentHash::from_content(texts[target].as_bytes()),
+                acknowledged: false,
+            })
+            .unwrap();
+        let selected: Vec<_> = compose_for_path(&session.snapshot_projected(), path)
+            .into_iter()
+            .filter(|v| v.variant_selection == VariantSelection::Selected)
+            .map(|v| v.raw_content.unwrap())
+            .collect();
+        assert_eq!(selected, [texts[target]]);
+        assert_eq!(session.pending_changes().variants_changed, changed);
+    }
+}
+
 #[test]
 fn edit_variant_compose_rejected() {
     let path = "/opt/app/docker-compose.yml";

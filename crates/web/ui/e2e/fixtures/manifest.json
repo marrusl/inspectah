@@ -32,6 +32,7 @@
     "post-responses/user-password/invalid.json": { "category": "error-envelope" },
     "post-responses/viewed/success.json": { "category": "excluded" },
     "post-responses/aggregate-diff/success.json": { "category": "wrapper", "schema": "AggregateDiffResponse" },
+    "post-responses/aggregate-diff/compose.json": { "category": "wrapper", "schema": "AggregateDiffResponse" },
     "post-responses/aggregate-diff/repo-file.json": { "category": "wrapper", "schema": "AggregateDiffResponse" },
     "sequences/exclude-undo-redo/01-after-exclude.json": { "category": "body", "schema": "ViewResponse" },
     "sequences/exclude-undo-redo/02-after-undo.json": { "category": "body", "schema": "ViewResponse" },

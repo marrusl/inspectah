@@ -820,7 +820,28 @@ async fn aggregate_fleet_rows_preset() {
         .find(|r| r["shadowed_by"] == "units")
         .expect("a drop-in row the units section decides");
     assert_eq!(drop_in["disposition"]["kind"], "informational", "{drop_in}");
-    record("aggregate/fleet-rows-aggregate-view.json", view, None);
+    record(
+        "aggregate/fleet-rows-aggregate-view.json",
+        view.clone(),
+        None,
+    );
+    let options = &compose["variants"]["options"];
+    let diff = send(
+        &app,
+        "POST",
+        "/api/aggregate/diff",
+        Some(json!({
+            "item_id": compose["item_id"],
+            "base": options[0]["hash"],
+            "target": options[1]["hash"],
+        })),
+    )
+    .await;
+    record(
+        "post-responses/aggregate-diff/compose.json",
+        diff,
+        Some(200),
+    );
 }
 
 /// A four-host fleet with a variant or a payload of every kind of spec

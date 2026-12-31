@@ -2611,19 +2611,12 @@ impl RefineSession {
                 (&self.original.containers, &projected.containers)
             {
                 for orig_entry in &orig_cont.compose_files {
-                    let orig_hash = ContentHash::from_content(
-                        serde_json::to_string(&orig_entry.images)
-                            .unwrap_or_default()
-                            .as_bytes(),
-                    );
-                    if let Some(proj_entry) = proj_cont.compose_files.iter().find(|e| {
-                        e.path == orig_entry.path
-                            && ContentHash::from_content(
-                                serde_json::to_string(&e.images)
-                                    .unwrap_or_default()
-                                    .as_bytes(),
-                            ) == orig_hash
-                    }) {
+                    let orig_key = orig_entry.version_key();
+                    if let Some(proj_entry) = proj_cont
+                        .compose_files
+                        .iter()
+                        .find(|e| e.path == orig_entry.path && e.version_key() == orig_key)
+                    {
                         if proj_entry.variant_selection != orig_entry.variant_selection {
                             count += 1;
                         }

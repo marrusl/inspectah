@@ -9,7 +9,9 @@ use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::types::Disposition;
 use inspectah_core::types::aggregate::VariantSelection;
 use inspectah_core::types::config::{ConfigFileEntry, ConfigSection};
-use inspectah_core::types::containers::{ComposeFile, ContainerSection, FlatpakApp, QuadletUnit};
+use inspectah_core::types::containers::{
+    ComposeFile, ComposeService, ContainerSection, FlatpakApp, QuadletUnit,
+};
 use inspectah_core::types::kernelboot::{AlternativeEntry, KernelBootSection, KernelModule};
 use inspectah_core::types::network::{FirewallZone, NMConnection, NetworkSection, ProxyEntry};
 use inspectah_core::types::nonrpm::{NonRpmItem, NonRpmSoftwareSection};
@@ -111,7 +113,7 @@ fn test_config_file_has_variant_selection_mut() {
 }
 
 // ---------------------------------------------------------------------------
-// ComposeFile (variant-capable, uses images hash)
+// ComposeFile (variant-capable, compared by its text)
 // ---------------------------------------------------------------------------
 
 #[test]
@@ -123,14 +125,60 @@ fn test_compose_file_identity_key_is_path() {
     assert_eq!(cf.identity_key().as_ref(), "/opt/app/docker-compose.yml");
 }
 
+/// The versions of one compose file whose hosts recorded `texts`, every
+/// host running the same images.
+fn merged_compose(texts: &[Option<&str>]) -> Vec<ComposeFile> {
+    let hostnames: Vec<String> = (0..texts.len()).map(|i| format!("h{i}")).collect();
+    let sections = texts.iter().map(|text| {
+        Some(ContainerSection {
+            compose_files: vec![ComposeFile {
+                path: "opt/app/compose.yml".into(),
+                images: vec![ComposeService {
+                    service: "web".into(),
+                    image: "app:1".into(),
+                }],
+                raw_content: text.map(Into::into),
+                ..Default::default()
+            }],
+            ..Default::default()
+        })
+    });
+    merge_container_sections(
+        sections.collect(),
+        texts.len(),
+        &hostnames,
+        &inspectah_core::aggregate::merge::ClassPaths::default(),
+    )
+    .expect("a merged section")
+    .compose_files
+}
+
 #[test]
-fn test_compose_file_variant_key_uses_images() {
-    let cf = ComposeFile {
-        path: "/opt/app/docker-compose.yml".into(),
-        images: vec![],
-        ..Default::default()
-    };
-    assert!(cf.content_variant_key().is_some());
+fn compose_files_with_the_same_images_and_other_settings_are_two_versions() {
+    let port =
+        |port: u16| format!("services:\n  web:\n    image: app:1\n    ports: [\"{port}:80\"]\n");
+    let (first, second) = (port(8080), port(9090));
+    let merged = merged_compose(&[Some(&first), Some(&first), Some(&second)]);
+    let versions: Vec<_> = merged
+        .iter()
+        .map(|c| {
+            let hosts = &c.aggregate.as_ref().expect("a tally").hosts;
+            (c.raw_content.as_deref(), c.variant_selection, hosts.len())
+        })
+        .collect();
+    assert_eq!(
+        versions,
+        [
+            (Some(first.as_str()), VariantSelection::Selected, 2),
+            (Some(second.as_str()), VariantSelection::Alternative, 1),
+        ]
+    );
+}
+
+#[test]
+fn a_compose_file_with_no_text_is_compared_by_its_images_and_never_to_a_text() {
+    assert_eq!(merged_compose(&[None, None]).len(), 1);
+    assert_eq!(merged_compose(&[None, Some("services: {}\n")]).len(), 2);
 }
 
 #[test]

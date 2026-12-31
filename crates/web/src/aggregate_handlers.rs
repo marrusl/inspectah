@@ -30,12 +30,14 @@ use inspectah_core::types::storage::FstabEntry;
 use inspectah_pipeline::classify::{
     TriageBucket, TriageReason, TriageTag, UNRESOLVED_REDACTION_HINT,
 };
+use inspectah_pipeline::render::compose::compose_content;
 use inspectah_refine::aggregate::variant_ops::value_option_hash;
 use inspectah_refine::classify::{classify_containers, classify_services, classify_tuned};
 use inspectah_refine::session::RefineSession;
 use inspectah_refine::types::{AggregateContext, ContentHash, ItemId};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 
@@ -931,15 +933,17 @@ pub async fn aggregate_diff(
     let session = state.session.lock().unwrap();
     let snap = session.snapshot_projected();
 
-    // Each variant at the path: its content and its hosts. A repo file is
-    // a variant kind with the picker configs have (spec § 6.8).
+    // Each variant at the path: its key, its content and its hosts. A repo
+    // file is a variant kind with the picker configs have (spec § 6.8).
     let hosts_of = |aggregate: &Option<inspectah_core::types::aggregate::AggregatePrevalence>| {
         aggregate
             .as_ref()
             .map(|f| f.hosts.clone())
             .unwrap_or_default()
     };
-    let (noun, path, entries): (&str, &str, Vec<(&str, Vec<String>)>) = match &req.item_id {
+    let by_content = |content: &str| ContentHash::from_content(content.as_bytes());
+    type DiffEntry<'a> = (ContentHash, Option<Cow<'a, str>>, Vec<String>);
+    let (noun, path, entries): (&str, &str, Vec<DiffEntry>) = match &req.item_id {
         ItemId::Config { path } => {
             let Some(config) = snap.config.as_ref() else {
                 return (
@@ -955,7 +959,10 @@ pub async fn aggregate_diff(
                     .files
                     .iter()
                     .filter(|e| e.path == *path)
-                    .map(|e| (e.content.as_str(), hosts_of(&e.aggregate)))
+                    .map(|e| {
+                        let text = Cow::Borrowed(e.content.as_str());
+                        (by_content(&text), Some(text), hosts_of(&e.aggregate))
+                    })
                     .collect(),
             )
         }
@@ -966,13 +973,30 @@ pub async fn aggregate_diff(
                 .iter()
                 .flat_map(|rpm| &rpm.repo_files)
                 .filter(|e| e.path == *path)
-                .map(|e| (e.content.as_str(), hosts_of(&e.aggregate)))
+                .map(|e| {
+                    let text = Cow::Borrowed(e.content.as_str());
+                    (by_content(&text), Some(text), hosts_of(&e.aggregate))
+                })
+                .collect(),
+        ),
+        // The text the export ships, never the stored one.
+        ItemId::Compose { path } => (
+            "compose file",
+            path,
+            snap.containers
+                .iter()
+                .flat_map(|c| &c.compose_files)
+                .filter(|e| e.path == *path)
+                .map(|e| {
+                    let text = compose_content(&snap, e).map(Cow::Owned);
+                    (e.version_key(), text, hosts_of(&e.aggregate))
+                })
                 .collect(),
         ),
         _ => {
             return (
                 StatusCode::UNPROCESSABLE_ENTITY,
-                Json(json!({"error": "diff is only supported for config and repo file items"})),
+                Json(json!({"error": "diff is only supported for config, repo file and compose items"})),
             )
                 .into_response();
         }
@@ -987,22 +1011,25 @@ pub async fn aggregate_diff(
     }
 
     // Find entries matching the requested hashes.
-    let find = |hash: &str| {
-        entries
-            .iter()
-            .find(|(content, _)| ContentHash::from_content(content.as_bytes()).as_str() == hash)
-    };
-    let Some((base_content, base_hosts)) = find(&req.base) else {
+    let find = |hash: &str| entries.iter().find(|(key, ..)| key.as_str() == hash);
+    let Some((_, base_content, base_hosts)) = find(&req.base) else {
         return (
             StatusCode::UNPROCESSABLE_ENTITY,
             Json(json!({"error": format!("unknown base hash: {}", req.base)})),
         )
             .into_response();
     };
-    let Some((target_content, target_hosts)) = find(&req.target) else {
+    let Some((_, target_content, target_hosts)) = find(&req.target) else {
         return (
             StatusCode::UNPROCESSABLE_ENTITY,
             Json(json!({"error": format!("unknown target hash: {}", req.target)})),
+        )
+            .into_response();
+    };
+    let (Some(base_content), Some(target_content)) = (base_content, target_content) else {
+        return (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            Json(json!({"error": "a version of this file was recorded without its text"})),
         )
             .into_response();
     };
@@ -2133,8 +2160,6 @@ fn compose_items(
             .or_else(|| group.first());
         if let Some(c) = representative {
             let fp = c.aggregate.as_ref();
-            // Compose files don't have a single `content` field; hash
-            // the path + serialized images to produce a stable key.
             let variants = (group.len() >= 2).then(|| build_compose_variants(group));
             items.push(AggregateItem {
                 variants,
@@ -2145,8 +2170,11 @@ fn compose_items(
                     &c.disposition,
                     advisories.row(Vec::new(), RowKind::ComposeFile, *c, Some(path)),
                     default_context_triage(),
-                    // Only the images of a compose file are compared.
-                    NOT_FULLY_COMPARED,
+                    if group.iter().all(|c| c.raw_content.is_some()) {
+                        advisories.replaced.text_copies(path)
+                    } else {
+                        NOT_FULLY_COMPARED
+                    },
                     fp,
                     ctx,
                 )
@@ -2889,22 +2917,15 @@ fn build_content_variants(
     selected_variants(options)
 }
 
-/// Build `AggregateVariants` for compose files. A compose file has no
-/// single `content` field: its key is the SHA-256 of its serialized
-/// images, the key `SelectVariant` checks (`validate_select`), so a
-/// selection names an option the server accepts.
+/// Build `AggregateVariants` for compose files, each option keyed as the
+/// merge and `SelectVariant` key it (`ComposeFile::version_key`).
 fn build_compose_variants(
     entries: &[&inspectah_core::types::containers::ComposeFile],
 ) -> AggregateVariants {
-    fn compose_hash(c: &inspectah_core::types::containers::ComposeFile) -> ContentHash {
-        let images = serde_json::to_string(&c.images).expect("compose images serialize");
-        ContentHash::from_content(images.as_bytes())
-    }
-
     let options: Vec<AggregateVariantOption> = entries
         .iter()
         .map(|c| AggregateVariantOption {
-            hash: compose_hash(c).as_str().to_string(),
+            hash: c.version_key().as_str().to_string(),
             value: None,
             hosts: c
                 .aggregate

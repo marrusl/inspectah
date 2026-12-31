@@ -1,0 +1,64 @@
+{
+  "_status": 200,
+  "base_hash": "27035dda6960d300320b879e7c977225c51041e11f4d8b985ffe9e525f890467",
+  "base_hosts": [
+    "fleet-01.example.com",
+    "fleet-02.example.com",
+    "fleet-03.example.com",
+    "fleet-04.example.com",
+    "fleet-05.example.com",
+    "fleet-06.example.com",
+    "fleet-07.example.com",
+    "fleet-08.example.com",
+    "fleet-09.example.com",
+    "fleet-10.example.com",
+    "fleet-11.example.com",
+    "fleet-12.example.com"
+  ],
+  "hunks": [
+    {
+      "base_range": {
+        "count": 3,
+        "start": 0
+      },
+      "changes": [
+        {
+          "content": "services:\n",
+          "kind": "equal"
+        },
+        {
+          "content": "  web:\n",
+          "kind": "equal"
+        },
+        {
+          "content": "    image: registry.example.com/app:1.0\n",
+          "kind": "delete"
+        },
+        {
+          "content": "    image: registry.example.com/app:2.0\n",
+          "kind": "insert"
+        }
+      ],
+      "target_range": {
+        "count": 3,
+        "start": 0
+      }
+    }
+  ],
+  "stats": {
+    "deletions": 1,
+    "insertions": 1,
+    "total_changes": 2
+  },
+  "target_hash": "23ed22d92073ad546e124c9591555f43c1532d5bee7d39484ce4a6bfc8de2a81",
+  "target_hosts": [
+    "fleet-13.example.com",
+    "fleet-14.example.com",
+    "fleet-15.example.com",
+    "fleet-16.example.com",
+    "fleet-17.example.com",
+    "fleet-18.example.com",
+    "fleet-19.example.com",
+    "fleet-20.example.com"
+  ]
+}

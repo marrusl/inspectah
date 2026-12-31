@@ -1003,6 +1003,168 @@ fn port_and_compose_host(name: &str) -> InspectionSnapshot {
     h
 }
 
+/// The files of the export of `state`'s session: each path below the
+/// export's top directory, with its text.
+fn exported(state: &AppState) -> std::collections::BTreeMap<String, String> {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let tarball = dir.path().join("export.tar.gz");
+    {
+        let session = state.session.lock().unwrap();
+        session
+            .export_plan(session.generation())
+            .expect("the generation matches")
+            .render(&tarball)
+            .expect("the export writes");
+    }
+    let file = std::fs::File::open(&tarball).expect("the tarball");
+    let mut archive = tar::Archive::new(flate2::read::GzDecoder::new(file));
+    let mut files = std::collections::BTreeMap::new();
+    for entry in archive.entries().expect("entries") {
+        let mut entry = entry.expect("an entry");
+        let path = entry.path().expect("a path").to_string_lossy().into_owned();
+        let mut bytes = Vec::new();
+        std::io::Read::read_to_end(&mut entry, &mut bytes).expect("read");
+        let below = path.split_once('/').map_or("", |(_, rest)| rest);
+        files.insert(
+            below.to_owned(),
+            String::from_utf8_lossy(&bytes).into_owned(),
+        );
+    }
+    files
+}
+
+/// Two hosts whose compose files run the same images and publish another
+/// port are two versions to choose. The diff shows the port, selecting
+/// either ships that host's text and keeps the other with the
+/// alternatives. A password in the hosts' files is in none of them.
+#[tokio::test]
+async fn compose_versions_are_compared_and_shipped_by_their_text() {
+    use inspectah_pipeline::redaction::{RedactOptions, redact};
+    const SECRET: &str = "Zq7mV2Kx9pwLr4";
+    let text = |port: u16, password: &str| {
+        format!(
+            "services:\n  web:\n    image: app:2\n    ports: [\"{port}:80\"]\n    \
+             environment:\n      POSTGRES_PASSWORD: {password}\n"
+        )
+    };
+    let hosts = [("host-a", 8080), ("host-b", 9090)].map(|(name, port)| {
+        let mut h = port_and_compose_host(name);
+        let compose = &mut h.containers.as_mut().expect("containers").compose_files[0];
+        compose.raw_content = Some(text(port, SECRET));
+        redact(&mut h, &RedactOptions::default());
+        h
+    });
+    let state = Arc::new(AppState {
+        session: Arc::new(Mutex::new(RefineSession::new(fleet(hosts.to_vec())))),
+    });
+    let app = inspectah_web::router(state.clone(), "http://localhost:8642");
+    let (_, view) = send(&app, "GET", "/api/aggregate/view", Value::Null).await;
+    assert!(!view.to_string().contains(SECRET), "{view}");
+    let compose = row(&view, "containers", "Compose", Value::Null).clone();
+    let options = compose["variants"]["options"].as_array().expect("options");
+    let version = |host: &str| {
+        let of_host = |o: &&Value| o["hosts"] == json!([host]);
+        options.iter().find(of_host).expect("a version")["hash"].clone()
+    };
+    let (a, b) = (version("host-a"), version("host-b"));
+
+    let request = json!({"item_id": compose["item_id"], "base": a, "target": b});
+    let (status, diff) = send(&app, "POST", "/api/aggregate/diff", request).await;
+    assert_eq!(status, StatusCode::OK, "{diff}");
+    assert_eq!(diff["base_hosts"], json!(["host-a"]));
+    assert_eq!(diff["target_hosts"], json!(["host-b"]));
+    assert_eq!(diff["stats"]["total_changes"], 2, "{diff}");
+    let diff = diff.to_string();
+    assert!(
+        diff.contains("8080:80") && diff.contains("9090:80"),
+        "{diff}"
+    );
+    assert!(diff.contains("POSTGRES_PASSWORD"), "{diff}");
+    assert!(!diff.contains(SECRET), "{diff}");
+
+    for (hash, selected, other) in [(&b, "9090:80", "8080:80"), (&a, "8080:80", "9090:80")] {
+        let choice = json!({"item_id": compose["item_id"], "target": hash});
+        let (status, answer) = op(&app, "SelectVariant", choice).await;
+        assert_eq!(status, StatusCode::OK, "{answer}");
+        let files = exported(&state);
+        let shipped = &files["compose/opt/app/docker-compose.yml"];
+        assert!(shipped.contains(selected), "{shipped}");
+        assert!(!shipped.contains(SECRET), "{shipped}");
+        let kept: Vec<_> = files
+            .iter()
+            .filter(|(path, _)| {
+                path.starts_with("aggregate/variants/opt/app/docker-compose.yml/")
+                    && path.ends_with(".content")
+            })
+            .collect();
+        assert_eq!(kept.len(), 1, "{kept:?}");
+        assert!(kept[0].1.contains(other), "{kept:?}");
+        assert!(!kept[0].1.contains(SECRET), "{kept:?}");
+    }
+}
+
+/// The diff's text is what the export ships of each version, so a secret a
+/// redacted snapshot still holds is scrubbed on the wire as it is there.
+#[tokio::test]
+async fn a_compose_diff_shows_the_text_the_export_ships() {
+    use inspectah_core::types::redaction::RedactionState;
+    const SECRET: &str = "Zq7mV2Kx9pwLr4";
+    let hosts = [("host-a", "1"), ("host-b", "2")].map(|(name, level)| {
+        let mut h = port_and_compose_host(name);
+        h.containers.as_mut().expect("containers").compose_files[0].raw_content = Some(format!(
+            "environment:\n  LEVEL: {level}\n  POSTGRES_PASSWORD: {SECRET}\n"
+        ));
+        h
+    });
+    let mut merged = fleet(hosts.to_vec());
+    merged.redaction_state = Some(RedactionState::FullyRedacted {
+        redacted_by: "test".into(),
+        config_hash: String::new(),
+    });
+    let app = served(merged);
+    let (_, view) = send(&app, "GET", "/api/aggregate/view", Value::Null).await;
+    let compose = row(&view, "containers", "Compose", Value::Null);
+    let options = &compose["variants"]["options"];
+    let request = json!({
+        "item_id": compose["item_id"],
+        "base": options[0]["hash"],
+        "target": options[1]["hash"],
+    });
+    let (status, diff) = send(&app, "POST", "/api/aggregate/diff", request).await;
+    assert_eq!(status, StatusCode::OK, "{diff}");
+    let diff = diff.to_string();
+    assert!(diff.contains("POSTGRES_PASSWORD: <REDACTED>"), "{diff}");
+    assert!(!diff.contains(SECRET), "{diff}");
+}
+
+/// A version recorded with no text has none to compare: the diff says so.
+#[tokio::test]
+async fn a_compose_version_with_no_text_has_no_diff() {
+    let with_text = port_and_compose_host("host-a");
+    let mut without = port_and_compose_host("host-b");
+    without
+        .containers
+        .as_mut()
+        .expect("containers")
+        .compose_files[0]
+        .raw_content = None;
+    let app = served(fleet(vec![with_text, without]));
+    let (_, view) = send(&app, "GET", "/api/aggregate/view", Value::Null).await;
+    let compose = row(&view, "containers", "Compose", Value::Null);
+    let options = &compose["variants"]["options"];
+    let request = json!({
+        "item_id": compose["item_id"],
+        "base": options[0]["hash"],
+        "target": options[1]["hash"],
+    });
+    let (status, answer) = send(&app, "POST", "/api/aggregate/diff", request).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{answer}");
+    assert_eq!(
+        answer["error"],
+        "a version of this file was recorded without its text"
+    );
+}
+
 /// The fleet's SELinux port and compose switches change what ships: each
 /// `SetInclude` is accepted under the id the view sends, the refreshed
 /// view shows the row excluded by an edit, the Containerfile and the
@@ -1062,32 +1224,13 @@ async fn port_and_compose_switches_change_the_export() {
         "{preview}"
     );
 
-    let dir = tempfile::tempdir().expect("tempdir");
-    let tarball = dir.path().join("export.tar.gz");
-    {
-        let session = state.session.lock().unwrap();
-        session
-            .export_plan(session.generation())
-            .expect("the generation matches")
-            .render(&tarball)
-            .expect("the export writes");
-    }
-    let file = std::fs::File::open(&tarball).expect("the tarball");
-    let mut archive = tar::Archive::new(flate2::read::GzDecoder::new(file));
-    let mut containerfile = String::new();
-    let mut names = Vec::new();
-    for entry in archive.entries().expect("entries") {
-        let mut entry = entry.expect("an entry");
-        let path = entry.path().expect("a path").to_string_lossy().into_owned();
-        if path.ends_with("/Containerfile") {
-            std::io::Read::read_to_string(&mut entry, &mut containerfile).expect("read");
-        }
-        names.push(path);
-    }
+    let files = exported(&state);
+    let containerfile = &files["Containerfile"];
     assert!(!containerfile.contains("semanage port"), "{containerfile}");
     assert!(
-        !names.iter().any(|n| n.contains("/compose/")),
-        "an excluded compose file is not exported: {names:?}"
+        !files.keys().any(|f| f.starts_with("compose/")),
+        "an excluded compose file is not exported: {:?}",
+        files.keys()
     );
 
     // A repeat changes nothing and records nothing.
@@ -1638,12 +1781,16 @@ fn grouping_host(i: usize) -> InspectionSnapshot {
         disposition: Disposition::included(),
         ..Default::default()
     };
-    let compose = |name: &str, tag: &str| ComposeFile {
-        path: format!("/opt/{name}/compose.yml"),
+    // Every host runs the same image, so only the text tells two apart.
+    let compose = |name: &str, port: Option<&str>| ComposeFile {
+        path: format!("opt/{name}/compose.yml"),
         images: vec![ComposeService {
             service: "web".into(),
-            image: format!("app:{tag}"),
+            image: "app:1".into(),
         }],
+        raw_content: port.map(|port| {
+            format!("services:\n  web:\n    image: app:1\n    ports: [\"{port}:80\"]\n")
+        }),
         disposition: Disposition::included(),
         ..Default::default()
     };
@@ -1659,7 +1806,11 @@ fn grouping_host(i: usize) -> InspectionSnapshot {
     flatpaks.extend(odd.then(|| flatpak("org.one")));
     h.containers = Some(ContainerSection {
         quadlet_units: vec![quadlet("same", "1"), quadlet("differs", version)],
-        compose_files: vec![compose("same", "1"), compose("differs", version)],
+        compose_files: vec![
+            compose("same", Some("1")),
+            compose("differs", Some(version)),
+            compose("no-text", None),
+        ],
         flatpak_apps: flatpaks,
         ..Default::default()
     });
@@ -1856,11 +2007,17 @@ async fn every_row_kind_is_grouped_by_one_rule() {
         ("containers", "Flatpak", flatpak("org.all"), LAST),
         ("containers", "Flatpak", flatpak("org.half"), MIDDLE),
         ("containers", "Flatpak", flatpak("org.one"), FIRST),
-        ("containers", "Compose", path("/opt/same/compose.yml"), LAST),
+        ("containers", "Compose", path("opt/same/compose.yml"), LAST),
         (
             "containers",
             "Compose",
-            path("/opt/differs/compose.yml"),
+            path("opt/no-text/compose.yml"),
+            LAST,
+        ),
+        (
+            "containers",
+            "Compose",
+            path("opt/differs/compose.yml"),
             FIRST,
         ),
         // A connection and a cron file hold no text: their configuration
@@ -2005,8 +2162,8 @@ async fn every_row_kind_is_grouped_by_one_rule() {
             "/etc/NetworkManager/system-connections/no-text.nmconnection",
             "/etc/cron.d/no-text",
             "/opt/bin/tool",
-            "/opt/same/compose.yml",
             "/opt/withheld",
+            "opt/no-text/compose.yml",
         ]
     );
 
@@ -2049,7 +2206,9 @@ async fn every_row_kind_is_grouped_by_one_rule() {
 /// Host `i` of a fleet whose rows each hold a secret, `secret`, and, in
 /// the `differs` rows, a setting that is another on the last host.
 fn secret_host(i: usize, secret: &str) -> InspectionSnapshot {
-    use inspectah_core::types::containers::{ContainerSection, FlatpakApp, QuadletUnit};
+    use inspectah_core::types::containers::{
+        ComposeFile, ContainerSection, FlatpakApp, QuadletUnit,
+    };
     use inspectah_core::types::network::FirewallZone;
     use inspectah_core::types::nonrpm::{LanguagePackage, NonRpmItem, NonRpmSoftwareSection};
     use inspectah_core::types::scheduled::{CronJob, Crontab, ScheduledTaskSection};
@@ -2097,6 +2256,16 @@ fn secret_host(i: usize, secret: &str) -> InspectionSnapshot {
                 path: format!("/etc/containers/systemd/{name}.container"),
                 name: format!("{name}.container"),
                 content: format!("[Container]\nImage=app\nEnvironment={}", text(name)),
+                ..Default::default()
+            })
+            .to_vec(),
+        compose_files: ["same", "differs"]
+            .map(|name| ComposeFile {
+                path: format!("opt/{name}/compose.yml"),
+                raw_content: Some(format!(
+                    "services:\n  db:\n    environment:\n      {}      POSTGRES_PASSWORD: {secret}\n",
+                    setting(name).replace('=', ": "),
+                )),
                 ..Default::default()
             })
             .to_vec(),
@@ -2246,7 +2415,11 @@ async fn a_replaced_value_is_noted_and_moves_no_row() {
     let kept = (0..4).map(|i| secret_host(i, &secret(i))).collect();
     let rows = zones_and_notes(&aggregate_view(fleet(kept)).await);
     let here = |row: &str| (rows[row].0.as_str(), rows[row].1.as_str());
-    for row in ["Config /etc/same.conf", "CronJob var/spool/cron/same"] {
+    for row in [
+        "Config /etc/same.conf",
+        "CronJob var/spool/cron/same",
+        "Compose opt/same/compose.yml",
+    ] {
         assert_eq!(here(row), ("Divergent", "none"), "{row}");
     }
     assert_eq!(here("Config /etc/plain.conf"), ("Consensus", "none"));

@@ -606,11 +606,18 @@ an operator sees them.
   from a row one host has or whose hosts are known to differ. Pass
   `NOT_FULLY_COMPARED` when the merge does not compare what the hosts hold
   (a program's bytes, a withheld file, a connection or `/etc` cron file
-  with no configuration row). For stored text pass
+  with no configuration row, a compose file recorded with no text). For
+  stored text pass
   `ReplacedValues::text_copies(path)`, which reads the snapshot's
   findings: `flagged` and `kept` ones replaced nothing, and a
   `--no-redaction` scan has none. A finding on `/etc/fstab` does not say
   which mount, so that row also looks for a placeholder in its own fields.
+- **A compose version is keyed by `ComposeFile::version_key` alone**: the
+  hash of its text, or of its images when the record has none. The merge,
+  `validate_select`, `materialize_compose_variants`, the change count, the
+  picker's options and `aggregate_diff` all call it; a hash of their own in
+  any of them offers a version that a selection cannot find. The diff sends
+  `compose_content`, the text the export ships, never `raw_content`.
 - `section_metadata` and `variant_payload` are tagged on `kind`
   (`language_env`, `unmanaged_file`, and `values` for the default target
   and the tuned profile, each value's display text with its hosts).

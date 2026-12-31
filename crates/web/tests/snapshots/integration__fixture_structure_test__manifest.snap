@@ -62,6 +62,10 @@ expression: value
     "errors/server-500.json": {
       "category": "error-envelope"
     },
+    "post-responses/aggregate-diff/compose.json": {
+      "category": "wrapper",
+      "schema": "AggregateDiffResponse"
+    },
     "post-responses/aggregate-diff/repo-file.json": {
       "category": "wrapper",
       "schema": "AggregateDiffResponse"

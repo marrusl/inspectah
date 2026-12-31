@@ -336,7 +336,7 @@
                 "count": 2,
                 "options": [
                   {
-                    "hash": "737972cc73802d03c0eccede33611327e9da52eee4c2f8a5b9abd8ec59a48f46",
+                    "hash": "27035dda6960d300320b879e7c977225c51041e11f4d8b985ffe9e525f890467",
                     "host_count": 12,
                     "hosts": [
                       "fleet-01.example.com",
@@ -355,7 +355,7 @@
                     "selected": true
                   },
                   {
-                    "hash": "dd5e9a8901cd88897617ccdf3a673c15fb8c7e9a1f1e60e6973e49428eecbe71",
+                    "hash": "23ed22d92073ad546e124c9591555f43c1532d5bee7d39484ce4a6bfc8de2a81",
                     "host_count": 8,
                     "hosts": [
                       "fleet-13.example.com",
@@ -370,7 +370,7 @@
                     "selected": false
                   }
                 ],
-                "selected": "737972cc73802d03c0eccede33611327e9da52eee4c2f8a5b9abd8ec59a48f46"
+                "selected": "27035dda6960d300320b879e7c977225c51041e11f4d8b985ffe9e525f890467"
               }
             }
           ]

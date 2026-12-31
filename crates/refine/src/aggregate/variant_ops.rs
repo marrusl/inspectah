@@ -3,8 +3,8 @@
 //! These functions mutate a cloned `InspectionSnapshot` in place as part of
 //! the `project_snapshot()` replay loop. They handle SelectVariant,
 //! EditVariant, and DiscardVariant ops for Config, DropIn, Quadlet, and
-//! Compose items. Compose items only support SelectVariant (no Edit/Discard
-//! because they are structured carriers without raw content), and so do
+//! Compose items. Compose items only support SelectVariant (no Edit/Discard,
+//! since their images are parsed at scan time), and so do
 //! the two value rows, the default target and the tuned profile, which
 //! have no content at all. A kernel argument row takes `SelectVariant` on
 //! a fleet, its values the hosts', and `EditVariant` and `DiscardVariant`
@@ -959,14 +959,9 @@ pub fn validate_select(
             .containers
             .as_ref()
             .map(|c| {
-                c.compose_files.iter().any(|e| {
-                    e.path == path
-                        && ContentHash::from_content(
-                            serde_json::to_string(&e.images)
-                                .unwrap_or_default()
-                                .as_bytes(),
-                        ) == *target
-                })
+                c.compose_files
+                    .iter()
+                    .any(|e| e.path == path && e.version_key() == *target)
             })
             .unwrap_or(false),
         ItemId::LanguageEnv { ecosystem, .. } => {
@@ -1045,7 +1040,7 @@ pub fn validate_select(
 
 /// Validate that a DiscardVariant op targets a user-created variant.
 ///
-/// Compose items cannot be discarded (structured carrier, no raw content).
+/// Compose items cannot be edited, so none has a version to discard.
 pub fn validate_discard(
     snap: &InspectionSnapshot,
     state: &VariantProjectionState,
@@ -1642,7 +1637,7 @@ fn materialize_quadlet_variants(
 
 /// Materialize variant state for the compose section (select-only).
 ///
-/// Compose files are structured carriers — no user variants, no discards.
+/// Compose files take no edits, so they have no user variants or discards.
 /// Only applies selection flags based on `state.selected`.
 fn materialize_compose_variants(
     snap: &mut InspectionSnapshot,
@@ -1673,12 +1668,7 @@ fn materialize_compose_variants(
 
         if let Some(selected_hash) = state.selected.get(path) {
             for &idx in &variants {
-                let entry_hash = ContentHash::from_content(
-                    serde_json::to_string(&containers.compose_files[idx].images)
-                        .unwrap_or_default()
-                        .as_bytes(),
-                );
-                if entry_hash == *selected_hash {
+                if containers.compose_files[idx].version_key() == *selected_hash {
                     containers.compose_files[idx].variant_selection = VariantSelection::Selected;
                 } else {
                     containers.compose_files[idx].variant_selection = VariantSelection::Alternative;

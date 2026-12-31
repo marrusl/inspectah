@@ -120,17 +120,21 @@ describe("§ 9.2 kinds with a picker", () => {
     );
   });
 
-  it("Compose: the recorded versions are offered with their counts, a choice selects one, no diff", async () => {
+  it("Compose: the recorded versions are offered with their counts, a choice selects one, a diff compares the texts", async () => {
     const item = recordedRow(fleetRowsView, "containers", "/srv/app/compose.yaml");
-    const { onSelect } = renderVariantView(item);
+    const { onSelect, diffHook } = renderVariantView(item);
     const options = screen.getAllByTestId("variant-option");
     expect(options[0]).toHaveTextContent("12 hosts");
     expect(options[1]).toHaveTextContent("8 hosts");
     const other = item.variants!.options.find((o) => !o.selected)!;
     await userEvent.click(screen.getByDisplayValue(other.hash));
     expect(onSelect).toHaveBeenCalledWith(item.item_id, other.hash);
-    // The diff endpoint accepts config and repo files only.
-    expect(screen.queryByRole("button", { name: /diff vs selected/i })).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: /diff vs selected/i }));
+    expect(diffHook.fetchDiff).toHaveBeenCalledWith(
+      item.item_id,
+      item.variants!.selected,
+      other.hash,
+    );
   });
 
   it("Language environment: the package comparison shows each version's packages", () => {

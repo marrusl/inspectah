@@ -1,5 +1,6 @@
 use super::aggregate::{AggregatePrevalence, VariantSelection};
 use super::finding::Disposition;
+use super::hash::{ContentHash, value_hash};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -62,6 +63,19 @@ pub struct ComposeFile {
     /// Subject to redaction rules when snapshot is in redacted state.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub raw_content: Option<String>,
+}
+
+impl ComposeFile {
+    /// What tells a fleet's versions of this file apart, and the key refine
+    /// selects one by: the hash of its text, or of its images when the
+    /// record holds no text. The merge, refine and the page all read it
+    /// here, so an option the page offers is one a selection finds.
+    pub fn version_key(&self) -> ContentHash {
+        match &self.raw_content {
+            Some(text) => ContentHash::from_content(text.as_bytes()),
+            None => value_hash(&self.images).expect("a list of strings serializes"),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]

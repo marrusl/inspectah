@@ -22,7 +22,11 @@ const HASH_PREFIX = 8;
  * kind's versions are compared by their payload, or not at all, so they
  * offer no diff the server would refuse.
  */
-const DIFFABLE_KINDS: ReadonlySet<ItemId["kind"]> = new Set(["Config", "RepoFile"]);
+const DIFFABLE_KINDS: ReadonlySet<ItemId["kind"]> = new Set([
+  "Config",
+  "RepoFile",
+  "Compose",
+]);
 
 /**
  * The radio group's accessible name: a value row's names the row (spec

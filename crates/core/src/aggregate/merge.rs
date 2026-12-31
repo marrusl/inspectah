@@ -623,12 +623,7 @@ impl AggregateMergeable for ComposeFile {
     }
 
     fn content_variant_key(&self) -> Option<Cow<'_, str>> {
-        use sha2::{Digest, Sha256};
-        let serialized = serde_json::to_string(&self.images).unwrap_or_default();
-        Some(Cow::Owned(format!(
-            "{:x}",
-            Sha256::digest(serialized.as_bytes())
-        )))
+        Some(Cow::Owned(self.version_key().as_str().to_owned()))
     }
 }
 

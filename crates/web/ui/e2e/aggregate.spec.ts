@@ -582,15 +582,23 @@ test.describe("Fleet row controls", () => {
     expect(opPosts).toBe(0);
   });
 
-  test("a compose file's versions open in its variant picker", async ({ page }) => {
+  test("a compose file's versions open in its variant picker, with a diff of their text", async ({
+    page,
+  }) => {
     await applyMockApi(page, "aggregate-3", { "/api/aggregate/view": FLEET_ROWS });
+    await mockPostResponse(page, "/api/aggregate/diff", "post-responses/aggregate-diff/compose.json");
     await page.goto("/");
     // Compose files are sent in Containers, as on a single host.
     await page.getByTestId("aggregate-sidebar").getByRole("link", { name: /^Containers / }).click();
     const row = page.getByTestId("aggregate-item-row").filter({ hasText: "/srv/app/compose.yaml" });
     await expect(row.getByRole("checkbox", { name: "/srv/app/compose.yaml" })).toBeChecked();
     await row.getByRole("button", { name: /2 variants/ }).click();
-    await expect(page.getByTestId("variant-view").getByRole("radio")).toHaveCount(2);
+    const picker = page.getByTestId("variant-view");
+    await expect(picker.getByRole("radio")).toHaveCount(2);
+    await expectStrict(page, '[data-testid="aggregate-section"]');
+    await picker.getByRole("button", { name: /diff vs selected/i }).click();
+    await expect(picker.locator(".diff-drawer__line--delete")).toContainText("app:1.0");
+    await expect(picker.locator(".diff-drawer__line--insert")).toContainText("app:2.0");
     await expectStrict(page, '[data-testid="aggregate-section"]');
   });
 
