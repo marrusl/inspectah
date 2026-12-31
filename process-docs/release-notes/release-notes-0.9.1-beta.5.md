@@ -76,7 +76,8 @@ them in the image too:
 - **Plain systemd credentials.** A file directly in `/etc/credstore/` shipped
   unchanged and unlisted. Its text is now replaced whole and listed. A bare
   password in a subfolder is still not recognized, nor is one carried under
-  another path through a link.
+  another path through a link. Files over 256 KiB or not UTF-8 are not
+  carried or listed as configuration files.
 
 ### Working with secrets
 
@@ -95,7 +96,7 @@ A new guide, [Move a Secret Out of a Config File](https://github.com/marrusl/ins
 takes a password out of the image and hands it to the service with systemd
 credentials, typed on each machine or fetched from a secret server.
 
-### Redaction no longer breaks files
+### Redaction leaves more of a file intact
 
 Each of these changed a file that had nothing to hide, or took more than the
 secret:
@@ -104,8 +105,9 @@ secret:
 - **NSS files** keep their `passwd:` line, including the stock
   `user-nsswitch.conf` on RHEL 9.
 - **Scripts** keep `$(cat FILE)`, `${NAME}` and the `read -p "Password: "`
-  prompt. Any other command after a password key is still replaced whole, so
-  restore that line by hand.
+  prompt. Any other command after a password key is still replaced, and one
+  that spans lines or is very long may be replaced only in part. Check that
+  line for what is left, and restore the command by hand.
 - **Quoted commands and lists** keep the text after a `--password=` value.
 - **Certificates** stay in place. Private keys beside them are still redacted.
 - **A key followed by `::`**, as in an authselect profile's README, and the name
