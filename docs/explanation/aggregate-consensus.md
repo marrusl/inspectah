@@ -94,8 +94,8 @@ Only a row that more than one host has, with no known difference, carries a
 note. The header of each group says how many of its rows have one.
 
 Some differences leave no trace after the merge, so no note names them:
-environments with the same packages but different lock files, files whose
-permissions alone differ, and Flatpak remotes with different URLs.
+environments with the same packages but different lock files, and files whose
+permissions alone differ.
 
 Zones group rows for review. They do not decide whether a row goes into the
 image: a NearConsensus row is excluded by default like any row that is not
