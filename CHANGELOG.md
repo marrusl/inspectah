@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - **A fleet's Packages section lists the packages that are not carried**: when refine opens an aggregate, the "Not carried" group a single host already had now sits below the package list, with an Include on each row. The Export dialog's not-carried notice links to it.
 - **A fleet's Configuration Files names `tmpfiles.d` lines the image cannot apply**: when refine opens an aggregate, the notice a single host already had now lists each carried `tmpfiles.d` line whose user or group the image lacks, and says what to do about it.
+- **A fleet's Packages section says which packages need an RPM**: when refine opens an aggregate, a package that no repository provides now says "RPM needed" or "RPM from host cache". Including one that needs an RPM does not install it. A fleet has no upload yet; [the how-to](docs/how-to/repoless-rpms.md#on-a-fleet) says what to do instead.
 
 ### Changed
 - **Breaking: `tmpfiles_owner_remedy` is gone from the refine API**: the view response still sends the lines, in `tmpfiles_missing_owners`, and the page holds the advice itself. Scripts that read the old field must take the advice from the audit report.

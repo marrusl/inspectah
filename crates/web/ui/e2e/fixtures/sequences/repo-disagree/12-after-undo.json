@@ -65,6 +65,7 @@
                 "reasons": [],
                 "total": 3
               },
+              "repoless_annotation": "No repo source: the repo that served vendor-agent (vendor) is not carried by this export",
               "source_repo": "vendor",
               "triage": {
                 "bucket": "baseline",
@@ -96,6 +97,7 @@
                 "reasons": [],
                 "total": 3
               },
+              "repoless_annotation": "No repo source: the repo that served vendor-tools (vendor) is not carried by this export",
               "source_repo": "vendor",
               "triage": {
                 "bucket": "baseline",

@@ -83,6 +83,8 @@ host, `not-carried-aggregate-view.json`, two hosts where only one holds
 `rhc`, the auto owner of a unit enabled there, so the view's
 not-carried rows and notice name it, `tmpfiles-owner-aggregate-view.json`,
 two hosts carrying a tmpfiles.d line whose user and group neither knew,
+`rpm-needed-aggregate-view.json`, three hosts with a package that needs an
+RPM, one whose RPM the hosts cached and one from a disabled repo,
 and `banner-aggregate-view.json`,
 two hosts, flat, whose one
 actionable variant item `/etc/app/z.conf` is listed after `/etc/app/a.conf`
@@ -91,7 +93,9 @@ the chrony diff (`post-responses/aggregate-diff/success.json`), the
 `vendor.repo` diff (`repo-file.json`) and the
 `sequences/aggregate-toggle-undo/` and `sequences/repo-disagree/` steps
 through the real ops, `sequences/not-carried-fleet/` (the not-carried
-fleet after `rhc` is included), and `sequences/value-rows/` on the variant-kinds
+fleet after `rhc` is included), `sequences/rpm-needed-fleet/` (the
+rpm-needed fleet after its two local installs are included, then after the
+disabled repo's file is excluded), and `sequences/value-rows/` on the variant-kinds
 fleet: its tuned profile's other value selected while the row is off,
 then its `/srv/www` file-context rule included with the acknowledgement,
 each with its op answer (`post-responses/op/value-row-select.json`,

@@ -35,7 +35,7 @@ import {
   PrevalenceDisplayContext,
   usePrevalenceDisplayState,
 } from "../hooks/usePrevalenceDisplay";
-import { fleetPackages } from "./aggregate/fleetPackages";
+import { fleetPackages, fleetRpmRowStates } from "./aggregate/fleetPackages";
 import { useVariantAck } from "../hooks/useVariantAck";
 import { useAggregateDiff } from "../hooks/useAggregateDiff";
 import { useAggregateFocusRecovery } from "../hooks/useAggregateFocusRecovery";
@@ -845,6 +845,10 @@ export function AggregateApp({
     () => (view ? fleetPackages(view) : []),
     [view],
   );
+  const rpmRowStates = useMemo(
+    () => (view ? fleetRpmRowStates(view) : undefined),
+    [view],
+  );
 
   // The packages whose toggle is in flight, by `packagePendingKey` (the
   // name and arch pair), for the list and the Not carried group, which can
@@ -1222,6 +1226,7 @@ export function AggregateApp({
                         revealPackage={packageReveal}
                         searchQuery={filterText}
                         packages={aggregatePackages}
+                        rpmRowStates={rpmRowStates}
                         repoGroups={aggregateView.repo_groups}
                         onToggle={handleAggregatePackageToggle}
                         pendingKeys={pendingPackages}

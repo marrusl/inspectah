@@ -36,7 +36,7 @@ export function packagePendingKey(pkg: {
 
 /**
  * A row's upload state from `states`, which is keyed by `rpmUploadKey`.
- * A row without an identity has none. The fleet passes no states.
+ * A row without an identity has none.
  */
 export function rpmRowState(
   states: Record<string, RpmUploadRowState> | undefined,

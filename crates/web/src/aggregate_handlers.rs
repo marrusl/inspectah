@@ -20,9 +20,14 @@ use inspectah_core::types::kernelboot::{
 };
 use inspectah_core::types::machine_state::OverrideLevel;
 use inspectah_core::types::nonrpm::NonRpmIdentity;
+use inspectah_core::types::rpm::{PackageEntry, RpmSection};
 use inspectah_core::types::selinux::{FcontextFileType, FcontextRule, FcontextValue};
+use inspectah_core::types::verified_upload::VerifiedUploads;
 use inspectah_pipeline::classify::{
     Triage, TriageBucket, TriageReason, TriageTag, UNRESOLVED_REDACTION_HINT,
+};
+use inspectah_pipeline::render::repoless::{
+    InstallRepos, PackageRoute, cached_rpm_name, route_for,
 };
 use inspectah_refine::aggregate::variant_ops::value_option_hash;
 use inspectah_refine::classify::{classify_containers, classify_services, classify_tuned};
@@ -30,6 +35,7 @@ use inspectah_refine::session::RefineSession;
 use inspectah_refine::types::{AggregateContext, ContentHash, ItemId};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
+use std::cell::LazyCell;
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
@@ -246,6 +252,16 @@ pub struct AggregateItem {
     /// unit is copied or the row is excluded.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub withheld: Option<inspectah_refine::projection::WithheldView>,
+    /// A Packages row's RPM, for a package the export cannot install from a
+    /// repo ([`PackageRpm`]). Absent on every other row.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub repoless_annotation: String,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub repoless_cached: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub uploaded: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub uploaded_version: Option<String>,
 }
 
 impl AggregateItem {
@@ -271,6 +287,59 @@ impl AggregateItem {
             variant_payload: None,
             shadowed_by: None,
             withheld: None,
+            repoless_annotation: String::new(),
+            repoless_cached: false,
+            uploaded: false,
+            uploaded_version: None,
+        }
+    }
+}
+
+fn is_false(value: &bool) -> bool {
+    !value
+}
+
+/// A fleet package row's RPM fields, named as the single-host row's, from
+/// the merged record: why the package needs an RPM, whether the export
+/// carries one from a host's dnf cache, and the operator's upload.
+///
+/// They say what the export does. A package it installs from a repo the
+/// hosts keep disabled needs no RPM, so it has none of them, and a cached
+/// RPM counts only when the export copies it.
+#[derive(Default)]
+struct PackageRpm {
+    repoless_annotation: String,
+    repoless_cached: bool,
+    uploaded: bool,
+    uploaded_version: Option<String>,
+}
+
+impl PackageRpm {
+    /// `repos` gives the export's repos, with no proved upload: an uploaded
+    /// package is answered before the route is asked for. Building them
+    /// parses every repo file, so only a repo-less package asks.
+    fn of<'a>(
+        rpm: &RpmSection,
+        repos: impl FnOnce() -> &'a InstallRepos,
+        pkg: &PackageEntry,
+    ) -> Self {
+        if pkg.repoless_annotation.is_empty() {
+            return Self::default();
+        }
+        let repoless_cached = if pkg.uploaded {
+            pkg.repoless_cached
+        } else {
+            match route_for(rpm, repos(), pkg) {
+                PackageRoute::DisabledRepo(_) => return Self::default(),
+                PackageRoute::Repoless => pkg.repoless_cached && cached_rpm_name(pkg).is_some(),
+                _ => false,
+            }
+        };
+        Self {
+            repoless_annotation: pkg.repoless_annotation.clone(),
+            repoless_cached,
+            uploaded: pkg.uploaded,
+            uploaded_version: pkg.uploaded_version.clone(),
         }
     }
 }
@@ -1276,7 +1345,8 @@ fn build_aggregate_sections_with(
 
     // --- Decision sections: packages, configs ---
     // Packages
-    if snap.rpm.is_some() {
+    if let Some(rpm) = &snap.rpm {
+        let repos = LazyCell::new(|| InstallRepos::of(snap, &VerifiedUploads::new()));
         let items: Vec<AggregateItem> = view
             .packages
             .iter()
@@ -1296,9 +1366,14 @@ fn build_aggregate_sections_with(
                         })
                         .collect()
                 });
+                let package_rpm = PackageRpm::of(rpm, || &*repos, &pkg.entry);
                 AggregateItem {
                     source_repo: pkg.entry.source_repo.clone(),
                     repo_conflict,
+                    repoless_annotation: package_rpm.repoless_annotation,
+                    repoless_cached: package_rpm.repoless_cached,
+                    uploaded: package_rpm.uploaded,
+                    uploaded_version: package_rpm.uploaded_version,
                     ..AggregateItem::new(
                         item_id,
                         &pkg.entry.disposition,

@@ -1,4 +1,6 @@
-import type { AggregateViewResponse } from "../../api/types";
+import type { AggregateViewResponse, RpmUploadRowState } from "../../api/types";
+import { isIncluded } from "../../api/disposition";
+import { rpmUploadKey } from "../../hooks/useRpmUpload";
 import type { PackageListPackage } from "../PackageList";
 import { itemDisplayName } from "./AggregateItemRow";
 import { sectionRows } from "./AggregateSection";
@@ -25,4 +27,28 @@ export function fleetPackages(view: AggregateViewResponse): PackageListPackage[]
     prevalence: item.prevalence,
     repo_conflict: item.repo_conflict,
   }));
+}
+
+/**
+ * The RPM state of each fleet package row that has one, by `rpmUploadKey`,
+ * from the server's fields alone: a fleet has no upload of its own yet,
+ * but one made through the API counts.
+ */
+export function fleetRpmRowStates(
+  view: AggregateViewResponse,
+): Record<string, RpmUploadRowState> {
+  const states: Record<string, RpmUploadRowState> = {};
+  const section = view.sections.find((s) => s.id === "packages");
+  for (const item of section ? sectionRows(section) : []) {
+    if (item.item_id.kind !== "Package" || !item.repoless_annotation) continue;
+    const included = isIncluded(item.disposition);
+    let state: RpmUploadRowState = "needs_upload";
+    if (item.uploaded) {
+      state = included ? "uploaded_included" : "uploaded_excluded";
+    } else if (item.repoless_cached) {
+      state = included ? "cached_included" : "cached_excluded";
+    }
+    states[rpmUploadKey(item.item_id.key)] = state;
+  }
+  return states;
 }

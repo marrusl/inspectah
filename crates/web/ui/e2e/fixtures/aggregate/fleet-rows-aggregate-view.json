@@ -150,6 +150,7 @@
                 "reasons": [],
                 "total": 20
               },
+              "repoless_annotation": "no enabled repo provides it",
               "source_repo": "",
               "triage": {
                 "bucket": "baseline",

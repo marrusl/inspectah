@@ -63,7 +63,9 @@ const RENDER_FIXTURE: &str =
 /// UI keys for a row of the view's `cron_files[].provisioned_users`, by its
 /// `has_reboot_job`; `tmpfiles_owner_remedy` is the UI key for the remedy
 /// of the views' `tmpfiles_missing_owners`, which the pipeline's
-/// `the_catalog_remedy_is_the_reports` holds to the audit reports' text.
+/// `the_catalog_remedy_is_the_reports` holds to the audit reports' text;
+/// `rpm_needed_in_fleet` is the UI key for a fleet package row with a
+/// `repoless_annotation` and no RPM.
 const KEYS_OUTSIDE_CORE: &[&str] = &[
     "row_locked",
     "locks_contradicted",
@@ -86,6 +88,7 @@ const KEYS_OUTSIDE_CORE: &[&str] = &[
     "cron_user_provisioned",
     "cron_user_provisioned_with_reboot_job",
     "tmpfiles_owner_remedy",
+    "rpm_needed_in_fleet",
 ];
 
 /// The typed fields of a key outside core that has any, with an example

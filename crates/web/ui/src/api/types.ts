@@ -2192,6 +2192,17 @@ export interface AggregateItem {
    * as given.
    */
   withheld?: WithheldView;
+  /**
+   * A Packages row's RPM, as the single-host `PackageEntry` names it: set
+   * only when the export cannot install the package from a repository.
+   */
+  repoless_annotation?: string;
+  /** The export carries an RPM from a host's dnf cache. */
+  repoless_cached?: boolean;
+  /** The session staged an upload; `repoless_cached` is set for one too. */
+  uploaded?: boolean;
+  /** Version of the uploaded RPM when it differs from the hosts'. */
+  uploaded_version?: string;
 }
 
 export interface AggregateZoneGroup {

@@ -420,6 +420,26 @@ test.describe("Accessibility: the fleet flows", () => {
     await expect(dialog).toBeHidden();
   });
 
+  test("the package rows' RPM labels, in the list and under an excluded repo", async ({
+    page,
+  }) => {
+    const label = '[data-testid="fleet-rpm-state"]';
+    await openFleet(page, "rpm-needed-aggregate-view.json");
+    const needed = page.getByTestId("package-row-vendor-tool.x86_64");
+    await expect(needed.getByText("RPM needed", { exact: true })).toBeVisible();
+    await expect(needed.getByRole("checkbox", { name: "vendor-tool.x86_64" })).toBeEnabled();
+    await expect(
+      page.getByTestId("package-row-vendor-agent.x86_64").getByText("RPM from host cache"),
+    ).toBeVisible();
+    await expect(page.locator(label)).toHaveCount(2);
+    await expect(page.getByRole("button", { name: /upload/i })).toHaveCount(0);
+    await expectStrict(page, [label, '[data-testid="individual-packages-zone"]']);
+
+    await openFleet(page, "../sequences/repo-disagree/10-disabled-all-included.json");
+    await expect(page.getByTestId("excluded-zone").locator(label)).toHaveCount(2);
+    await expectStrict(page, ['[data-testid="excluded-zone"]']);
+  });
+
   test("the configuration rows' controls, with their versions", async ({ page }) => {
     await openFleet(page, "aggregate-view.json");
     await section(page, /^Configuration Files /);

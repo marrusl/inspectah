@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Button, Label } from "@patternfly/react-core";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { Button } from "@patternfly/react-core";
 import { UploadIcon } from "@patternfly/react-icons";
 import { SortHeader } from "./SortHeader";
 import { ExcludedZone, type ExcludedPackage } from "./ExcludedZone";
@@ -24,6 +24,7 @@ import {
 import { packageWarnConfirmation } from "./packageConfirmation";
 import { PRESSED_REPO_FILTER_SELECTOR } from "./RepoBar";
 import { repoDisplayName } from "./repoControl";
+import { FleetRpmState, RpmStateLabel } from "./RpmStateLabel";
 import {
   packagePendingKey,
   rpmRowState,
@@ -689,12 +690,13 @@ function PackageRow({
   const style = repoStyles[tier] ?? repoStyles.distro;
   const controlRef = useRef<DispositionControlHandle>(null);
 
-  // RPM upload row state derivations
-  const isBlocked = rowState === "needs_upload";
+  const rpmStateId = useId();
+
+  // RPM upload row state derivations. Only a single host has an upload, so
+  // only there does its button replace the switch.
+  const isBlocked = mode === "single" && rowState === "needs_upload";
   const isUploaded =
     rowState === "uploaded_excluded" || rowState === "uploaded_included";
-  const isCached =
-    rowState === "cached_excluded" || rowState === "cached_included";
 
   // Repo text transitions per spec
   const repoText = isBlocked
@@ -710,6 +712,8 @@ function PackageRow({
   useEffect(() => {
     const prev = prevRowStateRef.current;
     prevRowStateRef.current = rowState;
+    // A fleet row's state changes with no upload made on this page.
+    if (mode !== "single") return;
 
     if (
       prev === "needs_upload" &&
@@ -791,6 +795,7 @@ function PackageRow({
             fleet={mode === "aggregate" ? pkg.prevalence : undefined}
             label={pkg.name}
             pending={isPending}
+            describedBy={mode === "aggregate" && rowState ? rpmStateId : undefined}
             onChange={(include, acknowledged) =>
               onToggle(pkg.name, include, acknowledged, pkg.identity)
             }
@@ -808,31 +813,25 @@ function PackageRow({
             </span>
           )}
         </div>
-        {isBlocked && (
-          <Label color="orange" isCompact>
-            RPM needed
-          </Label>
+        {rowState && mode === "aggregate" && (
+          <FleetRpmState id={rpmStateId} rowState={rowState} />
         )}
-        {isUploaded && (
-          <Label color="green" isCompact>
-            RPM provided
-            <Button
-              variant="plain"
-              size="sm"
-              aria-label={`Remove uploaded RPM for ${pkg.name}`}
-              onClick={(e) => {
-                e.stopPropagation();
-                if (pkg.identity) onRemoveRpmUpload?.(pkg.identity);
-              }}
-            >
-              x
-            </Button>
-          </Label>
-        )}
-        {isCached && (
-          <Label color="orange" isCompact>
-            RPM from host cache
-          </Label>
+        {rowState && mode === "single" && (
+          <RpmStateLabel rowState={rowState}>
+            {isUploaded && (
+              <Button
+                variant="plain"
+                size="sm"
+                aria-label={`Remove uploaded RPM for ${pkg.name}`}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  if (pkg.identity) onRemoveRpmUpload?.(pkg.identity);
+                }}
+              >
+                x
+              </Button>
+            )}
+          </RpmStateLabel>
         )}
         {pkg.uploaded_version && pkg.installed_version && (
           <span
@@ -883,7 +882,7 @@ function PackageRow({
       )}
 
       {/* Row-level aria-live for RPM upload state transitions */}
-      {rowState && (
+      {rowState && mode === "single" && (
         <span
           role="status"
           aria-live="polite"

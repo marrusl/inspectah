@@ -27,6 +27,8 @@ import repoFileDiffJson from "../../../../e2e/fixtures/post-responses/aggregate-
 import notCarriedJson from "../../../../e2e/fixtures/aggregate/not-carried-aggregate-view.json";
 import notCarriedIncludedJson from "../../../../e2e/fixtures/sequences/not-carried-fleet/01-after-include.json";
 import tmpfilesOwnerJson from "../../../../e2e/fixtures/aggregate/tmpfiles-owner-aggregate-view.json";
+import rpmNeededJson from "../../../../e2e/fixtures/aggregate/rpm-needed-aggregate-view.json";
+import rpmNeededIncludedJson from "../../../../e2e/fixtures/sequences/rpm-needed-fleet/01-after-include.json";
 import groupsJson from "../../../__tests__/fixtures/system-tuning/aggregate.groups.json";
 import machineStateJson from "../../../../e2e/fixtures/aggregate/machine-state-aggregate-view.json";
 import machineStateIncludedJson from "../../../../e2e/fixtures/sequences/machine-state/01-after-include.json";
@@ -98,6 +100,15 @@ export const notCarriedIncludedView =
   notCarriedIncludedJson as unknown as AggregateViewResponse;
 /** Two hosts carrying one tmpfiles.d line whose user and group the image lacks. */
 export const tmpfilesOwnerView = tmpfilesOwnerJson as unknown as AggregateViewResponse;
+/**
+ * Three hosts: `vendor-tool` needs an RPM (one host had it cached),
+ * `vendor-agent` has one from the hosts' dnf cache, `openh264` installs
+ * from a disabled repo and `httpd` by name.
+ */
+export const rpmNeededView = rpmNeededJson as unknown as AggregateViewResponse;
+/** The same fleet after `vendor-tool` and `vendor-agent` are included. */
+export const rpmNeededIncludedView =
+  rpmNeededIncludedJson as unknown as AggregateViewResponse;
 /** The machine-state fleet after the acknowledged include of `initiatorname.iscsi`. */
 export const machineStateIncludedView =
   machineStateIncludedJson as unknown as AggregateViewResponse;

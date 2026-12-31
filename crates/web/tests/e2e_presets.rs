@@ -636,6 +636,73 @@ pub fn tmpfiles_owner_hosts() -> Vec<InspectionSnapshot> {
         .collect()
 }
 
+/// The repo the rpm-needed fleet's hosts keep disabled, which `openh264`
+/// was installed from.
+pub const DISABLED_REPO: &str = "epel-cisco-openh264";
+
+/// The rpm-needed fleet: three hosts with `httpd` from a repo and three
+/// packages the scan marked repo-less. `vendor-tool` and `vendor-agent`
+/// were installed from local RPMs: one host's dnf cache held the first, so
+/// the record most hosts share has no RPM, and two hosts' held the second.
+/// `openh264` came from [`DISABLED_REPO`], whose `.repo` file is carried.
+pub fn rpm_needed_hosts() -> Vec<InspectionSnapshot> {
+    let repoless = |name: &str, repo: &str, cached: bool| {
+        let outcome = if cached {
+            "cached RPM bundled (pre-excluded, no GPG verification)"
+        } else {
+            "manual resolution needed"
+        };
+        PackageEntry {
+            repoless_cached: cached,
+            repoless_annotation: format!(
+                "No repo source: repo '{repo}' not in enabled repos, {outcome}"
+            ),
+            ..package(name, "1.0", "1.el9", repo)
+        }
+    };
+    let local = |name: &str, cached: bool| PackageEntry {
+        state: PackageState::LocalInstall,
+        ..repoless(name, "@commandline", cached)
+    };
+    [
+        ("rn-a.example.com", true, true),
+        ("rn-b.example.com", false, true),
+        ("rn-c.example.com", false, false),
+    ]
+    .into_iter()
+    .map(|(host, tool_cached, agent_cached)| {
+        let mut snap = fleet_host(host);
+        let packages = vec![
+            package("httpd", "2.4.57", "11.el9_4", APPSTREAM),
+            repoless("openh264", DISABLED_REPO, false),
+            local("vendor-agent", agent_cached),
+            local("vendor-tool", tool_cached),
+        ];
+        snap.rpm = Some(RpmSection {
+            leaf_packages: Some(
+                packages
+                    .iter()
+                    .map(|p| format!("{}.x86_64", p.name))
+                    .collect(),
+            ),
+            auto_packages: Some(Vec::new()),
+            packages_added: packages,
+            repo_files: vec![RepoFile {
+                path: format!("/etc/yum.repos.d/{DISABLED_REPO}.repo"),
+                content: format!(
+                    "[{DISABLED_REPO}]\nname=openh264\n\
+                     baseurl=http://example.invalid/openh264\nenabled=0\n"
+                ),
+                disposition: Disposition::included(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        });
+        snap
+    })
+    .collect()
+}
+
 /// The value forty hosts of the kernel arguments fleet write for
 /// `memmap`: the argument repeated, over 120 characters.
 pub const KERNEL_ARGUMENTS_FLEET_MEMMAP: &str = "memmap=64M!0x100000000 memmap=128M!0x200000000 \

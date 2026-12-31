@@ -510,6 +510,16 @@ ownership ones of the file the row stages (`FleetOwnership::paths`).
 No report shows the winner advisories on a row, so this list is where
 an operator sees them.
 
+- **A fleet package row's RPM fields follow the export's route.** They have
+  the single-host entry's names (`repoless_annotation`, `repoless_cached`,
+  `uploaded`, `uploaded_version`), but `PackageRpm::of` asks `route_for`
+  first. A package the export installs from a repo the hosts keep disabled
+  sends none of them, though the snapshot's row is annotated, and
+  `repoless_cached` is true only when the export copies the RPM. The page's
+  "RPM needed" and "RPM from host cache" labels (`fleetRpmRowStates`,
+  `FleetRpmState`) read nothing else. A fleet has no upload in the UI: the
+  row keeps its switch, and no Upload or remove button shows.
+
 - **The section a row is listed in decides nothing.** The aggregate
   section DTO has no `is_decision_section`, and the UI has no
   `decidesHere`. A row's switch is its disposition's (`DispositionControl`),

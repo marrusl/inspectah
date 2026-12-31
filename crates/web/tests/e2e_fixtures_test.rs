@@ -21,6 +21,7 @@ use axum::http::{Request, StatusCode};
 use http_body_util::BodyExt;
 use inspectah_core::defaults::reasons::DefaultReason;
 use inspectah_core::snapshot::InspectionSnapshot;
+use inspectah_core::test_support::rpm::TestRpm;
 use inspectah_core::types::Disposition;
 use inspectah_core::types::users::LocalUserDelivery;
 use inspectah_refine::session::RefineSession;
@@ -42,8 +43,13 @@ const STATUS_KEY: &str = "_status";
 /// write: [`assert_loads`].
 fn app(snap: InspectionSnapshot) -> axum::Router {
     assert_loads(&snap);
+    router(RefineSession::new(snap))
+}
+
+/// The router over `session`.
+fn router(session: RefineSession) -> axum::Router {
     let state = Arc::new(AppState {
-        session: Arc::new(Mutex::new(RefineSession::new(snap))),
+        session: Arc::new(Mutex::new(session)),
     });
     inspectah_web::router(state, "http://localhost:8642")
         .layer(axum::middleware::map_request(with_loopback_host))
@@ -1088,6 +1094,151 @@ async fn aggregate_tmpfiles_owner_preset() {
     assert!(
         after.get("tmpfiles_missing_owners").is_none(),
         "absent when no carried line names a missing account: {after}"
+    );
+}
+
+/// The RPM fields the fleet view's row for the package `name` carries.
+fn rpm_fields(view: &Value, name: &str) -> Value {
+    let sections = view["sections"].as_array().expect("sections");
+    let packages = sections
+        .iter()
+        .find(|s| s["id"] == "packages")
+        .expect("a packages section");
+    let row = packages["zones"]
+        .as_object()
+        .expect("zones")
+        .values()
+        .flat_map(|zone| zone["items"].as_array().expect("items"))
+        .find(|row| row["item_id"]["key"]["name"] == name)
+        .unwrap_or_else(|| panic!("no row for {name}"));
+    let fields = [
+        "repoless_annotation",
+        "repoless_cached",
+        "uploaded",
+        "uploaded_version",
+    ];
+    fields
+        .into_iter()
+        .filter_map(|f| Some((f.to_string(), row.get(f)?.clone())))
+        .collect::<serde_json::Map<_, _>>()
+        .into()
+}
+
+/// The annotation the scan writes for a local install with no cached RPM.
+const NEEDED_ANNOTATION: &str =
+    "No repo source: repo '@commandline' not in enabled repos, manual resolution needed";
+
+/// A three-host fleet with packages no enabled repo provides. A row says
+/// an RPM is needed, or that the scan captured one, only when that is what
+/// the export does: a package the export installs from its disabled repo
+/// says neither, until that repo is excluded.
+#[tokio::test]
+async fn aggregate_rpm_needed_preset() {
+    let app = app(fleet(e2e_presets::rpm_needed_hosts()));
+    let view = aggregate_view(&app).await;
+    assert_eq!(rpm_fields(&view, "httpd"), json!({}));
+    assert_eq!(
+        rpm_fields(&view, "vendor-tool"),
+        json!({ "repoless_annotation": NEEDED_ANNOTATION })
+    );
+    assert_eq!(
+        rpm_fields(&view, "vendor-agent"),
+        json!({
+            "repoless_annotation": "No repo source: repo '@commandline' not in enabled \
+                repos, cached RPM bundled (pre-excluded, no GPG verification)",
+            "repoless_cached": true,
+        })
+    );
+    assert_eq!(rpm_fields(&view, "openh264"), json!({}));
+    let preview = view["containerfile_preview"].as_str().expect("a preview");
+    assert!(
+        preview.contains("--enablerepo=epel-cisco-openh264"),
+        "{preview}"
+    );
+    record("aggregate/rpm-needed-aggregate-view.json", view, None);
+
+    // Included, a package whose RPM is needed is a comment in the
+    // Containerfile: the build runs without it.
+    for name in ["vendor-tool", "vendor-agent"] {
+        let include = TimelineEntry::Op(RefinementOp::SetInclude {
+            item_id: package(name),
+            include: true,
+            acknowledged: true,
+        });
+        op(&app, include).await;
+    }
+    let included = aggregate_view(&app).await;
+    let preview = included["containerfile_preview"]
+        .as_str()
+        .expect("a preview");
+    let tool_lines: Vec<&str> = preview
+        .lines()
+        .filter(|l| l.contains("vendor-tool"))
+        .collect();
+    assert_eq!(
+        tool_lines.first(),
+        Some(&"# MANUAL: vendor-tool (no repo source, RPM not in cache)"),
+        "{preview}"
+    );
+    assert!(tool_lines.iter().all(|l| l.starts_with('#')), "{preview}");
+    assert!(
+        preview.contains("\nCOPY repoless-packages/vendor-agent-1.0-1.el9.x86_64.rpm /tmp/"),
+        "{preview}"
+    );
+    record(
+        "sequences/rpm-needed-fleet/01-after-include.json",
+        included,
+        None,
+    );
+
+    op(&app, set_include(repo(e2e_presets::DISABLED_REPO), false)).await;
+    let excluded = aggregate_view(&app).await;
+    assert_eq!(
+        rpm_fields(&excluded, "openh264"),
+        json!({
+            "repoless_annotation": "No repo source: repo 'epel-cisco-openh264' not in enabled \
+                repos, manual resolution needed",
+        })
+    );
+    record(
+        "sequences/rpm-needed-fleet/02-after-repo-exclude.json",
+        excluded,
+        None,
+    );
+}
+
+/// An RPM uploaded through the API: the fleet row says so.
+#[tokio::test]
+async fn a_fleet_row_carries_its_upload() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let mut session = RefineSession::new(fleet(e2e_presets::rpm_needed_hosts()));
+    session.set_upload_dir(tmp.path().join("uploads"));
+    session.ensure_upload_dir().expect("upload dir");
+    let rpm = TestRpm::new("vendor-tool", "2.0", "1.el9", "x86_64");
+    let matched = session
+        .match_uploaded_rpm(&rpm.filename(), &rpm.identity())
+        .expect("the header agrees with the filename")
+        .expect("the package takes an upload");
+    let staged = session
+        .upload_dir_canon()
+        .expect("the prepared directory")
+        .join(rpm.filename());
+    std::fs::write(&staged, rpm.bytes()).expect("stage");
+    session.set_uploaded(
+        &matched.name,
+        &matched.arch,
+        staged,
+        matched.uploaded_version,
+    );
+    let view = aggregate_view(&router(session)).await;
+    assert_eq!(
+        rpm_fields(&view, "vendor-tool"),
+        json!({
+            "repoless_annotation": NEEDED_ANNOTATION,
+            "repoless_cached": true,
+            "uploaded": true,
+            "uploaded_version": "2.0-1.el9",
+        })
     );
 }
 

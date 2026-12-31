@@ -205,6 +205,9 @@ section. Include the package in refine to get it.
 
 ## Providing missing RPMs
 
+On a single host, upload the RPM in refine, as described next. For an
+aggregate, see [On a fleet](#on-a-fleet).
+
 ### Single upload
 
 In the refine UI, a repo-less package with no RPM shows an upload button
@@ -405,6 +408,30 @@ summary such as "1 of 3 RPMs matched a package; 1 staged without a match;
 can retry or remove them; matched and staged files leave it. A package's
 row shows "RPM provided" only for a package the server's response names as
 matched.
+
+### On a fleet
+
+Refine has no upload button for an aggregate. A package that needs an RPM
+keeps its checkbox and says "RPM needed"; one whose RPM the aggregate
+carries says "RPM from host cache", and you include it as on a single host.
+
+Including a package that says "RPM needed" does not install it. The
+Containerfile holds only comments about it, and the image is built without
+it. The aggregate uses the package record most hosts share, so the label can
+show although some hosts had the RPM in their dnf cache.
+
+To install such a package, first see whether refine lists its repository as
+excluded, and include the repository again if so. Otherwise, export the
+aggregate and edit the result:
+
+1. Extract the export and copy the `.rpm` into its `repoless-packages/`
+   directory. Create the directory if it is not there.
+2. In the Containerfile, replace the package's comment with a `COPY` of the
+   file and a `RUN` that installs it, like the block under
+   [Cached RPM](#cached-rpm).
+
+If a repository you can reach has the package, add that repository to the
+Containerfile and install from it instead.
 
 ### Including cached RPMs
 

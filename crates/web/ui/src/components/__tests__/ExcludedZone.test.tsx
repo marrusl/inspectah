@@ -258,7 +258,24 @@ describe("ExcludedZone", () => {
   });
 
   // What a search hit focuses in a row with no checkbox (`findPackageRow`).
-  it("offers a revealed row's Upload button, or the row itself when it is locked", () => {
+  it("offers a revealed row's Upload button on a single host", () => {
+    render(
+      <ExcludedZone
+        mode="single"
+        packages={[
+          { name: "nginx.x86_64", identity: NGINX, repo: "epel", ...decidedRow(false) },
+        ]}
+        hasEverToggled={true}
+        onToggle={vi.fn()}
+        rpmRowStates={{ [rpmUploadKey(NGINX)]: "needs_upload" }}
+      />,
+    );
+    findPackageRow("nginx.x86_64")!.focusTarget.focus();
+    expect(screen.getByRole("button", { name: "Upload RPM for nginx.x86_64" })).toHaveFocus();
+    expect(findPackageRow("htop.x86_64")).toBeNull();
+  });
+
+  it("offers a revealed fleet row's switch, or the row itself when it is locked", () => {
     const prevalence = {
       count: 1,
       total: 2,
@@ -281,11 +298,10 @@ describe("ExcludedZone", () => {
       />,
     );
     findPackageRow("nginx.x86_64")!.focusTarget.focus();
-    expect(screen.getByRole("button", { name: "Upload RPM for nginx.x86_64" })).toHaveFocus();
+    expect(screen.getByRole("checkbox", { name: "nginx.x86_64" })).toHaveFocus();
     // Not its host counts, which are a button too.
     findPackageRow("jq.x86_64")!.focusTarget.focus();
     expect(screen.getByTestId("excluded-package-row-jq.x86_64")).toHaveFocus();
-    expect(findPackageRow("htop.x86_64")).toBeNull();
   });
 
   describe("two packages whose name and arch join to one string", () => {

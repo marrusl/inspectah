@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useId, useState } from "react";
 import { Button } from "@patternfly/react-core";
 import { UploadIcon } from "@patternfly/react-icons";
 import type {
@@ -11,6 +11,7 @@ import type {
 import { isIncluded } from "../api/disposition";
 import { DispositionControl } from "./DispositionControl";
 import { packageWarnConfirmation } from "./packageConfirmation";
+import { FleetRpmState } from "./RpmStateLabel";
 import {
   packagePendingKey,
   rpmRowState,
@@ -78,6 +79,7 @@ export function ExcludedZone({
   revealPackage,
 }: ExcludedZoneProps) {
   const [expanded, setExpanded] = useState(false);
+  const rpmStateId = useId();
   // Opened in the render that sets the reveal, so the row is visible when
   // the page looks it up to focus it.
   const revealed = packages.some((pkg) => pkg.name === revealPackage)
@@ -161,9 +163,11 @@ export function ExcludedZone({
           gap: "var(--pf-t--global--spacer--xs) var(--pf-t--global--spacer--sm)",
         }}
       >
-        {packages.map((pkg) => {
-          const isBlocked =
-            rpmRowState(rpmRowStates, pkg.identity) === "needs_upload";
+        {packages.map((pkg, i) => {
+          const rowState = rpmRowState(rpmRowStates, pkg.identity);
+          const isBlocked = mode === "single" && rowState === "needs_upload";
+          const fleetRpmStateId =
+            mode === "aggregate" && rowState ? `${rpmStateId}-${i}` : undefined;
           const included = isIncluded(pkg.disposition);
           const pending = pendingKeys?.has(packagePendingKey(pkg)) ?? false;
           // A <label> implicitly associates with a labelable descendant.
@@ -210,6 +214,7 @@ export function ExcludedZone({
                   fleet={mode === "aggregate" ? pkg.prevalence : undefined}
                   label={pkg.name}
                   pending={pending}
+                  describedBy={fleetRpmStateId}
                   onChange={(include, acknowledged) =>
                     onToggle(pkg.name, include, acknowledged, pkg.identity)
                   }
@@ -225,6 +230,9 @@ export function ExcludedZone({
               >
                 {pkg.name}
               </span>
+              {fleetRpmStateId && rowState && (
+                <FleetRpmState id={fleetRpmStateId} rowState={rowState} />
+              )}
             </Container>
           );
         })}
