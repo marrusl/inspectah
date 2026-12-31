@@ -807,7 +807,7 @@ pub struct BatchTogglePayload {
     pub include: bool,
 }
 
-/// Exclude every decided row of a named section group, or of one triage
+/// Exclude every decided item of a named section group, or of one triage
 /// section, as one batch: "Exclude all" (spec § 9.1, decision 46).
 ///
 /// Locked and informational rows get no op. A slug that resolves to no op
@@ -836,7 +836,7 @@ pub async fn batch_toggle_group(
     }
 
     let mut session = state.session.lock().unwrap();
-    let ops = batch_exclude_ops(session.snapshot(), &group_slug).map_err(AppError)?;
+    let ops = batch_exclude_ops(&session, &group_slug).map_err(AppError)?;
     if ops.is_empty() {
         return Err(AppError(
             inspectah_refine::types::RefineError::AdvisoryNotToggleable(format!(
@@ -853,14 +853,14 @@ pub async fn batch_toggle_group(
     ))
 }
 
-/// Every slug "Exclude all" accepts, with the number of rows it would
+/// Every slug "Exclude all" accepts, with the number of items it would
 /// exclude: each group with actionable sections, and each triage section
-/// of one. The view sends it so the sidebar offers the action only where
+/// of one. Both views send it so the sidebar offers the action only where
 /// it has a row to exclude; a count is the length of the batch
 /// [`batch_exclude_ops`] builds, so the menu and the handler cannot
 /// disagree.
 pub(crate) fn batch_exclude_targets(
-    snap: &inspectah_core::snapshot::InspectionSnapshot,
+    session: &inspectah_refine::session::RefineSession,
 ) -> std::collections::BTreeMap<String, usize> {
     use inspectah_pipeline::section_group::SectionGroup;
     SectionGroup::all_in_order()
@@ -875,314 +875,225 @@ pub(crate) fn batch_exclude_targets(
             )
         })
         .map(|slug| {
-            let count = batch_exclude_ops(snap, &slug).map_or(0, |ops| ops.len());
+            let count = batch_exclude_ops(session, &slug).map_or(0, |ops| ops.len());
             (slug, count)
         })
         .collect()
 }
 
-/// The exclusions "Exclude all" on `group_slug` records: one per decided
-/// row of the group, or of the triage section the slug names. An unknown
-/// slug and a reference-only group are refused with `NotFound`.
+/// The exclusions "Exclude all" on `slug` records: one per item with a
+/// decision in the group, or in the triage section the slug names. An
+/// unknown slug and a reference-only group are refused with `NotFound`.
 pub(crate) fn batch_exclude_ops(
-    snap: &inspectah_core::snapshot::InspectionSnapshot,
-    group_slug: &str,
-) -> Result<Vec<inspectah_refine::types::RefinementOp>, inspectah_refine::types::RefineError> {
+    session: &inspectah_refine::session::RefineSession,
+    slug: &str,
+) -> Result<Vec<RefinementOp>, inspectah_refine::types::RefineError> {
     use inspectah_pipeline::section_group::SectionGroup;
+    use inspectah_refine::types::RefineError;
 
-    // Lookup by group slug first, then fall back to per-section ID.
-    // Per-section slugs (e.g. "config") let the sidebar anchor the batch
-    // menu on individual triage sections within a multi-section group.
-    let group = SectionGroup::all_in_order()
-        .iter()
-        .find(|g| g.slug() == group_slug)
-        .copied();
-
-    // If no group matched, check if this is a per-section slug
-    let section_only: Option<&str> = if group.is_none() {
-        let is_known_section = SectionGroup::all_in_order().iter().any(|g| {
-            g.has_actionable_sections()
-                && g.member_sections()
-                    .iter()
-                    .any(|s| s.id == group_slug && s.is_triage)
-        });
-        if is_known_section {
-            Some(group_slug)
-        } else {
-            None
+    // A group's slug, then a section's id: the sidebar anchors the menu on
+    // each triage section of a multi-section group.
+    let groups = SectionGroup::all_in_order();
+    let sections: Vec<&str> = if let Some(group) = groups.iter().find(|g| g.slug() == slug) {
+        if !group.has_actionable_sections() {
+            return Err(RefineError::NotFound(format!(
+                "batch toggle not supported for reference-only group: {slug}"
+            )));
         }
+        group.member_sections().iter().map(|s| s.id).collect()
+    } else if let Some(section) = groups
+        .iter()
+        .filter(|g| g.has_actionable_sections())
+        .flat_map(|g| g.member_sections())
+        .find(|s| s.id == slug && s.is_triage)
+    {
+        vec![section.id]
     } else {
-        None
+        return Err(RefineError::NotFound(format!(
+            "unknown batch toggle group: {slug}"
+        )));
     };
 
-    if group.is_none() && section_only.is_none() {
-        return Err(inspectah_refine::types::RefineError::NotFound(format!(
-            "unknown batch toggle group: {group_slug}"
-        )));
-    }
+    // One exclusion per item. A fleet holds an entry for each version of an
+    // item, and an op on the item reaches them all.
+    let mut seen = std::collections::HashSet::new();
+    Ok(sections
+        .into_iter()
+        .flat_map(|section| decided_items(session, section))
+        .filter(|item_id| seen.insert(item_id.clone()))
+        .map(|item_id| RefinementOp::SetInclude {
+            item_id,
+            include: false,
+            acknowledged: false,
+        })
+        .collect())
+}
 
-    // Reject reference-only groups
-    if let Some(g) = group
-        && !g.has_actionable_sections()
-    {
-        return Err(inspectah_refine::types::RefineError::NotFound(format!(
-            "batch toggle not supported for reference-only group: {group_slug}"
-        )));
-    }
+/// The item of each decided entry of the triage section `section`, in the
+/// snapshot's order: an item with several versions once per version. A
+/// locked or informational row, which another section may decide, offers no
+/// decision and is left out.
+fn decided_items(
+    session: &inspectah_refine::session::RefineSession,
+    section: &str,
+) -> Vec<inspectah_refine::types::ItemId> {
+    use inspectah_core::types::Disposition;
+    use inspectah_core::types::nonrpm::NonRpmItem;
+    use inspectah_pipeline::render::language_packages::language_ecosystem;
+    use inspectah_refine::types::ItemId;
 
-    // An exclusion of every decided row in the group: a locked or
-    // informational row offers no decision, so it gets no op.
-    let mut ops: Vec<inspectah_refine::types::RefinementOp> = Vec::new();
-
-    // Determine which group to use — per-section maps to its parent group
-    let effective_group = group.unwrap_or_else(|| SectionGroup::for_section(section_only.unwrap()));
-
-    match effective_group {
-        SectionGroup::Packages => {
-            if let Some(ref rpm) = snap.rpm {
-                for pkg in &rpm.packages_added {
-                    if !pkg.disposition.is_decided() {
-                        continue;
-                    }
-                    ops.push(inspectah_refine::types::RefinementOp::SetInclude {
-                        item_id: inspectah_refine::types::ItemId::Package {
-                            name: pkg.name.clone(),
-                            arch: pkg.arch.clone(),
-                        },
-                        include: false,
-                        acknowledged: false,
-                    });
-                }
+    // The identity a language environment's include is kept under.
+    let language_env = |item: &NonRpmItem| {
+        language_ecosystem(item).map(|ecosystem| ItemId::LanguageEnv {
+            ecosystem: ecosystem.to_string(),
+            path: item.path.clone(),
+        })
+    };
+    let snap = session.snapshot();
+    let mut items: Vec<ItemId> = Vec::new();
+    let mut add = |disposition: &Disposition, item_id: ItemId| {
+        if disposition.is_decided() {
+            items.push(item_id);
+        }
+    };
+    match section {
+        // The rows of the package list, which leaves out what dnf installs
+        // with them: excluded by name, a dependency would stay excluded
+        // when the package that needs it is included again. A repo's switch
+        // is not one of the rows.
+        "packages" => {
+            for pkg in &session.view().packages {
+                add(
+                    &pkg.entry.disposition,
+                    ItemId::Package {
+                        name: pkg.entry.name.clone(),
+                        arch: pkg.entry.arch.clone(),
+                    },
+                );
             }
         }
-        SectionGroup::SystemConfig => {
-            // Per-section filtering: when a section slug is provided,
-            // only toggle items belonging to that section.
-            let include_config = section_only.is_none()
-                || section_only == Some("config")
-                || section_only == Some("configs");
-            let include_tuning = section_only.is_none() || section_only == Some("system_tuning");
-            let include_selinux = section_only.is_none() || section_only == Some("selinux");
-
-            // Config files
-            if include_config && let Some(ref config) = snap.config {
-                for file in &config.files {
-                    if !file.disposition.is_decided() {
-                        continue;
-                    }
-                    ops.push(inspectah_refine::types::RefinementOp::SetInclude {
-                        item_id: inspectah_refine::types::ItemId::Config {
-                            path: file.path.clone(),
-                        },
-                        include: false,
-                        acknowledged: false,
-                    });
-                }
+        "config" => {
+            for file in snap.config.iter().flat_map(|c| &c.files) {
+                let path = file.path.clone();
+                add(&file.disposition, ItemId::Config { path });
             }
-            // System Tuning: the tuned row, which exists only when a profile
-            // is active, and every decided kernel argument row, on a single
-            // host and a fleet, whose selections the exclusion leaves
-            // (kernel argument rows spec § 6.6). Kernel & Boot holds no
-            // decision row (loaded modules are inventory and carry no op).
-            if include_tuning && let Some(ref kernel) = snap.kernel_boot {
-                if !kernel.tuned_active.is_empty() && kernel.tuned_disposition.is_decided() {
-                    ops.push(inspectah_refine::types::RefinementOp::SetInclude {
-                        item_id: inspectah_refine::types::ItemId::TunedSelection,
-                        include: false,
-                        acknowledged: false,
-                    });
+        }
+        // The tuned row, which exists only when a profile is active, and the
+        // kernel argument rows, whose selections the exclusion leaves
+        // (kernel argument rows spec § 6.6).
+        "system_tuning" => {
+            if let Some(kernel) = &snap.kernel_boot {
+                if !kernel.tuned_active.is_empty() {
+                    add(&kernel.tuned_disposition, ItemId::TunedSelection);
                 }
                 for tally in &kernel.argument_tallies {
-                    if !tally.disposition.is_decided() {
-                        continue;
-                    }
-                    ops.push(inspectah_refine::types::RefinementOp::SetInclude {
-                        item_id: inspectah_refine::types::ItemId::KernelArgument {
-                            name: tally.name.clone(),
-                        },
-                        include: false,
-                        acknowledged: false,
-                    });
-                }
-            }
-            // SELinux ports
-            if include_selinux && let Some(ref selinux) = snap.selinux {
-                for port in &selinux.port_labels {
-                    if !port.disposition.is_decided() {
-                        continue;
-                    }
-                    let protocol_port = inspectah_refine::session::port_label_key(port);
-                    ops.push(inspectah_refine::types::RefinementOp::SetInclude {
-                        item_id: inspectah_refine::types::ItemId::SelinuxPort { protocol_port },
-                        include: false,
-                        acknowledged: false,
-                    });
-                }
-                // Every keyed, decided file-context rule, a `warn` one
-                // included (spec § 9.1). An unparsed line has no key and
-                // no decision.
-                for rule in &selinux.fcontext_rules {
-                    let Some(key) = rule.key() else { continue };
-                    if !rule.disposition().is_some_and(|d| d.is_decided()) {
-                        continue;
-                    }
-                    ops.push(inspectah_refine::types::RefinementOp::SetInclude {
-                        item_id: inspectah_refine::types::ItemId::FcontextRule { key },
-                        include: false,
-                        acknowledged: false,
-                    });
+                    let name = tally.name.clone();
+                    add(&tally.disposition, ItemId::KernelArgument { name });
                 }
             }
         }
-        SectionGroup::Services => {
-            // Per-section filtering, as for System Configuration: the
-            // sidebar sends a section id, and only that section's rows move.
-            let include_units = section_only.is_none() || section_only == Some("units");
-            let include_scheduled =
-                section_only.is_none() || section_only == Some("scheduled_tasks");
-            let include_containers = section_only.is_none() || section_only == Some("containers");
-
-            // Service state changes and drop-ins, both rows of Systemd units
-            if include_units && let Some(ref svc) = snap.units {
-                for sc in &svc.state_changes {
-                    if !sc.disposition.is_decided() {
-                        continue;
-                    }
-                    ops.push(inspectah_refine::types::RefinementOp::SetInclude {
-                        item_id: inspectah_refine::types::ItemId::Unit {
-                            unit: sc.unit().name().clone(),
-                        },
-                        include: false,
-                        acknowledged: false,
-                    });
+        // The port labels, and every keyed file-context rule, a `warn` one
+        // included (spec § 9.1). An unparsed line has no key and no
+        // decision.
+        "selinux" => {
+            if let Some(selinux) = &snap.selinux {
+                for port in &selinux.port_labels {
+                    let protocol_port = inspectah_refine::session::port_label_key(port);
+                    add(&port.disposition, ItemId::SelinuxPort { protocol_port });
                 }
-                // Drop-ins
-                for di in &svc.drop_ins {
-                    if !di.disposition.is_decided() {
-                        continue;
+                for rule in &selinux.fcontext_rules {
+                    if let (Some(key), Some(disposition)) = (rule.key(), rule.disposition()) {
+                        add(disposition, ItemId::FcontextRule { key });
                     }
-                    ops.push(inspectah_refine::types::RefinementOp::SetInclude {
-                        item_id: inspectah_refine::types::ItemId::DropIn {
-                            path: di.path.clone(),
-                        },
-                        include: false,
-                        acknowledged: false,
-                    });
                 }
             }
-            // Scheduled Tasks: the personal crontabs the export can carry. A
-            // cron file under `/etc` is a row of Configuration Files.
-            if include_scheduled && let Some(ref sched) = snap.scheduled_tasks {
-                for cron in &sched.cron_jobs {
-                    if !cron.has_switch() {
-                        continue;
-                    }
-                    ops.push(inspectah_refine::types::RefinementOp::SetInclude {
-                        item_id: inspectah_refine::types::ItemId::CronJob {
-                            path: cron.path.clone(),
-                        },
-                        include: false,
-                        acknowledged: false,
-                    });
+        }
+        "units" => {
+            if let Some(units) = &snap.units {
+                for change in &units.state_changes {
+                    let unit = change.unit().name().clone();
+                    add(&change.disposition, ItemId::Unit { unit });
+                }
+                for drop_in in &units.drop_ins {
+                    let path = drop_in.path.clone();
+                    add(&drop_in.disposition, ItemId::DropIn { path });
+                }
+                if let Some(target) = &units.default_target {
+                    add(&target.disposition, ItemId::DefaultTarget);
                 }
             }
-            // Containers (quadlets, flatpaks)
-            if include_containers && let Some(ref containers) = snap.containers {
+        }
+        // The personal crontabs the export can carry. A cron file under
+        // `/etc` is a row of Configuration Files.
+        "scheduled_tasks" => {
+            for cron in snap.scheduled_tasks.iter().flat_map(|s| &s.cron_jobs) {
+                if cron.has_switch() {
+                    let path = cron.path.clone();
+                    add(&cron.disposition, ItemId::CronJob { path });
+                }
+            }
+        }
+        "containers" => {
+            if let Some(containers) = &snap.containers {
                 for quadlet in &containers.quadlet_units {
-                    if !quadlet.disposition.is_decided() {
-                        continue;
-                    }
-                    ops.push(inspectah_refine::types::RefinementOp::SetInclude {
-                        item_id: inspectah_refine::types::ItemId::Quadlet {
-                            path: quadlet.path.clone(),
-                        },
-                        include: false,
-                        acknowledged: false,
-                    });
+                    let path = quadlet.path.clone();
+                    add(&quadlet.disposition, ItemId::Quadlet { path });
+                }
+                for compose in &containers.compose_files {
+                    let path = compose.path.clone();
+                    add(&compose.disposition, ItemId::Compose { path });
                 }
                 for flatpak in &containers.flatpak_apps {
-                    if !flatpak.disposition.is_decided() {
-                        continue;
-                    }
-                    ops.push(inspectah_refine::types::RefinementOp::SetInclude {
-                        item_id: inspectah_refine::types::ItemId::Flatpak {
+                    add(
+                        &flatpak.disposition,
+                        ItemId::Flatpak {
                             app_id: flatpak.app_id.clone(),
                             remote: flatpak.remote.clone(),
                             branch: flatpak.branch.clone(),
                         },
-                        include: false,
-                        acknowledged: false,
-                    });
+                    );
                 }
             }
         }
-        // Users and user groups have no op that excludes them: a user's
-        // delivery is the users section's own switch. `ItemId::Group` names
-        // a package group, so a user group's name must not become one.
-        SectionGroup::Identity => {}
-        SectionGroup::Software => {
-            // Per-section filtering: a language environment is a row of
-            // Language Packages, every other non-RPM item one of Non-RPM
-            // Software.
-            let include_nonrpm = section_only.is_none() || section_only == Some("non_rpm_software");
-            let include_language =
-                section_only.is_none() || section_only == Some("language_packages");
-            let include_unmanaged =
-                section_only.is_none() || section_only == Some("unmanaged_files");
-
-            // Non-RPM software (includes language packages)
-            if let Some(ref nonrpm) = snap.non_rpm_software {
-                for item in &nonrpm.items {
-                    if !item.disposition.is_decided() {
-                        continue;
-                    }
-                    // Language environments by the identity their rows use
-                    if let Some(ecosystem) =
-                        inspectah_pipeline::render::language_packages::language_ecosystem(item)
-                    {
-                        if !include_language {
-                            continue;
-                        }
-                        ops.push(inspectah_refine::types::RefinementOp::SetInclude {
-                            item_id: inspectah_refine::types::ItemId::LanguageEnv {
-                                ecosystem: ecosystem.to_string(),
-                                path: item.path.clone(),
-                            },
-                            include: false,
-                            acknowledged: false,
-                        });
-                    } else if include_nonrpm {
-                        ops.push(inspectah_refine::types::RefinementOp::SetInclude {
-                            item_id: inspectah_refine::types::ItemId::NonRpm(item.identity()),
-                            include: false,
-                            acknowledged: false,
-                        });
-                    }
-                }
-            }
-            // Unmanaged files
-            if include_unmanaged && let Some(ref unmanaged) = snap.unmanaged_files {
-                for file in &unmanaged.items {
-                    if !file.disposition.is_decided() {
-                        continue;
-                    }
-                    ops.push(inspectah_refine::types::RefinementOp::SetInclude {
-                        item_id: inspectah_refine::types::ItemId::UnmanagedFile {
-                            path: file.path.clone(),
-                        },
-                        include: false,
-                        acknowledged: false,
-                    });
+        // A language environment is a row of Language Packages alone on a
+        // single host. A fleet lists every item under Non-RPM Software, and
+        // under Language Packages the environments its view classifies.
+        "non_rpm_software" => {
+            let fleet = snap.aggregate_meta.is_some();
+            for item in snap.non_rpm_software.iter().flat_map(|n| &n.items) {
+                match language_env(item) {
+                    Some(env) if fleet => add(&item.disposition, env),
+                    Some(_) => {}
+                    None => add(&item.disposition, ItemId::NonRpm(item.identity())),
                 }
             }
         }
-        // Reference-only groups are already rejected above
-        SectionGroup::Network | SectionGroup::Storage | SectionGroup::Secrets => {
-            unreachable!("reference-only groups rejected earlier")
+        "language_packages" => {
+            if snap.aggregate_meta.is_some() {
+                for (item, env) in crate::aggregate_handlers::classify_language_envs(snap) {
+                    add(&item.disposition, env);
+                }
+            } else {
+                for item in snap.non_rpm_software.iter().flat_map(|n| &n.items) {
+                    if let Some(env) = language_env(item) {
+                        add(&item.disposition, env);
+                    }
+                }
+            }
         }
+        "unmanaged_files" => {
+            for file in snap.unmanaged_files.iter().flat_map(|u| &u.items) {
+                let path = file.path.clone();
+                add(&file.disposition, ItemId::UnmanagedFile { path });
+            }
+        }
+        // Kernel & Boot holds no decision row. Users and user groups have no
+        // op that excludes them: the section's own switch decides their
+        // delivery.
+        "kernel_boot" | "users_groups" => {}
+        other => unreachable!("{other} is not a triage section"),
     }
-
-    Ok(ops)
+    items
 }
 
 // -- Group metadata endpoint ----------------------------------------------

@@ -68,6 +68,10 @@ pub struct AggregateViewResponse {
     pub session_is_sensitive: bool,
     pub summary: AggregateSummary,
     pub sections: Vec<AggregateSection>,
+    /// Every slug `POST /api/batch-toggle/{slug}` accepts, with the number
+    /// of items its "Exclude all" would exclude, as the single-host view
+    /// sends it (`ViewResponse::batch_exclude_targets`).
+    pub batch_exclude_targets: BTreeMap<String, usize>,
     /// Each section's rows counted by core's `bucket`, keyed by the
     /// section's `id` (spec § 3.3, § 9.2). Every section in `sections`
     /// has an entry.
@@ -1156,6 +1160,7 @@ fn build_aggregate_view_response(
         session_is_sensitive: session.is_sensitive(),
         summary,
         sections,
+        batch_exclude_targets: crate::handlers::batch_exclude_targets(session),
         stats,
         fcontext_rules,
         repo_groups,
@@ -2555,7 +2560,7 @@ fn build_reference_sections(
 /// Classifies non-RPM items as language package environments for the
 /// aggregate view. Groups by ecosystem + path (matching the aggregate
 /// merge identity key).
-fn classify_language_envs(
+pub(crate) fn classify_language_envs(
     snap: &InspectionSnapshot,
 ) -> Vec<(&inspectah_core::types::nonrpm::NonRpmItem, ItemId)> {
     let nrs = match &snap.non_rpm_software {

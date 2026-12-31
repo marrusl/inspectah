@@ -1948,6 +1948,37 @@ async fn aggregate_reset_sequence() {
     assert_eq!(after, opened);
 }
 
+/// "Exclude all" on the `aggregate-3` fleet's Configuration Files, its
+/// undo, then "Exclude all" on Packages: the views the Playwright test of
+/// it shows. The menu is still offered on an excluded section, as the
+/// count does not depend on the include.
+#[tokio::test]
+async fn aggregate_exclude_all_sequence() {
+    const DIR: &str = "sequences/fleet-exclude-all";
+    let app = app(fleet(e2e_presets::aggregate_hosts()));
+    let opened = aggregate_view(&app).await;
+    let exclude_all = async |slug: &str| {
+        let path = format!("/api/batch-toggle/{slug}");
+        send(&app, "POST", &path, Some(json!({"include": false}))).await;
+        aggregate_view(&app).await
+    };
+
+    let excluded = exclude_all("config").await;
+    assert_eq!(excluded["stats"]["config"]["included"], 0);
+    assert_eq!(
+        excluded["batch_exclude_targets"],
+        opened["batch_exclude_targets"]
+    );
+    record(&format!("{DIR}/01-after-config.json"), excluded, None);
+    step(&app, "/api/undo").await;
+    let undone = aggregate_view(&app).await;
+    assert_eq!(undone["stats"], opened["stats"]);
+    record(&format!("{DIR}/02-after-undo.json"), undone, None);
+    let excluded = exclude_all("packages").await;
+    assert_eq!(excluded["stats"]["packages"]["included"], 0);
+    record(&format!("{DIR}/03-after-packages.json"), excluded, None);
+}
+
 /// Reset on a fleet returns every kind of choice to what the merge chose,
 /// from a state with redo steps only too, and is refused when there is
 /// nothing left to undo.

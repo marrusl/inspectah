@@ -12,7 +12,7 @@
     "user_added_count": 0
   },
   "batch_exclude_targets": {
-    "config": 3,
+    "config": 2,
     "containers": 0,
     "identity": 0,
     "kernel_boot": 0,
@@ -24,7 +24,7 @@
     "selinux": 0,
     "services-scheduling": 0,
     "software": 0,
-    "system-config": 3,
+    "system-config": 2,
     "system_tuning": 0,
     "units": 0,
     "unmanaged_files": 0,

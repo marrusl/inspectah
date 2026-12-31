@@ -21,11 +21,11 @@
     "packages-group": 2,
     "scheduled_tasks": 1,
     "selinux": 0,
-    "services-scheduling": 6,
+    "services-scheduling": 7,
     "software": 2,
     "system-config": 2,
     "system_tuning": 1,
-    "units": 3,
+    "units": 4,
     "unmanaged_files": 1,
     "users_groups": 0
   },

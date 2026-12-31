@@ -8322,12 +8322,15 @@ fn timeline_ids(state: &AppState) -> Vec<serde_json::Value> {
 /// section's rows only: the sidebar sends the section id, and a sibling
 /// section's rows stay as they were. Exclude all on the group's slug
 /// reaches every section's rows. Each section has a decided row of every
-/// kind it lists here (Systemd units a unit and a drop-in, Containers a
-/// quadlet and a flatpak), and the timeline must hold exactly those rows,
+/// kind it lists here (Systemd units a unit, a drop-in and the default
+/// target, Containers a quadlet, a compose file and a flatpak), and the
+/// timeline must hold exactly those rows,
 /// so a row left out is caught as well as a sibling's row let in.
 #[tokio::test]
 async fn exclude_all_on_a_section_leaves_its_sibling_sections_alone() {
+    use inspectah_core::types::containers::ComposeFile;
     use inspectah_core::types::nonrpm::{UnmanagedFile, UnmanagedFileSection};
+    use inspectah_core::types::units::{DefaultTarget, TargetUnit, UnitFragment, UnitSubject};
 
     // The fixture's snapshot with `extend` applied, in a fresh session.
     let with = |base: Arc<AppState>, extend: &dyn Fn(&mut InspectionSnapshot)| {
@@ -8339,7 +8342,26 @@ async fn exclude_all_on_a_section_leaves_its_sibling_sections_alone() {
     };
     let services = || {
         with(scheduled_timer_state(), &|snap| {
-            snap.units.as_mut().expect("units").drop_ins = vec![SystemdDropIn {
+            let target: inspectah_core::types::units::UnitName =
+                "multi-user.target".to_owned().try_into().expect("a name");
+            let units = snap.units.as_mut().expect("units");
+            units.default_target = Some(DefaultTarget {
+                target: TargetUnit::try_from(
+                    UnitSubject::new(
+                        target.clone(),
+                        UnitFragment::Vendor {
+                            file: target,
+                            owning_package: Some("systemd".into()),
+                        },
+                    )
+                    .expect("a subject"),
+                )
+                .expect("a target"),
+                disposition: Disposition::included(),
+                aggregate: None,
+                values: None,
+            });
+            units.drop_ins = vec![SystemdDropIn {
                 unit: "backup.timer".into(),
                 path: "/etc/systemd/system/backup.timer.d/override.conf".into(),
                 content: "[Timer]\nOnCalendar=hourly\n".into(),
@@ -8351,6 +8373,11 @@ async fn exclude_all_on_a_section_leaves_its_sibling_sections_alone() {
                 quadlet_units: vec![QuadletUnit {
                     name: "myapp.container".into(),
                     path: "/etc/containers/systemd/myapp.container".into(),
+                    disposition: Disposition::included(),
+                    ..Default::default()
+                }],
+                compose_files: vec![ComposeFile {
+                    path: "opt/app/compose.yml".into(),
                     disposition: Disposition::included(),
                     ..Default::default()
                 }],
@@ -8389,11 +8416,16 @@ async fn exclude_all_on_a_section_leaves_its_sibling_sections_alone() {
             "DropIn",
             serde_json::json!({"path": "/etc/systemd/system/backup.timer.d/override.conf"}),
         ),
+        serde_json::json!({"kind": "DefaultTarget"}),
     ];
     let containers = vec![
         id(
             "Quadlet",
             serde_json::json!({"path": "/etc/containers/systemd/myapp.container"}),
+        ),
+        id(
+            "Compose",
+            serde_json::json!({"path": "opt/app/compose.yml"}),
         ),
         id(
             "Flatpak",
@@ -8443,7 +8475,7 @@ async fn exclude_all_on_a_section_leaves_its_sibling_sections_alone() {
         (
             "software",
             software(),
-            [language, nonrpm, unmanaged].concat(),
+            [nonrpm, language, unmanaged].concat(),
         ),
     ] {
         let (status, body) = post_json(

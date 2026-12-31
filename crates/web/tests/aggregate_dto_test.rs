@@ -2580,3 +2580,340 @@ async fn two_hosts_have_no_groups() {
         }
     }
 }
+
+/// The section whose "Exclude all" excludes an item of each kind, or
+/// `None` for a kind no section's action reaches. A new kind does not
+/// compile until it is given an answer here, and one with a section must
+/// be in [`exclude_all_reaches_every_kind_with_a_switch`]'s fleet.
+fn exclude_all_section(item: &inspectah_refine::types::ItemId) -> Option<&'static str> {
+    use inspectah_refine::types::ItemId;
+    match item {
+        ItemId::Package { .. } => Some("packages"),
+        ItemId::Config { .. } => Some("config"),
+        ItemId::TunedSelection | ItemId::KernelArgument { .. } => Some("system_tuning"),
+        ItemId::SelinuxPort { .. } | ItemId::FcontextRule { .. } => Some("selinux"),
+        ItemId::Unit { .. } | ItemId::DropIn { .. } | ItemId::DefaultTarget => Some("units"),
+        ItemId::CronJob { .. } => Some("scheduled_tasks"),
+        ItemId::Quadlet { .. } | ItemId::Compose { .. } | ItemId::Flatpak { .. } => {
+            Some("containers")
+        }
+        ItemId::NonRpm(_) => Some("non_rpm_software"),
+        ItemId::LanguageEnv { .. } => Some("language_packages"),
+        ItemId::UnmanagedFile { .. } => Some("unmanaged_files"),
+        // A repo's switch is not a row of the package list, and its files
+        // follow it. A group's members are rows of their own.
+        ItemId::Repo { .. } | ItemId::RepoFile { .. } | ItemId::Group { .. } => None,
+        // No page shows a switch for these.
+        ItemId::ModuleStream { .. }
+        | ItemId::VersionLock { .. }
+        | ItemId::LanguagePackage { .. }
+        | ItemId::NMConnection { .. }
+        | ItemId::FirewallZone { .. }
+        | ItemId::AtJob { .. }
+        | ItemId::Fstab { .. } => None,
+    }
+}
+
+/// The kinds that [`exclude_all_section`] gives a section.
+const EXCLUDE_ALL_KINDS: [&str; 16] = [
+    "Compose",
+    "Config",
+    "CronJob",
+    "DefaultTarget",
+    "DropIn",
+    "FcontextRule",
+    "Flatpak",
+    "KernelArgument",
+    "LanguageEnv",
+    "NonRpm",
+    "Package",
+    "Quadlet",
+    "SelinuxPort",
+    "TunedSelection",
+    "Unit",
+    "UnmanagedFile",
+];
+
+/// The sections "Exclude all" can hold a row of.
+const EXCLUDE_ALL_SECTIONS: [&str; 9] = [
+    "packages",
+    "config",
+    "system_tuning",
+    "selinux",
+    "units",
+    "scheduled_tasks",
+    "containers",
+    "language_packages",
+    "unmanaged_files",
+];
+
+/// The grouping fleet with a locked file on every host, each with its own
+/// content.
+fn exclude_all_fleet() -> InspectionSnapshot {
+    use inspectah_core::defaults::reasons::DefaultReason;
+    use inspectah_core::types::machine_state::CarriableMember;
+    use inspectah_core::types::nonrpm::{LanguagePackage, NonRpmItem};
+    use inspectah_core::util::{METHOD_PIP_DIST_INFO, METHOD_PYTHON_VENV};
+    fleet(
+        (0..4)
+            .map(|i| {
+                let mut h = grouping_host(i);
+                h.config
+                    .as_mut()
+                    .expect("config")
+                    .files
+                    .push(ConfigFileEntry {
+                        path: LOCKED_FILE.into(),
+                        kind: ConfigFileKind::Unowned,
+                        content: format!("{}\n", GROUPING_HOSTS[i]),
+                        disposition: Disposition::decided(
+                            false,
+                            Some(DefaultReason::MachineState {
+                                member: CarriableMember::Hostname,
+                            }),
+                        ),
+                        ..Default::default()
+                    });
+                // Language environments as a scan records them, one with
+                // another version on the last host.
+                let env = |method: &str, name: &str, version: &str| NonRpmItem {
+                    path: format!("/opt/{name}"),
+                    name: name.into(),
+                    method: method.into(),
+                    packages: vec![LanguagePackage {
+                        name: "flask".into(),
+                        version: version.into(),
+                        pinned: true,
+                    }],
+                    disposition: Disposition::included(),
+                    ..Default::default()
+                };
+                let software = h.non_rpm_software.as_mut().expect("software");
+                software.items.retain(|item| item.method != "venv");
+                software.items.extend([
+                    env(METHOD_PIP_DIST_INFO, "pip", if i == 3 { "2" } else { "1" }),
+                    env(METHOD_PYTHON_VENV, "venv", "1"),
+                ]);
+                h
+            })
+            .collect(),
+    )
+}
+
+const LOCKED_FILE: &str = "/etc/hostname";
+
+/// The ids of the rows of section `id` that show a switch, as text, sorted:
+/// every decided one the view sends, the file-context rules included.
+fn switches(view: &Value, id: &str) -> Vec<String> {
+    let lists: Vec<&Value> = match id {
+        "selinux" => view["fcontext_rules"].as_array().unwrap().iter().collect(),
+        "config" => view["machine_state"].as_array().unwrap().iter().collect(),
+        _ => Vec::new(),
+    };
+    let mut ids: Vec<String> = rows(section(view, id))
+        .into_iter()
+        .chain(lists)
+        .filter(|r| r["disposition"]["kind"] == "decided")
+        .map(|r| r["item_id"].to_string())
+        .collect();
+    ids.sort();
+    ids
+}
+
+/// `items`, sorted, with each item that is not from an RPM by its path: a
+/// language environment has a row under Non-RPM Software too, with an id of
+/// that section's.
+fn by_row(items: impl IntoIterator<Item = String>) -> Vec<String> {
+    let mut keys: Vec<String> = items
+        .into_iter()
+        .map(|item| {
+            let id: Value = serde_json::from_str(&item).unwrap();
+            match id["kind"].as_str() {
+                Some("NonRpm" | "LanguageEnv") => id["key"]["path"].to_string(),
+                _ => item,
+            }
+        })
+        .collect();
+    keys.sort();
+    keys
+}
+
+/// The part of `view` that the operator's decisions make, without what a
+/// step changes on its own.
+fn decided_part(mut view: Value) -> Value {
+    for step in ["generation", "can_undo", "can_redo", "autosave"] {
+        view.as_object_mut().unwrap().remove(step);
+    }
+    view
+}
+
+/// "Exclude all" on each fleet section records one exclusion for each item
+/// that shows a switch there, whatever number of versions it has, and none
+/// for a locked row or one another section decides. The view counts the
+/// same items, the result is the one that switching each row off gives,
+/// and one undo puts all of it back.
+#[tokio::test]
+async fn exclude_all_covers_every_switch_of_a_fleet_section_once() {
+    let snapshot = exclude_all_fleet();
+    for id in EXCLUDE_ALL_SECTIONS.into_iter().chain(["non_rpm_software"]) {
+        let app = served(snapshot.clone());
+        let (_, before) = send(&app, "GET", "/api/aggregate/view", Value::Null).await;
+        let expected = switches(&before, id);
+        assert!(!expected.is_empty(), "{id} has a switch");
+
+        let slug = if id == "packages" {
+            "packages-group"
+        } else {
+            id
+        };
+        assert_eq!(
+            before["batch_exclude_targets"][slug],
+            expected.len(),
+            "{id}: the count"
+        );
+        let (status, body) = send(
+            &app,
+            "POST",
+            &format!("/api/batch-toggle/{slug}"),
+            json!({"include": false}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{id}: {body}");
+        let (_, ops) = send(&app, "GET", "/api/ops", Value::Null).await;
+        let swept = by_row(
+            ops.as_array()
+                .unwrap()
+                .iter()
+                .map(|o| o["target"]["item_id"].to_string()),
+        );
+        assert_eq!(
+            swept,
+            by_row(expected.clone()),
+            "{id}: one exclusion per item"
+        );
+        assert!(!swept.iter().any(|i| i.contains(LOCKED_FILE)));
+
+        let (_, after) = send(&app, "GET", "/api/aggregate/view", Value::Null).await;
+        assert_eq!(after["stats"][id]["included"], 0, "{id}");
+        let by_hand = served(snapshot.clone());
+        for item in &expected {
+            let item: Value = serde_json::from_str(item).unwrap();
+            let (status, body) = op(
+                &by_hand,
+                "SetInclude",
+                json!({"item_id": item, "include": false}),
+            )
+            .await;
+            // A row an earlier exclusion already turned off, such as a
+            // drop-in with its unit, has nothing left to change.
+            assert!(
+                status == StatusCode::OK
+                    || body["error"]
+                        .as_str()
+                        .is_some_and(|e| e.starts_with("nothing to change:")),
+                "{id} {item}: {body}"
+            );
+        }
+        let (_, by_hand) = send(&by_hand, "GET", "/api/aggregate/view", Value::Null).await;
+        assert_eq!(
+            decided_part(after),
+            decided_part(by_hand),
+            "{id}: the same as each row by hand"
+        );
+
+        let (status, _) = send(&app, "POST", "/api/undo", json!({})).await;
+        assert_eq!(status, StatusCode::OK);
+        let (_, undone) = send(&app, "GET", "/api/aggregate/view", Value::Null).await;
+        assert_eq!(undone["can_undo"], false, "{id}: one step");
+        assert_eq!(decided_part(undone), decided_part(before), "{id}: undone");
+    }
+}
+
+/// "Exclude all" on Packages leaves out a dependency, which is no row: the
+/// result is each row excluded by hand, and a package included again
+/// brings its dependency back.
+#[tokio::test]
+async fn exclude_all_on_packages_leaves_dependencies_to_dnf() {
+    let id = |name: &str| format!("{name}.x86_64");
+    let host = |i: usize| {
+        let mut h = grouping_host(i);
+        let closures = [
+            (id("web"), vec![id("web-libs")]),
+            (id("web-libs"), Vec::new()),
+        ];
+        h.rpm = Some(RpmSection {
+            packages_added: vec![added("web"), added("web-libs")],
+            leaf_packages: Some(vec![id("web")]),
+            auto_packages: Some(vec![id("web-libs")]),
+            leaf_dep_tree: json!({id("web"): [id("web-libs")]}),
+            dep_closures: Some(closures.into_iter().collect()),
+            dep_alternatives: Some(Default::default()),
+            unresolved_requirements: Some(Vec::new()),
+            ..Default::default()
+        });
+        h
+    };
+    for (view, snapshot) in [
+        ("/api/view", host(0)),
+        ("/api/aggregate/view", fleet((0..4).map(host).collect())),
+    ] {
+        let web = |include: bool| {
+            json!({
+                "item_id": {"kind": "Package", "key": {"name": "web", "arch": "x86_64"}},
+                "include": include,
+            })
+        };
+        let packages = async |app: &axum::Router| {
+            let (_, body) = send(app, "GET", view, Value::Null).await;
+            let rows = [
+                "packages",
+                "sections",
+                "not_carried_packages",
+                "containerfile_preview",
+            ]
+            .map(|field| body[field].clone());
+            (body["batch_exclude_targets"]["packages"].clone(), rows)
+        };
+        let batch = served(snapshot.clone());
+        let by_hand = served(snapshot);
+        assert_eq!(packages(&batch).await.0, 1, "{view}: the count");
+
+        let path = "/api/batch-toggle/packages";
+        let (status, body) = send(&batch, "POST", path, json!({"include": false})).await;
+        assert_eq!(status, StatusCode::OK, "{view}: {body}");
+        op(&by_hand, "SetInclude", web(false)).await;
+        assert_eq!(packages(&batch).await, packages(&by_hand).await, "{view}");
+
+        op(&batch, "SetInclude", web(true)).await;
+        op(&by_hand, "SetInclude", web(true)).await;
+        assert_eq!(packages(&batch).await, packages(&by_hand).await, "{view}");
+    }
+}
+
+/// Every kind whose row has a switch is excluded by its own section's
+/// "Exclude all".
+#[tokio::test]
+async fn exclude_all_reaches_every_kind_with_a_switch() {
+    let snapshot = exclude_all_fleet();
+    let mut kinds = std::collections::BTreeSet::new();
+    for slug in EXCLUDE_ALL_SECTIONS.into_iter().chain(["software"]) {
+        let app = served(snapshot.clone());
+        let (status, body) = send(
+            &app,
+            "POST",
+            &format!("/api/batch-toggle/{slug}"),
+            json!({"include": false}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{slug}: {body}");
+        let (_, ops) = send(&app, "GET", "/api/ops", Value::Null).await;
+        for swept in ops.as_array().unwrap() {
+            let id = &swept["target"]["item_id"];
+            let item = serde_json::from_value(id.clone()).expect("an item id");
+            let section = exclude_all_section(&item).unwrap_or_else(|| panic!("{slug}: {id}"));
+            assert!(slug == section || slug == "software", "{slug}: {id}");
+            kinds.insert(id["kind"].as_str().unwrap().to_owned());
+        }
+    }
+    assert_eq!(kinds.into_iter().collect::<Vec<_>>(), EXCLUDE_ALL_KINDS);
+}

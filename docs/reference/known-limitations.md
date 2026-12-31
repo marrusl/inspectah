@@ -205,14 +205,15 @@ A client of the API must do the same.
 
 **Status.** Interim.
 
-## "Exclude all" on SELinux also excludes file-context rules on a single host
+## "Exclude all" also excludes items a single host shows read-only
 
-**Symptom.** On a single host, "Exclude all" on the SELinux section also
-excludes the host's file-context rules, which that view shows read-only, so
-they cannot be turned back on one by one.
+**Symptom.** On a single host, "Exclude all" also excludes items that have no
+switch there, so they cannot be turned back on one by one: port labels and
+file-context rules on Security & Access Control, compose files on Containers,
+and the items of Non-RPM Software. A fleet has a switch for each of them.
 
-**Cause.** The section's bulk exclude covers every decided row in it, and
-the single-host view has no switch for a file-context rule.
+**Cause.** The section's bulk exclude covers every item that can be excluded
+from the image, and the single-host view shows these without a switch.
 
 **Workaround.** Undo the "Exclude all", which restores them, then exclude
 the other rows one at a time.

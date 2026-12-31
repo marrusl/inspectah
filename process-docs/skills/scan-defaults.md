@@ -73,7 +73,7 @@ Every op naming a locked row (`SetInclude` either way and the three
 variant ops) is refused with `RefineError::RowLocked` before any target
 check, and the web layer answers 422 `{"error": "row_locked",
 "item_id": ...}`. A group switch and a repo cascade skip a locked row;
-"Exclude all" builds no op for one (`batch_toggle_group` takes decided
+"Exclude all" builds no op for one (`batch_exclude_ops` takes decided
 rows only), and `apply_batch` refuses a batch that holds one. Resume
 refuses a saved timeline at the first entry, counted from one, that the
 session now refuses (`ReplayRefused`, with the refusal as its `cause`),

@@ -2,6 +2,25 @@
   "autosave": {
     "state": "none"
   },
+  "batch_exclude_targets": {
+    "config": 0,
+    "containers": 0,
+    "identity": 0,
+    "kernel_boot": 0,
+    "language_packages": 0,
+    "non_rpm_software": 0,
+    "packages": 4,
+    "packages-group": 4,
+    "scheduled_tasks": 0,
+    "selinux": 0,
+    "services-scheduling": 0,
+    "software": 0,
+    "system-config": 0,
+    "system_tuning": 0,
+    "units": 0,
+    "unmanaged_files": 0,
+    "users_groups": 0
+  },
   "can_redo": false,
   "can_undo": true,
   "containerfile_preview": "FROM registry.redhat.io/rhel9/rhel-bootc:9.4\n# Checked against RHEL 9.4 (digest sha256:000000000000). verify-base.sh, after\n# the packages, stops the build if the base no longer has what this file\n# relies on, and notes a different release.\n\n# === Repo-less RPM installs (1) ===\n# Repo-less package: vendor-agent (cached RPM, no repository provenance)\n# WARNING: This package has no upstream repo and no GPG verification.\n# It was found in the local dnf cache. Updates must be managed manually.\nCOPY repoless-packages/vendor-agent-1.0-1.el9.x86_64.rpm /tmp/\n\n# === Repo-less RPM packages ===\n# MANUAL: openh264 (no repo source, RPM not in cache)\n# Provide the RPM via the refine UI upload, add a repo, or uncomment:\n# RUN dnf install openh264\n# MANUAL: vendor-tool (no repo source, RPM not in cache)\n# Provide the RPM via the refine UI upload, add a repo, or uncomment:\n# RUN dnf install vendor-tool\n\n# === Packages (1) ===\nCOPY verify-base.sh /tmp/verify-base.sh\nRUN dnf install -y \\\n    /tmp/vendor-agent-1.0-1.el9.x86_64.rpm \\\n    && rm /tmp/vendor-agent-1.0-1.el9.x86_64.rpm \\\n    && dnf install -y \\\n    httpd \\\n    && dnf clean all \\\n    && rm -rf \\\n        /var/cache/dnf \\\n        /var/lib/dnf/history* \\\n        /var/lib/rhsm \\\n        /var/log/dnf* \\\n        /var/log/hawkey.log \\\n        /var/log/rhsm \\\n    && bash /tmp/verify-base.sh && rm /tmp/verify-base.sh\n\n# === Manual Follow-up Required ===\n# TODO: 'vendor-tool.x86_64' was installed locally (state: local_install). Provide a .rpm or custom repo.\n\n# === Validate bootc compatibility ===\nRUN bootc container lint\n",
