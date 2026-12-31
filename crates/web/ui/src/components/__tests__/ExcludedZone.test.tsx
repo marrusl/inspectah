@@ -1,5 +1,5 @@
 import { decidedRow, lockedRow } from "../../test-utils/recordedRows";
-import { render, screen, fireEvent } from "@testing-library/react";
+import { render, screen, fireEvent, within } from "@testing-library/react";
 import { describe, it, expect, vi } from "vitest";
 import { ExcludedZone } from "../ExcludedZone";
 import { findPackageRow } from "../packageRow";
@@ -104,6 +104,25 @@ describe("ExcludedZone", () => {
     expect(
       screen.getByRole("button", { name: "Upload RPM for nginx" }),
     ).toBeInTheDocument();
+  });
+
+  it.each([
+    ["needs_upload", "RPM needed"],
+    ["uploaded_included", "RPM provided"],
+    ["cached_included", "RPM from host cache"],
+  ] as const)("says where a single host's RPM comes from: %s", (state, label) => {
+    render(
+      <ExcludedZone
+        mode="single"
+        packages={[{ name: "nginx", identity: NGINX, repo: "epel", ...decidedRow(true) }]}
+        hasEverToggled={true}
+        onToggle={vi.fn()}
+        rpmRowStates={{ [rpmUploadKey(NGINX)]: state }}
+      />,
+    );
+    expect(
+      within(screen.getByTestId("excluded-package-row-nginx")).getByText(label),
+    ).toBeVisible();
   });
 
   it("calls onUploadClick with the package's name and arch when the Upload RPM button is clicked", () => {

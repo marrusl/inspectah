@@ -256,6 +256,7 @@ export function ExcludedZone({
               >
                 {pkg.name}
               </span>
+              {mode === "single" && rowState && <RpmStateLabel rowState={rowState} />}
               {fleetRpmStateId && rowState && (
                 <span id={fleetRpmStateId} data-testid="fleet-rpm-state">
                   <RpmStateLabel rowState={rowState} />
