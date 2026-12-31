@@ -498,26 +498,20 @@ fn describe_spread(spread: time::Duration) -> String {
     }
 }
 
-/// Infer the host hardware architecture from RPM package arch fields.
+/// The host's hardware architecture: its base image's
+/// ([`BaselineData::native_arch`]), which is pulled for the host. A base
+/// that lists no package says nothing, so the most common architecture of
+/// the added packages stands in. `None` when neither gives one.
 ///
-/// Looks at `packages_added` for the dominant hardware architecture,
-/// filtering out `noarch` and sub-architectures like `i686` that appear
-/// alongside a primary arch. Returns None if the RPM section is missing
-/// or contains no packages with a hardware architecture.
+/// [`BaselineData::native_arch`]: crate::baseline::BaselineData::native_arch
 fn extract_architecture(snap: &InspectionSnapshot) -> Option<String> {
-    let rpm = snap.rpm.as_ref()?;
-    let mut arch_counts: HashMap<String, usize> = HashMap::new();
-    for pkg in &rpm.packages_added {
-        if pkg.arch.is_empty() || pkg.arch == "noarch" {
-            continue;
-        }
-        *arch_counts.entry(pkg.arch.clone()).or_insert(0) += 1;
-    }
-    // Return the most frequent hardware architecture
-    arch_counts
-        .into_iter()
-        .max_by_key(|(_, count)| *count)
-        .map(|(arch, _)| arch)
+    snap.baseline
+        .native_arch()
+        .or_else(|| {
+            let added = &snap.rpm.as_ref()?.packages_added;
+            crate::baseline::dominant_arch(added.iter().map(|pkg| pkg.arch.as_str()))
+        })
+        .map(str::to_owned)
 }
 
 /// Extract the OS major version from os_release.version_id (e.g., "9" from "9.4").

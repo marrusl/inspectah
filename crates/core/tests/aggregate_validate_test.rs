@@ -695,3 +695,23 @@ fn test_unnamed_snapshot_identity() {
         assert_eq!(duplicates, expected, "case: {case}");
     }
 }
+
+/// What a host added does not say what it is: one whose added packages are
+/// all for a second architecture has the base image's own.
+#[test]
+fn hosts_of_one_architecture_merge_whatever_builds_they_added() {
+    let host = |name: &str, added: &str| {
+        let mut snap = make_snap_with_arch(name, added);
+        snap.baseline.packages = inspectah_core::test_support::base_packages(["bash"]);
+        snap
+    };
+    let result = validate_snapshots(&[host("host-1", "x86_64"), host("host-2", "i686")]);
+    assert!(
+        !result
+            .errors
+            .iter()
+            .any(|e| matches!(e, AggregateValidationError::ArchitectureMismatch { .. })),
+        "{:?}",
+        result.errors
+    );
+}

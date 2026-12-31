@@ -142,16 +142,7 @@ impl BaselineData {
     /// with, and the snapshot records the host's architecture nowhere else.
     /// `None` when no package has one or two are equally common.
     pub fn native_arch(&self) -> Option<&str> {
-        let mut counts: BTreeMap<&str, usize> = BTreeMap::new();
-        for pkg in self.packages.values() {
-            if is_hardware_arch(&pkg.arch) {
-                *counts.entry(&pkg.arch).or_default() += 1;
-            }
-        }
-        let most = counts.values().copied().max()?;
-        let mut leaders = counts.into_iter().filter(|(_, count)| *count == most);
-        let (arch, _) = leaders.next()?;
-        leaders.next().is_none().then_some(arch)
+        dominant_arch(self.packages.values().map(|pkg| pkg.arch.as_str()))
     }
 }
 
@@ -159,6 +150,19 @@ impl BaselineData {
 /// `(none)` or empty value of a header that records none.
 pub fn is_hardware_arch(arch: &str) -> bool {
     !matches!(arch, "" | "noarch" | "(none)")
+}
+
+/// The most common of `arches` that names a machine; `None` when none does
+/// or two are equally common.
+pub(crate) fn dominant_arch<'a>(arches: impl Iterator<Item = &'a str>) -> Option<&'a str> {
+    let mut counts: BTreeMap<&str, usize> = BTreeMap::new();
+    for arch in arches.filter(|arch| is_hardware_arch(arch)) {
+        *counts.entry(arch).or_default() += 1;
+    }
+    let most = counts.values().copied().max()?;
+    let mut leaders = counts.into_iter().filter(|(_, count)| *count == most);
+    let (arch, _) = leaders.next()?;
+    leaders.next().is_none().then_some(arch)
 }
 
 /// The accounts the base image lists, each with its numeric id.
