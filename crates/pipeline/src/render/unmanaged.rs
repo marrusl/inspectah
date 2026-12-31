@@ -908,6 +908,14 @@ fn is_no_longer_a_file(err: &io::Error) -> bool {
     )
 }
 
+/// The error that ends a scan over a payload root could not read, with the
+/// way to scan without it: running the same scan again would fail again.
+fn unreadable_payload(path: &str, failed: &str, err: &io::Error) -> anyhow::Error {
+    anyhow::anyhow!(
+        "{path} could not be {failed} ({err}); leave the file out with --exclude-path {path}"
+    )
+}
+
 /// The warning that records a payload a `--no-redaction` bundle left out.
 /// A redacted one records [`unchecked_finding`]; a raw snapshot holds no
 /// finding, since recording one would say that it was redacted.
@@ -1041,12 +1049,13 @@ pub fn bundle_unmanaged_files(
             Err(e) if is_no_longer_a_file(&e) => {
                 no_longer_files.insert(i);
             }
-            Err(e) => anyhow::bail!(
-                "{} could not be checked for credentials before copying it ({}); \
-                 re-run the scan",
-                item.path,
-                e.kind()
-            ),
+            Err(e) => {
+                return Err(unreadable_payload(
+                    &item.path,
+                    "checked for credentials before copying it",
+                    &e,
+                ));
+            }
         }
     }
     let mut findings = Vec::new();
@@ -1110,8 +1119,7 @@ pub fn bundle_unmanaged_files(
                 Ok(opened) => Some(opened),
                 Err(e) if is_no_longer_a_file(&e) => None,
                 Err(e) => {
-                    return Err(e)
-                        .with_context(|| format!("failed to copy {} to tarball", item.path));
+                    return Err(unreadable_payload(&item.path, "opened to copy it", &e));
                 }
             }
         };
@@ -2915,6 +2923,45 @@ mod tests {
             if raw {
                 assert_eq!(snap.redaction_state, Some(RedactionState::Raw));
             }
+        }
+    }
+
+    /// A payload root cannot read, at the check or at the open after it,
+    /// ends the bundle with the way to scan without it.
+    #[test]
+    fn an_unreadable_payload_says_how_to_leave_it_out() {
+        use inspectah_core::machine_state::ScreenedExecutor;
+        const LOCKED: &str = "/opt/app/locked";
+        const TARGET: &str = "/run/locked";
+        let bundle = |host: inspectah_collect::executor::mock::MockExecutor| {
+            let mut snap = test_snapshot_with_unmanaged(vec![payload(LOCKED, FileType::Config)]);
+            let (render, root) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+            let gate = ScreenedExecutor::new(&host);
+            bundle_unmanaged_files(&mut snap, render.path(), root.path(), &gate)
+                .expect_err("the bundle fails")
+                .to_string()
+        };
+        let denied = std::io::ErrorKind::PermissionDenied;
+        let at_check = bundle_host(&[(LOCKED, b"a = 1\n")])
+            .1
+            .with_file_error(LOCKED, denied);
+        // The same file under a name only the open reads, so the check passes.
+        let at_open = bundle_host(&[(LOCKED, b"a = 1\n")])
+            .1
+            .with_hard_link(TARGET, LOCKED)
+            .with_file_error(TARGET, denied)
+            .with_swap_at_open(LOCKED, TARGET);
+        for (host, failed) in [
+            (at_check, "checked for credentials before copying it"),
+            (at_open, "opened to copy it"),
+        ] {
+            let message = bundle(host);
+            assert!(
+                message.starts_with(&format!("{LOCKED} could not be {failed} (")),
+                "{message}"
+            );
+            let advice = format!("; leave the file out with --exclude-path {LOCKED}");
+            assert!(message.ends_with(&advice), "{message}");
         }
     }
 

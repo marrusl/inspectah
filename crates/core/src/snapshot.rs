@@ -487,11 +487,21 @@ pub enum SnapshotRefusalKind {
     SnapshotWithoutSourceRelease,
 }
 
+/// What to do about a snapshot whose schema this release does not accept.
+fn way_forward(schema_version: u32) -> &'static str {
+    if schema_version > SCHEMA_VERSION {
+        "open it with the newer release that made it"
+    } else {
+        "scan the host again with this release"
+    }
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum SnapshotError {
     #[error(
-        "unsupported schema version: {0} (accepted: {max}); scan the host again with this release",
-        max = crate::snapshot::SCHEMA_VERSION
+        "unsupported schema version: {0} (accepted: {max}); {way_forward}",
+        max = crate::snapshot::SCHEMA_VERSION,
+        way_forward = way_forward(*.0)
     )]
     UnsupportedVersion(u32),
     #[error("json error: {0}")]
@@ -661,6 +671,11 @@ mod tests {
         assert!(
             matches!(result, Err(SnapshotError::UnsupportedVersion(v)) if v == future),
             "future versions must be rejected, not silently partially-deserialized: {result:?}"
+        );
+        let message = result.unwrap_err().to_string();
+        assert!(
+            message.ends_with("; open it with the newer release that made it"),
+            "{message}"
         );
     }
 

@@ -153,5 +153,7 @@ In practice:
   error: snapshot load error: unsupported schema version: 39 (accepted: 45); scan the host again with this release
   ```
 
+  For a tarball from a newer release, the advice is `open it with the newer release that made it`.
+
 - `aggregate` stops with `inputs refused:` and one line per tarball it cannot load, naming the file, and writes nothing.
 - The version is read before the rest of the file, so a snapshot from another schema reports the version message even when its fields no longer parse. A file that is not JSON, or has no `schema_version`, reports a `json error`.
