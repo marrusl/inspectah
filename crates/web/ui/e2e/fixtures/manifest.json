@@ -71,6 +71,7 @@
     "sequences/aggregate-toggle-undo/02-after-undo.json": { "category": "body", "schema": "AggregateViewResponse" },
     "aggregate/machine-state-aggregate-view.json": { "category": "body", "schema": "AggregateViewResponse" },
     "post-responses/op/machine-state-include.json": { "category": "wrapper", "schema": "OpResponse" },
+    "sequences/not-carried-fleet/01-after-include.json": { "category": "body", "schema": "AggregateViewResponse" },
     "sequences/machine-state/01-after-include.json": { "category": "body", "schema": "AggregateViewResponse" },
     "sequences/machine-state/02-after-syspurpose-include.json": { "category": "body", "schema": "AggregateViewResponse" },
     "post-responses/op/value-row-select.json": { "category": "wrapper", "schema": "OpResponse" },

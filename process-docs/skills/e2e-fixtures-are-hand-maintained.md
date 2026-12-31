@@ -90,7 +90,8 @@ and whose drop-in has two versions and no picker),
 the chrony diff (`post-responses/aggregate-diff/success.json`), the
 `vendor.repo` diff (`repo-file.json`) and the
 `sequences/aggregate-toggle-undo/` and `sequences/repo-disagree/` steps
-through the real ops, and `sequences/value-rows/` on the variant-kinds
+through the real ops, `sequences/not-carried-fleet/` (the not-carried
+fleet after `rhc` is included), and `sequences/value-rows/` on the variant-kinds
 fleet: its tuned profile's other value selected while the row is off,
 then its `/srv/www` file-context rule included with the acknowledgement,
 each with its op answer (`post-responses/op/value-row-select.json`,

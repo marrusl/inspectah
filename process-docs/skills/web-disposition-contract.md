@@ -206,10 +206,11 @@ response's `left_unchanged` to `AggregateApp` before it fetches the
 aggregate view again, and `AggregateApp`'s error handler reads the
 refusal, each into the same toast. The fleet view also sends
 `not_carried_packages` and `not_carried_notice` from the session's
-decisions, and `AggregateApp` passes them to the export dialog, as the
-single-host view does. Only a confirmation dialog in the UI sets
+decisions, and `AggregateApp` passes them to the export dialog and the
+rows to `NotCarriedGroup`, as the single-host view does. Only a confirmation dialog in the UI sets
 `acknowledged`: the shared control's confirmation on a `warn` row, and
-`MainContent`'s dialog for an include from the Not carried list. Every op
+the dialog `MainContent` and `AggregateApp` each show for an include from
+the Not carried list. Every op
 the control sends carries `acknowledged`, `false` outside its
 confirmation.
 
@@ -328,6 +329,9 @@ user's card. The row must be on the page in the render that sets the
 reveal: a collapsed group opens itself (`MachineStateGroup`,
 `NotCarriedGroup`, "From packages"), and `MainContent` drops a repository
 filter that could hide a package.
+
+A fleet's package hit has its own reveal in `AggregateApp`: it clears the
+repository filter and focuses `package-row-<name.arch>` in the list.
 
 The `units` section is the exception: it finds its row by `data-unit-key`
 (section 1c), and `REVEAL_TESTID_PREFIXES` does not apply to it. The

@@ -24,6 +24,8 @@ import variantKindsJson from "../../../../e2e/fixtures/aggregate/variant-kinds-a
 import unitStatesJson from "../../../../e2e/fixtures/aggregate/unit-states-aggregate-view.json";
 import bannerJson from "../../../../e2e/fixtures/aggregate/banner-aggregate-view.json";
 import repoFileDiffJson from "../../../../e2e/fixtures/post-responses/aggregate-diff/repo-file.json";
+import notCarriedJson from "../../../../e2e/fixtures/aggregate/not-carried-aggregate-view.json";
+import notCarriedIncludedJson from "../../../../e2e/fixtures/sequences/not-carried-fleet/01-after-include.json";
 import tmpfilesOwnerJson from "../../../../e2e/fixtures/aggregate/tmpfiles-owner-aggregate-view.json";
 import groupsJson from "../../../__tests__/fixtures/system-tuning/aggregate.groups.json";
 import machineStateJson from "../../../../e2e/fixtures/aggregate/machine-state-aggregate-view.json";
@@ -85,6 +87,15 @@ export const bannerView = bannerJson as unknown as AggregateViewResponse;
  * and the user `appsvc`, whose ids differ.
  */
 export const machineStateView = machineStateJson as unknown as AggregateViewResponse;
+/**
+ * Two hosts, flat, with `bash` on both and `rhc` on one: excluded in the
+ * package list and also a not-carried row, since it owns a unit enabled
+ * there.
+ */
+export const notCarriedView = notCarriedJson as unknown as AggregateViewResponse;
+/** The same fleet after `rhc` is included. */
+export const notCarriedIncludedView =
+  notCarriedIncludedJson as unknown as AggregateViewResponse;
 /** Two hosts carrying one tmpfiles.d line whose user and group the image lacks. */
 export const tmpfilesOwnerView = tmpfilesOwnerJson as unknown as AggregateViewResponse;
 /** The machine-state fleet after the acknowledged include of `initiatorname.iscsi`. */

@@ -47,6 +47,18 @@ export function isToggleable(disposition: Disposition): boolean {
   return disposition.kind === "decided";
 }
 
+/**
+ * Whether including this package needs the operator's confirmation: a
+ * package with no repo source is at `warn` (spec § 9.1), and the server
+ * refuses its include without `acknowledged: true`.
+ */
+export function needsIncludeConfirmation(disposition: Disposition): boolean {
+  return (
+    disposition.kind === "decided" &&
+    disposition.reason?.kind === "unknown_provenance"
+  );
+}
+
 /** The report advisory an informational row carries, if any. */
 export function advisoryOf(disposition: Disposition): ReportAdvisory | null {
   return disposition.kind === "informational" ? (disposition.advisory ?? null) : null;

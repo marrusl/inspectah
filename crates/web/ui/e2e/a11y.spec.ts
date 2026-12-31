@@ -505,15 +505,23 @@ test.describe("Accessibility: the fleet flows", () => {
     await expect(notice).toContainText("1 package that owns an enabled unit will not be carried");
     await expectStrict(page, ['[role="dialog"]']);
 
-    // Expanded: the details in place. A fleet passes no review handler, so
-    // there is no link to leave the dialog.
+    // Expanded: the details in place, with the link to the group.
     await notice.getByRole("button", { name: "Show details" }).click();
     await expect(notice.getByRole("button", { name: "Hide details" })).toHaveAttribute(
       "aria-expanded",
       "true",
     );
-    await expect(notice.getByRole("button", { name: /^See / })).toHaveCount(0);
+    const link = notice.getByRole("button", {
+      name: "See the not-carried package in Packages",
+    });
+    await expect(link).toBeVisible();
     await expectStrict(page, ['[role="dialog"]']);
+
+    // The group the link opens.
+    await link.click();
+    const group = page.getByTestId("not-carried-group");
+    await expect(group.getByRole("button", { name: "Include rhc" })).toBeVisible();
+    await expectStrict(page, ['[data-testid="not-carried-group"]']);
   });
 
   test("the tmpfiles.d owner notice", async ({ page }) => {

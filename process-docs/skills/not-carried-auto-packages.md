@@ -767,10 +767,15 @@ keeps their place. jsdom does
 not blur a button it disables, and its `blur()` ignores a disabled one,
 so the Vitest cases blur the Include before the pending render.
 
-Only the single-host view renders the group. `AggregateApp.tsx` passes
-the fleet's rows through `AppShell` to `ExportDialog` alone (the notice's
-details, with no review link); a fleet's list in refine is the
-Containerfile preview's block. The Export dialog's pre-download
+The fleet page renders the same group, below its package list, from the
+aggregate view's `not_carried_packages`. A listed package often has an
+excluded row in the fleet's package list too: both stay, since the list
+row carries the host counts. A search hit opens the list row and leaves
+the group closed. `AggregateApp.tsx` reads the package's list row to tell
+whether an include needs the no-repo-source confirmation. The Export
+dialog's link is one hook on both pages, `useNotCarriedReveal`; the group takes
+focus two frames later, after either page's section-change focus. The
+dialog's pre-download
 notice and its dedupe are in `refine-export-warnings-header.md`.
 
 ## Rule for new code

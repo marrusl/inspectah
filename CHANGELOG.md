@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **A fleet's Packages section lists the packages that are not carried**: when refine opens an aggregate, the "Not carried" group a single host already had now sits below the package list, with an Include on each row. The Export dialog's not-carried notice links to it.
 - **A fleet's Configuration Files names `tmpfiles.d` lines the image cannot apply**: when refine opens an aggregate, the notice a single host already had now lists each carried `tmpfiles.d` line whose user or group the image lacks, and says what to do about it.
 
 ### Changed

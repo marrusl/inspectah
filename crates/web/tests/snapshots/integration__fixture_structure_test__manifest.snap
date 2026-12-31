@@ -208,6 +208,10 @@ expression: value
       "category": "body",
       "schema": "AggregateViewResponse"
     },
+    "sequences/not-carried-fleet/01-after-include.json": {
+      "category": "body",
+      "schema": "AggregateViewResponse"
+    },
     "sequences/repo-disagree-single-host/00-enabled-all-excluded.json": {
       "category": "body",
       "schema": "ViewResponse"

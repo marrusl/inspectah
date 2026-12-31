@@ -2,7 +2,7 @@ import { test, expect } from "@playwright/test";
 import * as fs from "fs";
 import * as path from "path";
 import { fileURLToPath } from "url";
-import { applyMockApi, clearMocks } from "./helpers/mock-api";
+import { applyMockApi, clearMocks, mockSequence } from "./helpers/mock-api";
 import { recordedPackage } from "./helpers/recorded-rows";
 import {
   CHRONY_CHANGED,
@@ -377,5 +377,91 @@ test.describe("Not carried", () => {
     expect(await row.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(
       true,
     );
+  });
+});
+
+// The same group and link on a fleet, from the recorded two-host fleet that
+// leaves out `rhc` (`e2e_fixtures_test::aggregate_not_carried_preset`).
+test.describe("Not carried on a fleet", () => {
+  test.beforeEach(async ({ page }) => {
+    await applyMockApi(page, "aggregate-3");
+    await mockSequence(
+      page,
+      "/api/aggregate/view",
+      [
+        "aggregate/not-carried-aggregate-view.json",
+        "sequences/not-carried-fleet/01-after-include.json",
+      ],
+      { triggerOn: "/api/op" },
+    );
+    await page.goto("/");
+    await expect(page.getByTestId("package-row-rhc.x86_64")).toBeVisible({
+      timeout: 10_000,
+    });
+  });
+
+  test.afterEach(async ({ page }) => {
+    await clearMocks(page);
+  });
+
+  for (const from of ["Packages", "System Tuning"]) {
+    test(`the review link opens the group and focuses it, from ${from}`, async ({ page }) => {
+      await page.setViewportSize({ width: 1280, height: 280 });
+      await page
+        .getByTestId("aggregate-sidebar")
+        .getByRole("link", { name: new RegExp(`^${from}`) })
+        .click();
+
+      await page.getByRole("button", { name: /^export$/i }).click();
+      const dialog = page.getByRole("dialog");
+      const notice = dialog.getByTestId("not-carried-notice");
+      await notice.getByRole("button", { name: "Show details" }).click();
+      await notice
+        .getByRole("button", { name: "See the not-carried package in Packages" })
+        .click();
+
+      await expect(dialog).toBeHidden();
+      const group = page.getByTestId("not-carried-group");
+      const toggle = group.getByRole("button", { name: /^Not carried \(1\)/ });
+      await expect(toggle).toHaveAttribute("aria-expanded", "true");
+      await expect(group).toBeInViewport();
+      await expect(toggle).toBeFocused();
+      // Nothing that runs later takes the focus away.
+      await page.waitForTimeout(300);
+      await expect(toggle).toBeFocused();
+    });
+  }
+
+  test("Include from the keyboard empties the group and leaves focus on the section", async ({
+    page,
+  }) => {
+    const group = page.getByTestId("not-carried-group");
+    await group.getByRole("button", { name: /^Not carried \(1\)/ }).click();
+    const op = page.waitForRequest("**/api/op");
+    await group.getByRole("button", { name: "Include rhc" }).press("Enter");
+    expect((await op).postDataJSON()).toMatchObject({
+      op: "SetInclude",
+      target: {
+        item_id: { kind: "Package", key: { name: "rhc", arch: "x86_64" } },
+        include: true,
+        acknowledged: false,
+      },
+    });
+    await expect(group).toHaveCount(0);
+    await expect(page.getByRole("checkbox", { name: "rhc.x86_64" })).toBeChecked();
+    await expect(page.getByTestId("aggregate-section-heading")).toBeFocused();
+  });
+
+  test("a search hit opens the package's list row, not the group", async ({ page }) => {
+    await page
+      .getByTestId("aggregate-sidebar")
+      .getByRole("link", { name: /^System Tuning/ })
+      .click();
+    await page.getByLabel("Search all sections").fill("rhc");
+    await page.getByLabel("Search all sections").press("Enter");
+    await expect(page.getByTestId("package-row-rhc.x86_64")).toBeFocused();
+    await expect(
+      page.getByTestId("not-carried-group").getByRole("button", { name: /^Not carried/ }),
+    ).toHaveAttribute("aria-expanded", "false");
   });
 });

@@ -1030,7 +1030,7 @@ async fn aggregate_unit_states_preset() {
 /// A two-host fleet that leaves out `rhc`, the owner of a unit enabled on
 /// one host: the served view carries the not-carried rows and the notice
 /// the export carries (spec § 10), which the fleet page's export dialog
-/// shows.
+/// and its Packages section show. Including it ends both.
 #[tokio::test]
 async fn aggregate_not_carried_preset() {
     let app = app(fleet(e2e_presets::not_carried_hosts()));
@@ -1050,6 +1050,16 @@ async fn aggregate_not_carried_preset() {
         view["not_carried_notice"]
     );
     record("aggregate/not-carried-aggregate-view.json", view, None);
+
+    op(&app, set_include(package("rhc"), true)).await;
+    let after = aggregate_view(&app).await;
+    assert_eq!(after["not_carried_packages"], json!([]));
+    assert_eq!(after["not_carried_notice"], Value::Null);
+    record(
+        "sequences/not-carried-fleet/01-after-include.json",
+        after,
+        None,
+    );
 }
 
 /// A two-host fleet carrying a tmpfiles.d line whose user and group the

@@ -30,7 +30,7 @@ import type {
   MachineStateRowDto,
 } from "../api/types";
 import { ApiError } from "../api/types";
-import { isIncluded, isToggleable } from "../api/disposition";
+import { isIncluded, isToggleable, needsIncludeConfirmation } from "../api/disposition";
 import { applyOp, fetchView, ungroupGroup } from "../api/client";
 import { usePendingGuard } from "../hooks/usePendingGuard";
 import { useItemFailures } from "../hooks/useItemFailures";
@@ -206,18 +206,6 @@ function refusalReason(err: ApiError, prefix: string): string {
  * about the file, so it is worded as one; anything else says the change
  * did not happen.
  */
-
-/**
- * Whether including this package needs the operator's confirmation: a
- * package with no repo source is at `warn` (spec § 9.1), and the server
- * refuses its include without `acknowledged: true`.
- */
-function needsIncludeConfirmation(disposition: Disposition): boolean {
-  return (
-    disposition.kind === "decided" &&
-    disposition.reason?.kind === "unknown_provenance"
-  );
-}
 
 /**
  * The toast for the `warn` rows a repo or group switch left out: a

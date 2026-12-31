@@ -165,9 +165,10 @@ a count. The count is the `not_carried_packages` rows with
 `owns_enabled_unit` set (never re-derived from `enabled_units`). Its "Show
 details" button lists those rows and their units in place, and only the
 expanded details carry the link ("See all N not-carried packages in
-Packages", N being every `not_carried_packages` row), which closes the dialog and has `App.tsx` switch to the packages view and
+Packages", N being every `not_carried_packages` row), which closes the dialog and has the page (`App.tsx` or `AggregateApp.tsx`, through
+`useNotCarriedReveal`) switch to the packages view and
 reveal the Not carried group (`NotCarriedGroup.tsx`: expand, scroll,
-focus the toggle). Without a handler (aggregate mode) the expanded
+focus the toggle). Without a handler the expanded
 details have no link, never a dead one. How the disclosure is built:
 [patternfly-alert-details-disclosure](patternfly-alert-details-disclosure.md).
 

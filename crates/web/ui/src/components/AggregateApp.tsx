@@ -23,6 +23,7 @@ import type {
   ReferenceSection,
   RepoGroupInfo,
   LanguagePackageMetadata,
+  NotCarriedRow,
   UnmanagedFileMetadata,
 } from "../api/types";
 import { fetchAggregateView } from "../api/aggregate-client";
@@ -39,6 +40,7 @@ import { useVariantAck } from "../hooks/useVariantAck";
 import { useAggregateDiff } from "../hooks/useAggregateDiff";
 import { useAggregateFocusRecovery } from "../hooks/useAggregateFocusRecovery";
 import { useGroups } from "../hooks/useGroups";
+import { useNotCarriedReveal } from "../hooks/useNotCarriedReveal";
 import { initialSectionFromHash, useSectionHistory } from "../hooks/useSectionHistory";
 import { isModalOpen, useModalFocusFallback } from "../hooks/useModalFocusFallback";
 import { AppShell } from "./AppShell";
@@ -71,13 +73,20 @@ import {
   repoFailure,
   type RepoFailure,
 } from "./repoControl";
+import { needsIncludeConfirmation } from "../api/disposition";
+import { NotCarriedGroup } from "./NotCarriedGroup";
+import { packageWarnConfirmation } from "./packageConfirmation";
 import { SysctlPanel } from "./SysctlPanel";
 import { TmpfilesOwnerNotice } from "./TmpfilesOwnerNotice";
 import { RepoFileVersions } from "./aggregate/RepoFileVersions";
 import { UnownedRepoFiles } from "./aggregate/UnownedRepoFiles";
 import { VersionsDisclosure } from "./aggregate/VersionsDisclosure";
 import { FcontextRuleList } from "./aggregate/FleetLists";
-import { PACKAGE_ROW_SELECTOR, PackageList } from "./PackageList";
+import {
+  PACKAGE_ROW_SELECTOR,
+  PACKAGE_ROW_TESTID_PREFIX,
+  PackageList,
+} from "./PackageList";
 import type { PackageListPackage } from "./PackageList";
 import { rpmUploadKey, type PackageIdentity } from "../hooks/useRpmUpload";
 
@@ -230,10 +239,9 @@ function buildRepoOwners(repos: RepoGroupInfo[]): Map<string, string> {
   return owners;
 }
 
-/** The repo row under Repositories for `sectionId`, compared as a string:
- *  a section id is host data, never built into a selector. */
-function repoRow(sectionId: string): HTMLElement | null {
-  const testId = `${REPO_ROW_TESTID_PREFIX}${sectionId}`;
+/** The element whose `data-testid` is `testId`, compared as a string: a
+ *  repo id or package name is host data, never built into a selector. */
+function elementByTestId(testId: string): HTMLElement | null {
   for (const el of document.querySelectorAll<HTMLElement>("[data-testid]")) {
     if (el.getAttribute("data-testid") === testId) return el;
   }
@@ -524,6 +532,8 @@ export function AggregateApp({
   );
   useSectionHistory(activeSection, handleSelectSection, knownSections);
 
+  const notCarriedReveal = useNotCarriedReveal(handleSelectSection);
+
   // Track shell's filterClearCounter to reset filterText when
   // GlobalSearch navigation clears the section search.
   const filterClearRef = useRef(0);
@@ -742,6 +752,24 @@ export function AggregateApp({
     return () => clearTimeout(timer);
   }, [machineStateReveal, activeSection, view]);
 
+  // A GlobalSearch pick of a package: its row in the package list, never
+  // its row under Not carried when it has both, as on a single host.
+  const [packageReveal, setPackageReveal] = useState<string | undefined>(undefined);
+  // Declared after the section-change focus, as the reveal above is.
+  useEffect(() => {
+    if (packageReveal === undefined || activeSection !== "packages") return;
+    const timer = setTimeout(() => {
+      setPackageReveal(undefined);
+      const row = elementByTestId(`${PACKAGE_ROW_TESTID_PREFIX}${packageReveal}`);
+      if (!row) return;
+      row.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      row.classList.add("inspectah-highlight");
+      row.focus();
+      setTimeout(() => row.classList.remove("inspectah-highlight"), 1500);
+    }, 0);
+    return () => clearTimeout(timer);
+  }, [packageReveal, activeSection]);
+
   const handleSearchNavigate = useCallback(
     (sectionId: string, itemId: string) => {
       setFilterText(""); // clear any active section filter
@@ -753,6 +781,13 @@ export function AggregateApp({
       // itemId was serialized via JSON.stringify in buildAggregateSearchSections
       try {
         const parsed = JSON.parse(itemId) as ItemId;
+        if (parsed.kind === "Package") {
+          // The row must be on the page, so the repo filter goes.
+          setRepoFilter(null);
+          setPackageReveal(itemDisplayName(parsed));
+          handleSelectSection(sectionId);
+          return;
+        }
         setPendingNavTarget({ sectionId, itemId: parsed });
       } catch {
         // Fallback: just navigate to the section
@@ -793,7 +828,7 @@ export function AggregateApp({
   useEffect(() => {
     if (repoReveal === undefined || activeSection !== "packages") return;
     const timer = setTimeout(() => {
-      const row = repoRow(repoReveal);
+      const row = elementByTestId(`${REPO_ROW_TESTID_PREFIX}${repoReveal}`);
       if (!row) return;
       setRepoReveal(undefined);
       row.scrollIntoView({ behavior: "smooth", block: "nearest" });
@@ -821,12 +856,15 @@ export function AggregateApp({
   );
 
   // The packages whose toggle is in flight, by `packagePendingKey` (the
-  // name and arch pair), for the list.
+  // name and arch pair), for the list and the Not carried group, which can
+  // hold a package the list does not show.
   const pendingPackages: ReadonlySet<string> = useMemo(() => {
     const pkgSection = view?.sections.find((s) => s.id === "packages");
-    if (!pkgSection) return new Set();
     const keys = new Set<string>();
-    for (const item of sectionItems(pkgSection)) {
+    for (const item of [
+      ...(pkgSection ? sectionItems(pkgSection) : []),
+      ...(view?.not_carried_packages ?? []),
+    ]) {
       if (item.item_id.kind !== "Package") continue;
       if (!pendingKeys.has(JSON.stringify(item.item_id))) continue;
       keys.add(rpmUploadKey(item.item_id.key));
@@ -858,6 +896,25 @@ export function AggregateApp({
       handleToggle(item.item_id, include, acknowledged);
     },
     [view, handleToggle],
+  );
+
+  // An include from the Not carried group. A package with no repo source
+  // is at `warn`, so it waits on a confirmation, as on a single host.
+  const [notCarriedToConfirm, setNotCarriedToConfirm] =
+    useState<NotCarriedRow | null>(null);
+  const handleNotCarriedInclude = useCallback(
+    (row: NotCarriedRow) => {
+      const { name, arch } = row.item_id.key;
+      const listed = aggregatePackages.find(
+        (p) => p.identity?.name === name && p.identity.arch === arch,
+      );
+      if (listed && needsIncludeConfirmation(listed.disposition)) {
+        setNotCarriedToConfirm(row);
+      } else {
+        handleToggle(row.item_id, true, false);
+      }
+    },
+    [aggregatePackages, handleToggle],
   );
 
   // Repo toggle for unified RepoBar
@@ -1001,6 +1058,7 @@ export function AggregateApp({
           machineStateNotices={aggregateView.machine_state_notices}
           notCarriedPackages={aggregateView.not_carried_packages}
           notCarriedNotice={aggregateView.not_carried_notice}
+          onReviewNotCarried={notCarriedReveal.review}
           toolbarExtra={
             <>
               <AckProgress
@@ -1179,6 +1237,27 @@ export function AggregateApp({
                         onDismissedCountChange={setDismissedCount}
                         onRestoreDismissed={restoreDismissed}
                       />
+                      <NotCarriedGroup
+                        rows={aggregateView.not_carried_packages}
+                        onInclude={handleNotCarriedInclude}
+                        pendingKeys={pendingPackages}
+                        reveal={notCarriedReveal.reveal}
+                        onRevealed={notCarriedReveal.onRevealed}
+                      />
+                      {notCarriedToConfirm !== null && (
+                        <WarnConfirmDialog
+                          {...packageWarnConfirmation(
+                            itemDisplayName(notCarriedToConfirm.item_id),
+                          )}
+                          confirmLabel="Include in image"
+                          restoreFocus
+                          onConfirm={() => {
+                            setNotCarriedToConfirm(null);
+                            handleToggle(notCarriedToConfirm.item_id, true, true);
+                          }}
+                          onCancel={() => setNotCarriedToConfirm(null)}
+                        />
+                      )}
                     </>
                   ) : (
                     <>

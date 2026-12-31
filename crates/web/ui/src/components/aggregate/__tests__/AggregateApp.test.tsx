@@ -7,6 +7,7 @@ import {
   aggregate3View,
   fleetRowsView,
   noSelectionView,
+  notCarriedView,
   recordedRow,
   reposView,
   rowsOf,
@@ -14,7 +15,6 @@ import {
   twoHostView,
 } from "./recordedRows";
 import { applyOp } from "../../../api/client";
-import notCarriedJson from "../../../../e2e/fixtures/aggregate/not-carried-aggregate-view.json";
 import type {
   AggregateViewResponse,
   AggregateHealthInfo,
@@ -414,9 +414,8 @@ describe("AggregateApp", () => {
   it("shows the fleet's not-carried notice before the download (spec § 10)", async () => {
     // Recorded by `e2e_fixtures_test::aggregate_not_carried_preset`: the
     // fleet leaves out `rhc`, the owner of a unit enabled on one host.
-    const recorded = notCarriedJson as unknown as AggregateViewResponse;
-    expect(recorded.not_carried_notice).not.toBeNull();
-    mockFetchAggregateView.mockResolvedValue(structuredClone(recorded));
+    expect(notCarriedView.not_carried_notice).not.toBeNull();
+    mockFetchAggregateView.mockResolvedValue(structuredClone(notCarriedView));
     renderAggregateApp();
     await waitFor(() => {
       expect(screen.getByTestId("aggregate-content")).toBeInTheDocument();

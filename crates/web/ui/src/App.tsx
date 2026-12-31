@@ -36,6 +36,7 @@ import { usePendingGuard } from "./hooks/usePendingGuard";
 import { useRpmUpload, rpmUploadKey } from "./hooks/useRpmUpload";
 import type { PackageIdentity } from "./hooks/useRpmUpload";
 import { useGroups } from "./hooks/useGroups";
+import { useNotCarriedReveal } from "./hooks/useNotCarriedReveal";
 import { isTextInput } from "./hooks/useKeyboard";
 import { Sidebar } from "./components/Sidebar";
 import { NAV_FOCUS_FRAMES, focusActiveNavItem } from "./components/navFocus";
@@ -901,14 +902,7 @@ function SingleHostApp({
   // The Export dialog's not-carried link ("See all N not-carried packages in
   // Packages"): bring up the packages view and have the Not carried group
   // expand and scroll into view.
-  const [revealNotCarried, setRevealNotCarried] = useState(false);
-  const handleReviewNotCarried = useCallback(() => {
-    setActiveSection("packages");
-    setRevealNotCarried(true);
-  }, []);
-  const handleNotCarriedRevealed = useCallback(() => {
-    setRevealNotCarried(false);
-  }, []);
+  const notCarriedReveal = useNotCarriedReveal(setActiveSection);
 
   // The Export dialog's machine-state link ("See all N machine-state files in
   // Configuration Files"): bring up Configuration and have the machine-state
@@ -1030,7 +1024,7 @@ function SingleHostApp({
         unmatchedUploadCount={rpmUpload.unmatchedUploads.length}
         notCarriedPackages={view.data?.not_carried_packages}
         notCarriedNotice={view.data?.not_carried_notice}
-        onReviewNotCarried={handleReviewNotCarried}
+        onReviewNotCarried={notCarriedReveal.review}
         machineStateRows={view.data?.machine_state}
         machineStateSteps={view.data?.machine_state_steps}
         machineStateNotices={view.data?.machine_state_notices}
@@ -1132,8 +1126,8 @@ function SingleHostApp({
                 rpmRowStates={rpmRowStates}
                 onUploadClick={handleUploadClick}
                 onRemoveRpmUpload={handleRemoveRpmUpload}
-                revealNotCarried={revealNotCarried}
-                onNotCarriedRevealed={handleNotCarriedRevealed}
+                revealNotCarried={notCarriedReveal.reveal}
+                onNotCarriedRevealed={notCarriedReveal.onRevealed}
                 revealMachineState={revealMachineState}
                 onMachineStateRevealed={handleMachineStateRevealed}
               />
