@@ -794,13 +794,14 @@ pub(crate) fn repoless_plan(
     let empty = VerifiedUploads::new();
     let verified = render_ctx.map_or(&empty, |c| &c.verified_uploads);
     let repos = InstallRepos::with_parses(snap, verified, parses);
+    let native_arch = snap.baseline.native_arch();
 
     // A package that installs by name, or from its host-disabled repo,
     // renders in the packages section instead, so it is not offered here.
     for pkg in &rpm_section.packages_added {
         match route_for(rpm_section, &repos, pkg) {
             PackageRoute::Upload(upload) => plan.local.push(uploaded_rpm(pkg, upload)),
-            PackageRoute::Repoless => plan_repoless(pkg, advised, &mut plan),
+            PackageRoute::Repoless => plan_repoless(pkg, advised, native_arch, &mut plan),
             // A lost route's FIXME is printed by the packages section, for
             // a package it would have named.
             PackageRoute::ByName | PackageRoute::DisabledRepo(_) | PackageRoute::LostRepo(_) => {}
@@ -813,6 +814,7 @@ pub(crate) fn repoless_plan(
 fn plan_repoless(
     pkg: &PackageEntry,
     advised: &std::collections::BTreeSet<(&str, &str)>,
+    native_arch: Option<&str>,
     plan: &mut RepolessPlan,
 ) {
     if pkg.uploaded && pkg.disposition.is_included() {
@@ -848,10 +850,12 @@ fn plan_repoless(
         // Sanitized for the same reason the line above is: a newline in
         // a scanned package name would end the comment and turn the
         // rest of the name into an active instruction.
-        plan.advice.push(format!(
-            "# RUN dnf install {}",
+        let name = if super::containerfile::is_foreign_arch(pkg, native_arch) {
+            comment_id(pkg)
+        } else {
             sanitize_for_comment(&pkg.name)
-        ));
+        };
+        plan.advice.push(format!("# RUN dnf install {name}"));
     }
 }
 

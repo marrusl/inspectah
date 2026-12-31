@@ -464,7 +464,8 @@ A group renders as one `dnf group install` line only when the scan read
 the group's definition completely and every mandatory and default package
 of it is installed on the host and included, in the scan's Containerfile,
 the preview and the export alike. Its included optional packages are
-installed by name as well, since a group install leaves them out. Any
+installed by name as well, since a group install leaves them out, and so
+is a member built for another architecture, such as `libfoo.i686`. Any
 other group, one with an excluded, locked or missing member, one whose
 definition the scan could not read completely, or any group in a scan
 from an earlier release, renders as its included members, with a comment

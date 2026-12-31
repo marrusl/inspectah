@@ -224,7 +224,7 @@ cat Containerfile
 Look for:
 
 - **Base image:** confirm the `FROM` line references the correct bootc base image for your distro. On RHEL the tag is `:latest`, and the comment under `FROM` says which release and digest the export was checked against. See [Check the base image](#check-the-base-image).
-- **Package list:** check that `dnf install` lines include the packages you expect. Remove anything unnecessary.
+- **Package list:** check that `dnf install` lines include the packages you expect. Remove anything unnecessary. A name with an architecture, such as `libfoo.i686`, is a package built for another architecture than the base image, or one of two builds the export installs. dnf takes a bare name for the native build.
 - **FIXME comments:** inspectah flags items that need manual review. Search for `FIXME` and resolve each one before building.
 - **Configuration files:** `COPY` lines should reference files present in the `config/` directory.
 - **Repo-enabling packages:** a package that enables a repository, such as `epel-release`, installs by name only when the repository that serves it is carried in the export. Otherwise the Containerfile has no install line for it, and a `FIXME` names the repository to re-include or the RPM to upload (see [Handle Repo-less RPMs](repoless-rpms.md)). When the source host had CodeReady Builder enabled, the package, group, module-stream, repo-enabling and disabled-repo `dnf` transactions carry `--enablerepo=<id>` for it, with one comment that says why. When it is repo-less, the scan excludes it by default, so it has no install line unless you include it in refine.

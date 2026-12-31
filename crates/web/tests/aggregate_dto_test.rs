@@ -3339,3 +3339,37 @@ async fn exclude_all_takes_every_language_environment_once() {
         assert_eq!(decided_part(undone), decided_part(before), "{section}");
     }
 }
+
+/// Hosts that all have a package for another architecture than their base
+/// image's name it with that architecture, in the preview and the export.
+#[tokio::test]
+async fn a_fleet_installs_another_architectures_package_as_that_build() {
+    let host = |name: &str| {
+        let mut h = host(name);
+        h.baseline.packages = inspectah_core::test_support::base_packages(["bash"]);
+        h.rpm = Some(RpmSection {
+            packages_added: vec![
+                added("web"),
+                PackageEntry {
+                    arch: "i686".into(),
+                    ..added("shared")
+                },
+            ],
+            ..Default::default()
+        });
+        h
+    };
+    let state = Arc::new(AppState {
+        session: Arc::new(Mutex::new(RefineSession::new(fleet(vec![
+            host("host-a"),
+            host("host-b"),
+        ])))),
+    });
+    let app = inspectah_web::router(state.clone(), "http://localhost:8642");
+    let (_, view) = send(&app, "GET", "/api/aggregate/view", Value::Null).await;
+    let preview = view["containerfile_preview"].as_str().expect("a preview");
+    assert_eq!(installs(preview), ["shared.i686", "web"], "{preview}");
+    let files = exported(&state);
+    let containerfile = &files["Containerfile"];
+    assert_eq!(installs(containerfile), ["shared.i686", "web"]);
+}

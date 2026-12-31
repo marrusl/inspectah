@@ -15,7 +15,16 @@ crate boundaries:
   produces the `name.arch` format. `ItemId::Package { name, arch }` is
   the typed identity used for all operations.
 - **inspectah-pipeline**: Containerfile rendering uses `name.arch` for
-  the `RUN dnf install -y` line when multiarch disambiguation is needed.
+  the `RUN dnf install -y` line when the bare name would not install the
+  package: several arches of it are installed, or it is built for another
+  arch than the base image (`is_foreign_arch`). A native or `noarch`
+  package alone in its name keeps the bare name.
+
+The snapshot has no field for the host's architecture. Read it with
+`BaselineData::native_arch()`, the arch most of the base's packages have.
+It is `None` for a base with no packages, as most test snapshots have, and
+then only the several-arches rule applies. Do not infer it from
+`packages_added`: a host can have added nothing but `i686` packages.
 
 ```rust
 // crates/refine/src/session.rs

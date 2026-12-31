@@ -136,6 +136,29 @@ impl BaselineData {
             .map(|pkg| pkg.name.as_str())
             .collect()
     }
+
+    /// The architecture the base is built for: the one most of its packages
+    /// have, `noarch` aside. A base is pulled for the host it is compared
+    /// with, and the snapshot records the host's architecture nowhere else.
+    /// `None` when no package has one or two are equally common.
+    pub fn native_arch(&self) -> Option<&str> {
+        let mut counts: BTreeMap<&str, usize> = BTreeMap::new();
+        for pkg in self.packages.values() {
+            if is_hardware_arch(&pkg.arch) {
+                *counts.entry(&pkg.arch).or_default() += 1;
+            }
+        }
+        let most = counts.values().copied().max()?;
+        let mut leaders = counts.into_iter().filter(|(_, count)| *count == most);
+        let (arch, _) = leaders.next()?;
+        leaders.next().is_none().then_some(arch)
+    }
+}
+
+/// Whether an rpm `%{ARCH}` names a machine: not `noarch`, and not the
+/// `(none)` or empty value of a header that records none.
+pub fn is_hardware_arch(arch: &str) -> bool {
+    !matches!(arch, "" | "noarch" | "(none)")
 }
 
 /// The accounts the base image lists, each with its numeric id.
@@ -788,6 +811,34 @@ mod tests {
             base.package_names(),
             BTreeSet::from(["firewalld", "systemd"])
         );
+    }
+
+    #[test]
+    fn native_arch_is_the_most_common_hardware_architecture() {
+        let base_of = |arches: &[&str]| {
+            let mut base = crate::test_support::test_base();
+            let entry = crate::test_support::base_packages(["pkg"])["pkg.x86_64"].clone();
+            base.packages = arches
+                .iter()
+                .enumerate()
+                .map(|(i, arch)| {
+                    let mut pkg = entry.clone();
+                    pkg.name = format!("pkg{i}");
+                    pkg.arch = arch.to_string();
+                    (format!("{}.{arch}", pkg.name), pkg)
+                })
+                .collect();
+            base
+        };
+        for (arches, want) in [
+            (&["x86_64", "i686", "x86_64"][..], Some("x86_64")),
+            (&["noarch", "noarch", "aarch64"], Some("aarch64")),
+            (&["noarch", "(none)", ""], None),
+            (&["x86_64", "i686"], None),
+            (&[], None),
+        ] {
+            assert_eq!(base_of(arches).native_arch(), want, "{arches:?}");
+        }
     }
 
     #[test]

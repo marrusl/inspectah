@@ -476,17 +476,29 @@ fn canonical_package_id(name: &str, arch: &str) -> String {
     format!("{name}.{arch}")
 }
 
+/// Whether `pkg` is built for another architecture than `native`, the
+/// base's ([`BaselineData::native_arch`]). dnf takes a bare name for the
+/// native build, so such a package is always named `name.arch`. `false`
+/// when the native architecture is not known.
+///
+/// [`BaselineData::native_arch`]: inspectah_core::baseline::BaselineData::native_arch
+pub(super) fn is_foreign_arch(pkg: &PackageEntry, native: Option<&str>) -> bool {
+    inspectah_core::baseline::is_hardware_arch(&pkg.arch)
+        && native.is_some_and(|native| native != pkg.arch)
+}
+
 fn install_name_for_package(
     pkg: &PackageEntry,
     duplicate_name_counts: &std::collections::HashMap<String, usize>,
+    native_arch: Option<&str>,
 ) -> String {
-    if duplicate_name_counts
+    let several = duplicate_name_counts
         .get(&pkg.name)
         .copied()
         .unwrap_or_default()
         > 1
-        && !pkg.arch.is_empty()
-    {
+        && !pkg.arch.is_empty();
+    if several || is_foreign_arch(pkg, native_arch) {
         canonical_package_id(&pkg.name, &pkg.arch)
     } else {
         pkg.name.clone()
@@ -1404,7 +1416,7 @@ fn packages_section_lines(
     // Packages
     let mut install_names = Vec::new();
     // The bare names behind `install_names`, which spells a name `name.arch`
-    // when it has rows for several arches.
+    // when it has rows for several arches or is not built for the base's.
     let mut install_package_names: std::collections::BTreeSet<&str> =
         std::collections::BTreeSet::new();
     let mut named: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
@@ -1520,17 +1532,20 @@ fn packages_section_lines(
     let mut disabled_repo_installs: std::collections::BTreeMap<String, Vec<String>> =
         std::collections::BTreeMap::new();
 
+    let native_arch = snap.baseline.native_arch();
     for pkg in &installable_packages {
         let route = super::repoless::route_for(rpm, &install_repos, pkg);
         // Suppress packages whose name is covered by a renderable group,
         // except one from a disabled repo: the group transaction does not
-        // enable that repo, so it cannot install the member.
+        // enable that repo, so it cannot install the member. Nor does it
+        // install a member for another architecture than the base's.
         if !matches!(route, PackageRoute::DisabledRepo(_))
+            && !is_foreign_arch(pkg, native_arch)
             && group_member_suppressed.contains(&pkg.name)
         {
             continue;
         }
-        let install_name = install_name_for_package(pkg, &duplicate_name_counts);
+        let install_name = install_name_for_package(pkg, &duplicate_name_counts, native_arch);
         if let Some(why) = shell_operand_refusal(&install_name) {
             refused_packages.push(format!(
                 "# FIXME: package {} not installed: the name {why}",
@@ -5064,6 +5079,160 @@ mod tests {
         assert!(output.contains("    openh264.i686 \\"), "{output}");
         assert!(output.contains("    openh264.x86_64 \\"), "{output}");
         assert!(!output.contains("    openh264 \\"), "{output}");
+    }
+
+    /// A snapshot whose base image is built for `native`, with `added` as
+    /// `(name, arch, included)`.
+    fn snapshot_on(native: &str, added: &[(&str, &str, bool)]) -> InspectionSnapshot {
+        let names: Vec<&str> = added.iter().map(|(name, _, _)| *name).collect();
+        let mut snap = snapshot_with_packages(&names);
+        let rpm = snap.rpm.as_mut().expect("fixture has an rpm section");
+        for (pkg, (_, arch, included)) in rpm.packages_added.iter_mut().zip(added) {
+            pkg.arch = arch.to_string();
+            pkg.disposition = if *included {
+                Disposition::included()
+            } else {
+                Disposition::excluded()
+            };
+        }
+        snap.baseline.packages =
+            inspectah_core::test_support::base_packages(["bash", "glibc", "tzdata", "ca-certs"])
+                .into_values()
+                .map(|mut pkg| {
+                    // Half the base is `noarch`, which says nothing of the host.
+                    let noarch = pkg.name == "tzdata" || pkg.name == "ca-certs";
+                    pkg.arch = if noarch { "noarch" } else { native }.into();
+                    (canonical_package_id(&pkg.name, &pkg.arch), pkg)
+                })
+                .collect();
+        snap
+    }
+
+    /// The operands of the `dnf install` lists, one per continuation line.
+    fn installed_operands(containerfile: &str) -> Vec<&str> {
+        containerfile
+            .lines()
+            .filter_map(|l| l.strip_prefix("    ")?.strip_suffix(" \\"))
+            .filter(|l| !l.starts_with("&&") && !l.starts_with(' '))
+            .collect()
+    }
+
+    /// `dnf install shared` takes the build for the image's own
+    /// architecture, so a package of another one is named with it even when
+    /// it is the only `shared` the export installs.
+    #[test]
+    fn a_lone_package_of_another_architecture_is_installed_by_name_and_arch() {
+        type Added<'a> = &'a [(&'a str, &'a str, bool)];
+        let cases: &[(&str, &str, Added, &[&str])] = &[
+            (
+                "the native build is in the base",
+                "x86_64",
+                &[("shared", "i686", true), ("vim", "x86_64", true)],
+                &["shared.i686", "vim"],
+            ),
+            (
+                "the native build is excluded",
+                "x86_64",
+                &[("shared", "i686", true), ("shared", "x86_64", false)],
+                &["shared.i686"],
+            ),
+            (
+                "the other build is excluded",
+                "x86_64",
+                &[("shared", "i686", false), ("shared", "x86_64", true)],
+                &["shared"],
+            ),
+            (
+                "both are included",
+                "x86_64",
+                &[("shared", "i686", true), ("shared", "x86_64", true)],
+                &["shared.i686", "shared.x86_64"],
+            ),
+            (
+                "another native architecture",
+                "aarch64",
+                &[
+                    ("cross", "x86_64", true),
+                    ("fonts", "noarch", true),
+                    ("vim", "aarch64", true),
+                ],
+                &["cross.x86_64", "fonts", "vim"],
+            ),
+        ];
+        for (what, native, added, want) in cases {
+            let output = render_containerfile(&snapshot_on(native, added), None, None);
+            assert_eq!(installed_operands(&output), *want, "{what}:\n{output}");
+        }
+    }
+
+    /// With no package in the base to read the architecture from, a lone
+    /// package keeps its bare name.
+    #[test]
+    fn an_unknown_host_architecture_keeps_the_bare_name() {
+        let mut snap = snapshot_on("x86_64", &[("shared", "i686", true)]);
+        snap.baseline.packages.clear();
+        let output = render_containerfile(&snap, None, None);
+        assert_eq!(installed_operands(&output), ["shared"], "{output}");
+    }
+
+    /// The transaction that enables a host-disabled repo names a package of
+    /// another architecture as the plain list does.
+    #[test]
+    fn a_lone_foreign_package_from_a_disabled_repo_is_named_with_its_arch() {
+        let mut snap = snapshot_on("aarch64", &[("openh264", "x86_64", true)]);
+        snap.rpm.as_mut().expect("rpm").repo_files.push(repo_file(
+            DISABLED_REPO_PATH,
+            DISABLED_REPO_CONTENT,
+            true,
+        ));
+        make_disabled_repo_package(&mut snap, "openh264", DISABLED_REPO_ID);
+        let output = render_containerfile(&snap, None, None);
+        assert!(
+            output.contains(&format!(
+                "RUN dnf install -y --enablerepo={DISABLED_REPO_ID}"
+            )),
+            "{output}"
+        );
+        assert_eq!(installed_operands(&output), ["openh264.x86_64"], "{output}");
+    }
+
+    /// `dnf group install` installs a member's native build, so a member the
+    /// host has only for another architecture is installed on its own.
+    #[test]
+    fn a_group_member_of_another_architecture_is_installed_beside_the_group() {
+        let mut snap = snapshot_on("x86_64", &[("gcc", "x86_64", true), ("zlib", "i686", true)]);
+        snap.rpm.as_mut().expect("rpm").installed_groups = Some(vec![InstalledGroup {
+            name: "Development Tools".into(),
+            members: vec!["gcc".into(), "zlib".into()],
+            optional_installed: vec![],
+            membership: inspectah_core::types::rpm::GroupMembership::Verified { missing: vec![] },
+        }]);
+        let mut ctx = RenderContext::default();
+        ctx.group_states
+            .insert("Development Tools".into(), GroupRenderState::Renderable);
+        let output = render_containerfile(&snap, None, Some(&ctx));
+        assert_eq!(
+            installed_operands(&output),
+            ["\"Development Tools\"", "zlib.i686"],
+            "{output}"
+        );
+    }
+
+    /// The install a repo-less package's advice offers to uncomment names
+    /// the package as an active install would.
+    #[test]
+    fn a_repoless_foreign_package_is_advised_with_its_arch() {
+        let mut snap = snapshot_on(
+            "x86_64",
+            &[("tool", "i686", false), ("other", "x86_64", false)],
+        );
+        for pkg in &mut snap.rpm.as_mut().expect("rpm").packages_added {
+            pkg.source_repo = String::new();
+            pkg.repoless_annotation = "No repo source: manual resolution needed".into();
+        }
+        let output = render_containerfile(&snap, None, None);
+        assert!(output.contains("# RUN dnf install tool.i686\n"), "{output}");
+        assert!(output.contains("# RUN dnf install other\n"), "{output}");
     }
 
     /// A base image whose `/etc/os-release` says `version_id`.
