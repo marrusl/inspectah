@@ -1,24 +1,25 @@
 import { Alert } from "@patternfly/react-core";
 import type { TmpfilesMissingOwner } from "../api/types";
+import { catalogSentence } from "../catalog/catalog";
 
 /**
  * The carried tmpfiles.d lines that name an account the image does not
- * create, shown in Configuration Files as the audit reports show them,
- * with the remedy the server sends in the reports' words. Renders nothing
- * when there are none.
+ * create, shown in Configuration Files, on a single host and a fleet, as
+ * the audit reports show them, with the catalog's remedy in the reports'
+ * words. Renders nothing when there are none.
  */
 export function TmpfilesOwnerNotice({
   rows,
-  remedy,
 }: {
   rows: TmpfilesMissingOwner[] | undefined;
-  remedy: string | undefined;
 }) {
   if (!rows || rows.length === 0) return null;
   return (
     <Alert
       variant="warning"
       isInline
+      // Under the section's h2, not PatternFly's default h4.
+      component="h3"
       title={`tmpfiles.d lines naming accounts the image lacks (${rows.length})`}
       data-testid="tmpfiles-owner-notice"
       style={{ marginBottom: "var(--pf-t--global--spacer--md)" }}
@@ -44,7 +45,9 @@ export function TmpfilesOwnerNotice({
           </li>
         ))}
       </ul>
-      {remedy && <p data-testid="tmpfiles-owner-remedy">{remedy}</p>}
+      <p data-testid="tmpfiles-owner-remedy">
+        {catalogSentence({ kind: "tmpfiles_owner_remedy" })}
+      </p>
     </Alert>
   );
 }

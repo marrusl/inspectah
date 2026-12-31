@@ -601,6 +601,41 @@ pub fn not_carried_hosts() -> Vec<InspectionSnapshot> {
         .collect()
 }
 
+/// The tmpfiles.d fragment every host of the tmpfiles owner fleet carries.
+pub const TMPFILES_OWNER_FRAGMENT: &str = "/etc/tmpfiles.d/appone.conf";
+
+/// The tmpfiles owner fleet: two hosts with the same
+/// [`TMPFILES_OWNER_FRAGMENT`], whose one line names a user and a group
+/// neither host knew, so the image has neither.
+pub fn tmpfiles_owner_hosts() -> Vec<InspectionSnapshot> {
+    use inspectah_core::types::account_name::AccountName;
+    use inspectah_core::types::ownership::{GroupLookup, UserLookup};
+    let account = |name: &str| AccountName::parse(name).expect("an account name");
+    ["to-a.example.com", "to-b.example.com"]
+        .into_iter()
+        .map(|name| {
+            let mut snap = fleet_host(name);
+            snap.config = Some(ConfigSection {
+                files: vec![ConfigFileEntry {
+                    path: TMPFILES_OWNER_FRAGMENT.into(),
+                    kind: ConfigFileKind::Unowned,
+                    category: ConfigCategory::Tmpfiles,
+                    content: "d /var/lib/appone/cache 0750 appuser appgroup 30d\n".into(),
+                    disposition: Disposition::included(),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            });
+            snap.ownership = Some(OwnershipSection {
+                users: BTreeMap::from([(account("appuser"), UserLookup::NotFound)]),
+                groups: BTreeMap::from([(account("appgroup"), GroupLookup::NotFound)]),
+                ..Default::default()
+            });
+            snap
+        })
+        .collect()
+}
+
 /// The value forty hosts of the kernel arguments fleet write for
 /// `memmap`: the argument repeated, over 120 characters.
 pub const KERNEL_ARGUMENTS_FLEET_MEMMAP: &str = "memmap=64M!0x100000000 memmap=128M!0x200000000 \

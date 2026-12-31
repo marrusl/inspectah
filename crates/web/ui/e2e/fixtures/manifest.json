@@ -18,6 +18,7 @@
     "aggregate/variant-kinds-aggregate-view.json": { "category": "body", "schema": "AggregateViewResponse" },
     "aggregate/unit-states-aggregate-view.json": { "category": "body", "schema": "AggregateViewResponse" },
     "aggregate/not-carried-aggregate-view.json": { "category": "body", "schema": "AggregateViewResponse" },
+    "aggregate/tmpfiles-owner-aggregate-view.json": { "category": "body", "schema": "AggregateViewResponse" },
     "aggregate/banner-aggregate-view.json": { "category": "body", "schema": "AggregateViewResponse" },
     "aggregate/sections.json": { "category": "body", "schema": "ContextSections" },
     "post-responses/op/success.json": { "category": "wrapper", "schema": "OpResponse" },

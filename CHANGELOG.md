@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **A fleet's Configuration Files names `tmpfiles.d` lines the image cannot apply**: when refine opens an aggregate, the notice a single host already had now lists each carried `tmpfiles.d` line whose user or group the image lacks, and says what to do about it.
+
+### Changed
+- **Breaking: `tmpfiles_owner_remedy` is gone from the refine API**: the view response still sends the lines, in `tmpfiles_missing_owners`, and the page holds the advice itself. Scripts that read the old field must take the advice from the audit report.
+
 ## [0.9.1-beta.5] - 2026-12-30
 
 ### Added

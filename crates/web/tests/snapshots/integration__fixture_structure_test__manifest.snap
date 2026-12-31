@@ -40,6 +40,10 @@ expression: value
       "category": "body",
       "schema": "AggregateViewResponse"
     },
+    "aggregate/tmpfiles-owner-aggregate-view.json": {
+      "category": "body",
+      "schema": "AggregateViewResponse"
+    },
     "aggregate/unit-states-aggregate-view.json": {
       "category": "body",
       "schema": "AggregateViewResponse"

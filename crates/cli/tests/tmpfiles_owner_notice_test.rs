@@ -132,8 +132,7 @@ fn both_exports(snap: &InspectionSnapshot, image: bool) -> [(&'static str, Stagi
 }
 
 /// Refine's decision data for `snap`: the rows it names, checked to be
-/// the rows the web view sends the client, with the audit report's remedy
-/// exactly when there are rows.
+/// the rows the web view sends the client.
 fn refine_rows(snap: &InspectionSnapshot) -> Vec<MissingOwner> {
     let session = session(snap);
     let rows = session.decisions().tmpfiles_missing_owners.clone();
@@ -144,16 +143,6 @@ fn refine_rows(snap: &InspectionSnapshot) -> Vec<MissingOwner> {
         .map(|v| serde_json::from_value(v.clone()).expect("rows deserialize"))
         .unwrap_or_default();
     assert_eq!(rows, sent, "the web view carries refine's rows");
-    let remedy = view.get("tmpfiles_owner_remedy");
-    if rows.is_empty() {
-        assert!(remedy.is_none(), "no rows, no remedy: {remedy:?}");
-    } else {
-        assert_eq!(
-            remedy.and_then(serde_json::Value::as_str),
-            Some(AUDIT_REMEDY),
-            "the web view carries the audit report's remedy"
-        );
-    }
     rows
 }
 

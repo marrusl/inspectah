@@ -1490,11 +1490,6 @@ export interface ViewResponse extends RefinedView {
    */
   tmpfiles_missing_owners?: TmpfilesMissingOwner[];
   /**
-   * What the operator does about `tmpfiles_missing_owners`, in the audit
-   * reports' words. Absent exactly when those rows are.
-   */
-  tmpfiles_owner_remedy?: string;
-  /**
    * One row per machine-state class row, sorted by path. Class rows are in
    * no other list. Always present.
    */
@@ -2290,6 +2285,8 @@ export interface AggregateViewResponse {
   not_carried_packages: NotCarriedRow[];
   /** The pre-export notice for the rows with `owns_enabled_unit`, or null. */
   not_carried_notice: ExportWarning | null;
+  /** As the single-host view sends them. Absent when there are none. */
+  tmpfiles_missing_owners?: TmpfilesMissingOwner[];
 }
 
 /** Rust: `FleetAccountDto`, an account whose ids differ across a fleet. */

@@ -1864,6 +1864,12 @@
     },
     {
       "message": {
+        "kind": "tmpfiles_owner_remedy"
+      },
+      "sentence": "Add each missing user or group to the base image or the Containerfile, or edit the line to name an account the image has. Otherwise systemd-tmpfiles skips the line, and systemd-tmpfiles-setup.service still reports success."
+    },
+    {
+      "message": {
         "kind": "at_job_not_carried"
       },
       "sentence": "If the image still needs this job, add it to cron or write a systemd timer. The Containerfile lists the command in a FIXME."

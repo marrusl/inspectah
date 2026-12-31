@@ -1052,6 +1052,35 @@ async fn aggregate_not_carried_preset() {
     record("aggregate/not-carried-aggregate-view.json", view, None);
 }
 
+/// A two-host fleet carrying a tmpfiles.d line whose user and group the
+/// image lacks: the view sends the line, and no display text for it.
+#[tokio::test]
+async fn aggregate_tmpfiles_owner_preset() {
+    let app = app(fleet(e2e_presets::tmpfiles_owner_hosts()));
+    let view = aggregate_view(&app).await;
+    assert_eq!(
+        view["tmpfiles_missing_owners"],
+        json!([{
+            "file": e2e_presets::TMPFILES_OWNER_FRAGMENT,
+            "path": "/var/lib/appone/cache",
+            "user": "appuser",
+            "group": "appgroup",
+        }])
+    );
+    record("aggregate/tmpfiles-owner-aggregate-view.json", view, None);
+
+    // Excluded, the fragment is not carried, so nothing names its line.
+    let fragment = ItemId::Config {
+        path: e2e_presets::TMPFILES_OWNER_FRAGMENT.into(),
+    };
+    op(&app, set_include(fragment, false)).await;
+    let after = aggregate_view(&app).await;
+    assert!(
+        after.get("tmpfiles_missing_owners").is_none(),
+        "absent when no carried line names a missing account: {after}"
+    );
+}
+
 /// The section ids of the registry the groups endpoint serves.
 fn registry_section_ids() -> Vec<&'static str> {
     use inspectah_pipeline::section_group::SectionGroup;

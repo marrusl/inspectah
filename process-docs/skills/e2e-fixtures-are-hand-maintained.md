@@ -81,7 +81,9 @@ every kind of the convergence spec's § 9.2 table, which
 enabled, disabled and masked, whose row names each losing state with its
 host, `not-carried-aggregate-view.json`, two hosts where only one holds
 `rhc`, the auto owner of a unit enabled there, so the view's
-not-carried rows and notice name it, and `banner-aggregate-view.json`,
+not-carried rows and notice name it, `tmpfiles-owner-aggregate-view.json`,
+two hosts carrying a tmpfiles.d line whose user and group neither knew,
+and `banner-aggregate-view.json`,
 two hosts, flat, whose one
 actionable variant item `/etc/app/z.conf` is listed after `/etc/app/a.conf`
 and whose drop-in has two versions and no picker),

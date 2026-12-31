@@ -937,10 +937,6 @@ pub struct ViewResponse {
     /// them. Empty when absent.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tmpfiles_missing_owners: Vec<MissingOwner>,
-    /// What the operator does about `tmpfiles_missing_owners`, in the
-    /// audit reports' words. Absent exactly when those rows are.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub tmpfiles_owner_remedy: Option<String>,
     pub session_is_sensitive: bool,
     /// Language package environments (Tier 1 non-RPM). Empty when absent.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

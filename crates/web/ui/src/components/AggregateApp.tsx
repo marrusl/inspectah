@@ -72,6 +72,7 @@ import {
   type RepoFailure,
 } from "./repoControl";
 import { SysctlPanel } from "./SysctlPanel";
+import { TmpfilesOwnerNotice } from "./TmpfilesOwnerNotice";
 import { RepoFileVersions } from "./aggregate/RepoFileVersions";
 import { UnownedRepoFiles } from "./aggregate/UnownedRepoFiles";
 import { VersionsDisclosure } from "./aggregate/VersionsDisclosure";
@@ -1181,6 +1182,11 @@ export function AggregateApp({
                     </>
                   ) : (
                     <>
+                    {activeSection === "config" && (
+                      <TmpfilesOwnerNotice
+                        rows={aggregateView.tmpfiles_missing_owners}
+                      />
+                    )}
                     <AggregateSectionContent
                       section={activeAggregateSection}
                       filterText={filterText}

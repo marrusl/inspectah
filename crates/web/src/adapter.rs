@@ -704,8 +704,6 @@ pub fn build_web_view(session: &RefineSession) -> ViewResponse {
         not_carried_packages: decisions.not_carried.clone(),
         not_carried_notice: decisions.not_carried_notice.clone(),
         tmpfiles_missing_owners: decisions.tmpfiles_missing_owners.clone(),
-        tmpfiles_owner_remedy: (!decisions.tmpfiles_missing_owners.is_empty())
-            .then(inspectah_pipeline::render::tmpfiles_accounts::remedy_text),
         session_is_sensitive: decisions.is_sensitive,
         language_packages,
         unmanaged_files,

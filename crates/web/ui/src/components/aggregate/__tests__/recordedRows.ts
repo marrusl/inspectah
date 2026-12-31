@@ -24,6 +24,7 @@ import variantKindsJson from "../../../../e2e/fixtures/aggregate/variant-kinds-a
 import unitStatesJson from "../../../../e2e/fixtures/aggregate/unit-states-aggregate-view.json";
 import bannerJson from "../../../../e2e/fixtures/aggregate/banner-aggregate-view.json";
 import repoFileDiffJson from "../../../../e2e/fixtures/post-responses/aggregate-diff/repo-file.json";
+import tmpfilesOwnerJson from "../../../../e2e/fixtures/aggregate/tmpfiles-owner-aggregate-view.json";
 import groupsJson from "../../../__tests__/fixtures/system-tuning/aggregate.groups.json";
 import machineStateJson from "../../../../e2e/fixtures/aggregate/machine-state-aggregate-view.json";
 import machineStateIncludedJson from "../../../../e2e/fixtures/sequences/machine-state/01-after-include.json";
@@ -84,6 +85,8 @@ export const bannerView = bannerJson as unknown as AggregateViewResponse;
  * and the user `appsvc`, whose ids differ.
  */
 export const machineStateView = machineStateJson as unknown as AggregateViewResponse;
+/** Two hosts carrying one tmpfiles.d line whose user and group the image lacks. */
+export const tmpfilesOwnerView = tmpfilesOwnerJson as unknown as AggregateViewResponse;
 /** The machine-state fleet after the acknowledged include of `initiatorname.iscsi`. */
 export const machineStateIncludedView =
   machineStateIncludedJson as unknown as AggregateViewResponse;

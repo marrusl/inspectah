@@ -23,14 +23,15 @@ use super::md_literal::md_code;
 use super::ownership::{FallbackCause, Namespace, NoticeRow, OwnershipPlan};
 
 /// What the operator does about a named line, in three parts the audit
-/// reports and refine join into one paragraph.
+/// reports join into one paragraph. The refine UI says the same from the
+/// catalog's `tmpfiles_owner_remedy`.
 const REMEDY: [&str; 3] = [
     "Add each missing user or group to the base image or the Containerfile, or",
     "edit the line to name an account the image has. Otherwise systemd-tmpfiles",
     "skips the line, and systemd-tmpfiles-setup.service still reports success.",
 ];
 
-/// [`REMEDY`] as one paragraph, for the audit reports and refine's view.
+/// [`REMEDY`] as one paragraph, for the audit reports.
 pub fn remedy_text() -> String {
     REMEDY.join(" ")
 }
@@ -159,4 +160,17 @@ pub(crate) fn audit_lines(snap: &InspectionSnapshot, uploads: &VerifiedUploads) 
     lines.push(remedy_text());
     lines.push(String::new());
     lines
+}
+
+#[cfg(test)]
+mod tests {
+    use super::remedy_text;
+
+    /// The refine UI takes the remedy from the catalog and the audit
+    /// reports from [`remedy_text`]: the two say the same thing.
+    #[test]
+    fn the_catalog_remedy_is_the_reports() {
+        let message = serde_json::json!({ "kind": "tmpfiles_owner_remedy" });
+        assert_eq!(inspectah_core::catalog::sentence(&message), remedy_text());
+    }
 }

@@ -92,6 +92,10 @@ pub struct AggregateViewResponse {
     /// The `notice` the export's `x-export-warnings` header will carry for
     /// the rows with `owns_enabled_unit`, or `null`, as on a single host.
     pub not_carried_notice: Option<inspectah_pipeline::export_warning::ExportWarning>,
+    /// The carried tmpfiles.d lines naming a user or group the image does
+    /// not create, as the single-host view sends them. Absent when empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tmpfiles_missing_owners: Vec<inspectah_pipeline::render::tmpfiles_accounts::MissingOwner>,
 }
 
 /// An account whose ids differ across a fleet's hosts, or that the
@@ -886,6 +890,7 @@ fn build_aggregate_view_response(
         machine_state_notices: inspectah_pipeline::render::machine_state::export_notices(&snap),
         not_carried_packages: session.decisions().not_carried.clone(),
         not_carried_notice: session.decisions().not_carried_notice.clone(),
+        tmpfiles_missing_owners: session.decisions().tmpfiles_missing_owners.clone(),
     }
 }
 

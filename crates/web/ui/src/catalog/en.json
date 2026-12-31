@@ -847,6 +847,10 @@
     "label": "User created at provisioning",
     "sentence": "{name} is created when the machine is provisioned. Until then, cron skips these jobs. An @reboot job runs at the first boot where {name} exists when cron starts."
   },
+  "tmpfiles_owner_remedy": {
+    "label": "Account missing from the image",
+    "sentence": "Add each missing user or group to the base image or the Containerfile, or edit the line to name an account the image has. Otherwise systemd-tmpfiles skips the line, and systemd-tmpfiles-setup.service still reports success."
+  },
   "at_job_not_carried": {
     "label": "Not carried",
     "sentence": "If the image still needs this job, add it to cron or write a systemd timer. The Containerfile lists the command in a FIXME."

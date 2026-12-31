@@ -516,6 +516,15 @@ test.describe("Accessibility: the fleet flows", () => {
     await expectStrict(page, ['[role="dialog"]']);
   });
 
+  test("the tmpfiles.d owner notice", async ({ page }) => {
+    await openFleet(page, "tmpfiles-owner-aggregate-view.json");
+    await section(page, /^Configuration Files /);
+    const notice = page.getByTestId("tmpfiles-owner-notice");
+    await expect(notice.getByTestId("tmpfiles-owner-row")).toHaveCount(1);
+    await expect(notice.getByTestId("tmpfiles-owner-remedy")).toBeVisible();
+    await expectStrict(page, ['[data-testid="tmpfiles-owner-notice"]']);
+  });
+
   test("the notification of packages a repo switch left unchanged", async ({ page }) => {
     await openFleet(page, "../sequences/repo-disagree/00-enabled-all-excluded.json");
     // The recorded op answer with `left_unchanged` set by hand: no recorded

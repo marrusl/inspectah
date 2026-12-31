@@ -61,7 +61,9 @@ const RENDER_FIXTURE: &str =
 /// the refine view's `credentials_in_image` and `image_users_without_login`;
 /// `cron_user_provisioned` and `cron_user_provisioned_with_reboot_job` are
 /// UI keys for a row of the view's `cron_files[].provisioned_users`, by its
-/// `has_reboot_job`.
+/// `has_reboot_job`; `tmpfiles_owner_remedy` is the UI key for the remedy
+/// of the views' `tmpfiles_missing_owners`, which the pipeline's
+/// `the_catalog_remedy_is_the_reports` holds to the audit reports' text.
 const KEYS_OUTSIDE_CORE: &[&str] = &[
     "row_locked",
     "locks_contradicted",
@@ -83,6 +85,7 @@ const KEYS_OUTSIDE_CORE: &[&str] = &[
     "image_user_without_login",
     "cron_user_provisioned",
     "cron_user_provisioned_with_reboot_job",
+    "tmpfiles_owner_remedy",
 ];
 
 /// The typed fields of a key outside core that has any, with an example
