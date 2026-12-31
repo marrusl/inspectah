@@ -834,7 +834,8 @@ Read the list with these limits in mind:
   yourself.
 - **A path can be masked.** When a file's own path holds a credential, the list
   shows a `REDACTED_` placeholder or `[REDACTED]` there, so the path does not
-  match the file's name exactly.
+  match the file's name exactly. An ordinary path that only looks as if it holds
+  one, such as `/opt/app/my-token:v2/settings.ini`, is masked too, to be safe.
 - **The list is not for sharing.** It holds no values, but it says where they
   are, and `inspection-snapshot.json` beside it can hold the values. Do not
   commit either with the files you clean.
