@@ -849,9 +849,9 @@ secret. See
 When the export leaves out packages that own a unit enabled on the
 source host, the dialog says so before you download, in a collapsed
 notice such as "2 packages that own enabled units will not be carried".
-Expand it for the names and units. Its "Review not-carried packages"
-link closes the dialog and opens the Not carried group in the Packages
-view.
+Expand it for the names and units. Its "See all N not-carried
+packages in Packages" link closes the dialog and opens the Not carried group
+in the Packages view.
 
 When an export comes with warnings, such as an uploaded RPM the export
 could not verify, the dialog stays open after the download as
