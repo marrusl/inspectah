@@ -489,7 +489,10 @@ pub enum SnapshotRefusalKind {
 
 #[derive(Debug, thiserror::Error)]
 pub enum SnapshotError {
-    #[error("unsupported schema version: {0} (accepted: {max})", max = crate::snapshot::SCHEMA_VERSION)]
+    #[error(
+        "unsupported schema version: {0} (accepted: {max}); scan the host again with this release",
+        max = crate::snapshot::SCHEMA_VERSION
+    )]
     UnsupportedVersion(u32),
     #[error("json error: {0}")]
     Json(#[from] serde_json::Error),

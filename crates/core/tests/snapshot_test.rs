@@ -307,6 +307,10 @@ fn schema_36_refused() {
         message.contains("unsupported schema version: 36"),
         "{message}"
     );
+    assert!(
+        message.ends_with("; scan the host again with this release"),
+        "{message}"
+    );
 
     let mut current: serde_json::Value = serde_json::from_str(SCHEMA_36_SNAPSHOT).unwrap();
     current["schema_version"] = SCHEMA_VERSION.into();

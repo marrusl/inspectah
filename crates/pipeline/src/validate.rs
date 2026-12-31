@@ -1,13 +1,11 @@
 use inspectah_core::pipeline::{Collected, Pipeline, Validated};
-use inspectah_core::snapshot::SCHEMA_VERSION;
+use inspectah_core::snapshot::{SCHEMA_VERSION, SnapshotError};
 
 /// Errors from schema validation.
 #[derive(Debug, thiserror::Error)]
 pub enum ValidationError {
-    #[error(
-        "unsupported schema version: {version} (accepted: {max})",
-        max = SCHEMA_VERSION
-    )]
+    /// Said as the loader says it.
+    #[error("{}", SnapshotError::UnsupportedVersion(*.version))]
     UnsupportedVersion { version: u32 },
 
     #[error("missing required section: {section}")]

@@ -150,7 +150,7 @@ In practice:
 
   ```text
   Loading snapshot...
-  error: snapshot load error: unsupported schema version: 39 (accepted: 45)
+  error: snapshot load error: unsupported schema version: 39 (accepted: 45); scan the host again with this release
   ```
 
 - `aggregate` stops with `inputs refused:` and one line per tarball it cannot load, naming the file, and writes nothing.
