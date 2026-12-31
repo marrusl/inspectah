@@ -103,6 +103,34 @@ describe("AggregateSectionContent", () => {
     expect(screen.getByText("/opt/b/tool")).not.toBeVisible();
   });
 
+  it("starts each section with its groups as they open by default", () => {
+    // The recorded aggregate-3 sections, both with a first and a last group.
+    const packages = recordedSection(aggregate3View, "packages");
+    const config = recordedSection(aggregate3View, "config");
+    const view = (section: AggregateSection) => (
+      <AggregateSectionContent
+        section={section}
+        filterText=""
+        onToggle={vi.fn()}
+        ack={defaultAck}
+      />
+    );
+    const first = () => screen.getByRole("button", { name: /^Versions differ/ });
+    const last = () => screen.getByRole("button", { name: /^Same on every host/ });
+
+    const { rerender } = render(view(packages));
+    fireEvent.click(first());
+    fireEvent.click(last());
+    expect(first()).toHaveAttribute("aria-expanded", "false");
+    expect(last()).toHaveAttribute("aria-expanded", "true");
+
+    for (const section of [config, packages]) {
+      rerender(view(section));
+      expect(first()).toHaveAttribute("aria-expanded", "true");
+      expect(last()).toHaveAttribute("aria-expanded", "false");
+    }
+  });
+
   it("keeps the server's order inside a group: rows with a version to choose first", () => {
     renderSection(recordedSection(variantKindsView, "units"));
     expect(

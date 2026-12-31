@@ -325,10 +325,13 @@ export function AggregateSectionContent({
     );
   }
 
+  // Keyed by section, so a group opened or closed in one section starts as it
+  // does by default in the next.
   return (
     <div className="aggregate-section" data-testid="aggregate-section">
       {divergentFiltered.length > 0 && (
         <ZoneGroup
+          key={`${section.id}:divergent`}
           zone="divergent"
           count={zones.divergent.count}
           defaultExpanded={true}
@@ -339,6 +342,7 @@ export function AggregateSectionContent({
       )}
       {nearConsensusFiltered.length > 0 && (
         <ZoneGroup
+          key={`${section.id}:near_consensus`}
           zone="near_consensus"
           count={zones.near_consensus.count}
           defaultExpanded={true}
@@ -349,6 +353,7 @@ export function AggregateSectionContent({
       )}
       {consensusFiltered.length > 0 && (
         <ZoneGroup
+          key={`${section.id}:consensus`}
           zone="consensus"
           count={zones.consensus.count}
           defaultExpanded={false}
