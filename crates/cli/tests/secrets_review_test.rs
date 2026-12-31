@@ -615,3 +615,37 @@ fn an_unread_credential_is_supplied_and_not_added_to_the_image() {
         assert!(!md.contains("for you to check"), "{md}");
     }
 }
+
+/// Every review with something to move out links to the page that explains
+/// how, once and above the first file; one with nothing does not.
+#[test]
+fn the_review_links_to_the_how_to_once() {
+    const PAGE: &str = "https://marrusl.github.io/inspectah/how-to/move-secrets-out.html";
+    let raw = |host: SysctlHost| {
+        let inspectors: Vec<Box<dyn Inspector>> = vec![
+            Box::new(RpmInspector::new()),
+            Box::new(ConfigInspector::new()),
+        ];
+        let mut raw = scan_exec_raw(&host.build(), inspectors);
+        raw.secrets_in_place = inspectah_pipeline::redaction::in_place::secrets_in_place(&raw);
+        reload(&raw)
+    };
+    let named = |name: &str| secret_host().file("/etc/hostname", &format!("{name}\n"));
+    let hosts = vec![reload(&scan(named("host-a"))), raw(named("host-b"))];
+    let (fleet, _) = merge_snapshots(hosts, None, None).expect("the hosts merge");
+    let fleet = reload(&inspectah_pipeline::defaults::decide_fleet(fleet));
+    let unread = SysctlHost::new().file_bytes("/etc/credstore/key", b"\xff\xfe");
+    for snap in [
+        reload(&scan(secret_host())),
+        raw(secret_host()),
+        fleet,
+        reload(&scan(unread)),
+    ] {
+        let md = read(&render_export(&snap), "secrets-review.md");
+        assert_eq!(md.matches(PAGE).count(), 1, "{md}");
+        assert!(md.find(PAGE) < md.find("\n## "), "{md}");
+    }
+    let clean = reload(&scan(SysctlHost::new()));
+    let md = read(&render_export(&clean), "secrets-review.md");
+    assert!(!md.contains(PAGE), "{md}");
+}

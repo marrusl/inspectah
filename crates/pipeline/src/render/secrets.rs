@@ -34,6 +34,10 @@ use super::mount_rename::MountDecision;
 use super::unmanaged::UnmanagedDestination;
 use crate::redaction::engine::VERSIONLOCK_OUTPUT_PATH;
 
+/// The published page on moving a secret out of a file and the image,
+/// `docs/how-to/move-secrets-out.md`.
+const MOVE_SECRETS_OUT_URL: &str =
+    "https://marrusl.github.io/inspectah/how-to/move-secrets-out.html";
 /// The path kernel command line findings carry.
 const CMDLINE_PATH: &str = "/proc/cmdline";
 /// The account database whose hashes the shadow pass replaces.
@@ -621,6 +625,14 @@ pub fn render_secrets_review(snap: &InspectionSnapshot) -> String {
         && !snap.preserved_subscription
     {
         return lines.join("\n");
+    }
+
+    if !(by_file.is_empty() && snap.secrets_in_place.is_empty() && unread.is_empty()) {
+        lines.push(format!(
+            "How to keep a secret out of the image and give it to each machine, step by step: \
+             <{MOVE_SECRETS_OUT_URL}>"
+        ));
+        lines.push(String::new());
     }
 
     let counts = FindingCounts::of(snap);

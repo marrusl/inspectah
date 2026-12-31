@@ -614,6 +614,8 @@ mod tests {
     }
 
     const RAW_REVIEW: &str = r#"
+How to keep a secret out of the image and give it to each machine, step by step: <https://marrusl.github.io/inspectah/how-to/move-secrets-out.html>
+
 > Possible secrets left in place: 4 findings in 2 files. Nothing was replaced.
 
 Only known patterns are listed: a secret in another form is not. One finding can stand for several secrets of the same kind on one line, or in the whole file where the line is `--`. The list was made when the host was scanned, and a line number is the one in the file as scanned. A later edit, in refine too, can move a line or take a value out of the file. Edit a file from the bottom up. Change each real secret where it is used as well: git history and older images keep the old value.
