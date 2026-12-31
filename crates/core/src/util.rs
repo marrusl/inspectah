@@ -2,8 +2,8 @@ use sha2::{Digest, Sha256};
 
 // ── Method string constants ──────────────────────────────────────────
 // Canonical detection-method keys shared by the collector, renderer,
-// and exporter.  Every crate that routes on `NonRpmItem.method` must
-// reference these constants instead of inline literals.
+// and exporter.  Code that routes on `NonRpmItem.method` asks
+// `NonRpmItem::language_method` instead of comparing these itself.
 
 /// Method string for Python virtual environments detected via pyvenv.cfg.
 pub const METHOD_PYTHON_VENV: &str = "python venv";

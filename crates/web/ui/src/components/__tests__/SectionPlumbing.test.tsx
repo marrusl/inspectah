@@ -22,7 +22,7 @@ const langPkgFixture: ViewResponse["language_packages"] = [
     ...recordedLanguageEnv(),
     ecosystem: "pip",
     path: "/opt/myapp/venv",
-    method: "pip list",
+    method: "python venv",
     packages: [
       { name: "flask", detected_version: "2.3.3", pinned: false },
       { name: "requests", detected_version: "2.31.0", pinned: false },

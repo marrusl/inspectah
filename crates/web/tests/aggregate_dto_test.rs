@@ -1890,7 +1890,7 @@ fn grouping_host(i: usize) -> InspectionSnapshot {
     let venv = |name: &str, version: &str| NonRpmItem {
         path: format!("/opt/{name}/venv"),
         name: name.into(),
-        method: "venv".into(),
+        method: "python venv".into(),
         packages: vec![LanguagePackage {
             name: "flask".into(),
             version: version.into(),
@@ -2327,7 +2327,7 @@ fn secret_host(i: usize, secret: &str) -> InspectionSnapshot {
         items: vec![NonRpmItem {
             path: "/opt/same/venv".into(),
             name: "same".into(),
-            method: "venv".into(),
+            method: "python venv".into(),
             packages: vec![LanguagePackage {
                 name: "flask".into(),
                 version: format!("git+https://u:{secret}@git.example/flask.git"),
@@ -2689,7 +2689,7 @@ fn exclude_all_fleet() -> InspectionSnapshot {
                     ..Default::default()
                 };
                 let software = h.non_rpm_software.as_mut().expect("software");
-                software.items.retain(|item| item.method != "venv");
+                software.items.retain(|item| item.method != "python venv");
                 software.items.extend([
                     env(METHOD_PIP_DIST_INFO, "pip", if i == 3 { "2" } else { "1" }),
                     env(METHOD_PYTHON_VENV, "venv", "1"),
@@ -3055,4 +3055,287 @@ async fn exclude_all_reaches_every_kind_with_a_switch() {
         }
     }
     assert_eq!(kinds.into_iter().collect::<Vec<_>>(), EXCLUDE_ALL_KINDS);
+}
+
+/// A language environment as a scan writes it for `method`, with one
+/// package at `version`, or none when `version` is empty.
+fn scanned_env(method: &str, version: &str) -> inspectah_core::types::nonrpm::NonRpmItem {
+    use inspectah_core::types::nonrpm::{LanguagePackage, NonRpmItem};
+    use inspectah_core::util::*;
+    let (confidence, manifests): (_, &[&str]) = match method {
+        METHOD_PYTHON_VENV => ("high", &["requirements.txt"]),
+        METHOD_NPM_LOCKFILE => ("high", &["package.json", "package-lock.json"]),
+        METHOD_GEM_LOCKFILE => ("high", &["Gemfile", "Gemfile.lock"]),
+        METHOD_NPM_GLOBAL => ("high", &[]),
+        METHOD_NPM_MANIFEST => ("low", &["package.json"]),
+        METHOD_PIP_DIST_INFO | METHOD_GEM_SYSTEM => ("medium", &[]),
+        other => panic!("no scan writes {other}"),
+    };
+    let disposition = Disposition::decided(
+        confidence == "high",
+        (confidence != "high")
+            .then_some(inspectah_core::defaults::reasons::DefaultReason::LowConfidence),
+    );
+    NonRpmItem {
+        path: scanned_path(method),
+        name: "app".into(),
+        method: method.into(),
+        confidence: confidence.into(),
+        disposition,
+        packages: (!version.is_empty())
+            .then(|| LanguagePackage {
+                name: "example".into(),
+                version: version.into(),
+                pinned: false,
+            })
+            .into_iter()
+            .collect(),
+        manifest_files: manifests
+            .iter()
+            .map(|name| (name.to_string(), format!("example {version}\n")))
+            .collect(),
+        ..Default::default()
+    }
+}
+
+/// Where [`scanned_env`] puts the environment of `method`.
+fn scanned_path(method: &str) -> String {
+    format!("opt/{}", method.replace(' ', "-"))
+}
+
+/// A host with every kind of language environment a scan records, each
+/// holding its package at `version`.
+fn language_host(name: &str, version: &str) -> InspectionSnapshot {
+    let mut h = host(name);
+    h.non_rpm_software = Some(inspectah_core::types::nonrpm::NonRpmSoftwareSection {
+        items: LANGUAGE_METHODS
+            .iter()
+            .map(|(method, _)| scanned_env(method, version))
+            .collect(),
+        ..Default::default()
+    });
+    h
+}
+
+/// Every method a scan writes for a language environment, with its
+/// ecosystem.
+const LANGUAGE_METHODS: [(&str, &str); 7] = [
+    ("python venv", "pip"),
+    ("pip dist-info", "pip"),
+    ("npm lockfile", "npm"),
+    ("npm manifest", "npm"),
+    ("npm global", "npm"),
+    ("gem lockfile", "gem"),
+    ("gem system", "gem"),
+];
+
+/// The two rows of a language environment in a fleet: its own under
+/// Language Packages and the one under Non-RPM Software.
+fn language_row_ids(method: &str, ecosystem: &str) -> [(&'static str, &'static str, Value); 2] {
+    let path = scanned_path(method);
+    [
+        (
+            "language_packages",
+            "LanguageEnv",
+            json!({"ecosystem": ecosystem, "path": path}),
+        ),
+        (
+            "non_rpm_software",
+            "NonRpm",
+            json!({"by": "path", "ecosystem": ecosystem, "path": path}),
+        ),
+    ]
+}
+
+/// The versions of the environment at `path` that `state`'s session
+/// includes.
+fn included_versions(state: &AppState, path: &str) -> Vec<String> {
+    state
+        .session
+        .lock()
+        .unwrap()
+        .snapshot_projected()
+        .non_rpm_software
+        .iter()
+        .flat_map(|n| &n.items)
+        .filter(|i| i.path == path && i.disposition.is_included())
+        .map(|i| i.packages.first().map_or("", |p| &p.version).to_owned())
+        .collect()
+}
+
+/// In a fleet, the environment every method records is one row under
+/// Language Packages and one under Non-RPM Software. When hosts differ it
+/// offers each host's version, the chosen one is the only one included,
+/// and it is the one the export holds. Either row's switch excludes and
+/// includes that one version.
+#[tokio::test]
+async fn every_language_method_is_a_row_with_its_versions_in_a_fleet() {
+    let snapshot = fleet(vec![
+        language_host("host-a", "1.0"),
+        language_host("host-b", "1.0"),
+        language_host("host-c", "2.0"),
+    ]);
+    for (method, ecosystem) in LANGUAGE_METHODS {
+        let path = scanned_path(method);
+        let state = Arc::new(AppState {
+            session: Arc::new(Mutex::new(RefineSession::new(snapshot.clone()))),
+        });
+        let app = inspectah_web::router(state.clone(), "http://localhost:8642");
+        let view = async || {
+            send(&app, "GET", "/api/aggregate/view", Value::Null)
+                .await
+                .1
+        };
+
+        let opened = view().await;
+        let ids = language_row_ids(method, ecosystem);
+        for (section, kind, key) in &ids {
+            let row = row(&opened, section, kind, key.clone());
+            assert_eq!(row["triage"]["zone"], "Divergent", "{method} {section}");
+        }
+        let (section, kind, key) = &ids[0];
+        let env = row(&opened, section, kind, key.clone());
+        assert_eq!(env["section_metadata"]["ecosystem"], ecosystem, "{method}");
+        let lists = env["variant_payload"]["variant_packages"]
+            .as_array()
+            .unwrap_or_else(|| panic!("{method} has versions: {env}"));
+        assert_eq!(lists.len(), 2, "{method}");
+        let other = lists
+            .iter()
+            .find(|l| l["packages"][0]["detected_version"] == "2.0")
+            .unwrap_or_else(|| panic!("{method}: {lists:?}"));
+
+        let choice = json!({
+            "item_id": {"kind": kind, "key": key},
+            "target": other["content_hash"],
+        });
+        let (status, body) = op(&app, "SelectVariant", choice).await;
+        assert_eq!(status, StatusCode::OK, "{method}: {body}");
+
+        // Whichever row is switched, one version is in or none is.
+        for (_, kind, key) in &ids {
+            for include in [false, true] {
+                let target = json!({
+                    "item_id": {"kind": kind, "key": key},
+                    "include": include,
+                });
+                let (status, body) = op(&app, "SetInclude", target).await;
+                assert!(
+                    status == StatusCode::OK
+                        || body["error"]
+                            .as_str()
+                            .is_some_and(|e| e.starts_with("nothing to change:")),
+                    "{method} {kind} {include}: {body}"
+                );
+                let expected: &[&str] = if include { &["2.0"] } else { &[] };
+                assert_eq!(
+                    included_versions(&state, &path),
+                    expected,
+                    "{method} {kind} {include}"
+                );
+            }
+        }
+
+        let files = exported(&state);
+        let containerfile = &files["Containerfile"];
+        let active = |line: &&str| !line.starts_with('#') && line.contains(path.as_str());
+        match method {
+            // Below high confidence the block is comments for the operator.
+            "pip dist-info" => {
+                assert!(containerfile.contains("example==2.0"), "{containerfile}");
+            }
+            "gem system" => {
+                assert!(containerfile.contains("example:2.0"), "{containerfile}");
+            }
+            "npm manifest" => {
+                assert!(
+                    containerfile.contains(&format!("# npm packages: /{path} (low confidence")),
+                    "{containerfile}"
+                );
+            }
+            // A scan pins no global package, so the line names no version.
+            "npm global" => assert_eq!(
+                containerfile
+                    .lines()
+                    .filter(|l| l.starts_with("RUN npm install -g") && l.contains("-- example &&"))
+                    .count(),
+                1,
+                "{containerfile}"
+            ),
+            _ => {
+                assert!(containerfile.lines().any(|l| active(&l)), "{containerfile}");
+                let root = format!(
+                    "language-packages/{ecosystem}/{}/",
+                    inspectah_core::util::env_hash(&path)
+                );
+                let staged: Vec<&String> = files
+                    .iter()
+                    .filter(|(name, text)| name.starts_with(&root) && !text.is_empty())
+                    .map(|(_, text)| text)
+                    .collect();
+                assert!(!staged.is_empty(), "{method}: {:?}", files.keys());
+                assert!(staged.iter().all(|t| *t == "example 2.0\n"), "{staged:?}");
+            }
+        }
+    }
+}
+
+/// A host whose environment holds no package is a version like any other:
+/// its row offers it, and refine accepts the choice.
+#[tokio::test]
+async fn an_environment_with_no_packages_is_a_version_to_choose() {
+    let app = served(fleet(vec![
+        language_host("host-a", "1.0"),
+        language_host("host-b", "1.0"),
+        language_host("host-c", ""),
+    ]));
+    let (_, view) = send(&app, "GET", "/api/aggregate/view", Value::Null).await;
+    for (method, ecosystem) in LANGUAGE_METHODS {
+        let [(section, kind, key), _] = language_row_ids(method, ecosystem);
+        let options = row(&view, section, kind, key.clone())["variants"]["options"].clone();
+        let empty = options
+            .as_array()
+            .and_then(|options| options.iter().find(|o| o["hosts"] == json!(["host-c"])))
+            .unwrap_or_else(|| panic!("{method}: {options}"));
+        let choice = json!({"item_id": {"kind": kind, "key": key}, "target": empty["hash"]});
+        let (status, body) = op(&app, "SelectVariant", choice).await;
+        assert_eq!(status, StatusCode::OK, "{method}: {body}");
+    }
+}
+
+/// "Exclude all" on either section that lists the language environments
+/// counts each once, excludes it once whatever its versions, and one undo
+/// brings the chosen versions back.
+#[tokio::test]
+async fn exclude_all_takes_every_language_environment_once() {
+    let snapshot = fleet(vec![
+        language_host("host-a", "1.0"),
+        language_host("host-b", "1.0"),
+        language_host("host-c", "2.0"),
+    ]);
+    for section in ["language_packages", "non_rpm_software"] {
+        let app = served(snapshot.clone());
+        for (method, ecosystem) in LANGUAGE_METHODS {
+            let [(_, kind, key), _] = language_row_ids(method, ecosystem);
+            let id = json!({"kind": kind, "key": key});
+            op(&app, "SetInclude", json!({"item_id": id, "include": true})).await;
+        }
+        let (_, before) = send(&app, "GET", "/api/aggregate/view", Value::Null).await;
+        assert_eq!(before["stats"][section]["included"], 7, "{section}");
+        assert_eq!(before["batch_exclude_targets"][section], 7, "{section}");
+        let (status, body) = send(
+            &app,
+            "POST",
+            &format!("/api/batch-toggle/{section}"),
+            json!({"include": false}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{section}: {body}");
+        let (_, after) = send(&app, "GET", "/api/aggregate/view", Value::Null).await;
+        assert_eq!(after["stats"][section]["included"], 0, "{section}");
+        let (status, _) = send(&app, "POST", "/api/undo", json!({})).await;
+        assert_eq!(status, StatusCode::OK);
+        let (_, undone) = send(&app, "GET", "/api/aggregate/view", Value::Null).await;
+        assert_eq!(decided_part(undone), decided_part(before), "{section}");
+    }
 }

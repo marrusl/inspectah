@@ -41,7 +41,7 @@ use crate::types::{
 use inspectah_core::rpm_header::{RpmIdentity, epoch_number, read_identity, scanned_evr};
 use inspectah_core::types::group_render::{OperatorIncludes, RenderContext};
 use inspectah_core::types::machine_state::OverrideLevel;
-use inspectah_core::types::nonrpm::{NonRpmIdentity, NonRpmItem};
+use inspectah_core::types::nonrpm::{NonRpmEcosystem, NonRpmIdentity, NonRpmItem};
 use inspectah_core::types::rpm::{EnabledModuleStream, PackageEntry, RpmSection, VersionLockEntry};
 use inspectah_core::types::selinux::{FcontextRule, FcontextRuleKey, SelinuxPortLabel};
 use inspectah_core::types::verified_upload::{VerifiedUpload, VerifiedUploads};
@@ -4276,6 +4276,20 @@ impl RefineSession {
                                     {
                                         edit_include(&mut item.disposition, *include);
                                     }
+                                }
+                                // A fleet lists a language environment
+                                // under Non-RPM Software too: its include
+                                // is the one its own row sets, for one
+                                // variant only.
+                                if let NonRpmIdentity::Path { ecosystem, path } = identity
+                                    && *ecosystem != NonRpmEcosystem::Other
+                                {
+                                    variant_ops::apply_language_env_include(
+                                        &mut variant_state,
+                                        ecosystem.as_str(),
+                                        path,
+                                        *include,
+                                    );
                                 }
                             }
                             // Every variant at the path; on a fleet

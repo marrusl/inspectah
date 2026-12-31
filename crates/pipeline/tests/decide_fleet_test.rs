@@ -725,7 +725,7 @@ fn venv(on: bool) -> Option<NonRpmSoftwareSection> {
             vec![NonRpmItem {
                 name: "myapp-venv".to_string(),
                 path: "/opt/myapp/venv".to_string(),
-                method: "venv".to_string(),
+                method: "python venv".to_string(),
                 disposition: Disposition::included(),
                 ..Default::default()
             }]
@@ -2316,7 +2316,7 @@ fn language_environments_take_the_per_host_rule() {
         items: vec![NonRpmItem {
             name: "myapp-venv".into(),
             path: "/opt/myapp/venv".into(),
-            method: "venv".into(),
+            method: "python venv".into(),
             confidence: "high".into(),
             packages: vec![LanguagePackage {
                 name: "requests".into(),

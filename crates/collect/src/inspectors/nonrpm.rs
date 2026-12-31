@@ -11,8 +11,8 @@ use inspectah_core::types::completeness::{InspectorId, SectionData, SourceSystem
 use inspectah_core::types::config::{ConfigCategory, ConfigFileEntry, ConfigFileKind};
 use inspectah_core::types::machine_state::WithheldUnmanagedEntry;
 use inspectah_core::types::nonrpm::{
-    FileType, LanguagePackage, NonRpmItem, NonRpmSoftwareSection, PipPackage, ProvenanceSignals,
-    UnmanagedFile, UnmanagedFileSection, UnmanagedUsrEntry,
+    FileType, LanguagePackage, NonRpmEcosystem, NonRpmItem, NonRpmSoftwareSection, PipPackage,
+    ProvenanceSignals, UnmanagedFile, UnmanagedFileSection, UnmanagedUsrEntry,
 };
 use inspectah_core::types::progress::{ProbeId, ProbeOutcome, ProgressEvent};
 use inspectah_core::types::redaction::{Confidence, RedactionHint};
@@ -2160,26 +2160,6 @@ fn filter_ostree_var_paths(section: &mut NonRpmSoftwareSection) {
     });
 }
 
-/// Map a detection method to its ecosystem bucket for deduplication.
-///
-/// Language environments (pip, npm, gem) use distinct ecosystems so a
-/// directory containing both `package-lock.json` and `Gemfile.lock`
-/// produces two separate items. Every other method maps to "binary".
-fn dedup_ecosystem(method: &str) -> &str {
-    if method == METHOD_PIP_DIST_INFO || method == METHOD_PYTHON_VENV {
-        "pip"
-    } else if method == METHOD_NPM_LOCKFILE
-        || method == METHOD_NPM_MANIFEST
-        || method == METHOD_NPM_GLOBAL
-    {
-        "npm"
-    } else if method == METHOD_GEM_LOCKFILE || method == METHOD_GEM_SYSTEM {
-        "gem"
-    } else {
-        "binary"
-    }
-}
-
 /// Deduplicate items by (ecosystem, path), keeping the highest-confidence entry.
 ///
 /// Keying on ecosystem + path prevents cross-ecosystem collisions: a project
@@ -2195,13 +2175,12 @@ fn deduplicate_items(section: &mut NonRpmSoftwareSection) {
     };
 
     // Key: (ecosystem, path) — includes ecosystem to avoid cross-ecosystem collapse.
-    let mut seen: HashMap<(String, String), (usize, i32)> = HashMap::new();
+    let mut seen: HashMap<(NonRpmEcosystem, String), (usize, i32)> = HashMap::new();
     let mut order = Vec::new();
 
     for (i, item) in section.items.iter().enumerate() {
         let rank = confidence_rank(&item.confidence);
-        let eco = dedup_ecosystem(&item.method).to_string();
-        let key = (eco, item.path.clone());
+        let key = (NonRpmEcosystem::of_method(&item.method), item.path.clone());
         match seen.get(&key) {
             None => {
                 order.push(key.clone());

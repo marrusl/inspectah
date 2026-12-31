@@ -395,7 +395,8 @@ repo-less. A test of this belongs on the scan's path (normalization, then
 ## Method constant registry
 
 Non-RPM detection methods are centralized in `crates/core/src/util.rs`.
-Every module that routes on `NonRpmItem.method` must use these constants:
+The collector writes these constants, and nothing else, for a language
+environment:
 
 | Constant | Value | Meaning |
 |----------|-------|---------|
@@ -403,11 +404,18 @@ Every module that routes on `NonRpmItem.method` must use these constants:
 | `METHOD_PIP_DIST_INFO` | `"pip dist-info"` | System pip via dist-info |
 | `METHOD_NPM_LOCKFILE` | `"npm lockfile"` | package-lock.json |
 | `METHOD_NPM_MANIFEST` | `"npm manifest"` | package.json only (no lockfile) |
+| `METHOD_NPM_GLOBAL` | `"npm global"` | Global packages of one prefix |
 | `METHOD_GEM_LOCKFILE` | `"gem lockfile"` | Gemfile.lock |
 | `METHOD_GEM_SYSTEM` | `"gem system"` | `gem list --local` |
 
-The `dedup_ecosystem()` function in `nonrpm.rs` maps these to ecosystem
-buckets. New method constants must be added to both `util.rs` and
-`dedup_ecosystem()`, plus the renderer's `language_ecosystem()` in
-`language_packages.rs`, which `is_language_env()` and refine's language
-view, include toggle and pins all key on.
+`LanguageMethod` in `crates/core/src/types/nonrpm.rs` is the one mapping
+from a method to its ecosystem. The scan's deduplication, the fleet merge's
+`identity_key`, both refine views, every language op and the renderer read
+it, through `NonRpmItem::language_method()`, `language_ecosystem()` and
+`identity()`. Never compare `item.method` with a string to route an
+environment: the fleet once had its own list, with spellings no scan wrote,
+so a venv had no row under Language Packages and no version to choose. A
+new method needs its constant and a `LanguageMethod` variant; the matches
+on the enum then do not compile until each has an answer. `method` stays a
+`String` in the snapshot, so a value this build does not know loads and is
+no language environment. Test data uses the constants, or their exact text.

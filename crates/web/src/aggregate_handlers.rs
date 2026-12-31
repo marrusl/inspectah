@@ -21,7 +21,8 @@ use inspectah_core::types::kernelboot::{
 };
 use inspectah_core::types::machine_state::OverrideLevel;
 use inspectah_core::types::nonrpm::{
-    FileType, NonRpmIdentity, NonRpmItem, PayloadRedaction, UnmanagedFile,
+    FileType, LanguageMethod, NonRpmEcosystem, NonRpmIdentity, NonRpmItem, PayloadRedaction,
+    UnmanagedFile,
 };
 use inspectah_core::types::redaction::RedactionKind;
 use inspectah_core::types::scheduled::{CronJob, Crontab, CrontabProblem};
@@ -2560,7 +2561,7 @@ fn build_reference_sections(
 /// Classifies non-RPM items as language package environments for the
 /// aggregate view. Groups by ecosystem + path (matching the aggregate
 /// merge identity key).
-pub(crate) fn classify_language_envs(
+fn classify_language_envs(
     snap: &InspectionSnapshot,
 ) -> Vec<(&inspectah_core::types::nonrpm::NonRpmItem, ItemId)> {
     let nrs = match &snap.non_rpm_software {
@@ -2570,24 +2571,12 @@ pub(crate) fn classify_language_envs(
 
     nrs.items
         .iter()
-        .filter(|item| {
-            matches!(
-                item.method.as_str(),
-                "pip list" | "pip dist-info" | "venv" | "npm lockfile" | "gem lockfile"
-            )
-        })
-        .map(|item| {
-            let ecosystem = match item.method.as_str() {
-                "pip list" | "pip dist-info" | "venv" => "pip",
-                "npm lockfile" => "npm",
-                "gem lockfile" => "gem",
-                _ => "other",
-            };
+        .filter_map(|item| {
             let item_id = ItemId::LanguageEnv {
-                ecosystem: ecosystem.to_string(),
+                ecosystem: item.language_ecosystem()?.to_string(),
                 path: item.path.clone(),
             };
-            (item, item_id)
+            Some((item, item_id))
         })
         .collect()
 }
@@ -2607,13 +2596,6 @@ fn lang_env_group_key(item_id: &ItemId) -> String {
 fn build_language_package_metadata(
     item: &inspectah_core::types::nonrpm::NonRpmItem,
 ) -> SectionMetadata {
-    let ecosystem = match item.method.as_str() {
-        "pip list" | "pip dist-info" | "venv" => "pip",
-        "npm lockfile" => "npm",
-        "gem lockfile" => "gem",
-        _ => "other",
-    };
-
     // Deterministic manifest_basis: priority order for well-known names,
     // then sorted-key fallback for HashMap stability, then method-based
     // fallback for detection methods like "pip dist-info" that may not
@@ -2627,13 +2609,15 @@ fn build_language_package_metadata(
             keys.sort();
             keys.first().map(|k| k.to_string())
         })
-        .or_else(|| match item.method.as_str() {
-            "pip dist-info" => Some("dist-info".to_string()),
-            _ => None,
+        .or_else(|| {
+            (item.language_method() == Some(LanguageMethod::PipDistInfo))
+                .then(|| "dist-info".to_string())
         });
 
     SectionMetadata::LanguageEnv(LanguagePackageMetadata {
-        ecosystem: ecosystem.to_string(),
+        ecosystem: NonRpmEcosystem::of_method(&item.method)
+            .as_str()
+            .to_string(),
         confidence: item.confidence.clone(),
         package_count: item.packages.len(),
         manifest_basis,
@@ -2665,21 +2649,13 @@ fn build_unmanaged_file_metadata(
     })
 }
 
-/// Compute a content hash for a language package entry that mirrors the
-/// `AggregateMergeable::content_variant_key` implementation for `NonRpmItem`.
-fn lang_package_content_hash(entry: &inspectah_core::types::nonrpm::NonRpmItem) -> String {
-    let mut key = String::new();
-    key.push_str(&entry.method);
-    key.push('\n');
-    // Sort by (name, version) to match merge layer's content_variant_key.
-    let mut sorted: Vec<_> = entry.packages.iter().collect();
-    sorted.sort_by(|a, b| (&a.name, &a.version).cmp(&(&b.name, &b.version)));
-    for pkg in &sorted {
-        key.push_str(&format!("{}={}\n", pkg.name, pkg.version));
-    }
-    ContentHash::from_content(key.as_bytes())
-        .as_str()
-        .to_string()
+/// The hash a version of a language environment is chosen by: the merge's
+/// own variant key, which refine compares a choice with.
+fn lang_package_content_hash(entry: &NonRpmItem) -> String {
+    entry
+        .content_variant_key()
+        .map(Cow::into_owned)
+        .unwrap_or_default()
 }
 
 /// Build `AggregateVariants` for language package items that share an identity
@@ -3307,7 +3283,7 @@ mod tests {
                 items: vec![NonRpmItem {
                     name: "myapp-venv".to_string(),
                     path: "/opt/myapp/venv".to_string(),
-                    method: "venv".to_string(),
+                    method: "python venv".to_string(),
                     confidence: "high".to_string(),
                     disposition: Disposition::included(),
                     aggregate: Some(AggregatePrevalence {
@@ -3362,7 +3338,7 @@ mod tests {
                 items: vec![NonRpmItem {
                     name: "myapp-venv".to_string(),
                     path: "/opt/myapp/venv".to_string(),
-                    method: "venv".to_string(),
+                    method: "python venv".to_string(),
                     confidence: "high".to_string(),
                     disposition: Disposition::included(),
                     aggregate: Some(AggregatePrevalence {
@@ -3425,7 +3401,7 @@ mod tests {
                 items: vec![NonRpmItem {
                     name: "stale-venv".to_string(),
                     path: "/opt/stale/venv".to_string(),
-                    method: "pip list".to_string(),
+                    method: "python venv".to_string(),
                     confidence: "high".to_string(),
                     disposition: Disposition::excluded(),
                     aggregate: Some(AggregatePrevalence {
@@ -3720,7 +3696,7 @@ mod tests {
                 items: vec![NonRpmItem {
                     name: "myapp-venv".to_string(),
                     path: "/opt/myapp/venv".to_string(),
-                    method: "venv".to_string(),
+                    method: "python venv".to_string(),
                     confidence: "high".to_string(),
                     disposition: Disposition::included(),
                     packages: vec![
@@ -3980,7 +3956,7 @@ mod tests {
                     NonRpmItem {
                         name: "app-venv".to_string(),
                         path: "/opt/app/venv".to_string(),
-                        method: "venv".to_string(),
+                        method: "python venv".to_string(),
                         confidence: "high".to_string(),
                         disposition: Disposition::included(),
                         packages: vec![
@@ -4013,7 +3989,7 @@ mod tests {
                     NonRpmItem {
                         name: "app-venv".to_string(),
                         path: "/opt/app/venv".to_string(),
-                        method: "venv".to_string(),
+                        method: "python venv".to_string(),
                         confidence: "high".to_string(),
                         disposition: Disposition::included(),
                         packages: vec![
@@ -4129,7 +4105,7 @@ mod tests {
                 items: vec![NonRpmItem {
                     name: "app-venv".to_string(),
                     path: "/opt/app/venv".to_string(),
-                    method: "venv".to_string(),
+                    method: "python venv".to_string(),
                     confidence: "high".to_string(),
                     disposition: Disposition::included(),
                     packages: vec![LanguagePackage {

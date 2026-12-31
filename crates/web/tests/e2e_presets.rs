@@ -878,7 +878,7 @@ pub fn software_hosts() -> Vec<InspectionSnapshot> {
                     NonRpmItem {
                         path: "/opt/app/venv".into(),
                         name: "venv".into(),
-                        method: "venv".into(),
+                        method: "python venv".into(),
                         confidence: "high".into(),
                         disposition: Disposition::included(),
                         packages: vec![pip("flask", "2.3.3"), pip("requests", "2.31.0")],
@@ -1241,7 +1241,7 @@ pub fn variant_kinds_hosts() -> Vec<InspectionSnapshot> {
                 items: vec![binary("/opt/a/tool"), binary("/opt/b/tool"), NonRpmItem {
                     path: "/opt/app/venv".into(),
                     name: "venv".into(),
-                    method: "venv".into(),
+                    method: "python venv".into(),
                     confidence: "high".into(),
                     disposition: Disposition::included(),
                     packages: vec![pip("flask", flask), pip("requests", "2.31.0")],

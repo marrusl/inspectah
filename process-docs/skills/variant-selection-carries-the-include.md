@@ -91,19 +91,22 @@ the same way; a selection that moved the include is an edit, and so is
 one that moved it back (`language_env_reselected`). So an include never installs two
 variants over the same staged manifests, and an explicit exclusion holds
 even when a selection was made earlier. The variants are the items
-`is_language_env_at` matches, the item whose `language_ecosystem()` (the
-renderer's, derived from `method`) and path match the target. On a single
+`is_language_env_at` matches, the item whose
+`NonRpmItem::language_ecosystem()` and path match the target. On a single
 host that is one item, and the row's `SetInclude` sets it directly.
+A fleet lists the environment under Non-RPM Software too, by
+`ItemId::NonRpm`; a `SetInclude` there records the same
+`language_env_include`, or it would include every version at once.
 A language environment's identity is **ecosystem plus path**, not the
 path alone: an npm and a gem environment in one directory are separate
 items. Their selections live in
 `VariantProjectionState::selected_language_env`, keyed by the merge's
 `identity_key`, and `validate_select` matches the same identity. Keying
 them by path lets one ecosystem's selection exclude, or overwrite, the
-other's. The merge spells a Python venv, an npm manifest project and a
-system gem set as `other`, so the include pass groups by the renderer's
-ecosystem instead; grouping by `identity_key` would leave every variant
-of a venv included.
+other's. The merge's ecosystem and the row's are one mapping
+(`LanguageMethod`), so the two never name different items. A version's
+hash in the view is the merge's `content_variant_key` itself, which
+`validate_select` compares: never hash the packages again in the view.
 
 The two value rows, the default target and the active tuned profile,
 have one row and no entries per value: their values are listed in

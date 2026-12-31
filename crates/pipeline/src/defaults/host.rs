@@ -17,7 +17,6 @@ use inspectah_core::types::repo::RepoParses;
 use inspectah_core::types::verified_upload::VerifiedUploads;
 
 use crate::classify::{TriageBucket, TriageReason, classify_configs, classify_packages};
-use crate::render::language_packages::is_language_env;
 use crate::render::not_carried::{AutoCarriage, classify_auto_carriage, unit_owner_holds};
 use crate::render::repoless::{InstallRepos, PackageRoute, route_for};
 use crate::render::safety::{kernel_name_eq, operator_kargs};
@@ -193,7 +192,7 @@ fn decide_language_envs(snapshot: &mut InspectionSnapshot) {
         .non_rpm_software
         .iter_mut()
         .flat_map(|n| n.items.iter_mut())
-        .filter(|item| is_language_env(item))
+        .filter(|item| item.language_method().is_some())
     {
         let decided = decide_language_env(&LanguageEnvFacts {
             high_confidence: item.confidence == HIGH_CONFIDENCE,

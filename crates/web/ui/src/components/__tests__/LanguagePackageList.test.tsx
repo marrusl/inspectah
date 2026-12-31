@@ -48,7 +48,7 @@ function makeLangEnv(
     path,
     method:
       ecosystem === "pip"
-        ? "pip list"
+        ? "python venv"
         : ecosystem === "npm"
           ? "npm lockfile"
           : "gem lockfile",

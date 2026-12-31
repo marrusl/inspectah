@@ -683,6 +683,14 @@ single package. With a package row focused, `Enter` or `Space` toggles its
 pin. A section search that matches a package expands its environment and
 moves focus to the first match.
 
+In an aggregate, each environment is one row, whichever way the scan found
+it. When the hosts hold different packages, the row offers each host's
+version, and the export has the one you choose. The same environment also has
+a row under Non-RPM Software, and the switch on either row changes both. An
+npm global environment is included or excluded as a whole. An aggregate shows
+its packages without pin checkboxes, so the version you choose decides which
+packages are installed, and the build takes whatever versions npm resolves.
+
 ## Check a carried file's ownership
 
 A configuration file, repository file, GPG key, firewall zone, drop-in or

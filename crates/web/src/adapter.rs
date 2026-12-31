@@ -26,7 +26,6 @@ use inspectah_core::types::units::SystemdDropIn;
 use inspectah_core::types::units::{PresetDefault, UnitState};
 use inspectah_core::types::{Disposition, ReportAdvisory, ShadowType};
 use inspectah_pipeline::render::advisory::config_advisories;
-use inspectah_pipeline::render::language_packages::language_ecosystem;
 use inspectah_pipeline::render::unit_plan::AdvisoryReason;
 use inspectah_refine::aggregate::variant_ops::value_option_hash;
 use inspectah_refine::group_state;
@@ -499,7 +498,7 @@ pub fn build_web_view(session: &RefineSession) -> ViewResponse {
         .map(|nrs| {
             nrs.items
                 .iter()
-                .filter_map(|item| language_ecosystem(item).map(|eco| (eco, item)))
+                .filter_map(|item| item.language_ecosystem().map(|eco| (eco, item)))
                 .map(|(ecosystem, item)| {
                     let manifest_basis = item
                         .manifest_files

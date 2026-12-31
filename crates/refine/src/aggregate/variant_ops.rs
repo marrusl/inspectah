@@ -35,7 +35,6 @@ use inspectah_core::types::kernelboot::{
 use inspectah_core::types::nonrpm::{LanguagePackage, NonRpmItem};
 use inspectah_core::types::rpm::{RepoFile, RpmSection};
 use inspectah_core::types::units::SystemdDropIn;
-use inspectah_pipeline::render::language_packages::language_ecosystem;
 
 use crate::types::{ContentHash, ItemId, KernelArgumentRefusal, RefineError};
 
@@ -63,9 +62,8 @@ pub struct VariantProjectionState {
     pub selected_language_env: BTreeMap<String, ContentHash>,
     /// language_env_include[(ecosystem, path)] = the language environment's
     /// include, as the last `SetInclude` or `SelectVariant` on it left it.
-    /// The ecosystem is the renderer's (`is_language_env_at`), the one a
-    /// row and a `SetInclude` name. Applied after replay to one variant
-    /// only (`materialize_language_env_variants`).
+    /// Applied after replay to one variant only
+    /// (`materialize_language_env_variants`).
     pub language_env_include: BTreeMap<(String, String), bool>,
     /// The language environments a `SelectVariant` named, as
     /// `(ecosystem, path)`. A selection keeps the environment's include
@@ -515,11 +513,11 @@ fn materialize_value_selections(snap: &mut InspectionSnapshot, state: &VariantPr
 }
 
 /// Whether `item` is the language environment a `LanguageEnv` or
-/// `LanguagePackage` target names. The ecosystem is the renderer's
-/// (`language_ecosystem`), the same one the web view keys its rows by, so
-/// a row's include and pins reach the item the export renders.
+/// `LanguagePackage` target names. The ecosystem is the one the merge
+/// groups the hosts' entries by, the views key their rows by and the
+/// renderer installs with ([`NonRpmItem::language_ecosystem`]).
 pub fn is_language_env_at(item: &NonRpmItem, ecosystem: &str, path: &str) -> bool {
-    item.path == path && language_ecosystem(item) == Some(ecosystem)
+    item.path == path && item.language_ecosystem() == Some(ecosystem)
 }
 
 /// Whether `pkg` is the package a `LanguagePackage` target names: its name
@@ -533,15 +531,6 @@ pub fn is_language_package(pkg: &LanguagePackage, name: &str, version: &str) -> 
 /// (`AggregateMergeable::identity_key` for a `NonRpmItem`).
 fn language_env_identity(ecosystem: &str, path: &str) -> String {
     format!("{ecosystem}:{path}")
-}
-
-/// Whether `item` is a variant of the language environment `identity`.
-///
-/// Uses the merge's own identity key, so selection groups variants
-/// exactly as the merge did.
-fn is_language_env_variant(item: &NonRpmItem, identity: &str) -> bool {
-    use inspectah_core::aggregate::merge::AggregateMergeable;
-    !item.path.is_empty() && !item.method.is_empty() && item.identity_key() == identity
 }
 
 /// Extract the path from an ItemId for variant-capable item kinds.
@@ -900,17 +889,15 @@ pub fn validate_select(
             .as_ref()
             .map(|c| c.compose_files.iter().any(|e| e.path == path))
             .unwrap_or(false),
-        ItemId::LanguageEnv { ecosystem, .. } => {
-            let identity = language_env_identity(ecosystem, path);
-            snap.non_rpm_software
-                .as_ref()
-                .map(|nrs| {
-                    nrs.items
-                        .iter()
-                        .any(|e| is_language_env_variant(e, &identity))
-                })
-                .unwrap_or(false)
-        }
+        ItemId::LanguageEnv { ecosystem, .. } => snap
+            .non_rpm_software
+            .as_ref()
+            .map(|nrs| {
+                nrs.items
+                    .iter()
+                    .any(|e| is_language_env_at(e, ecosystem, path))
+            })
+            .unwrap_or(false),
         ItemId::UnmanagedFile { .. } => snap
             .unmanaged_files
             .as_ref()
@@ -970,12 +957,11 @@ pub fn validate_select(
             // the target hash against computed variant keys of the
             // environment's own ecosystem at this path.
             use inspectah_core::aggregate::merge::AggregateMergeable;
-            let identity = language_env_identity(ecosystem, path);
             snap.non_rpm_software
                 .as_ref()
                 .map(|nrs| {
                     nrs.items.iter().any(|e| {
-                        is_language_env_variant(e, &identity)
+                        is_language_env_at(e, ecosystem, path)
                             && e.content_variant_key()
                                 .and_then(|k| ContentHash::new(k.into_owned()).ok())
                                 .map(|h| h == *target)
@@ -1706,12 +1692,9 @@ fn materialize_compose_variants(
 /// replay, this also keeps an explicit exclusion that a selection made
 /// earlier would otherwise undo.
 ///
-/// The variants are the items `SetInclude` reached, by the renderer's
-/// ecosystem (`is_language_env_at`), not the merge's `identity_key`: the
-/// merge spells a Python venv, an npm manifest project and a system gem
-/// set as `other`, so grouping by it would leave their variants all
-/// included. Another ecosystem at the same path keeps its own
-/// disposition. A single variant keeps the disposition the replay gave
+/// The variants are the items `SetInclude` reached
+/// (`is_language_env_at`). Another ecosystem at the same path keeps its
+/// own disposition. A single variant keeps the disposition the replay gave
 /// it.
 fn materialize_language_env_variants(
     snap: &mut InspectionSnapshot,

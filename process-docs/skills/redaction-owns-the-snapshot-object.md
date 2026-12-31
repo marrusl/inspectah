@@ -40,10 +40,10 @@ by one path and not the other. A scrub at a writer is, by construction,
 a scrub one path can skip.
 
 Corollary: a sidecar-time scrub does not even cover its own path
-completely. `write_language_package_manifests` routes by method string
-and recognises `python venv`, `pip dist-info`, `npm lockfile` and
-`gem lockfile`; a `package.json`-only project (`npm manifest`) hits the
-`else { continue }` and is never staged. For those projects the snapshot
+completely. `write_language_package_manifests` routes by
+`LanguageMethod` and stages `python venv`, `pip dist-info`, `npm lockfile`
+and `gem lockfile`; a `package.json`-only project (`npm manifest`) is
+never staged. For those projects the snapshot
 JSON is the *only* copy of the manifest in the export, so a writer-side
 scrub reaches none of them.
 

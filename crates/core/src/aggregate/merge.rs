@@ -5041,7 +5041,7 @@ mod tests {
         let item = NonRpmItem {
             name: "requests".to_string(),
             path: "/opt/myapp/venv".to_string(),
-            method: "venv".to_string(),
+            method: "python venv".to_string(),
             ..Default::default()
         };
         assert_eq!(item.identity_key().as_ref(), "pip:/opt/myapp/venv");

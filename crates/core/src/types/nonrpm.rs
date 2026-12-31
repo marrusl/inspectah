@@ -1,6 +1,10 @@
 use super::aggregate::{AggregatePrevalence, VariantSelection};
 use super::config::ConfigFileEntry;
 use super::finding::Disposition;
+use crate::util::{
+    METHOD_GEM_LOCKFILE, METHOD_GEM_SYSTEM, METHOD_NPM_GLOBAL, METHOD_NPM_LOCKFILE,
+    METHOD_NPM_MANIFEST, METHOD_PIP_DIST_INFO, METHOD_PYTHON_VENV,
+};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -72,6 +76,63 @@ impl NonRpmItem {
             }
         }
     }
+
+    /// How the scan found this language environment, or `None` for any
+    /// other item (a bare binary, a git checkout).
+    pub fn language_method(&self) -> Option<LanguageMethod> {
+        LanguageMethod::parse(&self.method)
+    }
+
+    /// The ecosystem of this language environment as refine keys its row
+    /// by it, or `None` for any other item.
+    pub fn language_ecosystem(&self) -> Option<&'static str> {
+        self.language_method().map(|m| m.ecosystem().as_str())
+    }
+}
+
+/// How the scan found a language environment: each value of
+/// [`NonRpmItem::method`] that names one.
+///
+/// This is the only mapping from a method to its ecosystem. The scan's
+/// deduplication, the fleet merge, refine's rows and operations and the
+/// renderer all read it, so a row, its decision and its install step name
+/// the same item. `method` stays text in the snapshot, which may hold a
+/// value this build does not know: such an item loads, and is no language
+/// environment.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LanguageMethod {
+    PythonVenv,
+    PipDistInfo,
+    NpmLockfile,
+    NpmManifest,
+    NpmGlobal,
+    GemLockfile,
+    GemSystem,
+}
+
+impl LanguageMethod {
+    /// The method a snapshot spells `method`.
+    pub fn parse(method: &str) -> Option<Self> {
+        Some(match method {
+            METHOD_PYTHON_VENV => Self::PythonVenv,
+            METHOD_PIP_DIST_INFO => Self::PipDistInfo,
+            METHOD_NPM_LOCKFILE => Self::NpmLockfile,
+            METHOD_NPM_MANIFEST => Self::NpmManifest,
+            METHOD_NPM_GLOBAL => Self::NpmGlobal,
+            METHOD_GEM_LOCKFILE => Self::GemLockfile,
+            METHOD_GEM_SYSTEM => Self::GemSystem,
+            _ => return None,
+        })
+    }
+
+    /// The ecosystem whose packages the environment holds.
+    pub fn ecosystem(self) -> NonRpmEcosystem {
+        match self {
+            Self::PythonVenv | Self::PipDistInfo => NonRpmEcosystem::Pip,
+            Self::NpmLockfile | Self::NpmManifest | Self::NpmGlobal => NonRpmEcosystem::Npm,
+            Self::GemLockfile | Self::GemSystem => NonRpmEcosystem::Gem,
+        }
+    }
 }
 
 /// The ecosystem part of a pathful non-RPM item's identity, read from its
@@ -89,12 +150,7 @@ pub enum NonRpmEcosystem {
 impl NonRpmEcosystem {
     /// The ecosystem of an item detected by `method`.
     pub fn of_method(method: &str) -> Self {
-        match method {
-            "pip list" | "pip dist-info" | "venv" => Self::Pip,
-            "npm lockfile" => Self::Npm,
-            "gem lockfile" => Self::Gem,
-            _ => Self::Other,
-        }
+        LanguageMethod::parse(method).map_or(Self::Other, LanguageMethod::ecosystem)
     }
 
     /// The ecosystem as the identity key spells it.
@@ -396,6 +452,43 @@ pub struct UnmanagedFileSection {
 mod tests {
     use super::*;
     use crate::types::Disposition;
+    use crate::util::METHOD_ELF_BINARY;
+
+    /// Every method a scan writes for a language environment has its
+    /// ecosystem, in its identity as in its row. Any other text, a method
+    /// this build does not know among them, is no language environment.
+    #[test]
+    fn a_method_gives_its_ecosystem() {
+        for (method, ecosystem) in [
+            (METHOD_PYTHON_VENV, Some(NonRpmEcosystem::Pip)),
+            (METHOD_PIP_DIST_INFO, Some(NonRpmEcosystem::Pip)),
+            (METHOD_NPM_LOCKFILE, Some(NonRpmEcosystem::Npm)),
+            (METHOD_NPM_MANIFEST, Some(NonRpmEcosystem::Npm)),
+            (METHOD_NPM_GLOBAL, Some(NonRpmEcosystem::Npm)),
+            (METHOD_GEM_LOCKFILE, Some(NonRpmEcosystem::Gem)),
+            (METHOD_GEM_SYSTEM, Some(NonRpmEcosystem::Gem)),
+            (METHOD_ELF_BINARY, None),
+            ("git repo", None),
+            ("cargo lockfile", None),
+            ("", None),
+        ] {
+            let json = serde_json::json!({"path": "opt/app", "method": method});
+            let item: NonRpmItem = serde_json::from_value(json).expect("any method loads");
+            assert_eq!(
+                item.language_ecosystem(),
+                ecosystem.map(NonRpmEcosystem::as_str),
+                "{method}"
+            );
+            assert_eq!(
+                item.identity(),
+                NonRpmIdentity::Path {
+                    ecosystem: ecosystem.unwrap_or(NonRpmEcosystem::Other),
+                    path: "opt/app".into(),
+                },
+                "{method}"
+            );
+        }
+    }
 
     #[test]
     fn test_nonrpm_section_roundtrip() {

@@ -939,15 +939,15 @@ fn decided_items(
 ) -> Vec<inspectah_refine::types::ItemId> {
     use inspectah_core::types::Disposition;
     use inspectah_core::types::nonrpm::NonRpmItem;
-    use inspectah_pipeline::render::language_packages::language_ecosystem;
     use inspectah_refine::types::ItemId;
 
     // The identity a language environment's include is kept under.
     let language_env = |item: &NonRpmItem| {
-        language_ecosystem(item).map(|ecosystem| ItemId::LanguageEnv {
-            ecosystem: ecosystem.to_string(),
-            path: item.path.clone(),
-        })
+        item.language_ecosystem()
+            .map(|ecosystem| ItemId::LanguageEnv {
+                ecosystem: ecosystem.to_string(),
+                path: item.path.clone(),
+            })
     };
     let snap = session.snapshot();
     let fleet = snap.aggregate_meta.is_some();
@@ -1059,8 +1059,7 @@ fn decided_items(
             }
         }
         // A language environment is a row of Language Packages alone on a
-        // single host. A fleet lists every item under Non-RPM Software, and
-        // under Language Packages the environments its view classifies.
+        // single host. A fleet lists it under Non-RPM Software too.
         "non_rpm_software" => {
             for item in snap.non_rpm_software.iter().flat_map(|n| &n.items) {
                 match language_env(item) {
@@ -1071,15 +1070,9 @@ fn decided_items(
             }
         }
         "language_packages" => {
-            if fleet {
-                for (item, env) in crate::aggregate_handlers::classify_language_envs(snap) {
+            for item in snap.non_rpm_software.iter().flat_map(|n| &n.items) {
+                if let Some(env) = language_env(item) {
                     add(&item.disposition, env);
-                }
-            } else {
-                for item in snap.non_rpm_software.iter().flat_map(|n| &n.items) {
-                    if let Some(env) = language_env(item) {
-                        add(&item.disposition, env);
-                    }
                 }
             }
         }

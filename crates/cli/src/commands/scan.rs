@@ -845,16 +845,7 @@ pub fn run_scan(args: &ScanArgs, assume_yes: bool) -> Result<ScanOutcome> {
             .map(|nrs| {
                 nrs.items
                     .iter()
-                    .filter(|item| {
-                        use inspectah_core::util::*;
-                        item.method == METHOD_PYTHON_VENV
-                            || item.method == METHOD_PIP_DIST_INFO
-                            || item.method == METHOD_NPM_LOCKFILE
-                            || item.method == METHOD_NPM_MANIFEST
-                            || item.method == METHOD_NPM_GLOBAL
-                            || item.method == METHOD_GEM_LOCKFILE
-                            || item.method == METHOD_GEM_SYSTEM
-                    })
+                    .filter(|item| item.language_method().is_some())
                     .map(|item| {
                         if item.path.starts_with('/') {
                             item.path.clone()

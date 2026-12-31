@@ -8905,9 +8905,8 @@ async fn excluding_a_selected_language_variant_removes_the_install() {
     }
 }
 
-/// The same holds for a Python venv, whose merge identity is not its
-/// ecosystem (`python venv` merges as `other`): an include by the identity
-/// its row uses reaches the venv and installs one variant.
+/// The same holds for a Python venv: an include by the identity its row
+/// uses reaches the venv and installs one variant.
 #[tokio::test]
 async fn including_a_venv_by_its_row_identity_installs_one_variant() {
     use inspectah_core::util::METHOD_PYTHON_VENV;

@@ -12,12 +12,9 @@ use inspectah_core::redaction::{
 };
 use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::traits::renderer::RenderError;
-use inspectah_core::types::nonrpm::{LanguagePackage, NonRpmItem};
+use inspectah_core::types::nonrpm::{LanguageMethod, LanguagePackage, NonRpmItem};
 use inspectah_core::types::redaction::RedactionState;
-use inspectah_core::util::{
-    METHOD_GEM_LOCKFILE, METHOD_GEM_SYSTEM, METHOD_NPM_GLOBAL, METHOD_NPM_LOCKFILE,
-    METHOD_NPM_MANIFEST, METHOD_PIP_DIST_INFO, METHOD_PYTHON_VENV, env_hash,
-};
+use inspectah_core::util::env_hash;
 
 use crate::archive::is_single_normal_component;
 use crate::redaction::patterns::SCHEME_SEPARATOR_RE;
@@ -59,47 +56,12 @@ const RUNTIME_PYTHON: &str = "python3";
 const RUNTIME_NODEJS: &str = "nodejs";
 const RUNTIME_RUBYGEMS: &str = "rubygems";
 
-/// Returns true if the item is a pip environment (venv or system-level).
-pub fn is_pip_env(item: &NonRpmItem) -> bool {
-    item.method == METHOD_PYTHON_VENV || item.method == METHOD_PIP_DIST_INFO
-}
-
-/// Returns true if the item is an npm environment (lockfile or manifest-only).
-fn is_npm_env(item: &NonRpmItem) -> bool {
-    item.method == METHOD_NPM_LOCKFILE || item.method == METHOD_NPM_MANIFEST
-}
-
-/// Returns true if the item is an npm global environment.
-fn is_npm_global_env(item: &NonRpmItem) -> bool {
-    item.method == METHOD_NPM_GLOBAL
-}
-
-/// Returns true if the item is a gem environment (lockfile or system).
-fn is_gem_env(item: &NonRpmItem) -> bool {
-    item.method == METHOD_GEM_LOCKFILE || item.method == METHOD_GEM_SYSTEM
-}
-
-/// Returns true if the item is a language environment handled by this module.
-pub fn is_language_env(item: &NonRpmItem) -> bool {
-    language_ecosystem(item).is_some()
-}
-
-/// The ecosystem of a language environment this module renders, or `None`
-/// for any other non-RPM item (a bare binary, a git checkout).
-///
-/// Derived from `method`. This is the identity refine keys a language
-/// environment row by, so the view lists exactly what this module renders
-/// and an operator's include reaches the same item.
-pub fn language_ecosystem(item: &NonRpmItem) -> Option<&'static str> {
-    if is_pip_env(item) {
-        Some("pip")
-    } else if is_npm_env(item) || is_npm_global_env(item) {
-        Some("npm")
-    } else if is_gem_env(item) {
-        Some("gem")
-    } else {
-        None
-    }
+/// The items a scan found by one of `methods`.
+fn found_by<'a>(items: &'a [NonRpmItem], methods: &[LanguageMethod]) -> Vec<&'a NonRpmItem> {
+    items
+        .iter()
+        .filter(|i| i.language_method().is_some_and(|m| methods.contains(&m)))
+        .collect()
 }
 
 /// Render Containerfile lines for all language package environments.
@@ -116,11 +78,11 @@ pub fn language_package_lines(snap: &InspectionSnapshot) -> Vec<String> {
     // Collect RPM package names for runtime prerequisite checks.
     let rpm_names = collect_rpm_names(snap);
 
-    let pip_items: Vec<&NonRpmItem> = nrs.items.iter().filter(|i| is_pip_env(i)).collect();
-    let npm_items: Vec<&NonRpmItem> = nrs.items.iter().filter(|i| is_npm_env(i)).collect();
-    let npm_global_items: Vec<&NonRpmItem> =
-        nrs.items.iter().filter(|i| is_npm_global_env(i)).collect();
-    let gem_items: Vec<&NonRpmItem> = nrs.items.iter().filter(|i| is_gem_env(i)).collect();
+    use LanguageMethod::*;
+    let pip_items = found_by(&nrs.items, &[PythonVenv, PipDistInfo]);
+    let npm_items = found_by(&nrs.items, &[NpmLockfile, NpmManifest]);
+    let npm_global_items = found_by(&nrs.items, &[NpmGlobal]);
+    let gem_items = found_by(&nrs.items, &[GemLockfile, GemSystem]);
 
     if pip_items.is_empty()
         && npm_items.is_empty()
@@ -291,7 +253,7 @@ fn render_pip_item(item: &NonRpmItem) -> Vec<String> {
         item.confidence.as_str()
     };
 
-    let is_venv = item.method == METHOD_PYTHON_VENV;
+    let is_venv = item.language_method() == Some(LanguageMethod::PythonVenv);
     let has_requirements = item.manifest_files.contains_key("requirements.txt");
 
     // C-extension safety gate.
@@ -649,7 +611,7 @@ fn render_gem_item(item: &NonRpmItem) -> Vec<String> {
     // older collector stored a default gem's) would split into
     // more than one argument, so that entry is named in an advisory and
     // left out of the install list.
-    if item.method == METHOD_GEM_SYSTEM {
+    if item.language_method() == Some(LanguageMethod::GemSystem) {
         let (installable, refused): (Vec<_>, Vec<_>) = item
             .packages
             .iter()
@@ -771,24 +733,24 @@ pub fn write_language_package_manifests(
             continue;
         }
 
-        // Route to ecosystem subdirectory based on the method string —
-        // the canonical detection-method key used throughout the pipeline.
-        let ecosystem = if item.method == METHOD_PYTHON_VENV || item.method == METHOD_PIP_DIST_INFO
-        {
-            "pip"
-        } else if item.method == METHOD_NPM_LOCKFILE {
+        let Some(method) = item.language_method() else {
+            continue;
+        };
+        match method {
             // Stage only what an active `COPY` carries. Otherwise the npm
             // block is commented, so its manifests would ship in the
             // export and never reach the image.
-            if !npm_item_is_active(item) {
+            LanguageMethod::NpmLockfile if !npm_item_is_active(item) => continue,
+            // No block of theirs copies a manifest.
+            LanguageMethod::NpmManifest | LanguageMethod::NpmGlobal | LanguageMethod::GemSystem => {
                 continue;
             }
-            "npm"
-        } else if item.method == METHOD_GEM_LOCKFILE {
-            "gem"
-        } else {
-            continue;
-        };
+            LanguageMethod::PythonVenv
+            | LanguageMethod::PipDistInfo
+            | LanguageMethod::NpmLockfile
+            | LanguageMethod::GemLockfile => {}
+        }
+        let ecosystem = method.ecosystem().as_str();
 
         let hash = env_hash(&item.path);
         let dir = out.join("language-packages").join(ecosystem).join(&hash);
@@ -1250,34 +1212,11 @@ mod tests {
     use inspectah_core::types::Disposition;
     use inspectah_core::types::nonrpm::{LanguagePackage, NonRpmSoftwareSection};
     use inspectah_core::types::rpm::{PackageEntry, PackageState, RpmSection};
-    use inspectah_core::util::METHOD_ELF_BINARY;
+    use inspectah_core::util::{
+        METHOD_GEM_LOCKFILE, METHOD_GEM_SYSTEM, METHOD_NPM_LOCKFILE, METHOD_PIP_DIST_INFO,
+        METHOD_PYTHON_VENV,
+    };
     use std::collections::BTreeMap;
-
-    /// Every method this module renders has an ecosystem; a bare binary
-    /// has none.
-    #[test]
-    fn language_ecosystem_follows_the_method() {
-        let with = |method: &str| NonRpmItem {
-            method: method.into(),
-            ..Default::default()
-        };
-        for (method, ecosystem) in [
-            (METHOD_PYTHON_VENV, "pip"),
-            (METHOD_PIP_DIST_INFO, "pip"),
-            (METHOD_NPM_LOCKFILE, "npm"),
-            (METHOD_NPM_MANIFEST, "npm"),
-            (METHOD_NPM_GLOBAL, "npm"),
-            (METHOD_GEM_LOCKFILE, "gem"),
-            (METHOD_GEM_SYSTEM, "gem"),
-        ] {
-            let item = with(method);
-            assert_eq!(language_ecosystem(&item), Some(ecosystem), "{method}");
-            assert!(is_language_env(&item), "{method}");
-        }
-        let binary = with(METHOD_ELF_BINARY);
-        assert_eq!(language_ecosystem(&binary), None);
-        assert!(!is_language_env(&binary));
-    }
 
     /// `sanitize_for_comment` doubles quotes on top of the comment escaper,
     /// whose own cases are in `comment.rs`.
