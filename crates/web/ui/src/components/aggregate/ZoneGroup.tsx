@@ -1,9 +1,12 @@
 import { useState, useEffect } from "react";
 import { ExpandableSection, Badge } from "@patternfly/react-core";
+import { detailText } from "./PayloadDetail";
 
 export interface ZoneGroupProps {
   zone: "consensus" | "near_consensus" | "divergent";
   count: number;
+  /** How many of the rows carry a comparison note, said in the header. */
+  noteCount?: number;
   defaultExpanded: boolean;
   /** When true, forces the zone open regardless of internal state. */
   forceExpanded?: boolean;
@@ -23,6 +26,7 @@ export const ZONE_LABELS: Record<ZoneGroupProps["zone"], string> = {
 export function ZoneGroup({
   zone,
   count,
+  noteCount = 0,
   defaultExpanded,
   forceExpanded,
   children,
@@ -46,6 +50,12 @@ export function ZoneGroup({
           <span className="aggregate-zone-group__header">
             <span className="aggregate-zone-group__label">{label}</span>{" "}
             <Badge isRead>{count}</Badge>
+            {noteCount > 0 && (
+              <span className="aggregate-zone-group__notes">
+                {" "}
+                ({detailText({ kind: "rows_with_note", count: noteCount })})
+              </span>
+            )}
           </span>
         }
       >

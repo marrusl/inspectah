@@ -1,7 +1,8 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
 import { render, screen, act, fireEvent, within } from "@testing-library/react";
 import { AggregateSectionContent, sectionRows } from "../AggregateSection";
-import type { AggregateSection, AggregateViewResponse } from "../../../api/types";
+import { AggregateItemRow } from "../AggregateItemRow";
+import type { AggregateItem, AggregateSection, AggregateViewResponse } from "../../../api/types";
 import type { UseVariantAckResult } from "../../../hooks/useVariantAck";
 import {
   aggregate3View,
@@ -83,11 +84,11 @@ describe("AggregateSectionContent", () => {
   });
 
   it("draws the rows whose hosts differ first and open, and only the last group closed", () => {
-    // The recorded variant-kinds binaries, on every host with nothing to
-    // compare them by, and a row placed in each other group.
+    // The recorded variant-kinds environment in two versions, and two
+    // programs every host has, one of them moved to the middle group.
     const section = recordedSection(variantKindsView, "non_rpm_software");
-    const [binary, other] = section.zones!.near_consensus.items;
-    section.zones!.near_consensus = { count: 1, items: [binary] };
+    const [program, other] = section.zones!.consensus.items;
+    section.zones!.near_consensus = { count: 1, items: [program] };
     section.zones!.consensus = { count: 1, items: [other] };
     renderSection(section);
 
@@ -96,11 +97,45 @@ describe("AggregateSectionContent", () => {
       .filter((b) => b.closest(".pf-v6-c-expandable-section__toggle"));
     expect(toggles.map((t) => [t.textContent, t.getAttribute("aria-expanded")])).toEqual([
       ["Versions differ, or on few hosts 1", "true"],
-      ["On at least half the hosts 1", "true"],
-      ["Same on every host 1", "false"],
+      ["On at least half the hosts 1 (1 with a note)", "true"],
+      ["Same on every host 1 (1 with a note)", "false"],
     ]);
     expect(screen.getByText("/opt/app/venv")).toBeVisible();
     expect(screen.getByText("/opt/b/tool")).not.toBeVisible();
+  });
+
+  it("counts a group's rows with a note in its name, and says what each could not compare", () => {
+    renderSection(recordedSection(variantKindsView, "non_rpm_software"));
+    fireEvent.click(
+      screen.getByRole("button", { name: "Same on every host 2 (2 with a note)" }),
+    );
+    const program = screen.getByRole("row", { name: /\/opt\/a\/tool/ });
+    const note = within(program).getByText("Not fully compared between hosts.");
+    expect(note).toBeVisible();
+    expect(program).toHaveAccessibleDescription("Not fully compared between hosts.");
+  });
+
+  it("says redacted values may differ on a file whose value was replaced", () => {
+    renderSection(recordedSection(variantKindsView, "config"));
+    fireEvent.click(
+      screen.getByRole("button", { name: "Same on every host 1 (1 with a note)" }),
+    );
+    const file = screen.getByRole("row", { name: /\/etc\/app\/db\.conf/ });
+    expect(within(file).getByText("Redacted values may differ between hosts.")).toBeVisible();
+    expect(file).toHaveAccessibleDescription("Redacted values may differ between hosts.");
+    // Hosts known to differ need no note.
+    const differs = screen.getByRole("row", { name: /\/etc\/app\/tier\.conf/ });
+    expect(differs).not.toHaveAccessibleDescription();
+  });
+
+  it("describes a row with both notes by both", () => {
+    const section = recordedSection(variantKindsView, "config");
+    const [file] = section.zones!.consensus.items;
+    file.withheld = { text: "Not in the export." } as AggregateItem["withheld"];
+    render(<AggregateItemRow item={file} onToggle={vi.fn()} ack={defaultAck} />);
+    expect(screen.getByRole("row")).toHaveAccessibleDescription(
+      "Not in the export. Redacted values may differ between hosts.",
+    );
   });
 
   it("starts each section with its groups as they open by default", () => {
@@ -300,6 +335,7 @@ describe("AggregateSectionContent", () => {
         ack={defaultAck}
       />,
     );
+    fireEvent.click(screen.getByRole("button", { name: /^Same on every host/ }));
     const rowFor = (path: string) =>
       screen.getAllByTestId("aggregate-item-row").find((r) => within(r).queryByText(path))!;
     const a = rowFor("/opt/a/tool");

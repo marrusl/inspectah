@@ -20,7 +20,9 @@ use crate::types::account_name::AccountName;
 use crate::types::advisory::{
     CarryAdvisory, IdHosts, ModeHosts, OwnerHosts, ReportAdvisoryType, SourceHosts,
 };
-use crate::types::aggregate::{FleetCounts, VariantDetail, VariantsWithoutPicker, WithheldCause};
+use crate::types::aggregate::{
+    ComparisonNote, FleetCounts, VariantDetail, VariantsWithoutPicker, WithheldCause,
+};
 use crate::types::finding::InformationalRows;
 use crate::types::machine_state::CarriableMember;
 use crate::types::ownership::{AccountRef, AccountSource, Mode};
@@ -921,9 +923,27 @@ fn variant_detail_variant(d: &VariantDetail) -> (&'static str, &'static [&'stati
             FileNeverHeldHosts,
             VersionChangeShips,
             ImageDefaultWhileExcluded,
-            FcontextIncludeShips
+            FcontextIncludeShips,
+            RowsWithNote
         }
     )
+}
+
+fn comparison_note_variant(n: &ComparisonNote) -> (&'static str, &'static [&'static str]) {
+    variant_names!(
+        n,
+        ComparisonNote {
+            RedactedValuesMayDiffer,
+            NotFullyCompared
+        }
+    )
+}
+
+fn comparison_note_examples() -> Vec<ComparisonNote> {
+    vec![
+        ComparisonNote::RedactedValuesMayDiffer {},
+        ComparisonNote::NotFullyCompared {},
+    ]
 }
 
 /// Every `VariantDetail` variant, each count at 1 and above, and every
@@ -948,6 +968,7 @@ fn variant_detail_examples() -> Vec<VariantDetail> {
         out.push(VariantDetail::ValueSharedHosts { hosts });
         out.push(VariantDetail::CopyNotReadHosts { hosts });
         out.push(VariantDetail::FileNeverHeldHosts { hosts });
+        out.push(VariantDetail::RowsWithNote { count: hosts });
     }
     let states = every_unit_variant!(UnitState {
         Enabled,
@@ -1179,6 +1200,7 @@ fn every_message() -> Vec<Value> {
     out.extend(fleet_notice_examples().iter().map(json));
     out.extend(fleet_counts_examples().iter().map(json));
     out.extend(variant_detail_examples().iter().map(json));
+    out.extend(comparison_note_examples().iter().map(json));
     out.extend(informational_rows_examples().iter().map(json));
     out.extend(variants_without_picker_examples().iter().map(json));
     out.extend(cron_file_outcome_examples().iter().map(json));
@@ -1293,6 +1315,11 @@ fn every_wire_name() -> BTreeSet<String> {
         let (variant, all) = variant_detail_variant(&d);
         seen.insert(("VariantDetail", variant, all));
         names.push(wire_name(&d));
+    }
+    for n in comparison_note_examples() {
+        let (variant, all) = comparison_note_variant(&n);
+        seen.insert(("ComparisonNote", variant, all));
+        names.push(wire_name(&n));
     }
     for r in informational_rows_examples() {
         let (variant, all) = informational_rows_variant(&r);
@@ -1569,6 +1596,7 @@ fn catalog_render_examples_match_fixture_messages() {
             || serde_json::from_value::<FleetNotice>(message.clone()).is_ok()
             || serde_json::from_value::<FleetCounts>(message.clone()).is_ok()
             || serde_json::from_value::<VariantDetail>(message.clone()).is_ok()
+            || serde_json::from_value::<ComparisonNote>(message.clone()).is_ok()
             || serde_json::from_value::<InformationalRows>(message.clone()).is_ok()
             || serde_json::from_value::<VariantsWithoutPicker>(message.clone()).is_ok()
             || serde_json::from_value::<CronFileOutcome>(message.clone()).is_ok()

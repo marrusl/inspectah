@@ -9,7 +9,7 @@ import type {
 } from "../../api/types";
 import type { UseVariantAckResult } from "../../hooks/useVariantAck";
 import { isLocked } from "../../api/disposition";
-import { catalogLabel } from "../../catalog/catalog";
+import { catalogLabel, catalogSentence } from "../../catalog/catalog";
 import { DispositionControl } from "../DispositionControl";
 import { RowNote } from "../RowNote";
 import {
@@ -209,6 +209,11 @@ export function AggregateItemRow({
   const opens = opensDetail(item);
   const shadow = item.shadowed_by;
   const withheldId = useId();
+  const comparisonId = useId();
+  const describedBy = [
+    item.withheld && withheldId,
+    item.comparison_note && comparisonId,
+  ].filter(Boolean);
   const owningRepo =
     shadow === "repositories" && item.item_id.kind === "Config"
       ? (repoOwners?.get(item.item_id.key.path) ?? null)
@@ -318,7 +323,7 @@ export function AggregateItemRow({
       data-item-id={JSON.stringify(item.item_id)}
       data-locked={locked ? "true" : undefined}
       data-shadowed-by={shadow}
-      aria-describedby={item.withheld ? withheldId : undefined}
+      aria-describedby={describedBy.length > 0 ? describedBy.join(" ") : undefined}
       onClick={handleRowClick}
       onKeyDown={handleKeyDown}
       role="row"
@@ -420,6 +425,13 @@ export function AggregateItemRow({
           testId="aggregate-item-withheld"
           className="inspectah-unit-note--withheld"
           text={item.withheld.text}
+        />
+      )}
+      {item.comparison_note && (
+        <RowNote
+          id={comparisonId}
+          testId="aggregate-item-comparison-note"
+          text={catalogSentence(item.comparison_note)}
         />
       )}
     </div>

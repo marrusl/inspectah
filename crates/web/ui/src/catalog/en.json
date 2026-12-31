@@ -564,6 +564,18 @@
     "label": "Include a rule the hosts set differently?",
     "sentence": "Hosts set this file-context rule differently. Including it sets the most common value on every machine built from the image, whichever value its host held. Each value and the hosts that hold it:"
   },
+  "rows_with_note": {
+    "label": "Rows with a note",
+    "sentence": "{count} with a note"
+  },
+  "redacted_values_may_differ": {
+    "label": "Redacted values",
+    "sentence": "Redacted values may differ between hosts."
+  },
+  "not_fully_compared": {
+    "label": "Not fully compared",
+    "sentence": "Not fully compared between hosts."
+  },
   "unit_state_hosts": {
     "label": "Kept state",
     "sentence": {

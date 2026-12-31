@@ -1794,8 +1794,8 @@ fn grouping_host(i: usize) -> InspectionSnapshot {
 
 /// One rule places every fleet row: hosts that hold more than one version
 /// or state put it in the first group, and any other row goes by how many
-/// hosts have it. A row whose hosts could differ with nothing on it to say
-/// so is never placed in the last group, "Same on every host".
+/// hosts have it. A row the scans did not record enough of to compare is
+/// placed by its host count too, and says so in a note.
 #[tokio::test]
 async fn every_row_kind_is_grouped_by_one_rule() {
     const FIRST: Option<&str> = Some("Divergent");
@@ -1856,13 +1856,7 @@ async fn every_row_kind_is_grouped_by_one_rule() {
         ("containers", "Flatpak", flatpak("org.all"), LAST),
         ("containers", "Flatpak", flatpak("org.half"), MIDDLE),
         ("containers", "Flatpak", flatpak("org.one"), FIRST),
-        // Only a compose file's images are compared, never its text.
-        (
-            "containers",
-            "Compose",
-            path("/opt/same/compose.yml"),
-            MIDDLE,
-        ),
+        ("containers", "Compose", path("/opt/same/compose.yml"), LAST),
         (
             "containers",
             "Compose",
@@ -1870,10 +1864,10 @@ async fn every_row_kind_is_grouped_by_one_rule() {
             FIRST,
         ),
         // A connection and a cron file hold no text: their configuration
-        // rows do, and one with no configuration row was not compared.
+        // rows do, and one with no configuration row carries a note.
         ("network", "NMConnection", nm("same"), LAST),
         ("network", "NMConnection", nm("differs"), FIRST),
-        ("network", "NMConnection", nm("no-text"), MIDDLE),
+        ("network", "NMConnection", nm("no-text"), LAST),
         (
             "network",
             "FirewallZone",
@@ -1904,7 +1898,7 @@ async fn every_row_kind_is_grouped_by_one_rule() {
             "scheduled_tasks",
             "CronJob",
             path("/etc/cron.d/no-text"),
-            MIDDLE,
+            LAST,
         ),
         (
             "scheduled_tasks",
@@ -1937,7 +1931,7 @@ async fn every_row_kind_is_grouped_by_one_rule() {
             "non_rpm_software",
             "NonRpm",
             nonrpm("other", "/opt/bin/tool"),
-            MIDDLE,
+            LAST,
         ),
         ("language_packages", "LanguageEnv", env("same"), LAST),
         ("language_packages", "LanguageEnv", env("differs"), FIRST),
@@ -1965,7 +1959,7 @@ async fn every_row_kind_is_grouped_by_one_rule() {
             "unmanaged_files",
             "UnmanagedFile",
             path("/opt/withheld"),
-            MIDDLE,
+            LAST,
         ),
         // System Tuning is one open list, with no groups.
         ("system_tuning", "TunedSelection", Value::Null, None),
@@ -1994,6 +1988,27 @@ async fn every_row_kind_is_grouped_by_one_rule() {
         })
         .collect();
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+
+    // The rows on more than one host that the scans did not record enough
+    // of to compare say so, and no other row does.
+    let noted: std::collections::BTreeSet<String> = view["sections"]
+        .as_array()
+        .expect("sections")
+        .iter()
+        .flat_map(rows)
+        .filter(|r| r["comparison_note"] == json!({"kind": "not_fully_compared"}))
+        .map(|r| r["item_id"]["key"]["path"].as_str().expect("a path").into())
+        .collect();
+    assert_eq!(
+        noted.iter().map(String::as_str).collect::<Vec<_>>(),
+        [
+            "/etc/NetworkManager/system-connections/no-text.nmconnection",
+            "/etc/cron.d/no-text",
+            "/opt/bin/tool",
+            "/opt/same/compose.yml",
+            "/opt/withheld",
+        ]
+    );
 
     // Every kind the page sends is in the table.
     let tabled: std::collections::BTreeSet<&str> = cases.iter().map(|(_, k, ..)| *k).collect();
@@ -2029,6 +2044,226 @@ async fn every_row_kind_is_grouped_by_one_rule() {
         assert_eq!(config["variants"]["selected"], target);
         assert_eq!(config["triage"]["zone"].as_str(), FIRST, "{config}");
     }
+}
+
+/// Host `i` of a fleet whose rows each hold a secret, `secret`, and, in
+/// the `differs` rows, a setting that is another on the last host.
+fn secret_host(i: usize, secret: &str) -> InspectionSnapshot {
+    use inspectah_core::types::containers::{ContainerSection, FlatpakApp, QuadletUnit};
+    use inspectah_core::types::network::FirewallZone;
+    use inspectah_core::types::nonrpm::{LanguagePackage, NonRpmItem, NonRpmSoftwareSection};
+    use inspectah_core::types::scheduled::{CronJob, Crontab, ScheduledTaskSection};
+    use inspectah_core::types::storage::{FstabEntry, StorageSection};
+    use inspectah_core::types::units::SystemdDropIn;
+
+    let mut h = host(GROUPING_HOSTS[i]);
+    let setting = |name: &str| match name {
+        "differs" => format!("level={}\n", if i == 3 { "2" } else { "1" }),
+        _ => "level=1\n".to_owned(),
+    };
+    let text = |name: &str| format!("{}password={secret}\n", setting(name));
+    let file = |path: String, content: String| ConfigFileEntry {
+        path,
+        kind: ConfigFileKind::Unowned,
+        content,
+        disposition: Disposition::included(),
+        ..Default::default()
+    };
+    let nm = |name: &str| format!("/etc/NetworkManager/system-connections/{name}.nmconnection");
+    let mut files = vec![file("/etc/plain.conf".into(), setting("plain"))];
+    for name in ["same", "differs"] {
+        files.push(file(format!("/etc/{name}.conf"), text(name)));
+        files.push(file(format!("/etc/cron.d/{name}"), text(name)));
+        files.push(file(nm(name), format!("[wifi-security]\n{}", text(name))));
+    }
+    h.config = Some(ConfigSection {
+        files,
+        ..Default::default()
+    });
+    h.units = Some(UnitSection {
+        drop_ins: ["same", "differs"]
+            .map(|name| SystemdDropIn {
+                unit: format!("{name}.service"),
+                path: format!("/etc/systemd/system/{name}.service.d/10.conf"),
+                content: format!("[Service]\nEnvironment={}", text(name)),
+                ..Default::default()
+            })
+            .to_vec(),
+        ..Default::default()
+    });
+    h.containers = Some(ContainerSection {
+        quadlet_units: ["same", "differs"]
+            .map(|name| QuadletUnit {
+                path: format!("/etc/containers/systemd/{name}.container"),
+                name: format!("{name}.container"),
+                content: format!("[Container]\nImage=app\nEnvironment={}", text(name)),
+                ..Default::default()
+            })
+            .to_vec(),
+        flatpak_apps: vec![FlatpakApp {
+            app_id: "org.same".into(),
+            remote: "corp".into(),
+            branch: "stable".into(),
+            remote_url: format!("https://u:{secret}@flatpak.example/repo/"),
+            ..Default::default()
+        }],
+        ..Default::default()
+    });
+    h.network = Some(NetworkSection {
+        connections: ["same", "differs"]
+            .map(|name| NMConnection {
+                path: nm(name),
+                name: name.into(),
+                ..Default::default()
+            })
+            .to_vec(),
+        firewall_zones: vec![FirewallZone {
+            path: "/etc/firewalld/zones/same.xml".into(),
+            name: "same".into(),
+            content: format!("<zone>\n<description>password={secret}</description>\n</zone>\n"),
+            ..Default::default()
+        }],
+        ..Default::default()
+    });
+    let mount = |point: &str, options: String| FstabEntry {
+        device: "//nas/share".into(),
+        mount_point: point.into(),
+        fstype: "cifs".into(),
+        options,
+        ..Default::default()
+    };
+    h.storage = Some(StorageSection {
+        fstab_entries: vec![
+            mount("/same", format!("username=u,password={secret}")),
+            mount("/plain", "ro".into()),
+        ],
+        ..Default::default()
+    });
+    h.scheduled_tasks = Some(ScheduledTaskSection {
+        cron_jobs: vec![
+            CronJob {
+                path: "/etc/cron.d/same".into(),
+                ..Default::default()
+            },
+            CronJob {
+                path: "/etc/cron.d/differs".into(),
+                ..Default::default()
+            },
+            CronJob::personal("same", Crontab::Text(text("same"))),
+            CronJob::personal("differs", Crontab::Text(text("differs"))),
+        ],
+        ..Default::default()
+    });
+    h.non_rpm_software = Some(NonRpmSoftwareSection {
+        items: vec![NonRpmItem {
+            path: "/opt/same/venv".into(),
+            name: "same".into(),
+            method: "venv".into(),
+            packages: vec![LanguagePackage {
+                name: "flask".into(),
+                version: format!("git+https://u:{secret}@git.example/flask.git"),
+                pinned: true,
+            }],
+            ..Default::default()
+        }],
+        ..Default::default()
+    });
+    h
+}
+
+/// Where each `(section, kind, path or name)` of a view is, with the note
+/// it carries.
+fn zones_and_notes(view: &Value) -> std::collections::BTreeMap<String, (String, String)> {
+    let sections = view["sections"].as_array().expect("sections");
+    let all = sections.iter().flat_map(rows).map(|r| {
+        let key = &r["item_id"]["key"];
+        let name = ["path", "mount_point", "app_id"]
+            .into_iter()
+            .find_map(|f| key[f].as_str())
+            .unwrap_or_default();
+        let kind = r["item_id"]["kind"].as_str().expect("a kind");
+        let text = |v: &Value| v.as_str().unwrap_or("none").to_owned();
+        (
+            format!("{kind} {name}"),
+            (
+                text(&r["triage"]["zone"]),
+                text(&r["comparison_note"]["kind"]),
+            ),
+        )
+    });
+    all.collect()
+}
+
+/// A value that redaction replaced leaves a row where its host count puts
+/// it, with a note that the values may differ. A known difference elsewhere
+/// in the text puts the row in the first group, which needs no note. A
+/// `--no-redaction` scan has its values compared, so it gets no note.
+#[tokio::test]
+async fn a_replaced_value_is_noted_and_moves_no_row() {
+    use inspectah_pipeline::redaction::{RedactOptions, redact};
+
+    let secret = |i: usize| format!("Zq7mV2host{i}Kx9pw");
+    let redacted = |mut host: InspectionSnapshot| {
+        redact(&mut host, &RedactOptions::default());
+        assert!(!host.redactions.is_empty());
+        host
+    };
+    for hosts in [2, 4] {
+        // The odd host is the last of four.
+        let of = |i: usize| if hosts == 4 { i } else { i + 2 };
+        let fleet_of = (0..hosts).map(|i| redacted(secret_host(of(i), &secret(i))));
+        let view = aggregate_view(fleet(fleet_of.collect())).await;
+        assert!(
+            !view.to_string().contains("Kx9pw"),
+            "a secret is on the wire"
+        );
+        let zoned = |zone: &str| if hosts == 4 { zone } else { "none" }.to_owned();
+        for (row, (zone, note)) in zones_and_notes(&view) {
+            let expected = if row.contains("differs") {
+                (zoned("Divergent"), "none")
+            } else if row.contains("plain") {
+                (zoned("Consensus"), "none")
+            } else {
+                (zoned("Consensus"), "redacted_values_may_differ")
+            };
+            assert_eq!((zone, note.as_str()), expected, "{hosts} hosts, {row}");
+        }
+    }
+
+    // The values kept, one on every host: compared, and the same.
+    let kept = (0..4).map(|i| secret_host(i, &secret(0))).collect();
+    let view = aggregate_view(fleet(kept)).await;
+    for (row, (zone, note)) in zones_and_notes(&view) {
+        let differs = row.contains("differs");
+        assert_eq!(
+            zone,
+            if differs { "Divergent" } else { "Consensus" },
+            "{row}"
+        );
+        assert_eq!(note, "none", "{row}");
+    }
+    // The values kept, one on each host: compared, and different.
+    let kept = (0..4).map(|i| secret_host(i, &secret(i))).collect();
+    let rows = zones_and_notes(&aggregate_view(fleet(kept)).await);
+    let here = |row: &str| (rows[row].0.as_str(), rows[row].1.as_str());
+    for row in ["Config /etc/same.conf", "CronJob var/spool/cron/same"] {
+        assert_eq!(here(row), ("Divergent", "none"), "{row}");
+    }
+    assert_eq!(here("Config /etc/plain.conf"), ("Consensus", "none"));
+}
+
+/// A row one host has compares nothing, so it carries no note.
+#[tokio::test]
+async fn a_row_on_one_host_has_no_note() {
+    let mut hosts: Vec<_> = (0..4).map(grouping_host).collect();
+    for h in &mut hosts[1..] {
+        h.non_rpm_software = None;
+    }
+    let view = aggregate_view(fleet(hosts)).await;
+    let tool = json!({"by": "path", "ecosystem": "other", "path": "/opt/bin/tool"});
+    let tool = row(&view, "non_rpm_software", "NonRpm", tool);
+    assert_eq!(tool["triage"]["zone"], "Divergent", "{tool}");
+    assert!(tool["comparison_note"].is_null(), "{tool}");
 }
 
 /// A version the operator writes says nothing of the hosts, so an edit,

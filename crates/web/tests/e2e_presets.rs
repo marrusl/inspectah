@@ -1126,6 +1126,7 @@ fn target_unit(name: &str) -> TargetUnit {
 /// default target, the `/srv/www` file context, the SELinux label of
 /// `tcp/8080`, `hugepages` and `syspurpose.json` each hold another value
 /// there; `/etc/app/tier.conf` and the label of `tcp/8443` have three;
+/// `/etc/app/db.conf` is alike on every host once its password is redacted;
 /// every host sets the `/srv/home` equivalence alike, and every host but
 /// `var-a` holds one file-context line the parser could not place.
 pub fn variant_kinds_hosts() -> Vec<InspectionSnapshot> {
@@ -1135,6 +1136,9 @@ pub fn variant_kinds_hosts() -> Vec<InspectionSnapshot> {
     use inspectah_core::types::nonrpm::{
         FileType, LanguagePackage, NonRpmItem, NonRpmSoftwareSection, ProvenanceSignals,
         UnmanagedFile, UnmanagedFileSection,
+    };
+    use inspectah_core::types::redaction::{
+        Confidence, DetectionMethod, FindingKind, RedactionFinding, RedactionKind,
     };
     use inspectah_core::types::selinux::{
         FcontextFileType, FcontextRule, SelinuxContext, SelinuxPortLabel, SelinuxSection,
@@ -1367,9 +1371,31 @@ pub fn variant_kinds_hosts() -> Vec<InspectionSnapshot> {
                 ],
                 ..Default::default()
             });
+            // A file every host has alike but for a password, as redaction
+            // stores and records it.
+            snap.redactions.push(RedactionFinding {
+                path: "/etc/app/db.conf".into(),
+                source: "file".into(),
+                kind: RedactionKind::Inline,
+                pattern: "password".into(),
+                remediation: String::new(),
+                line: Some(2),
+                replacement: Some("REDACTED_PASSWORD_1".into()),
+                detection_method: DetectionMethod::Pattern,
+                confidence: Some(Confidence::High),
+                finding_kind: Some(FindingKind::Password),
+            });
             snap.config = Some(ConfigSection {
                 withheld: Vec::new(),
                 files: vec![
+                    ConfigFileEntry {
+                        path: "/etc/app/db.conf".into(),
+                        kind: ConfigFileKind::Unowned,
+                        category: ConfigCategory::Other,
+                        content: "user=app\npassword=REDACTED_PASSWORD_1\n".into(),
+                        disposition: Disposition::included(),
+                        ..Default::default()
+                    },
                     // Three versions: `var-a` and `var-b` share one.
                     ConfigFileEntry {
                         path: "/etc/app/tier.conf".into(),

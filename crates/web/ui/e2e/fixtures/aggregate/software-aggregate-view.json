@@ -39,8 +39,42 @@
       "id": "non_rpm_software",
       "zones": {
         "consensus": {
-          "count": 1,
+          "count": 2,
           "items": [
+            {
+              "advisories": [],
+              "comparison_note": {
+                "kind": "not_fully_compared"
+              },
+              "disposition": {
+                "edited": false,
+                "include": true,
+                "kind": "decided"
+              },
+              "item_id": {
+                "key": {
+                  "by": "path",
+                  "ecosystem": "npm",
+                  "path": "/opt/web"
+                },
+                "kind": "NonRpm"
+              },
+              "level": "plain",
+              "prevalence": {
+                "count": 3,
+                "edited_on": 0,
+                "included_on": 3,
+                "no_decision": 0,
+                "reasons": [],
+                "total": 3
+              },
+              "source_repo": "",
+              "triage": {
+                "bucket": "site",
+                "reason": "context_item",
+                "zone": "Consensus"
+              }
+            },
             {
               "advisories": [],
               "disposition": {
@@ -79,10 +113,23 @@
           "items": []
         },
         "near_consensus": {
-          "count": 1,
+          "count": 0,
+          "items": []
+        }
+      }
+    },
+    {
+      "display_name": "Language Packages",
+      "id": "language_packages",
+      "zones": {
+        "consensus": {
+          "count": 2,
           "items": [
             {
               "advisories": [],
+              "comparison_note": {
+                "kind": "not_fully_compared"
+              },
               "disposition": {
                 "edited": false,
                 "include": true,
@@ -90,11 +137,10 @@
               },
               "item_id": {
                 "key": {
-                  "by": "path",
                   "ecosystem": "npm",
                   "path": "/opt/web"
                 },
-                "kind": "NonRpm"
+                "kind": "LanguageEnv"
               },
               "level": "plain",
               "prevalence": {
@@ -105,24 +151,20 @@
                 "reasons": [],
                 "total": 3
               },
+              "section_metadata": {
+                "confidence": "medium",
+                "ecosystem": "npm",
+                "kind": "language_env",
+                "package_count": 0,
+                "packages": []
+              },
               "source_repo": "",
               "triage": {
                 "bucket": "site",
                 "reason": "context_item",
-                "zone": "NearConsensus"
+                "zone": "Consensus"
               }
-            }
-          ]
-        }
-      }
-    },
-    {
-      "display_name": "Language Packages",
-      "id": "language_packages",
-      "zones": {
-        "consensus": {
-          "count": 1,
-          "items": [
+            },
             {
               "advisories": [],
               "disposition": {
@@ -179,46 +221,8 @@
           "items": []
         },
         "near_consensus": {
-          "count": 1,
-          "items": [
-            {
-              "advisories": [],
-              "disposition": {
-                "edited": false,
-                "include": true,
-                "kind": "decided"
-              },
-              "item_id": {
-                "key": {
-                  "ecosystem": "npm",
-                  "path": "/opt/web"
-                },
-                "kind": "LanguageEnv"
-              },
-              "level": "plain",
-              "prevalence": {
-                "count": 3,
-                "edited_on": 0,
-                "included_on": 3,
-                "no_decision": 0,
-                "reasons": [],
-                "total": 3
-              },
-              "section_metadata": {
-                "confidence": "medium",
-                "ecosystem": "npm",
-                "kind": "language_env",
-                "package_count": 0,
-                "packages": []
-              },
-              "source_repo": "",
-              "triage": {
-                "bucket": "site",
-                "reason": "context_item",
-                "zone": "NearConsensus"
-              }
-            }
-          ]
+          "count": 0,
+          "items": []
         }
       }
     },

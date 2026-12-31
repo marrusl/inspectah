@@ -345,4 +345,5 @@ In aggregate scans, both `language_packages` and `unmanaged_files`
 appear as aggregate sections with the same
 [groups](review-and-refine.md#work-with-aggregate-data) as other sections:
 "Versions differ, or on few hosts", "On at least half the hosts" and "Same on
-every host".
+every host". A program or Git checkout that more than one host has says "Not
+fully compared between hosts", since the scan does not record its content.

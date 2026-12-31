@@ -596,14 +596,21 @@ an operator sees them.
   builder of rows with versions passes `recorded_prevalence` of every
   entry at the path, never the selected entry's own, or an edit would
   move the row. A row no scan recorded is in the first group, and a row
-  with no zone is never sent in `consensus`. A builder says what it knows through `HostCopies`: when
-  the merge does not compare what the hosts hold (a compose file's text, a
-  program's bytes, a withheld file, a connection or `/etc` cron file with
-  no configuration row to compare), pass `NotCompared`, which keeps the
-  row out of the last group, since the page calls that group "Same on
-  every host". The page's names are `ZONE_LABELS` in `ZoneGroup.tsx`; the
-  wire values stay. A new kind of row needs a case in
-  `every_row_kind_is_grouped_by_one_rule`.
+  with no zone is never sent in `consensus`. The page's names are
+  `ZONE_LABELS` in `ZoneGroup.tsx`; the wire values stay. A new kind of row
+  needs a case in `every_row_kind_is_grouped_by_one_rule`.
+- **What could not be compared is a note, never a move.** `comparison_note`
+  is core's `ComparisonNote`, a catalog message:
+  `redacted_values_may_differ` or `not_fully_compared`. A builder passes
+  what it knows as `HostCopies`, and `AggregateItem::new` drops the note
+  from a row one host has or whose hosts are known to differ. Pass
+  `NOT_FULLY_COMPARED` when the merge does not compare what the hosts hold
+  (a program's bytes, a withheld file, a connection or `/etc` cron file
+  with no configuration row). For stored text pass
+  `ReplacedValues::text_copies(path)`, which reads the snapshot's
+  findings: `flagged` and `kept` ones replaced nothing, and a
+  `--no-redaction` scan has none. A finding on `/etc/fstab` does not say
+  which mount, so that row also looks for a placeholder in its own fields.
 - `section_metadata` and `variant_payload` are tagged on `kind`
   (`language_env`, `unmanaged_file`, and `values` for the default target
   and the tuned profile, each value's display text with its hosts).

@@ -75,7 +75,8 @@ repo, and a compose file in two versions, sent in `containers`;
 `fleetPackages` converts its
 packages for the fleet `PackageList` tests, and
 `variant-kinds-aggregate-view.json`, four hosts where `var-d` differs in
-every kind of the convergence spec's § 9.2 table, which
+every kind of the convergence spec's § 9.2 table, with one file alike on
+every host once its password is redacted, which
 `VariantKinds.test.tsx` tests one case per kind from, and
 `unit-states-aggregate-view.json`, three hosts holding `chronyd.service`
 enabled, disabled and masked, whose row names each losing state with its

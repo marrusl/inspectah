@@ -315,6 +315,9 @@ export function AggregateSectionContent({
       );
     });
 
+  const noteCount = (items: AggregateItem[]) =>
+    items.filter((item) => item.comparison_note !== undefined).length;
+
   if (suppressHeaders) {
     return (
       <div className="aggregate-section" data-testid="aggregate-section">
@@ -334,6 +337,7 @@ export function AggregateSectionContent({
           key={`${section.id}:divergent`}
           zone="divergent"
           count={zones.divergent.count}
+          noteCount={noteCount(zones.divergent.items)}
           defaultExpanded={true}
           forceExpanded={forceExpandZone === "divergent"}
         >
@@ -345,6 +349,7 @@ export function AggregateSectionContent({
           key={`${section.id}:near_consensus`}
           zone="near_consensus"
           count={zones.near_consensus.count}
+          noteCount={noteCount(zones.near_consensus.items)}
           defaultExpanded={true}
           forceExpanded={forceExpandZone === "near_consensus"}
         >
@@ -356,6 +361,7 @@ export function AggregateSectionContent({
           key={`${section.id}:consensus`}
           zone="consensus"
           count={zones.consensus.count}
+          noteCount={noteCount(zones.consensus.items)}
           defaultExpanded={false}
           forceExpanded={forceExpandZone === "consensus"}
         >

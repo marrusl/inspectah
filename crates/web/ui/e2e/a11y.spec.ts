@@ -477,15 +477,29 @@ test.describe("Accessibility: the fleet flows", () => {
     await expect(groups).toHaveCount(0);
 
     // An environment in two versions, over two programs on every host that
-    // nothing on the page can tell apart.
+    // no scan compares. The closed group's name counts their notes.
     await section(page, /^Non-RPM Software /);
     await expect(groups.locator(".aggregate-zone-group__label")).toHaveText([
       "Versions differ, or on few hosts",
-      "On at least half the hosts",
+      "Same on every host",
     ]);
     await expect(rows.filter({ hasText: "/opt/app/venv" })).toBeVisible();
     await expect(rows.first()).toContainText("/opt/app/venv");
-    await expectStrict(page, [".aggregate-zone-group .pf-v6-c-expandable-section__toggle"]);
+    await groups.getByRole("button", { name: "Same on every host 2 (2 with a note)" }).click();
+    const program = rows.filter({ hasText: "/opt/a/tool" });
+    await expect(program).toHaveAccessibleDescription("Not fully compared between hosts.");
+    await expectStrict(page, [
+      ".aggregate-zone-group .pf-v6-c-expandable-section__toggle",
+      '[data-testid="aggregate-item-comparison-note"]',
+    ]);
+
+    // A file alike on every host but for a value that redaction replaced.
+    await section(page, /^Configuration Files /);
+    await groups.getByRole("button", { name: "Same on every host 1 (1 with a note)" }).click();
+    await expect(
+      rows.filter({ hasText: "/etc/app/db.conf" }).getByTestId("aggregate-item-comparison-note"),
+    ).toHaveText("Redacted values may differ between hosts.");
+    await expectStrict(page, ['[data-testid="aggregate-item-comparison-note"]']);
 
     // Only the last group starts closed, and the keyboard opens it.
     await openFleet(page, "aggregate-view.json");

@@ -30,9 +30,10 @@ A new variant of `DefaultReason`, `LockReason`, `ReportAdvisoryType`,
 report lists as carried or not), `FleetNotice`
 (`crates/core/src/aggregate/notices.rs`), `FleetCounts`
 (`crates/core/src/types/aggregate.rs`, the fleet row's host counts or
-percents the UI builds from the row's prevalence) or `VariantDetail`
+percents the UI builds from the row's prevalence), `VariantDetail`
 (the same file, what the fleet views say of a row's versions and
-values) or `InformationalRows` (`crates/core/src/types/finding.rs`, the
+values), `ComparisonNote` (the same file, why a fleet row's hosts may
+still differ) or `InformationalRows` (`crates/core/src/types/finding.rs`, the
 Export dialog's informational line, by the scope its stats cover),
 `VariantsWithoutPicker` (`crates/core/src/types/aggregate.rs`, the fleet
 banner's rows with versions and no picker, here or elsewhere), or a

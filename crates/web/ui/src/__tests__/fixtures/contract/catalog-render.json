@@ -1231,6 +1231,32 @@
     },
     {
       "message": {
+        "kind": "rows_with_note",
+        "count": 1
+      },
+      "sentence": "1 with a note"
+    },
+    {
+      "message": {
+        "kind": "rows_with_note",
+        "count": 3
+      },
+      "sentence": "3 with a note"
+    },
+    {
+      "message": {
+        "kind": "redacted_values_may_differ"
+      },
+      "sentence": "Redacted values may differ between hosts."
+    },
+    {
+      "message": {
+        "kind": "not_fully_compared"
+      },
+      "sentence": "Not fully compared between hosts."
+    },
+    {
+      "message": {
         "kind": "payload_not_in_inputs"
       },
       "sentence": "A version whose bytes no input tarball holds, so it cannot ship."

@@ -4,14 +4,15 @@ use axum::response::IntoResponse;
 use axum::response::Json;
 use inspectah_core::aggregate::advisories::{advisories_by_item, item_advisories};
 use inspectah_core::aggregate::merge::AggregateMergeable;
-use inspectah_core::aggregate::{ItemKey, RowKind, classify_zone, host_count_zone};
+use inspectah_core::aggregate::{ItemKey, RowKind, host_count_zone};
 use inspectah_core::defaults::reasons::DefaultReason;
+use inspectah_core::redaction::{URL_CREDENTIAL_MASK, holds_redaction_token};
 use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::types::Disposition;
 use inspectah_core::types::advisory::CarryAdvisory;
 use inspectah_core::types::aggregate::{
-    AggregatePrevalence, PrevalenceZone, ReasonHosts, ValueEntry, VariantDetail, VariantSelection,
-    WithheldCause,
+    AggregatePrevalence, ComparisonNote, PrevalenceZone, ReasonHosts, ValueEntry, VariantDetail,
+    VariantSelection, WithheldCause,
 };
 use inspectah_core::types::destination::Destination;
 use inspectah_core::types::finding::{Bucket, bucket};
@@ -19,9 +20,13 @@ use inspectah_core::types::kernelboot::{
     ArgumentSelection, ArgumentValue, argument_text, value_writable,
 };
 use inspectah_core::types::machine_state::OverrideLevel;
-use inspectah_core::types::nonrpm::{FileType, NonRpmIdentity, NonRpmItem, UnmanagedFile};
+use inspectah_core::types::nonrpm::{
+    FileType, NonRpmIdentity, NonRpmItem, PayloadRedaction, UnmanagedFile,
+};
+use inspectah_core::types::redaction::RedactionKind;
 use inspectah_core::types::scheduled::{CronJob, Crontab, CrontabProblem};
 use inspectah_core::types::selinux::{FcontextFileType, FcontextRule, FcontextValue};
+use inspectah_core::types::storage::FstabEntry;
 use inspectah_pipeline::classify::{
     TriageBucket, TriageReason, TriageTag, UNRESOLVED_REDACTION_HINT,
 };
@@ -31,7 +36,7 @@ use inspectah_refine::session::RefineSession;
 use inspectah_refine::types::{AggregateContext, ContentHash, ItemId};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 
 use crate::handlers::AppState;
@@ -219,6 +224,10 @@ pub struct AggregateItem {
     pub triage: AggregateTriageDto,
     /// The one home for the row's host counts (spec § 9.2).
     pub prevalence: AggregatePrevalenceDto,
+    /// Why the hosts may still differ, on a row more than one host has and
+    /// no difference is known of. Absent on every other row.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub comparison_note: Option<ComparisonNote>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub variants: Option<AggregateVariants>,
     pub source_repo: String,
@@ -272,9 +281,18 @@ impl AggregateItem {
         fp: Option<&AggregatePrevalence>,
         ctx: &AggregateContext,
     ) -> Self {
+        let known_to_differ = hosts_known_to_differ(copies, &advisories, fp);
         let triage = AggregateTriageDto {
-            zone: row_zone(&item_id, copies, &advisories, fp, ctx),
+            zone: row_zone(&item_id, known_to_differ, fp, ctx),
             ..triage
+        };
+        let comparison_note = match copies {
+            HostCopies::MayDiffer(note)
+                if !known_to_differ && fp.is_some_and(|fp| fp.count > 1) =>
+            {
+                Some(note)
+            }
+            _ => None,
         };
         Self {
             item_id,
@@ -283,6 +301,7 @@ impl AggregateItem {
             advisories,
             triage,
             prevalence: aggregate_prevalence_dto(fp, ctx),
+            comparison_note,
             variants: None,
             source_repo: String::new(),
             repo_conflict: None,
@@ -312,26 +331,46 @@ enum HostCopies {
     /// The hosts hold different things, and something other than the row's
     /// prevalence says so.
     Differ,
-    /// The snapshot does not hold what would tell the hosts' copies apart,
-    /// so a row with no recorded difference may still have one.
-    NotCompared,
+    /// The snapshot does not hold all that would tell the hosts' copies
+    /// apart, so a row with no recorded difference carries the note.
+    MayDiffer(ComparisonNote),
+}
+
+const NOT_FULLY_COMPARED: HostCopies = HostCopies::MayDiffer(ComparisonNote::NotFullyCompared {});
+const REDACTED: HostCopies = HostCopies::MayDiffer(ComparisonNote::RedactedValuesMayDiffer {});
+
+/// The path every mount's finding is recorded at.
+const FSTAB_PATH: &str = "/etc/fstab";
+
+/// Whether the row's hosts are known to hold more than one version or
+/// state of it, or to give its file different owners or modes.
+fn hosts_known_to_differ(
+    copies: HostCopies,
+    advisories: &[CarryAdvisory],
+    fp: Option<&AggregatePrevalence>,
+) -> bool {
+    copies == HostCopies::Differ
+        || fp.is_some_and(AggregatePrevalence::hosts_differ)
+        || advisories.iter().any(|a| {
+            matches!(
+                a,
+                CarryAdvisory::OwnershipDiffers { .. }
+                    | CarryAdvisory::NarrowerModeElsewhere { .. }
+            )
+        })
 }
 
 /// The one rule that places a fleet row in a group: the first group when
-/// its hosts hold more than one version or state, whichever is selected,
-/// otherwise the group of its host count. `None` where the page draws no
-/// groups: a fleet of two, and the System Tuning rows, which are one list.
-/// `fp` is what the scans recorded ([`recorded_prevalence`]); a row with
-/// none is known on no host, so it is in the first group, which starts
-/// open.
+/// its hosts are known to differ, whichever version is selected, otherwise
+/// the group of its host count. `None` where the page draws no groups: a
+/// fleet of two, and the System Tuning rows, which are one list. `fp` is
+/// what the scans recorded ([`recorded_prevalence`]); a row with none is
+/// known on no host, so it is in the first group, which starts open.
 ///
-/// A row that may differ unseen is never in the last group, which says the
-/// hosts are the same. A package goes by its host count alone, as its
-/// triage bucket does.
+/// A package goes by its host count alone, as its triage bucket does.
 fn row_zone(
     item_id: &ItemId,
-    copies: HostCopies,
-    advisories: &[CarryAdvisory],
+    known_to_differ: bool,
     fp: Option<&AggregatePrevalence>,
     ctx: &AggregateContext,
 ) -> Option<PrevalenceZone> {
@@ -339,29 +378,11 @@ fn row_zone(
         return None;
     }
     match item_id {
-        ItemId::TunedSelection | ItemId::KernelArgument { .. } => return None,
-        _ => {}
+        ItemId::TunedSelection | ItemId::KernelArgument { .. } => None,
+        ItemId::Package { .. } => Some(fp.map_or(PrevalenceZone::Divergent, host_count_zone)),
+        _ if known_to_differ => Some(PrevalenceZone::Divergent),
+        _ => Some(fp.map_or(PrevalenceZone::Divergent, host_count_zone)),
     }
-    let Some(fp) = fp else {
-        return Some(PrevalenceZone::Divergent);
-    };
-    if matches!(item_id, ItemId::Package { .. }) {
-        return Some(host_count_zone(fp));
-    }
-    let owners_differ = advisories.iter().any(|a| {
-        matches!(
-            a,
-            CarryAdvisory::OwnershipDiffers { .. } | CarryAdvisory::NarrowerModeElsewhere { .. }
-        )
-    });
-    if copies == HostCopies::Differ || owners_differ {
-        return Some(PrevalenceZone::Divergent);
-    }
-    let zone = classify_zone(fp);
-    Some(match copies {
-        HostCopies::NotCompared => zone.min(PrevalenceZone::NearConsensus),
-        _ => zone,
-    })
 }
 
 /// What the scans recorded of the item `entries` are the versions of. A
@@ -374,62 +395,119 @@ fn recorded_prevalence<'a>(
     entries.into_iter().find_map(Option::as_ref)
 }
 
-/// What the configuration rows say of a file another section lists without
-/// its text (a cron file, a NetworkManager connection) and finds on `on`
-/// hosts: whether the hosts that hold the configuration file differ, or
-/// that its text is not known on every one of `on`.
-fn config_copies(
-    snap: &InspectionSnapshot,
-    path: &str,
-    on: Option<&AggregatePrevalence>,
-) -> HostCopies {
-    let entry = snap
-        .config
-        .iter()
-        .flat_map(|c| &c.files)
-        .find(|f| f.path == path && f.aggregate.is_some());
-    match (entry.and_then(|e| e.aggregate.as_ref()), on) {
-        (Some(config), _) if config.hosts_differ() => HostCopies::Differ,
-        (Some(config), Some(on))
-            if config.count == on.count && entry.is_some_and(|e| e.content_captured()) =>
-        {
+/// The paths redaction replaced or removed a value at, as the snapshot's
+/// findings record them. A scan run with `--no-redaction` has none, and a
+/// value it kept or only flagged was compared.
+struct ReplacedValues(BTreeSet<Destination>);
+
+impl ReplacedValues {
+    fn new(snap: &InspectionSnapshot) -> Self {
+        let replaced = snap.redactions.iter().filter(|f| match f.kind {
+            RedactionKind::Inline | RedactionKind::Removed | RedactionKind::Excluded => true,
+            RedactionKind::Flagged | RedactionKind::Kept => false,
+        });
+        Self(replaced.filter_map(|f| Self::key(&f.path)).collect())
+    }
+
+    /// `path` as a destination. A compose file and a personal crontab are
+    /// recorded relative to the host's root.
+    fn key(path: &str) -> Option<Destination> {
+        Destination::new(&format!("/{}", path.trim_start_matches('/'))).ok()
+    }
+
+    fn at(&self, path: &str) -> bool {
+        Self::key(path).is_some_and(|p| self.0.contains(&p))
+    }
+
+    /// The copies of the file at `path`, whose stored text was compared.
+    fn text_copies(&self, path: &str) -> HostCopies {
+        if self.at(path) {
+            REDACTED
+        } else {
             HostCopies::Compared
         }
-        _ => HostCopies::NotCompared,
     }
-}
 
-/// A scheduled task row's: a personal crontab holds its text, or that the
-/// hosts' texts differ, or why it has none; a cron file under `/etc` is
-/// its configuration row's.
-fn cron_copies(snap: &InspectionSnapshot, cron: &CronJob) -> HostCopies {
-    match &cron.crontab {
-        Some(Crontab::Text(_)) => HostCopies::Compared,
-        Some(Crontab::NotCarried(CrontabProblem::HostsDiffer)) => HostCopies::Differ,
-        Some(Crontab::NotCarried(_)) => HostCopies::NotCompared,
-        None => config_copies(snap, &cron.path, cron.aggregate.as_ref()),
+    /// What the configuration rows say of a file another section lists
+    /// without its text (a cron file, a NetworkManager connection) and
+    /// finds on `on` hosts: whether the hosts that hold the configuration
+    /// file differ, or that its text is not known on every one of `on`.
+    fn config_copies(
+        &self,
+        snap: &InspectionSnapshot,
+        path: &str,
+        on: Option<&AggregatePrevalence>,
+    ) -> HostCopies {
+        let entry = snap
+            .config
+            .iter()
+            .flat_map(|c| &c.files)
+            .find(|f| f.path == path && f.aggregate.is_some());
+        match (entry.and_then(|e| e.aggregate.as_ref()), on) {
+            (Some(config), _) if config.hosts_differ() => HostCopies::Differ,
+            (Some(config), Some(on))
+                if config.count == on.count && entry.is_some_and(|e| e.content_captured()) =>
+            {
+                self.text_copies(path)
+            }
+            _ => NOT_FULLY_COMPARED,
+        }
     }
-}
 
-/// A non-RPM item's: a language environment is compared by its packages,
-/// and any other item by its name, method and version, which two builds of
-/// one program share.
-fn non_rpm_copies(item: &NonRpmItem) -> HostCopies {
-    if item.packages.is_empty() {
-        HostCopies::NotCompared
-    } else {
-        HostCopies::Compared
+    /// A mount's. Its findings name `/etc/fstab`, which every mount shares,
+    /// so the placeholder in its own fields says which mount held the value.
+    fn fstab_copies(&self, entry: &FstabEntry) -> HostCopies {
+        let replaced = [&entry.device, &entry.options]
+            .into_iter()
+            .any(|text| holds_redaction_token(text.bytes()) || text.contains(URL_CREDENTIAL_MASK));
+        if replaced {
+            self.text_copies(FSTAB_PATH)
+        } else {
+            HostCopies::Compared
+        }
+    }
+
+    /// A scheduled task row's: a personal crontab holds its text, or that
+    /// the hosts' texts differ, or why it has none; a cron file under
+    /// `/etc` is its configuration row's.
+    fn cron_copies(&self, snap: &InspectionSnapshot, cron: &CronJob) -> HostCopies {
+        match &cron.crontab {
+            Some(Crontab::Text(_)) => self.text_copies(&cron.path),
+            Some(Crontab::NotCarried(CrontabProblem::HostsDiffer)) => HostCopies::Differ,
+            Some(Crontab::NotCarried(_)) => NOT_FULLY_COMPARED,
+            None => self.config_copies(snap, &cron.path, cron.aggregate.as_ref()),
+        }
+    }
+
+    /// A non-RPM item's: a language environment is compared by its
+    /// packages, whose versions and manifests can hold a credential, and
+    /// any other item by its name, method and version, which two builds of
+    /// one program share.
+    fn non_rpm_copies(&self, item: &NonRpmItem) -> HostCopies {
+        if item.packages.is_empty() {
+            return NOT_FULLY_COMPARED;
+        }
+        let dir = item.path.trim_end_matches('/');
+        let mut manifests = item.manifest_files.keys();
+        if self.at(&item.path) || manifests.any(|name| self.at(&format!("{dir}/{name}"))) {
+            REDACTED
+        } else {
+            HostCopies::Compared
+        }
     }
 }
 
 /// An unmanaged file's: one with a digest, or a link with its target, is
 /// compared by it. Any other records only why nothing ships.
 fn unmanaged_copies(file: &UnmanagedFile) -> HostCopies {
+    if file.payload_redaction == PayloadRedaction::Redacted {
+        return REDACTED;
+    }
     let link = file.file_type == FileType::Symlink && file.payload_redaction.is_unchanged();
     if link || !file.content_hash.is_empty() {
         HostCopies::Compared
     } else {
-        HostCopies::NotCompared
+        NOT_FULLY_COMPARED
     }
 }
 
@@ -1341,13 +1419,15 @@ fn section_items(section: &AggregateSection) -> impl Iterator<Item = &AggregateI
 
 /// What every row's carry advisories are read from, computed once per
 /// view: the fleet winner's of every item, each unit row's, and the
-/// ownership tallies.
+/// ownership tallies; and the paths a value was replaced at, which a row's
+/// comparison note is read from.
 struct RowAdvisories<'a> {
     by_item: BTreeMap<ItemKey, Vec<CarryAdvisory>>,
     /// Each unit state row's advisories by unit name, as the decision
     /// projection reads them through `unit_row_advisories`.
     units: HashMap<String, Vec<CarryAdvisory>>,
     ownership: Option<&'a inspectah_core::types::ownership::FleetOwnership>,
+    replaced: ReplacedValues,
 }
 
 impl<'a> RowAdvisories<'a> {
@@ -1361,6 +1441,7 @@ impl<'a> RowAdvisories<'a> {
                 .map(|u| (u.unit.as_str().to_string(), u.advisories.clone()))
                 .collect(),
             ownership: snap.ownership.as_ref().map(|o| &o.fleet),
+            replaced: ReplacedValues::new(snap),
         }
     }
 
@@ -1575,9 +1656,9 @@ fn build_aggregate_sections_with(
                         ),
                         build_triage_dto(&cfg.triage),
                         if captured {
-                            HostCopies::Compared
+                            advisories.replaced.text_copies(&cfg.entry.path)
                         } else {
-                            HostCopies::NotCompared
+                            NOT_FULLY_COMPARED
                         },
                         fp,
                         ctx,
@@ -1671,7 +1752,7 @@ fn build_aggregate_sections_with(
                             Some(path),
                         ),
                         build_triage_dto(&d.triage),
-                        HostCopies::Compared,
+                        advisories.replaced.text_copies(path),
                         fp,
                         ctx,
                     )
@@ -1768,7 +1849,7 @@ fn build_aggregate_sections_with(
                         &q.entry.disposition,
                         advisories.row(Vec::new(), RowKind::Quadlet, &q.entry, Some(path)),
                         build_triage_dto(&q.triage),
-                        HostCopies::Compared,
+                        advisories.replaced.text_copies(path),
                         fp,
                         ctx,
                     )
@@ -1790,7 +1871,9 @@ fn build_aggregate_sections_with(
                     &f.entry.disposition,
                     advisories.row(Vec::new(), RowKind::Flatpak, &f.entry, None),
                     build_triage_dto(&f.triage),
-                    HostCopies::Compared,
+                    advisories
+                        .replaced
+                        .text_copies(&format!("flatpak-remote:{}", f.entry.remote)),
                     f.entry.aggregate.as_ref(),
                     ctx,
                 )
@@ -2063,7 +2146,7 @@ fn compose_items(
                     advisories.row(Vec::new(), RowKind::ComposeFile, *c, Some(path)),
                     default_context_triage(),
                     // Only the images of a compose file are compared.
-                    HostCopies::NotCompared,
+                    NOT_FULLY_COMPARED,
                     fp,
                     ctx,
                 )
@@ -2094,7 +2177,7 @@ fn build_reference_sections(
                 &conn.disposition,
                 advisories.row(Vec::new(), RowKind::NmConnection, conn, Some(&conn.path)),
                 default_context_triage(),
-                config_copies(snap, &conn.path, fp),
+                advisories.replaced.config_copies(snap, &conn.path, fp),
                 fp,
                 ctx,
             ));
@@ -2108,7 +2191,7 @@ fn build_reference_sections(
                 &zone.disposition,
                 advisories.row(Vec::new(), RowKind::FirewallZone, zone, Some(&zone.path)),
                 default_context_triage(),
-                HostCopies::Compared,
+                advisories.replaced.text_copies(&zone.path),
                 fp,
                 ctx,
             ));
@@ -2132,7 +2215,7 @@ fn build_reference_sections(
                     &entry.disposition,
                     advisories.row(Vec::new(), RowKind::Fstab, entry, None),
                     default_context_triage(),
-                    HostCopies::Compared,
+                    advisories.replaced.fstab_copies(entry),
                     fp,
                     ctx,
                 )
@@ -2168,7 +2251,7 @@ fn build_reference_sections(
                         &disposition,
                         advisories.row(Vec::new(), RowKind::CronJob, cron, Some(&cron.path)),
                         default_context_triage(),
-                        cron_copies(snap, cron),
+                        advisories.replaced.cron_copies(snap, cron),
                         fp,
                         ctx,
                     )
@@ -2245,7 +2328,7 @@ fn build_reference_sections(
                     &entry.disposition,
                     advisories.row(Vec::new(), RowKind::NonRpmItem, entry, None),
                     default_context_triage(),
-                    non_rpm_copies(entry),
+                    advisories.replaced.non_rpm_copies(entry),
                     fp,
                     ctx,
                 )
@@ -2315,7 +2398,7 @@ fn build_reference_sections(
                             &entry.disposition,
                             advisories.row(Vec::new(), RowKind::NonRpmItem, *entry, None),
                             default_context_triage(),
-                            non_rpm_copies(entry),
+                            advisories.replaced.non_rpm_copies(entry),
                             fp,
                             ctx,
                         )

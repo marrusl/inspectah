@@ -1952,7 +1952,16 @@ export type VariantDetailMessage =
   | { kind: "file_never_held_hosts"; hosts: number }
   | { kind: "version_change_ships" }
   | { kind: "image_default_while_excluded" }
-  | { kind: "fcontext_include_ships" };
+  | { kind: "fcontext_include_ships" }
+  | { kind: "rows_with_note"; count: number };
+
+/**
+ * Rust: `ComparisonNote` (core `types::aggregate`), the catalog message on
+ * a fleet row whose hosts may differ although no difference is known.
+ */
+export type ComparisonNote =
+  | { kind: "redacted_values_may_differ" }
+  | { kind: "not_fully_compared" };
 
 /**
  * The hosts of a row merged to one representative payload: those that
@@ -2173,6 +2182,11 @@ export interface AggregateItem {
   triage: AggregateTriageDto;
   /** The one home for the row's host counts. */
   prevalence: AggregateItemPrevalence;
+  /**
+   * Why the hosts may still differ: set only on a row more than one host
+   * has and no difference is known of.
+   */
+  comparison_note?: ComparisonNote;
   variants?: AggregateVariants;
   source_repo: string;
   repo_conflict?: RepoSourceEntry[];

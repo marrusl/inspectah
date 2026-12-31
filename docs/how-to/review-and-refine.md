@@ -877,12 +877,17 @@ hosts have it. Review these first. Rows with a version to choose are at the
 top.
 
 **On at least half the hosts**: At least half the hosts have the item, and no
-difference between them is known. A row that every host has is here when the
-scan does not hold enough to compare the copies, such as a compose file or a
-program that no package owns. Check these before you rely on them.
+difference between them is known.
 
-**Same on every host**: Every host has the item, with no difference found.
-This group starts closed.
+**Same on every host**: Every host has the item, and no difference between
+them is known. This group starts closed.
+
+A row can carry a note. "Redacted values may differ between hosts" means that
+redaction replaced a value, so the hosts' values were not compared. "Not fully
+compared between hosts" means that the scans hold too little to tell, as for a
+program that no package owns. Each group's header counts its rows with a note.
+Check those before you rely on them. For what is compared, see
+[Prevalence zones](../explanation/aggregate-consensus.md#prevalence-zones).
 
 A section whose rows are all in one group shows them as a plain list. Packages
 and System Tuning have no groups.

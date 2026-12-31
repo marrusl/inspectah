@@ -109,6 +109,21 @@ pub enum VariantDetail {
     /// confirmation's sentence before each value and its hosts (spec
     /// § 9.1, decision 43), its label the confirmation's title.
     FcontextIncludeShips {},
+    /// How many rows of a group carry a [`ComparisonNote`], in the group's
+    /// header, since the group can be closed.
+    RowsWithNote { count: u32 },
+}
+
+/// Why a fleet row's hosts may still differ although the scans recorded no
+/// difference: a catalog message, tagged `kind`, that the server sends on
+/// the row. It never moves the row to another group.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum ComparisonNote {
+    /// The text was compared after redaction replaced a value in it.
+    RedactedValuesMayDiffer {},
+    /// The scans did not record all that the hosts hold.
+    NotFullyCompared {},
 }
 
 /// Why an unmanaged entry's payload ships nothing (spec § 6.2's table of

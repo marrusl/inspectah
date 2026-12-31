@@ -79,9 +79,23 @@ hosts. With two, it shows one list. The groups are named for what they hold:
 | **NearConsensus** | On at least half the hosts |
 | **Consensus** | Same on every host |
 
-Refine puts an item that every host has under "On at least half the hosts"
-when the scans do not hold enough to say that the copies are the same. A
-compose file is one: only its images are compared.
+The hosts are compared by what their scans recorded: a file by its text after
+redaction, a language environment by its packages, and permissions as the
+merge settled them (see [Ownership and accounts](#ownership-and-accounts)).
+Some rows cannot be compared in full. They still go by their host count, and
+a note on the row says what is not known:
+
+| Note on the row | When |
+|-----------------|------|
+| Redacted values may differ between hosts. | Redaction replaced a value in the item. A `--no-redaction` scan has its values compared, so it gets no note. |
+| Not fully compared between hosts. | The scans hold too little to compare: a program that no package owns, a Git checkout, a file the scan left out, a personal crontab it could not read, or a connection or cron file with no configuration file row. |
+
+Only a row that more than one host has, with no known difference, carries a
+note. The header of each group says how many of its rows have one.
+
+Some differences leave no trace after the merge, so no note names them:
+environments with the same packages but different lock files, files whose
+permissions alone differ, and Flatpak remotes with different URLs.
 
 Zones group rows for review. They do not decide whether a row goes into the
 image: a NearConsensus row is excluded by default like any row that is not
