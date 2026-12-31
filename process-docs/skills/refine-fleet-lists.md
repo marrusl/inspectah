@@ -35,12 +35,29 @@ is there because Safari gives a clicked button no focus.
 
 `useRowControlTabStops` sets `tabindex="-1"` on the controls of every other
 row, and gives them back what they had when their row becomes current. It works
-on the DOM with a `MutationObserver`, not through props, so that a control
-added to a row or its detail needs nothing, PatternFly's included. Do not
+on the DOM with a `MutationObserver`, not through props, so that it covers a
+control added to a row or its detail, PatternFly's included. Do not
 replace it with `inert` or `hidden`: those take the controls from the mouse and
 from a screen reader's browsing. What it remembers is in a ref outside the
 effect: StrictMode runs the effect twice, and a second run that starts with no
 memory finds every control at -1 and never gives it back.
+
+Not supported: a control whose own component changes its `tabIndex` while its
+row is not the current one, such as one of a group with its own roving tab
+stop. A control gets back the value it had when it was parked, so a 0 its
+component has since made -1 comes back as 0, a Tab stop too many. No row holds
+such a control today. A new control needs nothing only if its `tabIndex` never
+changes; for one that does, this hook has to change first.
+
+## When the focused row goes
+
+`useAggregateFocusRecovery` runs after a refresh that left focus on the body:
+the same control, its item's row, the list's current row, any row that shows.
+With none, an empty section or closed groups only, it calls the section-change
+focus, which takes the section heading. An item that moved into a closed group
+is no exception: its group's button does not take the focus, so that there is
+one landing, the one a section change has. A control that waits to take its
+focus back (`useFocusReturn`) goes first.
 
 ## Keys
 
@@ -61,6 +78,9 @@ one must not toggle again as each request settles.
   before reading `tabIndex` after a change.
 - A recorded view with a lower `generation` than the one shown is dropped, so
   an undo needs a recording made after the undo, not the first view again.
+- The whole-page scans in `e2e/fleet-lists.spec.ts` name each control that
+  opens a detail, by section. A recorded view with a new one fails the count
+  until the list names it.
 
 ## Related
 

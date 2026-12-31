@@ -4,6 +4,7 @@ import {
   FLEET_LIST_ATTRIBUTE,
   focusFirstShown,
 } from "./useCurrentRow";
+import { isFocusReturnAwaited } from "./useFocusReturn";
 
 /** Where focus was last, inside an element with `data-item-id`. */
 interface LastFocus {
@@ -19,15 +20,23 @@ interface LastFocus {
  * was last inside an aggregate item (`data-item-id`): the control, such as
  * a switch that was disabled while its request ran, else its item. When the
  * item is gone, or in a closed group, the current row of its list takes
- * over, which is the one nearest to it, else the first item that shows.
+ * over, which is the one nearest to it, else the first item that shows, else
+ * what a section change focuses when it has no row to show: the heading.
  * Focus still on a control in the page is left there: an editor that closes
  * after its edit applied returns focus to its own button (kernel argument
  * rows spec § 7).
  *
  * @param generation - The view generation counter; focus recovery runs
  *   whenever this changes (indicating a refetch).
+ * @param focusSection - The section-change focus, called when no item can
+ *   take the focus and no control waits to take it back.
  */
-export function useAggregateFocusRecovery(generation: number | null): void {
+export function useAggregateFocusRecovery(
+  generation: number | null,
+  focusSection: () => void,
+): void {
+  const focusSectionRef = useRef(focusSection);
+  focusSectionRef.current = focusSection;
   const lastFocusRef = useRef<LastFocus | null>(null);
 
   const handleFocusIn = useCallback((e: FocusEvent) => {
@@ -66,7 +75,7 @@ export function useAggregateFocusRecovery(generation: number | null): void {
         return;
       }
       const all = (selector: string) => [...document.querySelectorAll<HTMLElement>(selector)];
-      focusFirstShown([
+      const recovered = focusFirstShown([
         last.element,
         ...all("[data-item-id]").filter((el) => el.getAttribute("data-item-id") === last.itemId),
         ...(last.list === null
@@ -75,6 +84,7 @@ export function useAggregateFocusRecovery(generation: number | null): void {
         ...all(CURRENT_FLEET_ROW_SELECTOR),
         ...all("[data-item-id]"),
       ]);
+      if (!recovered && !isFocusReturnAwaited()) focusSectionRef.current();
     });
   }, [generation]);
 }

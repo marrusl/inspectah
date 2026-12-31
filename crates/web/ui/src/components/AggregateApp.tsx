@@ -489,8 +489,9 @@ export function AggregateApp({
   // fails, the sidebar lists the sent sections in the server's order.
   const groups = useGroups();
 
-  // Restore focus to the last-focused aggregate item after view updates
-  useAggregateFocusRecovery(view?.generation ?? null);
+  // Restore focus to the last-focused aggregate item after view updates,
+  // or to the section heading when no row is left to take it
+  useAggregateFocusRecovery(view?.generation ?? null, focusFleetSectionContent);
 
   // Portal flow: when pendingNavTarget is set (by banner or search),
   // switch the active section. AggregateSectionContent handles the rest:

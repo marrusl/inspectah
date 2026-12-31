@@ -7,6 +7,7 @@ import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { AggregateSectionContent } from "../AggregateSection";
 import type { AggregateItem, AggregateSection, ItemId } from "../../../api/types";
+import { useAggregateFocusRecovery } from "../../../hooks/useAggregateFocusRecovery";
 import { makeAck } from "./ackStub";
 import {
   fleetRowsView,
@@ -24,10 +25,14 @@ const file = (path: string, from = "/etc/app/db.conf"): AggregateItem => ({
   item_id: { kind: "Config", key: { path } },
 });
 
-/** Configuration Files in two groups: a, b, c open and x, y closed. */
+/**
+ * Configuration Files in groups: a, b, c open and x, y closed, with a third
+ * group between them when `half` names rows.
+ */
 function grouped(
   open = ["/a", "/b", "/c"],
   closed = ["/x", "/y"],
+  half: string[] = [],
 ): AggregateSection {
   const section = structuredClone(variantKindsView.sections.find((s) => s.id === "config")!);
   const zone = (paths: string[], from?: string) => ({
@@ -36,7 +41,7 @@ function grouped(
   });
   section.zones = {
     divergent: zone(open, "/etc/app/tier.conf"),
-    near_consensus: { count: 0, items: [] },
+    near_consensus: zone(half),
     consensus: zone(closed),
   };
   return section;
@@ -59,12 +64,25 @@ interface HarnessProps {
   filterText?: string;
   onToggle?: (id: ItemId, include: boolean, acknowledged: boolean) => void;
   pendingKeys?: ReadonlySet<string>;
+  /** The view's generation: a new one is a refresh. */
+  generation?: number;
 }
 
-function Harness({ section, filterText = "", onToggle = () => {}, pendingKeys }: HarnessProps) {
+const focusHeading = () => screen.getByRole("heading").focus();
+
+/** The fleet page's section, with its heading and its focus recovery. */
+function Harness({
+  section,
+  filterText = "",
+  onToggle = () => {},
+  pendingKeys,
+  generation = 0,
+}: HarnessProps) {
   const [expanded, setExpanded] = useState<ItemId | null>(null);
+  useAggregateFocusRecovery(generation, focusHeading);
   return (
     <>
+      <h2 tabIndex={-1}>{section.display_name}</h2>
       <button>before</button>
       <AggregateSectionContent
         section={section}
@@ -225,21 +243,26 @@ for (const [kind, section, names] of [
 describe("the current row across changes", () => {
   const props = { onToggle: () => {} };
 
-  it("stays through a refresh, and goes to the nearest row when its item is gone", () => {
+  it("stays through a refresh, and goes to the nearest row when its item is gone", async () => {
     const { rerender } = render(<Harness {...props} section={grouped()} />);
     focusRow("/b");
-    rerender(<Harness {...props} section={grouped()} />);
-    expect(tabStops(list(DIFFERS))).toEqual(["/b, included"]);
-    rerender(<Harness {...props} section={grouped(["/a", "/c"])} />);
-    expect(tabStops(list(DIFFERS))).toEqual(["/c, included"]);
-    rerender(<Harness {...props} section={grouped(["/a"])} />);
-    expect(tabStops(list(DIFFERS))).toEqual(["/a, included"]);
+    const refresh = async (generation: number, open: string[] | undefined, lands: string) => {
+      rerender(<Harness {...props} section={grouped(open)} generation={generation} />);
+      expect(tabStops(list(DIFFERS))).toEqual([`${lands}, included`]);
+      await waitFor(() => expect(row(lands)).toHaveFocus());
+    };
+    await refresh(1, undefined, "/b");
+    await refresh(2, ["/a", "/c"], "/c");
+    await refresh(3, ["/a"], "/a");
   });
 
-  it("moves with its item to another group", async () => {
+  it("moves with its item to another group, and focus stays in the open one", async () => {
     const { rerender } = render(<Harness {...props} section={grouped()} />);
     focusRow("/b");
-    rerender(<Harness {...props} section={grouped(["/a", "/c"], ["/x", "/b", "/y"])} />);
+    rerender(
+      <Harness {...props} section={grouped(["/a", "/c"], ["/x", "/b", "/y"])} generation={1} />,
+    );
+    await waitFor(() => expect(row("/c")).toHaveFocus());
     await userEvent.click(screen.getByRole("button", { name: /^Same on every host/ }));
     expect(tabStops(list(SAME))).toEqual(["/b, included"]);
     expect(tabStops(list(DIFFERS))).toEqual(["/c, included"]);
@@ -248,10 +271,47 @@ describe("the current row across changes", () => {
   it("comes back when a filter that hid it is cleared", () => {
     const { rerender } = render(<Harness {...props} section={grouped()} />);
     focusRow("/c");
+    // The filter is typed in a field, which has the focus and keeps it.
+    const field = screen.getByRole("button", { name: "before" });
+    act(() => field.focus());
     rerender(<Harness {...props} section={grouped()} filterText="/a" />);
-    expect(tabStops(list("Versions differ, or on few hosts"))).toEqual(["/a, included"]);
+    expect(tabStops(list(DIFFERS))).toEqual(["/a, included"]);
+    expect(field).toHaveFocus();
     rerender(<Harness {...props} section={grouped()} />);
     expect(tabStops(list(DIFFERS))).toEqual(["/c, included"]);
+    expect(field).toHaveFocus();
+  });
+
+  describe("with no row left to take the focus", () => {
+    const headingTakesFocus = () =>
+      waitFor(() => expect(screen.getByRole("heading")).toHaveFocus());
+
+    it("gives it to the heading of an empty section", async () => {
+      const { rerender } = render(<Harness {...props} section={grouped(["/a"], [])} />);
+      focusRow("/a");
+      rerender(<Harness {...props} section={grouped([], [])} generation={1} />);
+      expect(screen.queryByTestId("aggregate-item-row")).toBeNull();
+      await headingTakesFocus();
+    });
+
+    it("gives it to the heading when only closed groups are left", async () => {
+      const { rerender } = render(<Harness {...props} section={grouped(["/a"], ["/x"], ["/n"])} />);
+      await userEvent.click(screen.getByRole("button", { name: /^On at least half/ }));
+      focusRow("/a");
+      rerender(<Harness {...props} section={grouped([], ["/x", "/a"], ["/n"])} generation={1} />);
+      expect(row("/a")).not.toBeVisible();
+      await headingTakesFocus();
+    });
+
+    it("gives it to the heading when a filter hides the rows that are left", async () => {
+      const { rerender } = render(<Harness {...props} section={grouped()} filterText="/a" />);
+      focusRow("/a");
+      rerender(
+        <Harness {...props} section={grouped(["/b", "/c"])} filterText="/a" generation={1} />,
+      );
+      expect(screen.queryByTestId("aggregate-item-row")).toBeNull();
+      await headingTakesFocus();
+    });
   });
 
   it("keeps one for each list", async () => {

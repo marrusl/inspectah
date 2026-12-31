@@ -1,12 +1,15 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, act } from "@testing-library/react";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useAggregateFocusRecovery } from "../useAggregateFocusRecovery";
+import { useFocusReturn } from "../useFocusReturn";
+
+const focusSection = vi.fn();
 
 // Test harness that exposes generation bumping
 function TestHarness({ initialGeneration }: { initialGeneration: number }) {
   const [gen, setGen] = useState(initialGeneration);
-  useAggregateFocusRecovery(gen);
+  useAggregateFocusRecovery(gen, focusSection);
 
   return (
     <div>
@@ -28,6 +31,7 @@ describe("useAggregateFocusRecovery", () => {
 
   beforeEach(() => {
     rafCallbacks = [];
+    focusSection.mockClear();
     vi.spyOn(window, "requestAnimationFrame").mockImplementation(
       (cb: FrameRequestCallback) => {
         rafCallbacks.push(cb);
@@ -71,7 +75,7 @@ describe("useAggregateFocusRecovery", () => {
     function RemovableHarness() {
       const [gen, setGen] = useState(1);
       const [showC, setShowC] = useState(true);
-      useAggregateFocusRecovery(gen);
+      useAggregateFocusRecovery(gen, focusSection);
 
       return (
         <div>
@@ -120,7 +124,7 @@ describe("useAggregateFocusRecovery", () => {
 
   /** A list with rows `ids`, a switch in each, and `current` its tab stop. */
   function ListHarness({ gen, ids, current }: { gen: number; ids: string[]; current: string }) {
-    useAggregateFocusRecovery(gen);
+    useAggregateFocusRecovery(gen, focusSection);
     return (
       <>
         <div data-item-id="other" tabIndex={0} />
@@ -155,12 +159,43 @@ describe("useAggregateFocusRecovery", () => {
     rerender(<ListHarness gen={2} ids={["a", "c"]} current="c" />);
     act(flushRaf);
     expect(getByTestId("c")).toHaveFocus();
+    expect(focusSection).not.toHaveBeenCalled();
+  });
+
+  it("leaves a lost focus alone while a control waits to take it back", () => {
+    function WaitingHarness({ gen, pending }: { gen: number; pending: boolean }) {
+      useAggregateFocusRecovery(gen, focusSection);
+      const button = useRef<HTMLButtonElement>(null);
+      const sent = useFocusReturn(pending, () => button.current?.focus());
+      return (
+        <>
+          {gen === 1 && <div data-item-id="a" data-testid="a" tabIndex={0} />}
+          <button ref={button} onClick={sent}>
+            Exclude all
+          </button>
+        </>
+      );
+    }
+    const { getByTestId, getByRole, rerender } = render(<WaitingHarness gen={1} pending={false} />);
+    const button = getByRole("button");
+    act(() => {
+      getByTestId("a").focus();
+      button.focus();
+      button.click();
+    });
+    rerender(<WaitingHarness gen={1} pending />);
+    act(() => button.blur());
+    rerender(<WaitingHarness gen={2} pending />);
+    act(flushRaf);
+    expect(focusSection).not.toHaveBeenCalled();
+    rerender(<WaitingHarness gen={2} pending={false} />);
+    expect(button).toHaveFocus();
   });
 
   it("leaves focus on a control still in the page, such as an editor's button", () => {
     function EditorHarness() {
       const [gen, setGen] = useState(1);
-      useAggregateFocusRecovery(gen);
+      useAggregateFocusRecovery(gen, focusSection);
       return (
         <div>
           <div data-item-id="item-a" tabIndex={0} data-testid="item-a">
@@ -189,7 +224,7 @@ describe("useAggregateFocusRecovery", () => {
 
   it("does nothing when generation is null", () => {
     function NullGenHarness() {
-      useAggregateFocusRecovery(null);
+      useAggregateFocusRecovery(null, focusSection);
       return (
         <div data-item-id="item-a" tabIndex={0} data-testid="item-a">
           Item A
