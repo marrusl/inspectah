@@ -18,8 +18,8 @@ use inspectah_core::types::redaction::{Confidence, RedactionHint};
 use inspectah_core::types::system::SourceSystem;
 use inspectah_core::types::warnings::Warning;
 use inspectah_core::util::{
-    METHOD_GEM_LOCKFILE, METHOD_GEM_SYSTEM, METHOD_NPM_GLOBAL, METHOD_NPM_LOCKFILE,
-    METHOD_NPM_MANIFEST, METHOD_PIP_DIST_INFO, METHOD_PYTHON_VENV, env_hash,
+    METHOD_ELF_BINARY, METHOD_GEM_LOCKFILE, METHOD_GEM_SYSTEM, METHOD_NPM_GLOBAL,
+    METHOD_NPM_LOCKFILE, METHOD_NPM_MANIFEST, METHOD_PIP_DIST_INFO, METHOD_PYTHON_VENV, env_hash,
 };
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
@@ -44,6 +44,14 @@ const PRUNE_DIRS: &[&str] = &[
     ".eggs",
     "vendor",
 ];
+
+/// The file that marks a directory as a Python virtual environment.
+const VENV_MARKER: &str = "pyvenv.cfg";
+
+/// Where Podman and Buildah keep image layers and containers: root's store,
+/// and below a user's home for a rootless one.
+const ROOT_CONTAINERS_STORAGE: &str = "/var/lib/containers/storage";
+const ROOTLESS_CONTAINERS_STORAGE: &str = ".local/share/containers/storage";
 
 /// .env file names to collect.
 const ENV_FILE_NAMES: &[&str] = &[
@@ -72,9 +80,9 @@ const SECRET_PATTERNS: &[&str] = &[
 const UNNAMED_ENV_LINE_REASON: &str =
     "a line in this .env file that sets no variable may contain a secret";
 
-/// Why the ELF walk did not run on a host with `readelf`: the RPM file
-/// list could not be read, and without it every RPM-installed program
-/// under the scan roots would be reported as hand-installed.
+/// Why the ELF walk did not run: the RPM file list could not be read, and
+/// without it every RPM-installed program under the scan roots would be
+/// reported as hand-installed.
 const ELF_SCAN_SKIPPED_NO_OWNERSHIP_WARNING: &str = "The RPM file list could not be read, so the ELF binary scan was skipped. \
      Hand-installed (non-RPM) compiled programs under the scan roots were not \
      detected, because RPM-installed ones could not be told apart from them.";
@@ -209,25 +217,6 @@ impl Inspector for NonRpmInspector {
             SourceSystem::RpmOstree { .. } | SourceSystem::Bootc { .. }
         );
 
-        // Probe for readelf availability.
-        let has_readelf = probe_command(exec, "readelf");
-        let has_file = if has_readelf {
-            probe_command(exec, "file")
-        } else {
-            false
-        };
-
-        if !has_readelf {
-            warnings.push(Warning {
-                inspector: "non_rpm_software".to_string(),
-                message: "readelf was not found, so the ELF binary scan was skipped. \
-                          Hand-installed (non-RPM) compiled programs under the scan roots \
-                          were not detected."
-                    .to_string(),
-                ..Default::default()
-            });
-        }
-
         // One RPM file list for every probe that asks whether RPM owns a
         // path: the ELF walk, and the pip and gem probes. The ELF walk
         // reads file content, so it needs the list first: an RPM-owned
@@ -236,7 +225,7 @@ impl Inspector for NonRpmInspector {
         // them is skipped, since a per-file `rpm -qf` fails the same way
         // for a path no package owns and for an rpmdb it cannot open.
         let rpm_owned = crate::rpm_ownership::try_build_rpm_owned_set(exec);
-        if has_readelf && rpm_owned.is_none() {
+        if rpm_owned.is_none() {
             warnings.push(Warning {
                 inspector: "non_rpm_software".to_string(),
                 message: ELF_SCAN_SKIPPED_NO_OWNERSHIP_WARNING.to_string(),
@@ -250,14 +239,8 @@ impl Inspector for NonRpmInspector {
             probe: ProbeId::ElfBinaries,
         });
         let pre = section.items.len();
-        if let (true, Some(rpm_owned)) = (has_readelf, &rpm_owned) {
-            scan_dirs(
-                exec,
-                &mut section,
-                rpm_owned,
-                has_file,
-                &self.effective_roots,
-            );
+        if let Some(rpm_owned) = &rpm_owned {
+            scan_dirs(exec, &mut section, rpm_owned, &self.effective_roots);
         }
         let found = section.items.len() - pre;
         progress.emit(ProgressEvent::ProbeFinished {
@@ -432,177 +415,30 @@ impl Inspector for NonRpmInspector {
 }
 
 // ---------------------------------------------------------------------------
-// Tool availability
-// ---------------------------------------------------------------------------
-
-/// Check if a command is available (exit code != 127).
-fn probe_command(exec: &dyn Executor, name: &str) -> bool {
-    let result = exec.run(name, &["--version"]);
-    result.exit_code != 127
-}
-
-// ---------------------------------------------------------------------------
 // ELF binary scanning
 // ---------------------------------------------------------------------------
 
-/// Result of classifying a binary via readelf.
-#[derive(Debug)]
-struct BinaryClassification {
-    lang: String,
-    is_static: bool,
-    shared_libs: Vec<String>,
-}
-
-/// Classify an ELF binary using readelf section headers and dynamic info.
-fn classify_binary(exec: &dyn Executor, path: &str) -> Option<BinaryClassification> {
-    let sections = exec.run("readelf", &["-S", path]);
-    if sections.exit_code != 0 {
-        return None;
-    }
-
-    let is_go =
-        sections.stdout.contains(".note.go.buildid") || sections.stdout.contains(".gopclntab");
-    let is_rust = sections.stdout.contains(".rustc");
-
-    let dynamic = exec.run("readelf", &["-d", path]);
-    let dynamic_output = if dynamic.exit_code == 0 {
-        &dynamic.stdout
-    } else {
-        ""
-    };
-
-    let is_static = dynamic_output.contains("no dynamic section")
-        || dynamic_output.is_empty()
-        || dynamic.exit_code != 0;
-
-    let mut shared_libs = Vec::new();
-    for line in dynamic_output.lines() {
-        if line.contains("(NEEDED)")
-            && let Some(start) = line.find('[')
-            && let Some(end) = line[start..].find(']')
-        {
-            shared_libs.push(line[start + 1..start + end].to_string());
-        }
-    }
-
-    let lang = if is_go {
-        "go".to_string()
-    } else if is_rust {
-        "rust".to_string()
-    } else {
-        "c/c++".to_string()
-    };
-
-    Some(BinaryClassification {
-        lang,
-        is_static,
-        shared_libs,
-    })
-}
-
-/// Extract version from binary using `strings` output.
-fn extract_version(exec: &dyn Executor, path: &str) -> String {
-    let result = exec.run("strings", &[path]);
-    if result.exit_code != 0 {
-        return String::new();
-    }
-    extract_version_from_text(&result.stdout)
-}
-
-/// Parse version patterns from text (strings output).
-fn extract_version_from_text(text: &str) -> String {
-    for line in text.lines() {
-        // Try version=1.2.3 or version: 1.2.3 pattern first.
-        if line.to_lowercase().contains("version")
-            && let Some(v) = extract_semver(line)
-        {
-            return v;
-        }
-        // Try go1.21.5 pattern.
-        if let Some(pos) = line.find("go")
-            && let Some(v) = extract_semver(&line[pos + 2..])
-        {
-            return v;
-        }
-    }
-    String::new()
-}
-
-/// Extract a semver-like version (X.Y.Z or X.Y) from text.
-fn extract_semver(text: &str) -> Option<String> {
-    let mut start = None;
-    let mut dots = 0;
-
-    for (i, ch) in text.char_indices() {
-        match ch {
-            '0'..='9' => {
-                if start.is_none() {
-                    start = Some(i);
-                }
-            }
-            '.' if start.is_some() && dots < 2 => {
-                dots += 1;
-            }
-            _ => {
-                if let Some(s) = start
-                    && dots >= 1
-                {
-                    let candidate = &text[s..i];
-                    let candidate = candidate.trim_end_matches('.');
-                    if candidate.contains('.') {
-                        return Some(candidate.to_string());
-                    }
-                }
-                start = None;
-                dots = 0;
-            }
-        }
-    }
-    // Check tail.
-    if let Some(s) = start
-        && dots >= 1
-    {
-        let candidate = &text[s..];
-        let candidate = candidate.trim_end_matches('.');
-        if candidate.contains('.') {
-            return Some(candidate.to_string());
-        }
-    }
-    None
-}
-
-/// Whether `path` resolves to a regular file whose magic number says
-/// `readelf` can read it: an ELF file, or an `ar` archive such as a
-/// static library of ELF objects. The walk asks this before it spawns
-/// `readelf` or `file`, which on a tree of scripts, licences and message
-/// catalogues would otherwise cost two processes per file. A link is
-/// followed, as `readelf` follows it. Anything else (a FIFO or device, a
-/// dangling link, an unreadable or short file, a machine-state file the
-/// gate refuses) is skipped without a warning, as `readelf` failing on
-/// it was. The stat first keeps what is a FIFO or device at walk time
-/// from being opened at all; `file_magic` checks the file it opens.
-fn readelf_can_read(exec: &dyn Executor, path: &str) -> bool {
+/// Whether `path` resolves to a regular file that starts with the ELF
+/// magic number. The walk reads nothing else of a file, and runs no
+/// command on it: security software can report a root process that opens
+/// its programs with analysis tools. A link is followed. Anything else (a
+/// FIFO or device, a dangling link, an unreadable or short file, a
+/// machine-state file the gate refuses) is skipped without a warning. The
+/// stat first keeps what is a FIFO or device at walk time from being
+/// opened at all; `file_magic` checks the file it opens.
+fn is_elf_file(exec: &dyn Executor, path: &str) -> bool {
     let path = Path::new(path);
     exec.file_metadata(path).is_ok_and(|m| m.is_regular())
-        && matches!(
-            exec.file_magic(path, FinalLink::Follow),
-            Ok(FileMagic::Elf | FileMagic::ArArchive)
-        )
+        && matches!(exec.file_magic(path, FinalLink::Follow), Ok(FileMagic::Elf))
 }
 
-/// Check if a file is an ELF binary using the `file` command.
-fn is_elf_binary(exec: &dyn Executor, path: &str) -> bool {
-    let result = exec.run("file", &["-b", path]);
-    result.exit_code == 0 && result.stdout.contains("ELF")
-}
-
-/// Scan configured roots for ELF binaries and classify them with
-/// `readelf`, skipping every file in `rpm_owned` (the paths RPM owns).
+/// Scan configured roots for ELF binaries, skipping every file in
+/// `rpm_owned` (the paths RPM owns) and every directory under `/opt` a
+/// package installed into ([`PackagedOptDirs`]).
 fn scan_dirs(
     exec: &dyn Executor,
     section: &mut NonRpmSoftwareSection,
     rpm_owned: &HashSet<String>,
-    has_file: bool,
     roots: &[String],
 ) {
     // Ownership sees every root as given, and only the walk is narrowed
@@ -611,6 +447,7 @@ fn scan_dirs(
     // its `/srv` spelling.
     let roots = resolve_roots(exec, roots);
     let owned = OwnedPaths::new(exec, rpm_owned, &roots);
+    let packaged = PackagedOptDirs::new(exec, rpm_owned, &roots);
     let roots = distinct_roots(roots);
     // One set for every root, holding each root's canonical path before
     // any walk starts, so a tree that two roots reach is walked only
@@ -627,7 +464,10 @@ fn scan_dirs(
         if exec.read_dir(Path::new(root)).is_err() {
             continue; // silent skip if dir doesn't exist
         }
-        walk_for_elf_binaries(exec, root, section, &owned, has_file, root, &mut visited);
+        if packaged.hold(exec, Path::new(root)) {
+            continue;
+        }
+        walk_for_elf_binaries(exec, root, section, &owned, &packaged, root, &mut visited);
     }
 }
 
@@ -682,6 +522,15 @@ fn distinct_roots<'a>(mut roots: Vec<ScanRoot<'a>>) -> Vec<ScanRoot<'a>> {
     roots
 }
 
+/// Whether `path` is below one of `roots`, as given or canonical.
+fn is_below_a_root(path: &Path, roots: &[ScanRoot<'_>]) -> bool {
+    roots
+        .iter()
+        .flat_map(|root| [Some(root.spelling), root.canonical.as_deref()])
+        .flatten()
+        .any(|prefix| path != Path::new(prefix) && path.starts_with(prefix))
+}
+
 /// A directory's identity as `stat` gives it, following links: its
 /// device and inode.
 type DirIdentity = (u64, u64);
@@ -716,17 +565,7 @@ impl<'a> OwnedPaths<'a> {
     /// (as given or canonical). The walk visits nothing else, so a path
     /// elsewhere needs no identity.
     fn new(exec: &dyn Executor, recorded: &'a HashSet<String>, roots: &[ScanRoot<'_>]) -> Self {
-        let prefixes: Vec<&Path> = roots
-            .iter()
-            .flat_map(|root| [Some(root.spelling), root.canonical.as_deref()])
-            .flatten()
-            .map(Path::new)
-            .collect();
-        Self::indexing(exec, recorded, |path| {
-            prefixes
-                .iter()
-                .any(|prefix| path != *prefix && path.starts_with(prefix))
-        })
+        Self::indexing(exec, recorded, |path| is_below_a_root(path, roots))
     }
 
     /// Identify the directory of every recorded entry whose name ends in
@@ -815,6 +654,92 @@ impl<'a> OwnedPaths<'a> {
     }
 }
 
+/// The directory add-on packages install below, each in a directory of its
+/// own or its vendor's (`/opt/<name>`).
+const OPT_DIR: &str = "/opt";
+
+/// Every `/opt/<name>` that a package owns a file below, which the ELF
+/// walk leaves alone as a whole. A vendor's own updater leaves programs
+/// there that no package owns (a security agent's new version beside the
+/// packaged one), so ownership of each file is not enough to tell them
+/// from hand-installed ones.
+///
+/// The rule looks at `/opt/<name>` only, never deeper: with one packaged
+/// product in `/opt/acme/a`, all of `/opt/acme` is left alone, a
+/// hand-installed `/opt/acme/b` included. Nothing recorded tells `b`
+/// from a directory the packaged product made for itself. A package that
+/// owns directories and no file below `/opt/<name>` does not count.
+///
+/// Held by identity (device and inode), as [`OwnedPaths`] holds
+/// directories, so the walk recognizes one by any spelling: `/opt` linked
+/// elsewhere, `/opt/<name>` linked into another scan root, a bind mount.
+struct PackagedOptDirs(HashSet<DirIdentity>);
+
+impl PackagedOptDirs {
+    /// Find them from the paths RPM `recorded` below `roots`. A path
+    /// counts when one of its directories is a directory in `/opt`, or was
+    /// recorded as `/opt/<name>` when that is a link. A link nothing was
+    /// recorded through does not count: `/opt/www` made by hand must not
+    /// hide `/var/www`. A recorded path the host no longer has counts as a
+    /// file: an updater may have removed it.
+    fn new(exec: &dyn Executor, recorded: &HashSet<String>, roots: &[ScanRoot<'_>]) -> Self {
+        let mut found = HashSet::new();
+        let Some(opt) = dir_identity(exec, Path::new(OPT_DIR)) else {
+            return Self(found);
+        };
+        let in_opt: HashSet<DirIdentity> = exec
+            .read_dir(Path::new(OPT_DIR))
+            .unwrap_or_default()
+            .iter()
+            .filter_map(|name| {
+                exec.symlink_metadata(&Path::new(OPT_DIR).join(name))
+                    .ok()
+                    .filter(|meta| meta.is_directory())
+                    .map(|meta| (meta.dev, meta.ino))
+            })
+            .collect();
+        let mut identities: HashMap<&Path, Option<DirIdentity>> = HashMap::new();
+        for path in recorded.iter().map(Path::new) {
+            if !is_below_a_root(path, roots) {
+                continue;
+            }
+            let mut identity = |dir| {
+                *identities
+                    .entry(dir)
+                    .or_insert_with(|| dir_identity(exec, dir))
+            };
+            let Some(named) = path.ancestors().skip(1).find_map(|dir| {
+                let named = identity(dir)?;
+                let recorded_in_opt = dir
+                    .parent()
+                    .is_some_and(|above| identity(above) == Some(opt));
+                (recorded_in_opt || in_opt.contains(&named)).then_some(named)
+            }) else {
+                continue;
+            };
+            if !found.contains(&named)
+                && !exec
+                    .symlink_metadata(path)
+                    .is_ok_and(|meta| meta.is_directory())
+            {
+                found.insert(named);
+            }
+        }
+        Self(found)
+    }
+
+    /// Whether `path` resolves to one of them or into one. Resolving first
+    /// covers a link from outside, such as `/usr/local/bin/agentctl` to a
+    /// program in a vendor's directory.
+    fn hold(&self, exec: &dyn Executor, path: &Path) -> bool {
+        !self.0.is_empty()
+            && exec.resolve_final_target(path).is_ok_and(|real| {
+                real.ancestors()
+                    .any(|dir| dir_identity(exec, dir).is_some_and(|id| self.0.contains(&id)))
+            })
+    }
+}
+
 /// Whether RPM owns the file the walk reached as `name` at `path`, in a
 /// directory whose identity is `dir`, by the path as walked or as it
 /// resolves. RPM records a file as packaged, and the walk can reach it
@@ -842,13 +767,18 @@ fn walk_for_elf_binaries(
     dir: &str,
     section: &mut NonRpmSoftwareSection,
     owned: &OwnedPaths<'_>,
-    has_file: bool,
+    packaged: &PackagedOptDirs,
     scan_root: &str,
     visited: &mut HashSet<String>,
 ) {
     let Some(entries) = read_dir_sorted(exec, dir) else {
         return;
     };
+    // The venv probe reports the environment with its packages, so its
+    // interpreters and extension modules are not listed again.
+    if entries.iter().any(|entry| entry == VENV_MARKER) {
+        return;
+    }
     // Identified once per directory, for the ownership check below.
     let dir_id = dir_identity(exec, Path::new(dir));
 
@@ -860,54 +790,30 @@ fn walk_for_elf_binaries(
             if PRUNE_DIRS.contains(&entry.as_str()) {
                 continue;
             }
-            if should_skip_directory(exec, &child, scan_root, visited) {
+            if should_skip_directory(exec, &child, scan_root, visited)
+                || packaged.hold(exec, Path::new(&child))
+            {
                 continue;
             }
-            walk_for_elf_binaries(exec, &child, section, owned, has_file, scan_root, visited);
+            walk_for_elf_binaries(exec, &child, section, owned, packaged, scan_root, visited);
             continue;
         }
 
-        // An RPM-owned file is neither reported nor read, so this comes
-        // before the magic check opens it.
-        if rpm_owns_walked_file(exec, owned, dir_id, &child, entry) {
+        // An RPM-owned file is neither reported nor read, and neither is a
+        // link into a packaged `/opt/<name>`, so both come before the magic
+        // check opens the file.
+        if rpm_owns_walked_file(exec, owned, dir_id, &child, entry)
+            || (exec.read_link(Path::new(&child)).is_ok() && packaged.hold(exec, Path::new(&child)))
+        {
             continue;
         }
 
-        // Every check below spawns a process, so only a file readelf can
-        // read gets one.
-        if !readelf_can_read(exec, &child) {
-            continue;
-        }
-
-        // Try to classify as ELF binary.
-        let rel_path = child.trim_start_matches('/').to_string();
-
-        if let Some(bc) = classify_binary(exec, &child) {
-            let version = extract_version(exec, &child);
+        if is_elf_file(exec, &child) {
             section.items.push(NonRpmItem {
-                path: rel_path,
+                path: child.trim_start_matches('/').to_string(),
                 name: entry.clone(),
-                method: format!("readelf ({})", bc.lang),
+                method: METHOD_ELF_BINARY.to_string(),
                 confidence: "high".to_string(),
-                lang: bc.lang,
-                r#static: bc.is_static,
-                shared_libs: bc.shared_libs,
-                version,
-                disposition: Disposition::included(),
-                ..Default::default()
-            });
-            continue;
-        }
-
-        // Fall back to `file` command for ELF detection.
-        if has_file && is_elf_binary(exec, &child) {
-            let version = extract_version(exec, &child);
-            section.items.push(NonRpmItem {
-                path: rel_path,
-                name: entry.clone(),
-                method: "file scan".to_string(),
-                confidence: "low".to_string(),
-                version,
                 disposition: Disposition::included(),
                 ..Default::default()
             });
@@ -1044,7 +950,7 @@ fn find_venvs_walk(
 
     for entry in &entries {
         let child = child_path(dir, entry);
-        if entry == "pyvenv.cfg" {
+        if entry == VENV_MARKER {
             // Found a venv -- parse its config.
             let system_sp = match exec.read_file(Path::new(&child)) {
                 Ok(content) => content.lines().any(|l| {
@@ -1657,7 +1563,6 @@ fn scan_npm_global_packages(exec: &dyn Executor, section: &mut NonRpmSoftwareSec
             name: format!("npm-globals-{}", env_hash(prefix)),
             method: METHOD_NPM_GLOBAL.to_string(),
             confidence: confidence.to_string(),
-            lang: "npm".to_string(),
             packages: filtered,
             disposition: Disposition::included(),
             ..Default::default()
@@ -2258,9 +2163,7 @@ fn filter_ostree_var_paths(section: &mut NonRpmSoftwareSection) {
 ///
 /// Language environments (pip, npm, gem) use distinct ecosystems so a
 /// directory containing both `package-lock.json` and `Gemfile.lock`
-/// produces two separate items. Binary detection methods all map to
-/// "binary" so the same file detected via `file scan` and `readelf`
-/// still collapses.
+/// produces two separate items. Every other method maps to "binary".
 fn dedup_ecosystem(method: &str) -> &str {
     if method == METHOD_PIP_DIST_INFO || method == METHOD_PYTHON_VENV {
         "pip"
@@ -2280,8 +2183,7 @@ fn dedup_ecosystem(method: &str) -> &str {
 ///
 /// Keying on ecosystem + path prevents cross-ecosystem collisions: a project
 /// directory containing both `package-lock.json` and `Gemfile.lock` produces
-/// two distinct environments that must not collapse into one. Binary detection
-/// methods all share the "binary" ecosystem so same-file duplicates still merge.
+/// two distinct environments that must not collapse into one.
 fn deduplicate_items(section: &mut NonRpmSoftwareSection) {
     let confidence_rank = |c: &str| -> i32 {
         match c {
@@ -2356,6 +2258,10 @@ fn read_dir_sorted(exec: &dyn Executor, dir: &str) -> Option<Vec<String>> {
 /// - The path is a symlink resolving outside `scan_root` (escape)
 /// - Its canonical path was already visited (a second route or a cycle)
 /// - Symlink resolution fails (fail closed -- dangling or broken chain)
+/// - It is containers storage: the software there belongs to images and
+///   containers, not to the host, and a rootless store can hold hundreds
+///   of thousands of files. A scan root inside the storage is still
+///   walked, since only directories below a root come here.
 ///
 /// A regular directory whose canonical path cannot be read is entered.
 fn should_skip_directory(
@@ -2371,6 +2277,12 @@ fn should_skip_directory(
         // Fail closed on a dangling or broken link chain.
         Err(_) => return is_symlink,
     };
+
+    if [path, resolved.as_str()].iter().any(|dir| {
+        *dir == ROOT_CONTAINERS_STORAGE || Path::new(dir).ends_with(ROOTLESS_CONTAINERS_STORAGE)
+    }) {
+        return true;
+    }
 
     // Reject link targets outside the scan root (component-aware check).
     if is_symlink && !Path::new(&resolved).starts_with(scan_root) {
@@ -3136,30 +3048,6 @@ mod tests {
         RpmState::default()
     }
 
-    fn readelf_go_fixture() -> &'static str {
-        include_str!("../../../../testdata/fixtures/nonrpm/readelf-sections-go.txt")
-    }
-
-    fn readelf_rust_fixture() -> &'static str {
-        include_str!("../../../../testdata/fixtures/nonrpm/readelf-sections-rust.txt")
-    }
-
-    fn readelf_c_fixture() -> &'static str {
-        include_str!("../../../../testdata/fixtures/nonrpm/readelf-sections-c.txt")
-    }
-
-    fn readelf_dynamic_linked_fixture() -> &'static str {
-        include_str!("../../../../testdata/fixtures/nonrpm/readelf-dynamic-linked.txt")
-    }
-
-    fn readelf_dynamic_static_fixture() -> &'static str {
-        include_str!("../../../../testdata/fixtures/nonrpm/readelf-dynamic-static.txt")
-    }
-
-    fn strings_version_fixture() -> &'static str {
-        include_str!("../../../../testdata/fixtures/nonrpm/strings-version.txt")
-    }
-
     fn pip_list_fixture() -> &'static str {
         include_str!("../../../../testdata/fixtures/nonrpm/pip-list-output.txt")
     }
@@ -3184,148 +3072,6 @@ mod tests {
         include_str!("../../../../testdata/fixtures/nonrpm/pyvenv.cfg")
     }
 
-    // ---- Test 1: test_classify_binary_go ----
-
-    #[test]
-    fn test_classify_binary_go() {
-        let exec = MockExecutor::new()
-            .with_command(
-                "readelf -S /opt/app/myapp",
-                ExecResult {
-                    stdout: readelf_go_fixture().to_string(),
-                    exit_code: 0,
-                    ..Default::default()
-                },
-            )
-            .with_command(
-                "readelf -d /opt/app/myapp",
-                ExecResult {
-                    stdout: readelf_dynamic_static_fixture().to_string(),
-                    exit_code: 0,
-                    ..Default::default()
-                },
-            );
-
-        let bc = classify_binary(&exec, "/opt/app/myapp").unwrap();
-        assert_eq!(bc.lang, "go");
-        assert!(bc.is_static, "Go binary should be static");
-        assert!(bc.shared_libs.is_empty());
-    }
-
-    // ---- Test 2: test_classify_binary_rust ----
-
-    #[test]
-    fn test_classify_binary_rust() {
-        let exec = MockExecutor::new()
-            .with_command(
-                "readelf -S /opt/app/myapp",
-                ExecResult {
-                    stdout: readelf_rust_fixture().to_string(),
-                    exit_code: 0,
-                    ..Default::default()
-                },
-            )
-            .with_command(
-                "readelf -d /opt/app/myapp",
-                ExecResult {
-                    stdout: readelf_dynamic_linked_fixture().to_string(),
-                    exit_code: 0,
-                    ..Default::default()
-                },
-            );
-
-        let bc = classify_binary(&exec, "/opt/app/myapp").unwrap();
-        assert_eq!(bc.lang, "rust");
-        assert!(
-            !bc.is_static,
-            "Rust binary with NEEDED entries should be dynamic"
-        );
-        assert!(
-            bc.shared_libs.contains(&"libc.so.6".to_string()),
-            "shared_libs should contain libc.so.6, got: {:?}",
-            bc.shared_libs
-        );
-    }
-
-    // ---- Test 3: test_classify_binary_c_dynamic ----
-
-    #[test]
-    fn test_classify_binary_c_dynamic() {
-        let exec = MockExecutor::new()
-            .with_command(
-                "readelf -S /opt/app/myapp",
-                ExecResult {
-                    stdout: readelf_c_fixture().to_string(),
-                    exit_code: 0,
-                    ..Default::default()
-                },
-            )
-            .with_command(
-                "readelf -d /opt/app/myapp",
-                ExecResult {
-                    stdout: readelf_dynamic_linked_fixture().to_string(),
-                    exit_code: 0,
-                    ..Default::default()
-                },
-            );
-
-        let bc = classify_binary(&exec, "/opt/app/myapp").unwrap();
-        assert_eq!(bc.lang, "c/c++");
-        assert!(
-            !bc.is_static,
-            "C binary with NEEDED entries should be dynamic"
-        );
-        assert!(!bc.shared_libs.is_empty());
-    }
-
-    // ---- Test 4: test_classify_binary_c_static ----
-
-    #[test]
-    fn test_classify_binary_c_static() {
-        let exec = MockExecutor::new()
-            .with_command(
-                "readelf -S /opt/app/myapp",
-                ExecResult {
-                    stdout: readelf_c_fixture().to_string(),
-                    exit_code: 0,
-                    ..Default::default()
-                },
-            )
-            .with_command(
-                "readelf -d /opt/app/myapp",
-                ExecResult {
-                    stdout: readelf_dynamic_static_fixture().to_string(),
-                    exit_code: 0,
-                    ..Default::default()
-                },
-            );
-
-        let bc = classify_binary(&exec, "/opt/app/myapp").unwrap();
-        assert_eq!(bc.lang, "c/c++");
-        assert!(
-            bc.is_static,
-            "C binary with no dynamic section should be static"
-        );
-        assert!(bc.shared_libs.is_empty());
-    }
-
-    // ---- Test 5: test_classify_binary_readelf_unavailable ----
-
-    #[test]
-    fn test_classify_binary_readelf_unavailable() {
-        let exec = MockExecutor::new().with_command(
-            "readelf -S /opt/app/myapp",
-            ExecResult {
-                exit_code: 127,
-                stderr: "command not found: readelf".to_string(),
-                ..Default::default()
-            },
-        );
-
-        let bc = classify_binary(&exec, "/opt/app/myapp");
-        assert!(bc.is_none(), "should return None when readelf fails");
-    }
-
     // ---- ELF magic gate ----
 
     fn ok(stdout: &str) -> ExecResult {
@@ -3339,142 +3085,261 @@ mod tests {
     /// The first bytes of a 64-bit little-endian ELF file.
     const ELF_HEAD: &[u8] = b"\x7fELF\x02\x01\x01\x00rest of the binary";
 
-    /// Only files whose first four bytes are the ELF magic number cost a
-    /// `readelf` or `file` spawn. Text files, files shorter than four
-    /// bytes, unreadable files and FIFOs are skipped quietly, and what the
-    /// ELF files classify as is unchanged: a readelf hit, and a damaged
-    /// ELF file that only `file` recognizes.
+    /// A program is any file with the ELF magic number, listed under its own
+    /// name with nothing guessed about it. Static libraries, scripts, other
+    /// files, short and unreadable files and FIFOs are skipped quietly. No
+    /// command runs, and each file gives up at most the magic number.
     #[test]
-    fn elf_walk_spawns_only_for_files_with_the_elf_magic() {
+    fn elf_walk_lists_programs_by_magic_number_and_runs_no_command() {
         let exec = MockExecutor::new()
             .with_dir(
                 "/opt/app",
                 vec![
-                    "myapp",
-                    "broken",
-                    "tool.py",
-                    "COPYING",
-                    "messages.mo",
-                    "ab",
-                    "empty",
-                    "secret",
-                    "fifo",
+                    "myapp", "lib.a", "tool.py", "COPYING", "ab", "empty", "secret", "fifo",
                 ],
             )
             .with_file_bytes("/opt/app/myapp", ELF_HEAD)
-            .with_file_bytes("/opt/app/broken", ELF_HEAD)
+            .with_file_bytes("/opt/app/lib.a", b"!<arch>\n/               0")
             .with_file("/opt/app/tool.py", "#!/usr/bin/python3\nprint(1)\n")
             .with_file("/opt/app/COPYING", "MIT License\n")
-            .with_file_bytes("/opt/app/messages.mo", b"\xde\x12\x04\x95\x00\x00")
             .with_file_bytes("/opt/app/ab", b"\x7fE")
             .with_file_bytes("/opt/app/empty", b"")
             .with_file_error("/opt/app/secret", std::io::ErrorKind::PermissionDenied)
-            .with_special_file("/opt/app/fifo")
-            .with_command("readelf -S /opt/app/myapp", ok(readelf_go_fixture()))
-            .with_command(
-                "readelf -d /opt/app/myapp",
-                ok(readelf_dynamic_static_fixture()),
-            )
-            .with_command("strings /opt/app/myapp", ok("version=1.2.3\n"))
-            .with_command(
-                "file -b /opt/app/broken",
-                ok("ELF 64-bit LSB executable, x86-64\n"),
-            )
-            .with_command("strings /opt/app/broken", ok(""));
-        let mut section = NonRpmSoftwareSection {
-            items: Vec::new(),
-            env_files: Vec::new(),
-        };
+            .with_special_file("/opt/app/fifo");
+        let mut section = NonRpmSoftwareSection::default();
 
         scan_dirs(
             &exec,
             &mut section,
             &HashSet::new(),
-            true,
             &["/opt/app".to_string()],
         );
 
-        let spawned: Vec<String> = exec
-            .command_log()
-            .into_iter()
-            .filter(|c| c.starts_with("readelf") || c.starts_with("file"))
-            .collect();
         assert_eq!(
-            spawned,
-            vec![
-                "readelf -S /opt/app/broken",
-                "file -b /opt/app/broken",
-                "readelf -S /opt/app/myapp",
-                "readelf -d /opt/app/myapp",
-            ],
+            section.items,
+            vec![NonRpmItem {
+                path: "opt/app/myapp".into(),
+                name: "myapp".into(),
+                method: "ELF binary".into(),
+                confidence: "high".into(),
+                disposition: Disposition::included(),
+                ..Default::default()
+            }]
         );
-        let found: Vec<(&str, &str, &str, &str)> = section
-            .items
-            .iter()
-            .map(|i| {
-                (
-                    i.path.as_str(),
-                    i.method.as_str(),
-                    i.confidence.as_str(),
-                    i.version.as_str(),
-                )
-            })
-            .collect();
-        assert_eq!(
-            found,
-            vec![
-                ("opt/app/broken", "file scan", "low", ""),
-                ("opt/app/myapp", "readelf (go)", "high", "1.2.3"),
-            ],
-        );
-        assert!(section.items[1].r#static);
+        assert!(exec.command_log().is_empty(), "{:?}", exec.command_log());
+        for path in ["myapp", "lib.a", "tool.py", "COPYING"] {
+            let read: usize = exec
+                .read_log()
+                .iter()
+                .filter(|r| r.path == format!("/opt/app/{path}"))
+                .map(|r| r.bytes)
+                .sum();
+            assert_eq!(read, 8, "{path}: {:?}", exec.read_log());
+        }
     }
 
-    /// A static library is an `ar` archive of ELF objects, which `readelf`
-    /// reads: the gate lets its magic number through, so the library keeps
-    /// its row, and a text file beside it still spawns nothing.
-    #[test]
-    fn elf_walk_classifies_a_static_library() {
-        let exec = MockExecutor::new()
-            .with_dir("/opt/vendor", vec!["lib"])
-            .with_dir("/opt/vendor/lib", vec!["libvendor.a", "README"])
-            .with_file_bytes("/opt/vendor/lib/libvendor.a", b"!<arch>\n/               0")
-            .with_file("/opt/vendor/lib/README", "Vendor SDK\n")
-            .with_command(
-                "readelf -S /opt/vendor/lib/libvendor.a",
-                ok(readelf_c_fixture()),
-            );
-        let mut section = NonRpmSoftwareSection {
-            items: Vec::new(),
-            env_files: Vec::new(),
-        };
-
+    /// The paths the ELF walk of the default roots lists on `exec`, with
+    /// `recorded` as the RPM file list.
+    fn elf_paths(exec: &MockExecutor, recorded: &[&str]) -> Vec<String> {
+        let mut section = NonRpmSoftwareSection::default();
         scan_dirs(
-            &exec,
+            exec,
             &mut section,
-            &HashSet::new(),
-            true,
-            &["/opt/vendor".to_string()],
+            &recorded.iter().map(|p| p.to_string()).collect(),
+            &default_scan_roots(),
         );
-
-        let found: Vec<(&str, &str)> = section
-            .items
-            .iter()
-            .map(|i| (i.path.as_str(), i.method.as_str()))
-            .collect();
-        assert_eq!(
-            found,
-            vec![("opt/vendor/lib/libvendor.a", "readelf (c/c++)")]
-        );
-        assert!(
-            !exec.command_log().iter().any(|c| c.contains("README")),
-            "{:?}",
-            exec.command_log()
-        );
+        section.items.into_iter().map(|i| i.path).collect()
     }
 
-    /// A link to an ELF file is classified as before, under the link's
-    /// path; a dangling link spawns nothing.
+    /// A packaged agent whose updater left `sensor2`, which no package
+    /// owns, in a subdirectory of its own, and an unpackaged program in a
+    /// directory beside it.
+    fn vendor_mock(vendor: &str) -> MockExecutor {
+        MockExecutor::new()
+            .with_dir(vendor, vec!["new", "sensor1"])
+            .with_dir(&format!("{vendor}/new"), vec!["sensor2"])
+            .with_file_bytes(&format!("{vendor}/sensor1"), ELF_HEAD)
+            .with_file_bytes(&format!("{vendor}/new/sensor2"), ELF_HEAD)
+            .with_dir("/opt/mine", vec!["tool"])
+            .with_file_bytes("/opt/mine/tool", ELF_HEAD)
+    }
+
+    /// A package owns a file below `/opt/edr`, so nothing in it is opened or
+    /// listed, whether or not a package owns it. That holds however the
+    /// host or RPM spells the directory: `/opt/edr` linked into another
+    /// scan root, `/opt` linked elsewhere (`/var/opt` on an image-based
+    /// host), and a bind mount, recorded under either name.
+    #[test]
+    fn elf_walk_leaves_a_packaged_opt_directory_alone_under_every_spelling() {
+        const BIND_MOUNT_ID: u64 = 2;
+        let opt = |exec: MockExecutor| exec.with_dir("/opt", vec!["edr", "mine"]);
+        let var_opt = || {
+            vendor_mock("/opt/edr")
+                .with_link("/opt", "/var/opt")
+                .with_dir("/var/opt", vec!["edr", "mine"])
+                .with_dir("/var/opt/edr", vec!["new", "sensor1"])
+                .with_dir("/var/opt/edr/new", vec!["sensor2"])
+                .with_dir("/var/opt/mine", vec!["tool"])
+                .with_file_bytes("/var/opt/edr/sensor1", ELF_HEAD)
+                .with_file_bytes("/var/opt/edr/new/sensor2", ELF_HEAD)
+                .with_file_bytes("/var/opt/mine/tool", ELF_HEAD)
+        };
+        let bind_mount = || {
+            vendor_mock("/srv/edr")
+                .with_dir("/srv", vec!["edr"])
+                .with_dir("/opt/edr", vec!["new", "sensor1"])
+                .with_dir("/opt/edr/new", vec!["sensor2"])
+                .with_file_bytes("/opt/edr/sensor1", ELF_HEAD)
+                .with_file_bytes("/opt/edr/new/sensor2", ELF_HEAD)
+                .with_bind_mount("/opt/edr", "/srv/edr", BIND_MOUNT_ID)
+        };
+        let cases = [
+            ("plain", vendor_mock("/opt/edr"), "/opt/edr/sensor1"),
+            (
+                "a packaged file the updater removed",
+                vendor_mock("/opt/edr"),
+                "/opt/edr/sensor0",
+            ),
+            (
+                "linked into /srv",
+                vendor_mock("/srv/edr")
+                    .with_dir("/srv", vec!["edr"])
+                    .with_link("/opt/edr", "/srv/edr")
+                    .with_dir("/opt/edr", vec!["new", "sensor1"]),
+                "/opt/edr/sensor1",
+            ),
+            (
+                "/opt linked, recorded by /opt",
+                var_opt(),
+                "/opt/edr/sensor1",
+            ),
+            (
+                "/opt linked, recorded by its target",
+                var_opt(),
+                "/var/opt/edr/sensor1",
+            ),
+            (
+                "mounted, recorded by /opt",
+                bind_mount(),
+                "/opt/edr/sensor1",
+            ),
+            (
+                "mounted, recorded by /srv",
+                bind_mount(),
+                "/srv/edr/sensor1",
+            ),
+        ];
+        for (case, exec, recorded) in cases {
+            let exec = opt(exec);
+
+            assert_eq!(elf_paths(&exec, &[recorded]), ["opt/mine/tool"], "{case}");
+
+            let opened: Vec<_> = exec
+                .read_log()
+                .into_iter()
+                .filter(|r| r.path.contains("sensor"))
+                .collect();
+            assert!(opened.is_empty(), "{case}: {opened:?}");
+        }
+    }
+
+    /// The rule goes by `/opt/<name>`: a program beside a packaged product
+    /// in one vendor's directory is not listed either. A package that owns
+    /// only directories there hides nothing.
+    #[test]
+    fn elf_walk_judges_a_shared_vendor_directory_as_one() {
+        let exec = || {
+            MockExecutor::new()
+                .with_dir("/opt", vec!["acme"])
+                .with_dir("/opt/acme", vec!["a", "b"])
+                .with_dir("/opt/acme/a", vec!["packaged"])
+                .with_dir("/opt/acme/b", vec!["unpackaged"])
+                .with_file_bytes("/opt/acme/a/packaged", ELF_HEAD)
+                .with_file_bytes("/opt/acme/b/unpackaged", ELF_HEAD)
+        };
+        let directories = ["/opt", "/opt/acme", "/opt/acme/a"];
+
+        assert_eq!(
+            elf_paths(&exec(), &directories),
+            ["opt/acme/a/packaged", "opt/acme/b/unpackaged"]
+        );
+
+        let with_file = [&directories[..], &["/opt/acme/a/packaged"]].concat();
+        assert_eq!(elf_paths(&exec(), &with_file), [""; 0]);
+    }
+
+    /// Links across the edge of a packaged `/opt` directory. A program or
+    /// directory link that leads into one is not followed there. A link in
+    /// `/opt` that no package recorded hides nothing where it leads.
+    #[test]
+    fn elf_walk_follows_no_link_into_a_packaged_opt_directory() {
+        let exec = vendor_mock("/opt/edr")
+            .with_dir("/opt", vec!["also", "edr", "mine", "www"])
+            .with_dir("/opt/also", vec!["current"])
+            .with_link("/opt/also/current", "/opt/edr/new")
+            .with_dir("/opt/also/current", vec!["sensor2"])
+            .with_dir("/usr/local", vec!["bin"])
+            .with_dir("/usr/local/bin", vec!["sensorctl"])
+            .with_link("/usr/local/bin/sensorctl", "/opt/edr/new/sensor2")
+            .with_link("/opt/www", "/var/www")
+            .with_dir("/opt/www", vec!["cgi", "packaged"])
+            .with_dir("/var/www", vec!["cgi", "packaged"])
+            .with_file_bytes("/var/www/cgi", ELF_HEAD)
+            .with_file_bytes("/var/www/packaged", ELF_HEAD);
+
+        let found = elf_paths(&exec, &["/opt/edr/sensor1", "/var/www/packaged"]);
+
+        assert_eq!(found, ["opt/mine/tool", "var/www/cgi"]);
+        assert!(!exec.read_log().iter().any(|r| r.path.contains("sensor")));
+    }
+
+    /// The venv probe reports an environment with its packages, so the ELF
+    /// walk does not list its interpreter and extension modules again.
+    #[test]
+    fn elf_walk_skips_a_python_environment() {
+        let exec = MockExecutor::new()
+            .with_dir("/opt", vec!["app"])
+            .with_dir("/opt/app", vec!["env", "tool"])
+            .with_file_bytes("/opt/app/tool", ELF_HEAD)
+            .with_dir("/opt/app/env", vec!["bin", "pyvenv.cfg"])
+            .with_file("/opt/app/env/pyvenv.cfg", pyvenv_cfg_fixture())
+            .with_dir("/opt/app/env/bin", vec!["python3"])
+            .with_file_bytes("/opt/app/env/bin/python3", ELF_HEAD);
+
+        assert_eq!(elf_paths(&exec, &[]), ["opt/app/tool"]);
+        assert_eq!(find_venvs(&exec, "/opt").len(), 1);
+    }
+
+    /// Containers storage, root's and a user's, is not entered by any walk
+    /// that shares `should_skip_directory`, by its own path or through a
+    /// link. A directory that only shares its last names is.
+    #[test]
+    fn walks_do_not_enter_containers_storage() {
+        let exec = MockExecutor::new()
+            .with_dir("/home/bob/.local/share/containers/storage", vec!["overlay"])
+            .with_dir("/home/bob/store", vec!["overlay"])
+            .with_link(
+                "/home/bob/store",
+                "/home/bob/.local/share/containers/storage",
+            )
+            .with_dir("/var/lib/containers/storage", vec!["overlay"])
+            .with_dir("/opt/containers/storage", vec!["tool"]);
+        for (path, skipped) in [
+            ("/home/bob/.local/share/containers/storage", true),
+            ("/home/bob/store", true),
+            ("/var/lib/containers/storage", true),
+            ("/opt/containers/storage", false),
+        ] {
+            assert_eq!(
+                should_skip_directory(&exec, path, "/", &mut HashSet::new()),
+                skipped,
+                "{path}"
+            );
+        }
+    }
+
+    /// A link to an ELF file is listed under the link's path; a dangling
+    /// link is not.
     #[test]
     fn elf_walk_follows_a_link_to_an_elf_file() {
         let exec = MockExecutor::new()
@@ -3482,12 +3347,7 @@ mod tests {
             .with_dir("/opt/real", vec![])
             .with_file_bytes("/opt/real/myapp", ELF_HEAD)
             .with_link("/opt/app/current", "/opt/real/myapp")
-            .with_dangling_link("/opt/app/gone", "/opt/real/missing")
-            .with_command("readelf -S /opt/app/current", ok(readelf_c_fixture()))
-            .with_command(
-                "readelf -d /opt/app/current",
-                ok(readelf_dynamic_linked_fixture()),
-            );
+            .with_dangling_link("/opt/app/gone", "/opt/real/missing");
         let mut section = NonRpmSoftwareSection {
             items: Vec::new(),
             env_files: Vec::new(),
@@ -3497,13 +3357,12 @@ mod tests {
             &exec,
             &mut section,
             &HashSet::new(),
-            true,
             &["/opt/app".to_string()],
         );
 
         let paths: Vec<&str> = section.items.iter().map(|i| i.path.as_str()).collect();
         assert_eq!(paths, vec!["opt/app/current"]);
-        assert_eq!(section.items[0].method, "readelf (c/c++)");
+        assert_eq!(section.items[0].method, "ELF binary");
         assert!(
             !exec
                 .command_log()
@@ -3525,32 +3384,25 @@ mod tests {
         )
     }
 
-    /// A host with `readelf`, whose scan roots hold an RPM-installed agent
-    /// under `/opt/vendor` (also reachable through the `/opt/app/current`
+    /// A host whose scan roots hold an RPM-installed agent
+    /// under `/opt/acme` (also reachable through the `/opt/app/current`
     /// directory link), an unowned ELF file, and a link to the RPM-owned
     /// system interpreter, as a venv's `bin/python3` is.
     fn elf_ownership_mock(owned_query: ExecResult) -> MockExecutor {
         MockExecutor::new()
-            .with_command("readelf --version", ok("GNU readelf version 2.40\n"))
-            .with_command("file --version", ok("file-5.39\n"))
             .with_command(&owned_set_command_key(), owned_query)
-            .with_dir("/opt", vec!["app", "probe", "vendor"])
+            .with_dir("/opt", vec!["acme", "app", "probe"])
             .with_dir("/opt/app", vec!["current"])
             .with_dir("/opt/app/current", vec!["agent"])
-            .with_link("/opt/app/current", "/opt/vendor/bin")
-            .with_dir("/opt/vendor", vec!["bin"])
-            .with_dir("/opt/vendor/bin", vec!["agent"])
-            .with_file_bytes("/opt/vendor/bin/agent", ELF_HEAD)
+            .with_link("/opt/app/current", "/opt/acme/bin")
+            .with_dir("/opt/acme", vec!["bin"])
+            .with_dir("/opt/acme/bin", vec!["agent"])
+            .with_file_bytes("/opt/acme/bin/agent", ELF_HEAD)
             .with_dir("/opt/probe", vec!["bin"])
             .with_dir("/opt/probe/bin", vec!["tool", "python3"])
             .with_file_bytes("/opt/probe/bin/tool", ELF_HEAD)
             .with_link("/opt/probe/bin/python3", "/usr/bin/python3.9")
             .with_file_bytes("/usr/bin/python3.9", ELF_HEAD)
-            .with_command("readelf -S /opt/probe/bin/tool", ok(readelf_c_fixture()))
-            .with_command(
-                "readelf -d /opt/probe/bin/tool",
-                ok(readelf_dynamic_linked_fixture()),
-            )
     }
 
     fn inspect_elf_ownership(exec: &MockExecutor) -> InspectorOutput {
@@ -3579,7 +3431,7 @@ mod tests {
     }
 
     /// Whether the scan touched `path`: opened it, or named it in any
-    /// command (`readelf`, `file` or `strings`).
+    /// command.
     fn touched(exec: &MockExecutor, path: &str) -> bool {
         exec.was_read(path) || exec.command_log().iter().any(|c| c.contains(path))
     }
@@ -3590,14 +3442,14 @@ mod tests {
     /// still classified.
     #[test]
     fn elf_walk_skips_rpm_owned_files_without_reading_them() {
-        let exec = elf_ownership_mock(ok("0 /opt/vendor\n0 /opt/vendor/bin\n\
-             0 /opt/vendor/bin/agent\n0 /usr/bin/python3.9\n"));
+        let exec = elf_ownership_mock(ok("0 /opt/acme\n0 /opt/acme/bin\n\
+             0 /opt/acme/bin/agent\n0 /usr/bin/python3.9\n"));
 
         let output = inspect_elf_ownership(&exec);
 
         assert_eq!(item_paths(&output), vec!["opt/probe/bin/tool"]);
         for path in [
-            "/opt/vendor/bin/agent",
+            "/opt/acme/bin/agent",
             "/opt/app/current/agent",
             "/opt/probe/bin/python3",
             "/usr/bin/python3.9",
@@ -3635,7 +3487,7 @@ mod tests {
             let output = inspect_elf_ownership(&exec);
 
             assert!(item_paths(&output).is_empty(), "{:?}", item_paths(&output));
-            for path in ["/opt/vendor/bin/agent", "/opt/probe/bin/tool"] {
+            for path in ["/opt/acme/bin/agent", "/opt/probe/bin/tool"] {
                 assert!(!touched(&exec, path), "{path} was touched");
             }
             assert!(
@@ -3649,75 +3501,71 @@ mod tests {
         }
     }
 
-    /// A venv's `lib64` is a link to its `lib`: the tree is walked once,
+    /// A tree's `lib64` is a link to its `lib`: the tree is walked once,
     /// so each ELF file under it is one item, under the same name
     /// whichever name the directory listing gives first.
     #[test]
-    fn elf_walk_reports_a_venv_tree_once_through_its_lib64_link() {
+    fn elf_walk_reports_a_tree_once_through_its_lib64_link() {
         for entries in [vec!["lib", "lib64"], vec!["lib64", "lib"]] {
             let so = "python3.9/site-packages/ext.cpython-39-aarch64-linux-gnu.so";
             let exec = MockExecutor::new()
-                .with_dir("/opt/venv", entries.clone())
-                .with_dir("/opt/venv/lib", vec!["python3.9"])
-                .with_dir("/opt/venv/lib64", vec!["python3.9"])
-                .with_link("/opt/venv/lib64", "lib")
-                .with_dir("/opt/venv/lib/python3.9", vec!["site-packages"])
-                .with_dir("/opt/venv/lib64/python3.9", vec!["site-packages"])
+                .with_dir("/opt/app", entries.clone())
+                .with_dir("/opt/app/lib", vec!["python3.9"])
+                .with_dir("/opt/app/lib64", vec!["python3.9"])
+                .with_link("/opt/app/lib64", "lib")
+                .with_dir("/opt/app/lib/python3.9", vec!["site-packages"])
+                .with_dir("/opt/app/lib64/python3.9", vec!["site-packages"])
                 .with_dir(
-                    "/opt/venv/lib/python3.9/site-packages",
+                    "/opt/app/lib/python3.9/site-packages",
                     vec!["ext.cpython-39-aarch64-linux-gnu.so"],
                 )
                 .with_dir(
-                    "/opt/venv/lib64/python3.9/site-packages",
+                    "/opt/app/lib64/python3.9/site-packages",
                     vec!["ext.cpython-39-aarch64-linux-gnu.so"],
                 )
-                .with_file_bytes(&format!("/opt/venv/lib/{so}"), ELF_HEAD)
-                .with_command_prefix("readelf -S /opt/venv/", ok(readelf_c_fixture()));
+                .with_file_bytes(&format!("/opt/app/lib/{so}"), ELF_HEAD);
             let mut section = NonRpmSoftwareSection::default();
 
             scan_dirs(
                 &exec,
                 &mut section,
                 &HashSet::new(),
-                false,
-                &["/opt/venv".to_string()],
+                &["/opt/app".to_string()],
             );
 
             let paths: Vec<&str> = section.items.iter().map(|i| i.path.as_str()).collect();
-            assert_eq!(paths, vec![format!("opt/venv/lib/{so}")], "{entries:?}");
+            assert_eq!(paths, vec![format!("opt/app/lib/{so}")], "{entries:?}");
         }
     }
 
-    /// `/opt` is a link to `/srv/opt`, as on a host that moved `/opt` to a
-    /// bigger partition, and both are scan roots. An RPM-owned file there
+    /// `/usr/local` is a link to `/srv/local`, as on a host that moved it to
+    /// a bigger partition, and both are scan roots. An RPM-owned file there
     /// is not opened through either spelling, whichever one RPM recorded,
-    /// and the unowned file beside it is reported once, under `/opt`.
+    /// and the unowned file beside it is reported once, under `/usr/local`.
     #[test]
     fn elf_walk_skips_an_rpm_owned_file_under_a_root_linked_into_another_root() {
-        for owned in ["/opt/edr/agent", "/srv/opt/edr/agent"] {
+        for owned in ["/usr/local/edr/agent", "/srv/local/edr/agent"] {
             let exec = MockExecutor::new()
-                .with_link("/opt", "/srv/opt")
-                .with_dir("/opt", vec!["edr"])
-                .with_dir("/opt/edr", vec!["agent", "tool"])
-                .with_dir("/srv", vec!["opt"])
-                .with_dir("/srv/opt", vec!["edr"])
-                .with_dir("/srv/opt/edr", vec!["agent", "tool"])
-                .with_file_bytes("/srv/opt/edr/agent", ELF_HEAD)
-                .with_file_bytes("/srv/opt/edr/tool", ELF_HEAD)
-                .with_command_prefix("readelf -S /", ok(readelf_c_fixture()));
+                .with_link("/usr/local", "/srv/local")
+                .with_dir("/usr/local", vec!["edr"])
+                .with_dir("/usr/local/edr", vec!["agent", "tool"])
+                .with_dir("/srv", vec!["local"])
+                .with_dir("/srv/local", vec!["edr"])
+                .with_dir("/srv/local/edr", vec!["agent", "tool"])
+                .with_file_bytes("/srv/local/edr/agent", ELF_HEAD)
+                .with_file_bytes("/srv/local/edr/tool", ELF_HEAD);
             let mut section = NonRpmSoftwareSection::default();
 
             scan_dirs(
                 &exec,
                 &mut section,
                 &HashSet::from([owned.to_string()]),
-                false,
-                &["/opt".to_string(), "/srv".to_string()],
+                &["/usr/local".to_string(), "/srv".to_string()],
             );
 
             let paths: Vec<&str> = section.items.iter().map(|i| i.path.as_str()).collect();
-            assert_eq!(paths, vec!["opt/edr/tool"], "RPM records {owned}");
-            for path in ["/opt/edr/agent", "/srv/opt/edr/agent"] {
+            assert_eq!(paths, vec!["usr/local/edr/tool"], "RPM records {owned}");
+            for path in ["/usr/local/edr/agent", "/srv/local/edr/agent"] {
                 assert!(
                     !touched(&exec, path),
                     "RPM records {owned}, and {path} was read or named in a command: \
@@ -3729,32 +3577,30 @@ mod tests {
         }
     }
 
-    /// `/opt/edr` is a link to `/srv/edr`, a vendor tree moved between
-    /// two scan roots. The `/opt` walk refuses the escaping link and the
+    /// `/usr/local/edr` is a link to `/srv/edr`, a vendor tree moved between
+    /// two scan roots. The `/usr/local` walk refuses the escaping link and the
     /// `/srv` walk reaches the agent as `/srv/edr/agent`; it is not opened
     /// through either spelling, whichever one RPM recorded and in either
     /// root order, and the unowned file beside it is still reported.
     #[test]
     fn elf_walk_skips_an_rpm_owned_file_under_a_directory_linked_into_another_root() {
-        let roots = ["/opt".to_string(), "/srv".to_string()];
-        for owned in ["/opt/edr/agent", "/srv/edr/agent"] {
+        let roots = ["/usr/local".to_string(), "/srv".to_string()];
+        for owned in ["/usr/local/edr/agent", "/srv/edr/agent"] {
             for order in [roots.clone(), [roots[1].clone(), roots[0].clone()]] {
                 let exec = MockExecutor::new()
-                    .with_link("/opt/edr", "/srv/edr")
-                    .with_dir("/opt", vec!["edr"])
-                    .with_dir("/opt/edr", vec!["agent", "tool"])
+                    .with_link("/usr/local/edr", "/srv/edr")
+                    .with_dir("/usr/local", vec!["edr"])
+                    .with_dir("/usr/local/edr", vec!["agent", "tool"])
                     .with_dir("/srv", vec!["edr"])
                     .with_dir("/srv/edr", vec!["agent", "tool"])
                     .with_file_bytes("/srv/edr/agent", ELF_HEAD)
-                    .with_file_bytes("/srv/edr/tool", ELF_HEAD)
-                    .with_command_prefix("readelf -S /", ok(readelf_c_fixture()));
+                    .with_file_bytes("/srv/edr/tool", ELF_HEAD);
                 let mut section = NonRpmSoftwareSection::default();
 
                 scan_dirs(
                     &exec,
                     &mut section,
                     &HashSet::from([owned.to_string()]),
-                    false,
                     &order,
                 );
 
@@ -3764,7 +3610,7 @@ mod tests {
                     vec!["srv/edr/tool"],
                     "RPM records {owned}, {order:?}"
                 );
-                for path in ["/opt/edr/agent", "/srv/edr/agent"] {
+                for path in ["/usr/local/edr/agent", "/srv/edr/agent"] {
                     assert!(
                         !touched(&exec, path),
                         "RPM records {owned}, roots {order:?}, and {path} was read or \
@@ -3777,7 +3623,7 @@ mod tests {
         }
     }
 
-    /// `/srv/edr` is bind-mounted at `/opt/edr`: one directory under two
+    /// `/srv/edr` is bind-mounted at `/usr/local/edr`: one directory under two
     /// spellings, with no link to resolve. As `rpm -qf` does, ownership
     /// matches by the directory's device and inode, so the agent is not
     /// opened under either spelling, whichever one RPM recorded, and the
@@ -3785,35 +3631,33 @@ mod tests {
     #[test]
     fn elf_walk_skips_an_rpm_owned_file_under_a_bind_mounted_directory() {
         const BIND_MOUNT_ID: u64 = 2;
-        let roots = ["/opt".to_string(), "/srv".to_string()];
-        for owned in ["/opt/edr/agent", "/srv/edr/agent"] {
+        let roots = ["/usr/local".to_string(), "/srv".to_string()];
+        for owned in ["/usr/local/edr/agent", "/srv/edr/agent"] {
             let exec = MockExecutor::new()
-                .with_dir("/opt", vec!["edr"])
-                .with_dir("/opt/edr", vec!["agent", "tool"])
-                .with_bind_mount("/opt/edr", "/srv/edr", BIND_MOUNT_ID)
-                .with_file_bytes("/opt/edr/agent", ELF_HEAD)
-                .with_file_bytes("/opt/edr/tool", ELF_HEAD)
+                .with_dir("/usr/local", vec!["edr"])
+                .with_dir("/usr/local/edr", vec!["agent", "tool"])
+                .with_bind_mount("/usr/local/edr", "/srv/edr", BIND_MOUNT_ID)
+                .with_file_bytes("/usr/local/edr/agent", ELF_HEAD)
+                .with_file_bytes("/usr/local/edr/tool", ELF_HEAD)
                 .with_dir("/srv", vec!["edr"])
                 .with_dir("/srv/edr", vec!["agent", "tool"])
                 .with_file_bytes("/srv/edr/agent", ELF_HEAD)
-                .with_file_bytes("/srv/edr/tool", ELF_HEAD)
-                .with_command_prefix("readelf -S /", ok(readelf_c_fixture()));
+                .with_file_bytes("/srv/edr/tool", ELF_HEAD);
             let mut section = NonRpmSoftwareSection::default();
 
             scan_dirs(
                 &exec,
                 &mut section,
                 &HashSet::from([owned.to_string()]),
-                false,
                 &roots,
             );
 
             let paths: Vec<&str> = section.items.iter().map(|i| i.path.as_str()).collect();
             assert!(
-                paths.contains(&"opt/edr/tool"),
+                paths.contains(&"usr/local/edr/tool"),
                 "RPM records {owned}: {paths:?}"
             );
-            for path in ["/opt/edr/agent", "/srv/edr/agent"] {
+            for path in ["/usr/local/edr/agent", "/srv/edr/agent"] {
                 assert!(
                     !touched(&exec, path),
                     "RPM records {owned}, and {path} was read or named in a command: \
@@ -3825,9 +3669,9 @@ mod tests {
         }
     }
 
-    /// `/opt` is a link to `/srv` and RPM recorded the agent as
-    /// `/opt/edr/agent`. Only `/srv` is walked, and the agent is not opened
-    /// through either spelling in either root order; the unowned file
+    /// `/usr/local` is a link to `/srv` and RPM recorded the agent as
+    /// `/usr/local/edr/agent`. Only `/srv` is walked, and the agent is not
+    /// opened through either spelling in either root order; the unowned file
     /// beside it is still reported.
     #[test]
     fn elf_walk_skips_an_rpm_owned_file_recorded_under_a_root_linked_to_another() {
@@ -3835,25 +3679,23 @@ mod tests {
         let reversed: Vec<String> = roots.iter().rev().cloned().collect();
         for order in [roots, reversed] {
             let exec = MockExecutor::new()
-                .with_link("/opt", "/srv")
+                .with_link("/usr/local", "/srv")
                 .with_dir("/srv", vec!["edr"])
                 .with_dir("/srv/edr", vec!["agent", "tool"])
                 .with_file_bytes("/srv/edr/agent", ELF_HEAD)
-                .with_file_bytes("/srv/edr/tool", ELF_HEAD)
-                .with_command_prefix("readelf -S /", ok(readelf_c_fixture()));
+                .with_file_bytes("/srv/edr/tool", ELF_HEAD);
             let mut section = NonRpmSoftwareSection::default();
 
             scan_dirs(
                 &exec,
                 &mut section,
-                &HashSet::from(["/opt/edr/agent".to_string()]),
-                false,
+                &HashSet::from(["/usr/local/edr/agent".to_string()]),
                 &order,
             );
 
             let paths: Vec<&str> = section.items.iter().map(|i| i.path.as_str()).collect();
             assert_eq!(paths, vec!["srv/edr/tool"], "roots {order:?}");
-            for path in ["/opt/edr/agent", "/srv/edr/agent"] {
+            for path in ["/usr/local/edr/agent", "/srv/edr/agent"] {
                 assert!(
                     !touched(&exec, path),
                     "roots {order:?}, and {path} was read or named in a command: {:?} {:?}",
@@ -3864,33 +3706,31 @@ mod tests {
         }
     }
 
-    /// `/opt/acme/current` is a link to `/opt/acme/1.2` and RPM
+    /// `/usr/local/acme/current` is a link to `/usr/local/acme/1.2` and RPM
     /// recorded the agent through the link. The walk meets `1.2` first and
     /// reaches the agent by its real name; it is not opened.
     #[test]
     fn elf_walk_skips_an_rpm_owned_file_recorded_through_a_directory_link_in_the_root() {
         let exec = MockExecutor::new()
-            .with_link("/opt/acme/current", "1.2")
-            .with_dir("/opt", vec!["acme"])
-            .with_dir("/opt/acme", vec!["1.2", "current"])
-            .with_dir("/opt/acme/1.2", vec!["agent", "tool"])
-            .with_dir("/opt/acme/current", vec!["agent", "tool"])
-            .with_file_bytes("/opt/acme/1.2/agent", ELF_HEAD)
-            .with_file_bytes("/opt/acme/1.2/tool", ELF_HEAD)
-            .with_command_prefix("readelf -S /", ok(readelf_c_fixture()));
+            .with_link("/usr/local/acme/current", "1.2")
+            .with_dir("/usr/local", vec!["acme"])
+            .with_dir("/usr/local/acme", vec!["1.2", "current"])
+            .with_dir("/usr/local/acme/1.2", vec!["agent", "tool"])
+            .with_dir("/usr/local/acme/current", vec!["agent", "tool"])
+            .with_file_bytes("/usr/local/acme/1.2/agent", ELF_HEAD)
+            .with_file_bytes("/usr/local/acme/1.2/tool", ELF_HEAD);
         let mut section = NonRpmSoftwareSection::default();
 
         scan_dirs(
             &exec,
             &mut section,
-            &HashSet::from(["/opt/acme/current/agent".to_string()]),
-            false,
-            &["/opt".to_string()],
+            &HashSet::from(["/usr/local/acme/current/agent".to_string()]),
+            &["/usr/local".to_string()],
         );
 
         let paths: Vec<&str> = section.items.iter().map(|i| i.path.as_str()).collect();
-        assert_eq!(paths, vec!["opt/acme/1.2/tool"]);
-        for path in ["/opt/acme/1.2/agent", "/opt/acme/current/agent"] {
+        assert_eq!(paths, vec!["usr/local/acme/1.2/tool"]);
+        for path in ["/usr/local/acme/1.2/agent", "/usr/local/acme/current/agent"] {
             assert!(
                 !touched(&exec, path),
                 "{path} was read or named in a command: {:?} {:?}",
@@ -3916,8 +3756,7 @@ mod tests {
             for order in [roots.clone(), [roots[1].clone(), roots[0].clone()]] {
                 let mut exec = MockExecutor::new()
                     .with_file_bytes(&format!("{real}/top"), ELF_HEAD)
-                    .with_file_bytes(&format!("{real}/bin/tool"), ELF_HEAD)
-                    .with_command_prefix("readelf -S /", ok(readelf_c_fixture()));
+                    .with_file_bytes(&format!("{real}/bin/tool"), ELF_HEAD);
                 for root in &roots {
                     exec = exec
                         .with_dir(root, vec!["bin", "top"])
@@ -3928,7 +3767,7 @@ mod tests {
                 }
                 let mut section = NonRpmSoftwareSection::default();
 
-                scan_dirs(&exec, &mut section, &HashSet::new(), false, &order);
+                scan_dirs(&exec, &mut section, &HashSet::new(), &order);
 
                 let mut paths: Vec<&str> = section.items.iter().map(|i| i.path.as_str()).collect();
                 paths.sort_unstable();
@@ -3948,49 +3787,18 @@ mod tests {
             .with_dir("/opt/app", vec!["self", "tool"])
             .with_dir("/opt/app/self", vec!["self", "tool"])
             .with_link("/opt/app/self", "/opt/app")
-            .with_file_bytes("/opt/app/tool", ELF_HEAD)
-            .with_command_prefix("readelf -S /opt/app/", ok(readelf_c_fixture()));
+            .with_file_bytes("/opt/app/tool", ELF_HEAD);
         let mut section = NonRpmSoftwareSection::default();
 
         scan_dirs(
             &exec,
             &mut section,
             &HashSet::new(),
-            false,
             &["/opt/app".to_string()],
         );
 
         let paths: Vec<&str> = section.items.iter().map(|i| i.path.as_str()).collect();
         assert_eq!(paths, vec!["opt/app/tool"]);
-    }
-
-    // ---- Test 6: test_strings_version_extraction ----
-
-    #[test]
-    fn test_strings_version_extraction() {
-        let version = extract_version_from_text(strings_version_fixture());
-        assert_eq!(
-            version, "1.2.3",
-            "should extract version from 'version=1.2.3'"
-        );
-    }
-
-    // ---- Test 7: test_strings_version_go_pattern ----
-
-    #[test]
-    fn test_strings_version_go_pattern() {
-        let text = "go1.21.5\nother stuff\n";
-        let version = extract_version_from_text(text);
-        assert_eq!(version, "1.21.5", "should extract Go version");
-    }
-
-    // ---- Test 8: test_strings_version_no_match ----
-
-    #[test]
-    fn test_strings_version_no_match() {
-        let text = "no version info here\njust random text\n";
-        let version = extract_version_from_text(text);
-        assert!(version.is_empty(), "should return empty when no match");
     }
 
     // ---- Test 9: test_scan_pip_venv ----
@@ -4374,21 +4182,7 @@ mod tests {
     #[test]
     fn test_nonrpm_empty_system() {
         // No /opt, /srv, /usr/local — all return NotFound.
-        let exec = MockExecutor::new()
-            .with_command(
-                "readelf --version",
-                ExecResult {
-                    exit_code: 0,
-                    ..Default::default()
-                },
-            )
-            .with_command(
-                "file --version",
-                ExecResult {
-                    exit_code: 0,
-                    ..Default::default()
-                },
-            );
+        let exec = MockExecutor::new();
 
         let rpm_state = empty_rpm_state();
         let source = test_source_system();
@@ -4409,57 +4203,6 @@ mod tests {
             assert!(section.env_files.is_empty(), "should have no env files");
         } else {
             panic!("expected NonRpmSoftware section");
-        }
-    }
-
-    // ---- Test 18: readelf missing completes with warning, not degraded ----
-
-    #[test]
-    fn test_nonrpm_no_readelf_completes_with_warning() {
-        let exec = MockExecutor::new()
-            .with_command(
-                "readelf --version",
-                ExecResult {
-                    exit_code: 127,
-                    stderr: "command not found".to_string(),
-                    ..Default::default()
-                },
-            )
-            // Provide env file so we get partial data (triggers Degraded, not empty Ok).
-            .with_dir("/opt", vec!["app"])
-            .with_dir("/opt/app", vec![".env"])
-            .with_file("/opt/app/.env", "APP_NAME=test\n")
-            .with_dir("/srv", vec![])
-            .with_dir("/usr/local", vec![]);
-
-        let rpm_state = empty_rpm_state();
-        let source = test_source_system();
-        let inspector = NonRpmInspector::new();
-        let ctx = InspectionContext {
-            source_system: &source,
-            executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
-            rpm_state: Some(&rpm_state),
-            baseline_data: &inspectah_core::test_support::test_base(),
-            accounts: &inspectah_core::accounts::HostAccounts::empty(),
-            ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
-        };
-
-        let result = inspector.inspect(&ctx, &NullProgress);
-        match result {
-            Ok(output) => {
-                assert!(
-                    !output.warnings.is_empty(),
-                    "should have warning about readelf"
-                );
-                assert!(
-                    output
-                        .warnings
-                        .iter()
-                        .any(|w| w.message.contains("readelf")),
-                    "warning should mention readelf"
-                );
-            }
-            other => panic!("expected Ok with warnings, got {other:?}"),
         }
     }
 
@@ -4509,15 +4252,14 @@ mod tests {
                     path: "opt/app/bin/myapp".to_string(),
                     name: "myapp".to_string(),
                     confidence: "low".to_string(),
-                    method: "file scan".to_string(),
+                    method: "git repo".to_string(),
                     ..Default::default()
                 },
                 NonRpmItem {
                     path: "opt/app/bin/myapp".to_string(),
                     name: "myapp".to_string(),
                     confidence: "high".to_string(),
-                    method: "readelf (go)".to_string(),
-                    lang: "go".to_string(),
+                    method: "ELF binary".to_string(),
                     ..Default::default()
                 },
                 NonRpmItem {
@@ -4538,7 +4280,7 @@ mod tests {
             myapp.confidence, "high",
             "should keep highest-confidence entry"
         );
-        assert_eq!(myapp.method, "readelf (go)");
+        assert_eq!(myapp.method, "ELF binary");
     }
 
     // ---- Test 20b: cross-ecosystem dedup preserves distinct environments ----
@@ -4593,21 +4335,7 @@ mod tests {
     #[test]
     fn test_nonrpm_emits_probe_events_all_empty() {
         // Empty system — all probes should emit Empty.
-        let exec = MockExecutor::new()
-            .with_command(
-                "readelf --version",
-                ExecResult {
-                    exit_code: 0,
-                    ..Default::default()
-                },
-            )
-            .with_command(
-                "file --version",
-                ExecResult {
-                    exit_code: 0,
-                    ..Default::default()
-                },
-            );
+        let exec = MockExecutor::new();
 
         let rpm_state = empty_rpm_state();
         let source = test_source_system();
@@ -4662,20 +4390,6 @@ mod tests {
     fn test_nonrpm_probe_found_has_count() {
         // System with a git repo — GitRepos probe should emit Found { count: 1 }.
         let exec = MockExecutor::new()
-            .with_command(
-                "readelf --version",
-                ExecResult {
-                    exit_code: 0,
-                    ..Default::default()
-                },
-            )
-            .with_command(
-                "file --version",
-                ExecResult {
-                    exit_code: 0,
-                    ..Default::default()
-                },
-            )
             .with_dir("/opt", vec!["myapp"])
             .with_dir("/opt/myapp", vec![".git", "src"])
             .with_dir("/opt/myapp/.git", vec!["config"])
@@ -4760,22 +4474,7 @@ mod tests {
 
     #[test]
     fn test_collected_items_have_include_true() {
-        // ELF binary via readelf should have include: true.
         let exec = MockExecutor::new()
-            .with_command(
-                "readelf --version",
-                ExecResult {
-                    exit_code: 0,
-                    ..Default::default()
-                },
-            )
-            .with_command(
-                "file --version",
-                ExecResult {
-                    exit_code: 0,
-                    ..Default::default()
-                },
-            )
             .with_dir("/opt", vec!["myapp"])
             .with_dir("/opt/myapp", vec![".git", "src"])
             .with_dir("/opt/myapp/.git", vec!["config"])
@@ -7283,16 +6982,7 @@ mod tests {
             .with_dir("/opt/app/escape", vec!["leaked_bin"])
             .with_link("/opt/app/escape", "/usr/bin")
             .with_file_bytes("/opt/app/real/mybin", ELF_HEAD)
-            .with_file_bytes("/usr/bin/leaked_bin", ELF_HEAD)
-            // mybin is a regular file (read_dir fails), detected via `file -b`
-            .with_command(
-                "file -b /opt/app/real/mybin",
-                ExecResult {
-                    stdout: "ELF 64-bit LSB executable".to_string(),
-                    exit_code: 0,
-                    ..Default::default()
-                },
-            );
+            .with_file_bytes("/usr/bin/leaked_bin", ELF_HEAD);
 
         let mut section = NonRpmSoftwareSection {
             items: Vec::new(),
@@ -7307,7 +6997,7 @@ mod tests {
                 recorded: &HashSet::new(),
                 by_directory: HashMap::new(),
             },
-            true,
+            &PackagedOptDirs(HashSet::new()),
             "/opt",
             &mut visited,
         );
@@ -7333,15 +7023,7 @@ mod tests {
             .with_dir("/opt/app", vec!["link"])
             .with_dir("/opt/app/link", vec!["goodbin"])
             .with_link("/opt/app/link", "/opt/app/real")
-            .with_file_bytes("/opt/app/real/goodbin", ELF_HEAD)
-            .with_command(
-                "file -b /opt/app/link/goodbin",
-                ExecResult {
-                    stdout: "ELF 64-bit LSB executable".to_string(),
-                    exit_code: 0,
-                    ..Default::default()
-                },
-            );
+            .with_file_bytes("/opt/app/real/goodbin", ELF_HEAD);
 
         let mut section = NonRpmSoftwareSection {
             items: Vec::new(),
@@ -7356,7 +7038,7 @@ mod tests {
                 recorded: &HashSet::new(),
                 by_directory: HashMap::new(),
             },
-            true,
+            &PackagedOptDirs(HashSet::new()),
             "/opt",
             &mut visited,
         );

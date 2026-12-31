@@ -799,11 +799,9 @@ impl AggregateMergeable for NonRpmItem {
         hasher.update(self.method.as_bytes());
         hasher.update(b"\n");
         if self.packages.is_empty() {
-            // Non-language items: include name, version, and content
+            // Non-language items: include name and content
             // to differentiate items at the same path with different metadata.
             hasher.update(self.name.as_bytes());
-            hasher.update(b"\n");
-            hasher.update(self.version.as_bytes());
             hasher.update(b"\n");
             hasher.update(self.content.as_bytes());
             hasher.update(b"\n");
@@ -5322,19 +5320,46 @@ mod tests {
         }
     }
 
+    /// A program no package owns is one row for the fleet: the scan records
+    /// nothing about it but where it is.
+    #[test]
+    fn one_program_on_two_hosts_is_one_nonrpm_row() {
+        use crate::types::nonrpm::{NonRpmItem, NonRpmSoftwareSection};
+        let host = || {
+            Some(NonRpmSoftwareSection {
+                items: vec![NonRpmItem {
+                    path: "opt/app/bin/server".into(),
+                    name: "server".into(),
+                    method: crate::util::METHOD_ELF_BINARY.into(),
+                    confidence: "high".into(),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            })
+        };
+        let merged = merge_nonrpm_sections(
+            vec![host(), host()],
+            2,
+            &["host-a".into(), "host-b".into()],
+            &crate::aggregate::merge::ClassPaths::default(),
+        )
+        .unwrap();
+        assert_eq!(merged.items.len(), 1);
+        assert_eq!(merged.items[0].aggregate.as_ref().unwrap().count, 2);
+    }
+
     #[test]
     fn nonrpm_non_language_items_different_metadata_produce_different_variants() {
         use crate::types::nonrpm::{NonRpmItem, NonRpmSoftwareSection};
 
-        // Two hosts have the same binary at the same path but different versions.
-        // With the old variant key (method+packages only), both would hash identically
-        // because packages is empty. The fix includes name+version+content.
+        // Two hosts have the same path with different content. Packages is
+        // empty on both, so only the content tells them apart.
         let host_a = NonRpmSoftwareSection {
             items: vec![NonRpmItem {
                 path: "/opt/app/bin/server".into(),
                 name: "server".into(),
                 method: "binary".into(),
-                version: "1.0.0".into(),
+                content: "a".into(),
                 ..Default::default()
             }],
             ..Default::default()
@@ -5344,7 +5369,7 @@ mod tests {
                 path: "/opt/app/bin/server".into(),
                 name: "server".into(),
                 method: "binary".into(),
-                version: "2.0.0".into(),
+                content: "b".into(),
                 ..Default::default()
             }],
             ..Default::default()
@@ -5359,7 +5384,7 @@ mod tests {
         .unwrap();
 
         // Items at the same identity key with different variant keys should
-        // produce 2 entries (one per version), not silently collapse to 1.
+        // produce 2 entries (one per content), not silently collapse to 1.
         let server_items: Vec<_> = merged
             .items
             .iter()

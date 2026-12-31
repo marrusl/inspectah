@@ -768,17 +768,12 @@ mod tests {
             // scrubbed: the content pass. No collector writes it today;
             // when one does, it holds file content.
             content: _,
-            notes: _, // operator-authored in refine, not host content
             path: _,
             name: _,
             method: _,
             confidence: _,
             disposition: _,
             acknowledged: _,
-            lang: _,
-            r#static: _, // ELF linkage, not content
-            version: _,
-            shared_libs: _,
             system_site_packages: _,
             // each `version` scrubbed: the URL pass; a dependency spec
             // can be a URL
@@ -789,7 +784,6 @@ mod tests {
             rpm_filtered: _,
             files: _,
             aggregate: _,
-            review_status: _,
         } = NonRpmItem::default();
 
         // The snapshot itself and every section: a field added to any of

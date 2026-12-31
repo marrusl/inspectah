@@ -19,7 +19,7 @@ use crate::types::warnings::Warning;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
-pub const SCHEMA_VERSION: u32 = 44;
+pub const SCHEMA_VERSION: u32 = 45;
 
 /// `meta["hostname_source"]` on a snapshot whose name was set by the
 /// `INSPECTAH_HOSTNAME` override rather than read from the host. The
@@ -324,7 +324,15 @@ impl InspectionSnapshot {
     /// and it holds placeholders where the host's certificates were. The
     /// finding kinds `removed` and `kept` are new: schema 43 wrote both as
     /// `inline`, which says a placeholder stands for the value.
-    const MIN_SCHEMA: u32 = 44;
+    ///
+    /// Schema 45 has no `lang`, `static`, `version`, `shared_libs`,
+    /// `review_status` or `notes` on a non-RPM item, and names every
+    /// program's method `ELF binary`. A schema-44 snapshot parses, but its
+    /// method holds a guessed language, so in a fleet one program under one
+    /// path would read as two versions. It also lists programs in packaged
+    /// `/opt` directories and Python environments, which a scan now leaves
+    /// out.
+    const MIN_SCHEMA: u32 = 45;
 
     /// Loads a snapshot of exactly this schema version.
     ///

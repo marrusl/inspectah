@@ -23,6 +23,9 @@ pub const METHOD_GEM_LOCKFILE: &str = "gem lockfile";
 /// Method string for system gems detected via `gem list --local`.
 pub const METHOD_GEM_SYSTEM: &str = "gem system";
 
+/// Method string for programs found by the ELF magic number.
+pub const METHOD_ELF_BINARY: &str = "ELF binary";
+
 /// Method string for npm global packages detected via `npm list -g --json`.
 pub const METHOD_NPM_GLOBAL: &str = "npm global";
 

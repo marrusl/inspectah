@@ -273,9 +273,8 @@ fn smoke_containerfile_selinux() {
 
 #[test]
 fn smoke_containerfile_nonrpm() {
-    // Non-language items with review_status == "migration_planned" get advisory
-    // stubs. Language env items (pip/npm/gem) are rendered by the language
-    // packages renderer regardless of review_status.
+    // Language env items (pip/npm/gem) are rendered by the language packages
+    // renderer. A program no package owns has no line in the Containerfile.
     let mut snap = InspectionSnapshot::new();
     snap.non_rpm_software = Some(NonRpmSoftwareSection {
         items: vec![
@@ -285,7 +284,6 @@ fn smoke_containerfile_nonrpm() {
                 method: "binary".into(),
                 confidence: "high".into(),
                 disposition: Disposition::included(),
-                review_status: "migration_planned".into(),
                 ..Default::default()
             },
             NonRpmItem {
@@ -294,7 +292,6 @@ fn smoke_containerfile_nonrpm() {
                 method: "pip dist-info".into(),
                 confidence: "medium".into(),
                 disposition: Disposition::excluded(),
-                version: "2.3.0".into(),
                 packages: vec![inspectah_core::types::nonrpm::LanguagePackage {
                     name: "flask".into(),
                     version: "2.3.0".into(),
@@ -306,11 +303,7 @@ fn smoke_containerfile_nonrpm() {
         env_files: vec![],
     });
     let output = containerfile::render_containerfile(&snap, None, None);
-    // Non-RPM advisory stubs for non-language items
-    assert!(
-        output.contains("Non-RPM Software"),
-        "must contain Non-RPM Software header for binary item"
-    );
+    assert!(!output.contains("/opt/app/bin/myapp"), "{output}");
     // Language package rendering for pip (commented out for system pip)
     assert!(
         output.contains("Language Packages"),

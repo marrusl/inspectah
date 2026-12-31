@@ -2676,14 +2676,7 @@ fn files_holding_a_key() -> Vec<(&'static str, Vec<u8>)> {
 fn key_host(hostname: &str) -> (MockExecutor, tempfile::TempDir) {
     let host = SysctlHost::new()
         .file("/etc/hostname", &format!("{hostname}\n"))
-        .file("/etc/passwd", "svc:x:1000:1000::/opt/svc:/bin/bash\n")
-        .command("readelf --version", 0, "GNU readelf version 2.40\n", "")
-        .command(
-            &format!("readelf -S {KEY_BINARY}"),
-            0,
-            include_str!("../../../testdata/fixtures/nonrpm/readelf-sections-c.txt"),
-            "",
-        );
+        .file("/etc/passwd", "svc:x:1000:1000::/opt/svc:/bin/bash\n");
     host_with(host, &files_holding_a_key())
 }
 

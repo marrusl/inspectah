@@ -723,11 +723,7 @@ fn project_ref_non_rpm(snap: &InspectionSnapshot) -> Vec<GenericRefItem> {
     let mut items = Vec::new();
 
     for item in &nrpm.items {
-        let subtitle = if item.version.is_empty() {
-            format!("{} ({})", item.method, item.confidence)
-        } else {
-            format!("{} {} ({})", item.method, item.version, item.confidence)
-        };
+        let subtitle = format!("{} ({})", item.method, item.confidence);
         let detail = if !item.packages.is_empty() {
             let pkg_list: Vec<String> = item
                 .packages
@@ -747,17 +743,12 @@ fn project_ref_non_rpm(snap: &InspectionSnapshot) -> Vec<GenericRefItem> {
             Some(item.path.clone())
         };
 
-        let mut tags = vec!["non-rpm".into()];
-        if !item.lang.is_empty() {
-            tags.push(item.lang.clone());
-        }
-
         items.push(GenericRefItem {
             id: item.name.clone(),
             key: item.name.clone(),
             summary: Some(subtitle),
             content: detail,
-            tags,
+            tags: vec!["non-rpm".into()],
             unit_link: None,
             scheduled: None,
         });

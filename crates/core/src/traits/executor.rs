@@ -140,7 +140,7 @@ pub enum FileMagic {
     /// The ELF magic number, `\x7fELF`.
     Elf,
     /// The `ar` archive magic, `!<arch>\n`: a static library, whose
-    /// members are usually ELF objects `readelf` reads.
+    /// members are usually ELF objects.
     ArArchive,
     /// The interpreter line's `#!`: a script the kernel runs through the
     /// interpreter it names.
@@ -181,8 +181,7 @@ impl FileMagic {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FinalLink {
     /// Follow it to the regular file it names, wherever that is: the
-    /// ELF walk reaches a library through its soname link, as `readelf`
-    /// would.
+    /// ELF walk reaches a program through a link to it.
     Follow,
     /// Never follow it, and open only the file an earlier `lstat` of the
     /// path saw, by that `lstat`'s `(dev, ino)`. A link at the path at
@@ -304,7 +303,7 @@ pub trait Executor: Send + Sync {
 
     /// What the regular file `path` resolves to starts with, for a
     /// caller that decides from a file's magic number whether to look at
-    /// it any further (the non-RPM ELF walk, before it spawns `readelf`).
+    /// it any further (the non-RPM ELF walk, which lists a program by it).
     /// Returns no bytes. Only a regular file is opened for reading, never
     /// waited on ([`HostRead::open_regular`]); a FIFO or device is an
     /// `InvalidInput` error, never opened. Through the machine-state gate the path and

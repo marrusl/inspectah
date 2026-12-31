@@ -1092,8 +1092,6 @@ pub fn render_report(snap: &InspectionSnapshot, _context: &RenderContext) -> Str
                         "path": item.path,
                         "method": item.method,
                         "confidence": item.confidence,
-                        "lang": item.lang,
-                        "version": item.version,
                     }))
                 })
                 .collect()
@@ -3175,8 +3173,6 @@ mod tests {
                 name: "custom-app".into(),
                 method: "binary".into(),
                 confidence: "high".into(),
-                lang: "c".into(),
-                version: "1.0.0".into(),
                 disposition: Disposition::included(),
                 ..Default::default()
             }],

@@ -5351,7 +5351,7 @@ fn same_name_binaries() -> InspectionSnapshot {
     let binary = |path: &str| NonRpmItem {
         path: path.into(),
         name: "tool".into(),
-        method: "readelf (go)".into(),
+        method: "ELF binary".into(),
         confidence: "high".into(),
         disposition: Disposition::included(),
         ..Default::default()

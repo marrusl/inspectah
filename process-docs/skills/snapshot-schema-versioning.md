@@ -9,11 +9,11 @@ description: Snapshot JSON schema is version-gated by exact match (MIN_SCHEMA ==
 `schema_version` field. The loading contract is an exact match:
 
 ```rust
-pub const SCHEMA_VERSION: u32 = 44;
+pub const SCHEMA_VERSION: u32 = 45;
 
 // ...
 
-const MIN_SCHEMA: u32 = 44;
+const MIN_SCHEMA: u32 = 45;
 
 // `schema_version` is read alone first, then the rest
 if !(Self::MIN_SCHEMA..=SCHEMA_VERSION).contains(&version) {
@@ -23,7 +23,7 @@ if !(Self::MIN_SCHEMA..=SCHEMA_VERSION).contains(&version) {
 
 `MIN_SCHEMA` and `SCHEMA_VERSION` are independent constants, not tied
 together by the type system -- they just currently hold the same value
-(both 44). Only `schema_version == 44` loads; any other value is
+(both 45). Only `schema_version == 45` loads; any other value is
 rejected. Snapshots on an older schema must be re-scanned -- there is no
 migration path, and with the window closed to an exact match there is no
 longer even a one-release grace period for a prior version.
@@ -33,7 +33,7 @@ Bumping `SCHEMA_VERSION` alone widens the window: 30 with `MIN_SCHEMA`
 still 29 accepts both. Ask what the prior version *is* before leaving it
 accepted, and derive the answer rather than reusing the last one.
 
-Twenty-one bumps, two different arguments, all landing on "reject":
+Twenty-two bumps, two different arguments, all landing on "reject":
 
 - 23 -> 24 added a cross-inspector annotation written once, at collect
   time, so a schema-23 snapshot is by definition one collected before
@@ -330,8 +330,18 @@ Twenty-one bumps, two different arguments, all landing on "reject":
   `testdata/fixtures/snapshot/schema-43-certificate-finding.json`. The
   same version adds the finding kinds `removed` and `kept`, and the
   field `secrets_in_place`. No
-  released version wrote 43 or 44: a later change on the way to the next
-  release can ride 44.
+  released version wrote 43; 0.9.1-beta.5 wrote 44.
+- 44 -> 45 removed `lang`, `static`, `version`, `shared_libs`,
+  `review_status` and `notes` from a non-RPM item, and gave every
+  program the one method `ELF binary`. A schema-44 snapshot parses, but
+  its programs keep methods such as `readelf (go)`, which is part of the
+  key an aggregate merges by, and it lists programs that a scan now
+  leaves out: those in a packaged `/opt` directory, a Python environment
+  or containers storage. **Semantic staleness.** The refusal tests
+  (`schema_44_is_refused` in all three loaders) read
+  `testdata/fixtures/snapshot/schema-44-program-with-guessed-language.json`.
+  No released version wrote 45: a later change on the way to the next
+  release can ride it.
 
 The second argument does not follow from the first. A renamed field
 would force the bump even if the data were recoverable, and stale

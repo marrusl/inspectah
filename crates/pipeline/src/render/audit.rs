@@ -2160,7 +2160,7 @@ mod tests {
             method: method.into(),
             ..Default::default()
         };
-        let methods = ["readelf (go)", "pip", "gem system", "git repo", "pip"];
+        let methods = ["ELF binary", "pip", "gem system", "git repo", "pip"];
         let render = |order: &[&str]| {
             render_audit(
                 &InspectionSnapshot {
@@ -2186,7 +2186,7 @@ mod tests {
             .expect("an Items tally");
         assert_eq!(
             tally.trim_end(),
-            "- pip: 2\n- gem system: 1\n- git repo: 1\n- readelf (go): 1"
+            "- pip: 2\n- ELF binary: 1\n- gem system: 1\n- git repo: 1"
         );
     }
 

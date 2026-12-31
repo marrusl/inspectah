@@ -1906,7 +1906,7 @@ fn grouping_host(i: usize) -> InspectionSnapshot {
             NonRpmItem {
                 path: "/opt/bin/tool".into(),
                 name: "tool".into(),
-                method: "readelf (go)".into(),
+                method: "ELF binary".into(),
                 disposition: Disposition::included(),
                 ..Default::default()
             },

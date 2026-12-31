@@ -1112,6 +1112,24 @@ mod tests {
         );
     }
 
+    /// A schema-44 program is listed by a guess at its language; the
+    /// aggregate loader refuses it by version.
+    #[test]
+    fn schema_44_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let json: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../../testdata/fixtures/snapshot/schema-44-program-with-guessed-language.json"
+        ))
+        .unwrap();
+        let tarball = make_test_tarball(dir.path(), "host.tar.gz", &json);
+
+        let err = load_snapshot_from_tarball(&tarball).expect_err("schema 44 is refused");
+        assert!(
+            format!("{err:#}").contains("unsupported schema version: 44"),
+            "expected the schema refusal, got: {err:#}"
+        );
+    }
+
     /// A schema-31 host tarball sets a per-user Containerfile strategy
     /// nothing reads any more. The aggregate loader refuses it by version,
     /// not with a field error.
@@ -1238,13 +1256,13 @@ mod tests {
     /// distinct hostnames to avoid the duplicate-hostname error.
     fn make_aggregate_pair(dir: &Path) -> (PathBuf, PathBuf) {
         let json_a = serde_json::json!({
-            "schema_version": 44,
+            "schema_version": 45,
             "meta": {"hostname": "host-a.example.com"},
             "os_release": {"name": "RHEL", "version_id": "9.6", "id": "rhel"},
             "target_image": {"image_ref": "registry.example.com/img:1", "strategy": "bootc-status"}
         });
         let json_b = serde_json::json!({
-            "schema_version": 44,
+            "schema_version": 45,
             "meta": {"hostname": "host-b.example.com"},
             "os_release": {"name": "RHEL", "version_id": "9.6", "id": "rhel"},
             "target_image": {"image_ref": "registry.example.com/img:1", "strategy": "bootc-status"}
@@ -1422,7 +1440,7 @@ mod tests {
 
         // Create one normal snapshot and one sensitive snapshot
         let json_normal = serde_json::json!({
-            "schema_version": 44,
+            "schema_version": 45,
             "meta": {"hostname": "host-normal.example.com"},
             "os_release": {"name": "RHEL", "version_id": "9.6", "id": "rhel"},
             "target_image": {"image_ref": "registry.example.com/img:1", "strategy": "bootc-status"},
@@ -1430,7 +1448,7 @@ mod tests {
         });
 
         let json_sensitive = serde_json::json!({
-            "schema_version": 44,
+            "schema_version": 45,
             "meta": {"hostname": "host-sensitive.example.com"},
             "os_release": {"name": "RHEL", "version_id": "9.6", "id": "rhel"},
             "target_image": {"image_ref": "registry.example.com/img:1", "strategy": "bootc-status"},
@@ -1480,7 +1498,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
 
         let json_sensitive = serde_json::json!({
-            "schema_version": 44,
+            "schema_version": 45,
             "meta": {"hostname": "host-a.example.com"},
             "os_release": {"name": "RHEL", "version_id": "9.6", "id": "rhel"},
             "target_image": {"image_ref": "registry.example.com/img:1", "strategy": "bootc-status"},
@@ -1491,7 +1509,7 @@ mod tests {
         });
 
         let json_b = serde_json::json!({
-            "schema_version": 44,
+            "schema_version": 45,
             "meta": {"hostname": "host-b.example.com"},
             "os_release": {"name": "RHEL", "version_id": "9.6", "id": "rhel"},
             "target_image": {"image_ref": "registry.example.com/img:1", "strategy": "bootc-status"},

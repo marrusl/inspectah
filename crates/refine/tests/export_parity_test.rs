@@ -416,7 +416,6 @@ mod manifest_parity {
             name: path.into(),
             method: inspectah_core::util::METHOD_PYTHON_VENV.into(),
             confidence: confidence.into(),
-            lang: "python".into(),
             manifest_files: [(
                 "requirements.txt".to_owned(),
                 "requests==2.31.0\n".to_owned(),

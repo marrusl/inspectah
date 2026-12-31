@@ -32,14 +32,6 @@ pub struct NonRpmItem {
     #[serde(default, skip_serializing_if = "crate::is_false")]
     pub acknowledged: bool,
     #[serde(default)]
-    pub lang: String,
-    #[serde(default)]
-    pub r#static: bool,
-    #[serde(default)]
-    pub version: String,
-    #[serde(default)]
-    pub shared_libs: Vec<String>,
-    #[serde(default)]
     pub system_site_packages: bool,
     #[serde(default)]
     pub packages: Vec<LanguagePackage>,
@@ -62,10 +54,6 @@ pub struct NonRpmItem {
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub content: String,
     pub aggregate: Option<AggregatePrevalence>,
-    #[serde(default, skip_serializing_if = "String::is_empty")]
-    pub review_status: String,
-    #[serde(default, skip_serializing_if = "String::is_empty")]
-    pub notes: String,
 }
 
 impl NonRpmItem {
@@ -421,10 +409,6 @@ mod tests {
                 confidence: "high".to_string(),
                 disposition: Disposition::included(),
                 acknowledged: false,
-                lang: "c".to_string(),
-                r#static: true,
-                version: "1.0.0".to_string(),
-                shared_libs: vec!["/lib64/libc.so.6".to_string()],
                 system_site_packages: false,
                 packages: vec![LanguagePackage {
                     name: "example-pkg".to_string(),
@@ -440,8 +424,6 @@ mod tests {
                 files: None,
                 content: String::new(),
                 aggregate: None,
-                review_status: String::new(),
-                notes: String::new(),
             }],
             env_files: vec![],
         };

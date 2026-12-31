@@ -1,0 +1,21 @@
+{
+  "schema_version": 44,
+  "non_rpm_software": {
+    "items": [
+      {
+        "path": "opt/app/bin/server",
+        "name": "server",
+        "method": "readelf (go)",
+        "confidence": "high",
+        "lang": "go",
+        "static": true,
+        "version": "1.2.3",
+        "shared_libs": [],
+        "review_status": "",
+        "notes": "",
+        "disposition": {"kind": "decided", "include": true, "reason": null, "edited": false}
+      }
+    ],
+    "env_files": []
+  }
+}

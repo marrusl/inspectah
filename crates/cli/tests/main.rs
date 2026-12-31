@@ -47,6 +47,7 @@ mod refine_autosave_test;
 mod refine_e2e_test;
 mod refine_shutdown_test;
 mod repo_ownership_test;
+mod scan_commands_test;
 mod secrets_review_test;
 mod selinux_never_disabled_test;
 mod selinux_scan_test;

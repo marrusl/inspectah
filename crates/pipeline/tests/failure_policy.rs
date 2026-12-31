@@ -1101,85 +1101,14 @@ fn test_config_unreadable_subtree_degrades() {
 }
 
 // ---------------------------------------------------------------------------
-// 7. NonRPM: readelf unavailable → Complete with warning (not degraded)
-// ---------------------------------------------------------------------------
-
-#[test]
-fn test_nonrpm_readelf_unavailable_completes() {
-    // readelf returns exit code 127 (not found). Missing tools are not a
-    // scan failure — the inspector reports what it found with a warning.
-    let exec = wave2_rpm_mock(MockExecutor::new())
-        .with_command(
-            "readelf --version",
-            ExecResult {
-                exit_code: 127,
-                stderr: "command not found".into(),
-                ..Default::default()
-            },
-        )
-        .with_dir("/opt", vec!["app"])
-        .with_dir("/opt/app", vec![".env"])
-        .with_file("/opt/app/.env", "DATABASE_URL=postgres://localhost/mydb\n");
-
-    let source = package_based_source();
-    let inspectors: Vec<Box<dyn Inspector>> = vec![
-        Box::new(RpmInspector::new()),
-        Box::new(NonRpmInspector::new()),
-    ];
-
-    let pipeline = collect(
-        &source,
-        &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
-        &inspectors,
-        &inspectah_core::test_support::test_target(),
-        &inspectah_core::test_support::test_base(),
-        &NullProgress,
-        &AtomicBool::new(false),
-    );
-    let snapshot = &pipeline.state.snapshot;
-
-    assert_eq!(
-        snapshot.completeness,
-        Completeness::Complete,
-        "missing readelf should not degrade the scan"
-    );
-    assert!(
-        snapshot
-            .warnings
-            .iter()
-            .any(|w| w.message.contains("readelf")),
-        "should have a warning about readelf being unavailable"
-    );
-
-    assert!(
-        snapshot.non_rpm_software.is_some(),
-        "NonRpmSoftware section should be present with partial data"
-    );
-}
-
-// ---------------------------------------------------------------------------
 // 8. NonRPM: /opt not found → no error, no items
 // ---------------------------------------------------------------------------
 
 #[test]
 fn test_nonrpm_scan_dir_not_found_silent() {
     // No /opt, /srv, /usr/local registered → all return NotFound.
-    // readelf is available. Inspector should return Ok with empty section.
-    let exec = wave2_rpm_mock(MockExecutor::new())
-        .with_command(
-            "readelf --version",
-            ExecResult {
-                exit_code: 0,
-                ..Default::default()
-            },
-        )
-        .with_command(
-            "file --version",
-            ExecResult {
-                exit_code: 0,
-                ..Default::default()
-            },
-        );
+    // Inspector should return Ok with empty section.
+    let exec = wave2_rpm_mock(MockExecutor::new());
 
     let source = package_based_source();
     let inspectors: Vec<Box<dyn Inspector>> = vec![

@@ -93,9 +93,7 @@ variants over the same staged manifests, and an explicit exclusion holds
 even when a selection was made earlier. The variants are the items
 `is_language_env_at` matches, the item whose `language_ecosystem()` (the
 renderer's, derived from `method`) and path match the target. On a single
-host that is one item, and the row's `SetInclude` sets it directly. Never key a language row on `lang`: the collector leaves it empty
-on venvs and lockfile projects and sets it on bare ELF binaries, which is
-how the view once hid environments the export installed.
+host that is one item, and the row's `SetInclude` sets it directly.
 A language environment's identity is **ecosystem plus path**, not the
 path alone: an npm and a gem environment in one directory are separate
 items. Their selections live in

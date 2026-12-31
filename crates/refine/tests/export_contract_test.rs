@@ -1727,21 +1727,17 @@ fn export_redacts_compose_secrets() {
     );
 }
 
-/// Two static Go binaries named `tool` at `/opt/a/tool` and
-/// `/opt/b/tool`, both marked for migration: excluding `/opt/b/tool`
-/// removes only its Containerfile stub and changes only its exported
-/// disposition. The same-name binary at `/opt/a/tool` keeps both.
+/// Two programs named `tool` at `/opt/a/tool` and `/opt/b/tool`:
+/// excluding `/opt/b/tool` changes only its exported disposition. Neither
+/// has a line in the Containerfile, which the exclusion leaves as it was.
 #[test]
 fn excluding_one_same_name_binary_changes_only_its_export() {
     use inspectah_core::types::nonrpm::{NonRpmEcosystem, NonRpmIdentity};
     let binary = |path: &str| NonRpmItem {
         path: path.into(),
         name: "tool".into(),
-        method: "readelf (go)".into(),
-        lang: "go".into(),
-        r#static: true,
+        method: "ELF binary".into(),
         confidence: "high".into(),
-        review_status: "migration_planned".into(),
         disposition: Disposition::included(),
         ..Default::default()
     };
@@ -1769,15 +1765,6 @@ fn excluding_one_same_name_binary_changes_only_its_export() {
 
     let mut session = RefineSession::new(snap);
     let (before_cf, before_items) = export(&session, "before");
-    let stub = |path: &str| format!("# COPY {path} /usr/local/bin/tool");
-    assert!(
-        before_cf.lines().any(|l| l == stub("/opt/a/tool")),
-        "{before_cf}"
-    );
-    assert!(
-        before_cf.lines().any(|l| l == stub("/opt/b/tool")),
-        "{before_cf}"
-    );
 
     session
         .apply(RefinementOp::SetInclude {
@@ -1791,16 +1778,7 @@ fn excluding_one_same_name_binary_changes_only_its_export() {
         .unwrap();
     let (after_cf, after_items) = export(&session, "after");
 
-    let removed: Vec<&str> = before_cf
-        .lines()
-        .filter(|l| !after_cf.lines().any(|a| a == *l))
-        .collect();
-    let added: Vec<&str> = after_cf
-        .lines()
-        .filter(|l| !before_cf.lines().any(|b| b == *l))
-        .collect();
-    assert_eq!(removed, [stub("/opt/b/tool").as_str()], "{after_cf}");
-    assert!(added.is_empty(), "{added:?}");
+    assert_eq!(after_cf, before_cf);
 
     assert_eq!(after_items[0], before_items[0], "/opt/a/tool is unchanged");
     assert!(before_items[1].disposition.is_included());

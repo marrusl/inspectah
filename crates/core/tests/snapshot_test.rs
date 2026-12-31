@@ -1358,15 +1358,15 @@ fn expected_keys(keys: &[&str]) -> BTreeSet<String> {
     keys.iter().map(|k| (*k).to_string()).collect()
 }
 
-/// The snapshot format guard: schema 44 and the key sets of the package
+/// The snapshot format guard: schema 45 and the key sets of the package
 /// and unit structs are pinned. Serde ignores unknown fields and
 /// defaults missing ones, so a field added, renamed or removed with
 /// `#[serde(default)]` passes every round-trip test; this one fails
 /// instead. Every `skip_serializing_if` field is set to a non-default
 /// value so it appears.
 #[test]
-fn schema_44_format_guard_pins_package_and_unit_keys() {
-    assert_eq!(SCHEMA_VERSION, 44);
+fn schema_45_format_guard_pins_package_and_unit_keys() {
+    assert_eq!(SCHEMA_VERSION, 45);
 
     let package = PackageEntry {
         acknowledged: true,
@@ -1579,6 +1579,31 @@ fn schema_43_is_refused() {
         }
         other => panic!("expected a field error, got {other:?}"),
     }
+}
+
+/// A schema-44 single host whose one program is listed by a guess at its
+/// language. The other production loaders' refusal tests read the same
+/// fixture file with `include_str!`.
+const SCHEMA_44_SNAPSHOT: &str = include_str!(
+    "../../../testdata/fixtures/snapshot/schema-44-program-with-guessed-language.json"
+);
+
+/// Schema 44 is the last version that names a program by a guessed
+/// language. It is refused by version: at the current version it loads,
+/// under a method that no scan writes.
+#[test]
+fn schema_44_is_refused() {
+    match InspectionSnapshot::load(&crate::own_base::own_base_json(SCHEMA_44_SNAPSHOT)) {
+        Err(SnapshotError::UnsupportedVersion(v)) => assert_eq!(v, 44),
+        other => panic!("expected UnsupportedVersion(44), got {other:?}"),
+    }
+
+    let mut current: serde_json::Value = serde_json::from_str(SCHEMA_44_SNAPSHOT).unwrap();
+    current["schema_version"] = SCHEMA_VERSION.into();
+    let loaded = InspectionSnapshot::load(&crate::own_base::own_base_json(&current.to_string()))
+        .expect("the same payload loads at the current version");
+    let programs = loaded.non_rpm_software.expect("non-RPM software").items;
+    assert_ne!(programs[0].method, inspectah_core::util::METHOD_ELF_BINARY);
 }
 
 /// A cron file under `/etc` that holds a personal crontab does not load,

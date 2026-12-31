@@ -288,18 +288,6 @@ fn language_item(method: &str, path: &str, confidence: &str, manifests: &[&str])
     }
 }
 
-fn migration_item(path: &str, method: &str, notes: &str, shared_libs: &[&str]) -> NonRpmItem {
-    NonRpmItem {
-        path: path.into(),
-        name: "tool".into(),
-        method: method.into(),
-        review_status: "migration_planned".into(),
-        notes: notes.into(),
-        shared_libs: shared_libs.iter().map(|s| s.to_string()).collect(),
-        ..Default::default()
-    }
-}
-
 fn with_network(network: NetworkSection) -> InspectionSnapshot {
     let mut snap = InspectionSnapshot::new();
     snap.network = Some(network);
@@ -510,33 +498,6 @@ const CONTAINERFILE_ROWS: &[Row] = &[
                 &[],
             )))
         },
-    },
-    Row {
-        field: "migration-planned binary path",
-        comment: "# /opt/x",
-        render: |v| {
-            containerfile(&with_non_rpm(migration_item(
-                &format!("/opt/{v}"),
-                "elf",
-                "",
-                &[],
-            )))
-        },
-    },
-    Row {
-        field: "migration-planned binary method",
-        comment: "# /opt/tool",
-        render: |v| containerfile(&with_non_rpm(migration_item("/opt/tool", v, "", &[]))),
-    },
-    Row {
-        field: "migration-planned binary notes",
-        comment: "# /opt/tool",
-        render: |v| containerfile(&with_non_rpm(migration_item("/opt/tool", "elf", v, &[]))),
-    },
-    Row {
-        field: "migration-planned binary shared library",
-        comment: "# /opt/tool",
-        render: |v| containerfile(&with_non_rpm(migration_item("/opt/tool", "elf", "", &[v]))),
     },
     Row {
         field: "/etc/hosts addition",

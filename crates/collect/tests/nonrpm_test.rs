@@ -6,7 +6,7 @@
 use inspectah_collect::executor::mock::MockExecutor;
 use inspectah_collect::inspectors::nonrpm::NonRpmInspector;
 use inspectah_core::traits::executor::ExecResult;
-use inspectah_core::traits::inspector::{InspectionContext, Inspector, InspectorError, RpmState};
+use inspectah_core::traits::inspector::{InspectionContext, Inspector, RpmState};
 use inspectah_core::traits::progress::NullProgress;
 use inspectah_core::types::completeness::SectionData;
 use inspectah_core::types::nonrpm::NonRpmSoftwareSection;
@@ -15,9 +15,6 @@ use inspectah_core::types::system::SourceSystem;
 
 // ── Fixtures ────────────────────────────────────────────────────────
 
-const READELF_SECTIONS_GO: &str =
-    include_str!("../../../testdata/fixtures/nonrpm/readelf-sections-go.txt");
-const STRINGS_VERSION: &str = include_str!("../../../testdata/fixtures/nonrpm/strings-version.txt");
 const PYVENV_CFG: &str = include_str!("../../../testdata/fixtures/nonrpm/pyvenv.cfg");
 const PACKAGE_LOCK: &str = include_str!("../../../testdata/fixtures/nonrpm/package-lock.json");
 const GEMFILE_LOCK: &str = include_str!("../../../testdata/fixtures/nonrpm/gemfile.lock");
@@ -44,25 +41,8 @@ fn empty_rpm_state() -> RpmState {
 /// Build a MockExecutor with ELF binary + pip venv + npm + gem + env + git.
 fn full_mock() -> MockExecutor {
     MockExecutor::new()
-        // readelf and file probes succeed
-        .with_command(
-            "readelf --version",
-            ExecResult {
-                stdout: "GNU readelf version 2.40\n".into(),
-                exit_code: 0,
-                ..Default::default()
-            },
-        )
-        .with_command(
-            "file --version",
-            ExecResult {
-                stdout: "file-5.39\n".into(),
-                exit_code: 0,
-                ..Default::default()
-            },
-        )
         // The RPM file list the ELF walk checks ownership against; the
-        // Go binary is not on it.
+        // program is not on it.
         .with_command(
             "rpm --query --all --qf [%{FILESTATES} %{FILENAMES}\\n]",
             ExecResult {
@@ -71,47 +51,11 @@ fn full_mock() -> MockExecutor {
                 ..Default::default()
             },
         )
-        // /opt has a Go binary
+        // /opt has a program
         .with_dir("/opt", vec!["myapp"])
         .with_dir("/opt/myapp", vec!["bin", ".env", ".git"])
         .with_dir("/opt/myapp/bin", vec!["myapp"])
         .with_file_bytes("/opt/myapp/bin/myapp", b"\x7fELF\x02\x01\x01\x00")
-        // readelf -S for section headers (Go binary)
-        .with_command(
-            "readelf -S /opt/myapp/bin/myapp",
-            ExecResult {
-                stdout: READELF_SECTIONS_GO.into(),
-                exit_code: 0,
-                ..Default::default()
-            },
-        )
-        // readelf -d for dynamic linking
-        .with_command(
-            "readelf -d /opt/myapp/bin/myapp",
-            ExecResult {
-                stdout: "There is no dynamic section in this file.\n".into(),
-                exit_code: 0,
-                ..Default::default()
-            },
-        )
-        // file command for binary type check
-        .with_command(
-            "file /opt/myapp/bin/myapp",
-            ExecResult {
-                stdout: "/opt/myapp/bin/myapp: ELF 64-bit LSB executable, x86-64\n".into(),
-                exit_code: 0,
-                ..Default::default()
-            },
-        )
-        // strings for version extraction
-        .with_command(
-            "strings /opt/myapp/bin/myapp",
-            ExecResult {
-                stdout: STRINGS_VERSION.into(),
-                exit_code: 0,
-                ..Default::default()
-            },
-        )
         // .env file
         .with_dir("/opt/myapp/.env", vec![])
         .with_file("/opt/myapp/.env", ENV_FILE)
@@ -185,13 +129,13 @@ fn test_nonrpm_inspector_happy_path() {
         "inspector must produce items from fixture data"
     );
 
-    // The Go binary is classified through the gate's prefix read.
+    // The program is found through the gate's prefix read.
     assert!(
         section
             .items
             .iter()
-            .any(|i| i.path == "opt/myapp/bin/myapp" && i.method == "readelf (go)"),
-        "the ELF walk must classify the Go binary: {:?}",
+            .any(|i| i.path == "opt/myapp/bin/myapp" && i.method == "ELF binary"),
+        "the ELF walk must list the program: {:?}",
         section.items
     );
 
@@ -213,23 +157,6 @@ fn test_nonrpm_inspector_happy_path() {
 #[test]
 fn test_nonrpm_inspector_empty_system() {
     let exec = MockExecutor::new()
-        // readelf available
-        .with_command(
-            "readelf --version",
-            ExecResult {
-                stdout: "GNU readelf version 2.40\n".into(),
-                exit_code: 0,
-                ..Default::default()
-            },
-        )
-        .with_command(
-            "file --version",
-            ExecResult {
-                stdout: "file-5.39\n".into(),
-                exit_code: 0,
-                ..Default::default()
-            },
-        )
         // Empty scan roots
         .with_dir("/opt", vec![])
         .with_dir("/srv", vec![])
@@ -263,80 +190,6 @@ fn test_nonrpm_inspector_empty_system() {
         section.env_files.is_empty(),
         "empty system should have no env files"
     );
-}
-
-/// readelf unavailable -- returns Degraded when there are still other items.
-#[test]
-fn test_nonrpm_inspector_degraded_no_readelf() {
-    let exec = MockExecutor::new()
-        // readelf NOT available (returns 127)
-        // file NOT available either
-        // But we have an .env file and git repo so partial data exists
-        .with_dir("/opt", vec!["myapp"])
-        .with_dir("/opt/myapp", vec![".env", ".git"])
-        .with_file("/opt/myapp/.env", ENV_FILE)
-        .with_dir("/opt/myapp/.git", vec!["config"])
-        .with_file("/opt/myapp/.git/config", GIT_CONFIG)
-        .with_dir("/srv", vec![])
-        .with_dir("/usr/local", vec![]);
-
-    let source = pkg_source();
-    let rpm_state = empty_rpm_state();
-    let ctx = InspectionContext {
-        source_system: &source,
-        executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
-        rpm_state: Some(&rpm_state),
-        baseline_data: &inspectah_core::test_support::test_base(),
-        accounts: &inspectah_core::accounts::HostAccounts::empty(),
-        ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
-    };
-
-    let result = NonRpmInspector::new().inspect(&ctx, &NullProgress);
-
-    match result {
-        Err(InspectorError::Degraded { partial, reason }) => {
-            assert!(
-                reason.contains("readelf"),
-                "degraded reason should mention readelf, got: {reason}"
-            );
-            let section = match &partial.section {
-                SectionData::NonRpmSoftware(s) => s,
-                other => panic!("expected NonRpmSoftware in partial, got {:?}", other),
-            };
-            // Should still have env files even without readelf
-            assert!(
-                !section.env_files.is_empty(),
-                "partial output should still have env files"
-            );
-        }
-        Ok(output) => {
-            // If env/git produced no items, Ok is also acceptable
-            let section = match &output.section {
-                SectionData::NonRpmSoftware(s) => s,
-                other => panic!("expected NonRpmSoftware, got {:?}", other),
-            };
-            // Should have a warning about readelf
-            assert!(
-                output
-                    .warnings
-                    .iter()
-                    .any(|w| w.message.contains("readelf")),
-                "should warn about readelf being unavailable"
-            );
-            // The walk is under redesign, so the warning states the gap
-            // and gives no install advice.
-            assert!(
-                output.warnings.iter().all(|w| {
-                    let m = w.message.to_lowercase();
-                    !m.contains("install binutils") && !m.contains("container image")
-                }),
-                "readelf warning must not give install advice"
-            );
-            // Items may be empty (no ELF classification)
-            let _ = section;
-        }
-        Err(other) => panic!("unexpected error: {other}"),
-    }
 }
 
 /// Output serializes and deserializes cleanly.
@@ -439,22 +292,6 @@ fn test_nonrpm_uses_rpm_state_for_pip_filtering() {
 fn test_nonrpm_pip_filtering_excludes_rpm_owned() {
     // Minimal mock: only system-level pip dist-info under /usr/lib/python3.9.
     let exec = MockExecutor::new()
-        .with_command(
-            "readelf --version",
-            ExecResult {
-                stdout: "GNU readelf version 2.40\n".into(),
-                exit_code: 0,
-                ..Default::default()
-            },
-        )
-        .with_command(
-            "file --version",
-            ExecResult {
-                stdout: "file-5.39\n".into(),
-                exit_code: 0,
-                ..Default::default()
-            },
-        )
         .with_dir("/opt", vec![])
         .with_dir("/srv", vec![])
         .with_dir("/usr/local", vec![])

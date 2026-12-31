@@ -767,8 +767,6 @@ expression: stable
       <th>Path</th>
       <th>Detection</th>
       <th>Confidence</th>
-      <th>Language</th>
-      <th>Version</th>
     </tr>
   </thead>
   <tbody>
@@ -777,8 +775,6 @@ expression: stable
       <td>node</td>
       <td><code>&#x2f;usr&#x2f;local&#x2f;bin&#x2f;node</code></td>
       <td>path</td>
-      <td></td>
-      <td></td>
       <td></td>
     </tr>
     

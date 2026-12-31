@@ -39,8 +39,24 @@ would cost a process per file. It builds the full owned set once with
 and passes it down; the pip and gem probes share that one set. Its rules:
 
 - **Check before any read.** The ownership test runs before the magic
-  check, so an RPM-owned file is never opened, and `readelf` and
-  `strings` never run on it. EDR agents under `/opt` object to being read.
+  check, so an RPM-owned file is never opened. EDR agents under `/opt`
+  object to being read.
+- **No command on a program.** The walk lists a file with the ELF magic
+  number, read in process, and starts nothing. `scan_commands_test.rs`
+  in the cli crate runs every inspector and fails when a command names a
+  file under a scan root. Do not add `readelf`, `strings` or `file` back.
+- **A packaged `/opt/<name>` is left alone as a whole**
+  (`PackagedOptDirs`), in this walk only. A security agent's updater
+  leaves new versions beside the packaged one that no package owns, so
+  per-file ownership is not enough. One recorded file below `/opt/<name>`
+  is; recorded directories are not. The rule never looks deeper, so a
+  hand-installed `/opt/acme/b` beside a packaged `/opt/acme/a` is not
+  listed, except with `--include-unmanaged`. It compares directories by
+  identity, and it does not follow a link in `/opt` that no package
+  recorded a file through, or `/opt/www` would hide `/var/www`.
+- **A venv is left to the venv probe**, by its `pyvenv.cfg`.
+  `should_skip_directory` leaves out containers storage, root's and
+  rootless, for every walk that shares it.
 - **Only installed file states count.** `%{FILENAMES}` alone lists every
   path a package declares, including ones it never wrote. The query is
   `[%{FILESTATES} %{FILENAMES}\n]` and the set keeps a path only in state

@@ -2100,8 +2100,6 @@ fn rich_snapshot() -> InspectionSnapshot {
                 path: "/opt/myapp/venv".into(),
                 method: "pip".into(),
                 confidence: "high".into(),
-                lang: "python".into(),
-                version: "3.11".into(),
                 packages: vec![
                     PipPackage {
                         name: "requests".into(),
@@ -2121,7 +2119,6 @@ fn rich_snapshot() -> InspectionSnapshot {
                 path: "/opt/node-app".into(),
                 method: "binary".into(),
                 confidence: "medium".into(),
-                lang: "javascript".into(),
                 ..Default::default()
             },
         ],
@@ -2949,7 +2946,7 @@ fn normalize_kernel_boot_maps_cmdline_and_config_pointers() {
 }
 
 #[test]
-fn normalize_non_rpm_maps_packages_and_version() {
+fn normalize_non_rpm_maps_packages() {
     let snap = rich_snapshot();
     let session = RefineSession::new(snap);
     let sections = build_web_sections(&session.reference());
@@ -2971,11 +2968,6 @@ fn normalize_non_rpm_maps_packages_and_version() {
         detail.contains("flask==3.0.0"),
         "detail should include all pip packages"
     );
-    // searchable_text should include version
-    assert!(
-        venv.searchable_text.contains("3.11"),
-        "searchable_text should include version when non-empty"
-    );
 
     // Item without packages — detail should fall back to path
     let node = nrpm.items.iter().find(|i| i.id == "node-app").unwrap();
@@ -2983,11 +2975,6 @@ fn normalize_non_rpm_maps_packages_and_version() {
         node.detail.as_deref(),
         Some("/opt/node-app"),
         "detail should fall back to path when no packages"
-    );
-    // Empty version should not add trailing space to searchable_text
-    assert!(
-        !node.searchable_text.ends_with(' '),
-        "no trailing space in searchable_text when version is empty"
     );
 }
 
@@ -8099,9 +8086,8 @@ async fn export_header_names_kept_keys_by_key() {
 // ── Language packages view: one predicate with the export ──────────
 
 /// A host with every kind of non-RPM item the language view has to sort:
-/// a pip venv and an npm app directory (no `lang`, as the collector writes
-/// them), npm globals (`lang: npm`), and two bare ELF binaries (`lang` set
-/// by `readelf`, no packages).
+/// a pip venv, an npm app directory, npm globals, and two bare ELF binaries
+/// (no packages).
 fn language_view_state() -> Arc<AppState> {
     use inspectah_core::util::{METHOD_NPM_GLOBAL, METHOD_NPM_LOCKFILE, METHOD_PYTHON_VENV};
 
@@ -8145,26 +8131,23 @@ fn language_view_state() -> Arc<AppState> {
                 method: METHOD_NPM_GLOBAL.into(),
                 confidence: "high".into(),
                 disposition: Disposition::included(),
-                lang: "npm".into(),
                 packages: vec![pkg("pm2", "5.3.0")],
                 ..Default::default()
             },
             NonRpmItem {
                 path: "usr/local/bin/tool".into(),
                 name: "tool".into(),
-                method: "readelf (c/c++)".into(),
+                method: "ELF binary".into(),
                 confidence: "high".into(),
                 disposition: Disposition::included(),
-                lang: "c/c++".into(),
                 ..Default::default()
             },
             NonRpmItem {
                 path: "opt/app/bin/myapp".into(),
                 name: "myapp".into(),
-                method: "readelf (go)".into(),
+                method: "ELF binary".into(),
                 confidence: "high".into(),
                 disposition: Disposition::included(),
-                lang: "go".into(),
                 ..Default::default()
             },
         ],
@@ -8176,9 +8159,7 @@ fn language_view_state() -> Arc<AppState> {
 }
 
 /// The language view lists what the export installs and nothing else:
-/// the venv and the npm app were missing (no `lang`), and bare binaries
-/// showed up as "0 packages" environments (a `lang`, but nothing to
-/// install).
+/// every environment, and no bare binary, which has nothing to install.
 #[tokio::test]
 async fn language_view_lists_exactly_the_environments_the_export_installs() {
     let app = app(language_view_state());

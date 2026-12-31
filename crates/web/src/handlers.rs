@@ -2237,7 +2237,6 @@ mod tests {
                 method: inspectah_core::util::METHOD_PYTHON_VENV.into(),
                 confidence: "high".into(),
                 disposition: Disposition::included(),
-                lang: "pip".into(),
                 packages: vec![
                     LanguagePackage {
                         name: "flask".into(),
@@ -2304,7 +2303,6 @@ mod tests {
                 method: inspectah_core::util::METHOD_NPM_GLOBAL.into(),
                 confidence: "high".into(),
                 disposition: Disposition::included(),
-                lang: "npm".into(),
                 packages: vec![
                     LanguagePackage {
                         name: "pm2".into(),
@@ -2368,7 +2366,6 @@ mod tests {
                 method: inspectah_core::util::METHOD_PYTHON_VENV.into(),
                 confidence: "high".into(),
                 disposition: Disposition::included(),
-                lang: "pip".into(),
                 packages: vec![LanguagePackage {
                     name: "django".into(),
                     version: "4.2".into(),

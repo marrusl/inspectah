@@ -713,8 +713,8 @@ fallback shows one `dnf repoquery --requires --resolve --recursive
 - auditd hex-encodes any argument that contains a tab, a newline or a
   brace, so `grep PROVIDENAME` finds nothing. Decode the `aN=` fields
   before you search them.
-- A scan runs about 1,500 `readelf` and `file` execs, which rotated an
-  8 MB `audit.log` during the scan. Read the rotated files too.
+- A scan can start enough processes to rotate an 8 MB `audit.log` while
+  it runs. Read the rotated files too.
 - `ausearch -k <key>` returned `<no matches>` here while the raw log
   held the records. Read the raw log.
 
@@ -2636,6 +2636,9 @@ root ssh. Drives [machine-state-class](machine-state-class.md#notices).
 
 ### Measured, 2026-11-28: the ELF walk's magic-number gate
 
+The walk has since stopped running commands: it lists an ELF file by its
+magic number alone, as `ELF binary`. The counts below are from before.
+
 On `rhel10` (RHEL 10.2 aarch64), reverted, with `binutils`, `strace` and
 `file` installed. Tree: `/usr/share/doc` and `/usr/lib64/python3*` copied
 under `/opt/bulk`, `ls` and `tar` copied to `/opt/bulk/bin`, and an empty
@@ -3257,14 +3260,3 @@ are captured, so the captured `redhat.repo` is the regenerated one.
 - Shut a guest down with `poweroff` inside it, not by killing the VM. A
   guest killed mid-write can leave the rpmdb or journal inconsistent,
   which later reads as an inspectah bug.
-
-## Stock Fedora Server has no `readelf`
-
-binutils is not installed on stock Fedora Server, so inspectah skips the
-non-RPM ELF walk and misses Go binaries such as the drift tool's
-`/usr/local/bin/driftify-probe`. For a validation run on a test guest,
-install binutils before scanning if the run needs those findings. That is
-a note for test runs only. The scan's warning says the walk was skipped
-and that hand-installed compiled programs were not detected, and it
-deliberately gives no install advice while the walk's design is under
-review. Do not add advice to the warning to match this note.
