@@ -1036,7 +1036,9 @@ pub fn validate_discard(
     // Compose items do not support DiscardVariant
     if matches!(item_id, ItemId::Compose { .. }) {
         return Err(RefineError::BadRequest(
-            "DiscardVariant not supported for Compose items (structured carrier)".into(),
+            "A compose file cannot be edited in refine, so it has no edit to discard. To change \
+             which version the export has, select another one."
+                .into(),
         ));
     }
     // A repo file offers a choice and a diff, never an edit to discard.

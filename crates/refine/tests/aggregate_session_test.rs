@@ -159,7 +159,7 @@ fn zone_for_partial_path_is_divergent() {
 // domain type.
 
 // ---------------------------------------------------------------------------
-// R4a: Projection-based dirty state — net-zero variant ops should be clean
+// Projection-based dirty state — net-zero variant ops should be clean
 // ---------------------------------------------------------------------------
 
 #[test]

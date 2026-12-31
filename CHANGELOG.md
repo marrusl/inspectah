@@ -65,6 +65,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Focus is kept when an aggregate's last row goes**: in refine, a refresh that left the section with no rows, or only closed groups, lost the keyboard focus. The section's heading now takes it.
 - **Some labels on an aggregate are readable**: in refine, the confidence label of a language environment, the "changed" mark in a comparison and the names of locked rows had too little contrast.
 - **`secrets-review.md` lists a value once**: a value in a repo file, drop-in, quadlet or compose file was listed and counted twice in a redacted scan, and one in a sudo rule, a scheduled command, a `.env` file or a proxy setting could show again as a possible credential with no line. Each is now one row with its line, with `--no-redaction` too. Both rows stay when inspectah cannot tell that they are the same value.
+- **Refusing to edit a compose file says why**: the refine API answered with internal names. It now says that a compose file cannot be edited or have an edit discarded in refine, and what to do instead: edit the file in the export, or select another version.
 
 ## [0.9.1-beta.5] - 2026-12-30
 

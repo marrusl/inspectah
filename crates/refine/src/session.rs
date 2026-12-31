@@ -3344,7 +3344,8 @@ impl RefineSession {
                     }
                     ItemId::Compose { .. } => {
                         return Err(RefineError::BadRequest(
-                            "EditVariant not supported for Compose items (structured carrier)"
+                            "A compose file cannot be edited in refine. Export, then edit the \
+                             file in the export."
                                 .into(),
                         ));
                     }

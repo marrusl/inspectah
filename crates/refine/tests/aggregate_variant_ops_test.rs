@@ -1194,8 +1194,10 @@ fn edit_variant_compose_rejected() {
     );
     let err_msg = result.unwrap_err().to_string();
     assert!(
-        err_msg.contains("Compose"),
-        "error should mention Compose: {err_msg}"
+        err_msg.ends_with(
+            "A compose file cannot be edited in refine. Export, then edit the file in the export."
+        ),
+        "{err_msg}"
     );
 }
 
@@ -1319,8 +1321,11 @@ fn discard_variant_compose_rejected() {
     );
     let err_msg = result.unwrap_err().to_string();
     assert!(
-        err_msg.contains("Compose"),
-        "error should mention Compose: {err_msg}"
+        err_msg.ends_with(
+            "A compose file cannot be edited in refine, so it has no edit to discard. To change \
+             which version the export has, select another one."
+        ),
+        "{err_msg}"
     );
 }
 
