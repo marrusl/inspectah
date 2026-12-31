@@ -130,10 +130,10 @@ every host defaults to excluded.
 
 | Bucket | Meaning | Prevalence | Default action |
 |---|---|---|---|
-| **Universal** | Present on all hosts. Consensus across the aggregate. | count = total | Keeps its single-host default (the prevalence gate does not apply) |
-| **Partial** | Present on some hosts, absent on others. Role-specific. | count >= half of total | Excluded from Containerfile (prevalence gate) |
-| **Divergent** | Present on fewer than half the hosts. Unusual or role-specific. | count < half of total | Excluded from Containerfile (prevalence gate) |
-| **Investigate** | Divergent-zone item that appears on all hosts but with unclear provenance. Needs review. | count = total, but zone is Divergent | Keeps its single-host default (the prevalence gate does not apply) |
+| **Universal** | Present on all hosts, with no known difference. | count = total | Keeps its single-host default (the prevalence gate does not apply) |
+| **Partial** | Present on some hosts, absent on others, with no known difference. Often role-specific. | count >= half of total | Excluded from Containerfile (prevalence gate) |
+| **Divergent** | Present on fewer than half the hosts, or on more of them but not all, in more than one version. | count < total, and zone is Divergent | Excluded from Containerfile (prevalence gate) |
+| **Investigate** | Present on all hosts in more than one version. Needs a choice. | count = total, and zone is Divergent | Keeps its single-host default (the prevalence gate does not apply) |
 
 ### Prevalence zones
 
@@ -143,19 +143,23 @@ whether those hosts hold the same thing:
 
 | Zone | Condition | Maps to aggregate bucket |
 |---|---|---|
-| **Divergent** | hosts hold more than one version or state, or count * 2 < total (present on fewer than half) | Divergent |
+| **Divergent** | hosts hold more than one version or state, or count * 2 < total (present on fewer than half) | Divergent, or Investigate when count = total |
 | **Consensus** | count = total (present on every host) | Universal |
 | **NearConsensus** | count * 2 >= total (present on at least half) | Partial |
 
 The first row that applies decides. A package goes by its host count alone,
-whatever versions the hosts have. For the groups refine
-draws from these zones, see
-[Work with aggregate data](../how-to/review-and-refine.md#work-with-aggregate-data).
+whatever versions the hosts have, so one that every host has is Universal.
 
-A special case: if an item is in the Divergent zone but its prevalence count
-equals the total host count, it is promoted to **Investigate** instead of
-Divergent. This catches items that exist everywhere but were flagged as
-divergent due to configuration differences.
+A zone, a bucket and a group are three things. The zone says how widely the
+hosts have an item and whether they are known to differ. The bucket is read
+from the zone, and the filters and counts use it. The group is where refine
+shows the row: one for each zone, on an aggregate of three or more hosts. A
+file whose owner or mode differs between hosts, and nothing else, is shown in
+the first group and keeps the bucket of its host count. See
+[Work with aggregate data](../how-to/review-and-refine.md#work-with-aggregate-data)
+for the groups, and
+[Prevalence zones](../explanation/aggregate-consensus.md#prevalence-zones) for
+what is compared and the notes on rows that cannot be compared in full.
 
 ### Aggregate-to-single-host mapping
 
@@ -176,13 +180,13 @@ single-host and aggregate views.
 ## The Partial vs. Divergent distinction
 
 This is the most important distinction in aggregate classification. Both describe
-items that vary across hosts, but they mean different things:
+items that not every host has, but they mean different things:
 
 | | Partial | Divergent |
 |---|---|---|
-| **What varies** | **Presence**: the item exists on some hosts but not others | **Presence**: the item exists on fewer than half the hosts |
-| **Prevalence** | At least half the aggregate has it | Fewer than half the aggregate has it |
-| **Typical cause** | Role-based deployment (web servers vs. database servers) | One-off installation, test host, or legacy outlier |
+| **What varies** | **Presence**: the item exists on some hosts but not others | **Presence**: the item exists on fewer than half the hosts. Or **content**: the hosts that have it hold more than one version |
+| **Prevalence** | At least half the aggregate has it | Fewer than half the aggregate has it, or any number short of all when the versions differ |
+| **Typical cause** | Role-based deployment (web servers vs. database servers) | One-off installation, test host, legacy outlier, or a file edited host by host |
 | **Default action** | Excluded from Containerfile | Excluded from Containerfile |
 
 ### Examples
@@ -200,11 +204,12 @@ was never cleaned up. strace appears on 1/10 hosts (Divergent zone), so it
 gets the **Divergent** bucket. It is excluded from the Containerfile because
 it is not part of the standard deployment.
 
-**Partial: sshd_config with different AllowUsers.**
-You have 10 hosts. 7 have a modified `/etc/ssh/sshd_config` with
-site-specific `AllowUsers` lines. The config file appears on 7/10 hosts
-(NearConsensus zone), so it gets **Partial**. In aggregate mode, the refine UI
-lets you pick which variant of the file to include.
+**Divergent: sshd_config with different AllowUsers.**
+You have 10 hosts. 7 have a modified `/etc/ssh/sshd_config`, with an
+`AllowUsers` line that is not the same on all of them. The hosts hold more
+than one version (Divergent zone) and three have none, so it gets
+**Divergent**. In aggregate mode, the refine UI lets you pick which variant of
+the file to include. If all 10 hosts had one, it would get **Investigate**.
 
 **Divergent: custom repo on a test host.**
 You have 10 hosts. 2 have an EPEL repository configured. The repo config

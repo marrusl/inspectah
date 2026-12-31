@@ -137,15 +137,15 @@ belongs in the target image.
 monitoring agent. This is likely intentional but might reflect an incomplete
 rollout, or a subset of hosts serving a slightly different function.
 
-**Divergent** -- present on only a few hosts. When 3 of 50 hosts have a
-debugging tool installed, that is probably ad-hoc -- someone installed it to
-troubleshoot and never removed it.
+**Divergent** -- present on only a few hosts, or on more of them in different
+versions. When 3 of 50 hosts have a debugging tool installed, that is probably
+ad-hoc -- someone installed it to troubleshoot and never removed it.
 
 These aggregate buckets map back to the single-host triage model for consistency:
 Universal items map to Baseline (they are the aggregate's effective "base image"),
 Partial items map to Site (they are meaningful additions worth preserving),
-and Divergent items map to Investigate (low prevalence suggests anomaly or
-one-off activity that needs a human decision).
+and Divergent items map to Investigate (few hosts, or hosts that disagree,
+need a human decision).
 
 ### How prevalence zones work
 

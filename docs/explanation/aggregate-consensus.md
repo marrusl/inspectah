@@ -105,14 +105,15 @@ on every host.
 
 Prevalence zones feed into inspectah's triage system through **aggregate buckets**,
 which extend the single-host triage model (Baseline / Site / Investigate) with
-multi-host categories:
+multi-host categories. Packages and configuration files have a bucket, which
+filtering and counting use. It is not the group a row is shown in:
 
 | Aggregate Bucket | Source Zone | Triage Equivalent | What it means |
 |------------------|-------------|-------------------|---------------|
-| **Universal** | Consensus | Baseline | Present on all hosts. Part of your infrastructure's shared identity. |
-| **Partial** | NearConsensus | Site | Present on most hosts. Likely intentional, possibly inconsistently deployed. |
-| **Divergent** | Divergent | Investigate | Present on a minority of hosts. Role-specific, accidental, or leftover. |
-| **Investigate** | Divergent (edge case) | Investigate | Divergent-zoned but present on all hosts -- a data anomaly worth examining. |
+| **Universal** | Consensus | Baseline | Present on all hosts, with no known difference. Part of your infrastructure's shared identity. |
+| **Partial** | NearConsensus | Site | Present on at least half the hosts, with no known difference. Likely intentional, possibly inconsistently deployed. |
+| **Divergent** | Divergent, not on every host | Investigate | Present on a minority of hosts, or on more of them in different versions. Role-specific, accidental, or leftover. |
+| **Investigate** | Divergent, on every host | Investigate | A configuration file every host has, in more than one version. You choose which one ships. |
 
 The mapping from aggregate buckets back to single-host triage equivalents means
 the same filtering and prioritization logic works in both modes. A Divergent
