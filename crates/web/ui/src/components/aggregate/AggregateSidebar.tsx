@@ -2,6 +2,8 @@ import { useLayoutEffect, useRef } from "react";
 import { Nav, NavGroup, NavItem, NavList, Badge } from "@patternfly/react-core";
 import { sectionHref } from "../sectionHref";
 import { ReferenceBadge } from "../Sidebar";
+import { NavItemWithKebab, useExcludeAll } from "../ExcludeAll";
+import type { PendingGuard } from "../../hooks/usePendingGuard";
 import type {
   AggregateSection,
   AggregateSectionStats,
@@ -17,6 +19,12 @@ export interface AggregateSidebarProps {
   activeSection: string;
   onSelect: (sectionId: string) => void;
   searchSlot?: React.ReactNode;
+  /** The view's `batch_exclude_targets`. */
+  excludeTargets: Record<string, number>;
+  /** Excludes every item of a section; rejects when it did not. */
+  onExcludeAll: (sectionId: string) => Promise<void>;
+  /** The "Exclude all" requests in flight, by section id. */
+  excludeAllGuard: PendingGuard;
 }
 
 interface SidebarEntry {
@@ -109,7 +117,12 @@ export function AggregateSidebar({
   activeSection,
   onSelect,
   searchSlot,
+  excludeTargets,
+  onExcludeAll,
+  excludeAllGuard,
 }: AggregateSidebarProps) {
+  const excludeAll = useExcludeAll(excludeTargets, onExcludeAll, excludeAllGuard);
+
   // The flat list shown until the groups answer is replaced by the grouped
   // one, which unmounts every link. The section whose link has keyboard
   // focus is kept here, and its new link takes the focus back, unless the
@@ -144,51 +157,79 @@ export function AggregateSidebar({
     }
   };
 
-  const renderItem = (entry: SidebarEntry) => (
-    <NavItem
-      key={entry.id}
-      itemId={entry.id}
-      to={sectionHref(entry.id)}
-      preventDefault
-      isActive={activeSection === entry.id}
-      aria-current={activeSection === entry.id ? "page" : undefined}
-      onClick={() => onSelect(entry.id)}
-    >
-      {entry.label}
-      {!REFERENCE_LISTINGS.has(entry.id) && (
-        <>
-          {" "}
-          <EntryBadge entry={entry} stats={stats[entry.id]} />
-        </>
-      )}
-    </NavItem>
-  );
+  const renderItem = (entry: SidebarEntry) => {
+    const isActive = activeSection === entry.id;
+    const badge = !REFERENCE_LISTINGS.has(entry.id) && (
+      <>
+        {" "}
+        <EntryBadge entry={entry} stats={stats[entry.id]} />
+      </>
+    );
+    // A section with something to exclude has the menu, by its own id: a
+    // fleet's group of one is still a heading over its section.
+    const menu = excludeAll.menuFor(entry.id, entry.label);
+    if (menu) {
+      return (
+        <NavItemWithKebab
+          key={entry.id}
+          sectionId={entry.id}
+          isActive={isActive}
+          onSelect={onSelect}
+          groupSlug={entry.id}
+          groupLabel={entry.label}
+          kebab={menu}
+        >
+          {entry.label}
+          {badge}
+        </NavItemWithKebab>
+      );
+    }
+    return (
+      <NavItem
+        key={entry.id}
+        itemId={entry.id}
+        to={sectionHref(entry.id)}
+        preventDefault
+        isActive={isActive}
+        aria-current={isActive ? "page" : undefined}
+        onClick={() => onSelect(entry.id)}
+      >
+        {entry.label}
+        {badge}
+      </NavItem>
+    );
+  };
 
   return (
-    <nav
-      className="inspectah-sidebar"
-      aria-label="Aggregate section navigation"
-      data-testid="aggregate-sidebar"
-      ref={navRef}
-      onFocus={handleFocus}
-      onBlur={handleBlur}
-    >
-      {searchSlot}
-      <Nav aria-label="Aggregate sections">
-        {groups
-          ? sidebarGroups(groups, sections).map((group) => (
-              <NavGroup key={group.slug} title={group.label}>
-                {group.entries.map(renderItem)}
-              </NavGroup>
-            ))
-          : (
-            <NavList>
-              {sections
-                .map((s) => ({ id: s.id, label: s.display_name }))
-                .map(renderItem)}
-            </NavList>
-          )}
-      </Nav>
-    </nav>
+    <>
+      <nav
+        className="inspectah-sidebar aggregate-sidebar"
+        aria-label="Aggregate section navigation"
+        data-testid="aggregate-sidebar"
+        ref={navRef}
+        onFocus={handleFocus}
+        onBlur={handleBlur}
+        onKeyDown={excludeAll.handleKeyDown}
+      >
+        {searchSlot}
+        <Nav aria-label="Aggregate sections">
+          {groups
+            ? sidebarGroups(groups, sections).map((group) => (
+                <NavGroup key={group.slug} title={group.label}>
+                  {group.entries.map(renderItem)}
+                </NavGroup>
+              ))
+            : (
+              <NavList>
+                {sections
+                  .map((s) => ({ id: s.id, label: s.display_name }))
+                  .map(renderItem)}
+              </NavList>
+            )}
+        </Nav>
+        {excludeAll.announcer}
+      </nav>
+      {excludeAll.confirmDialog}
+    </>
   );
 }

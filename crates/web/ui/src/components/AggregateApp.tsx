@@ -404,6 +404,7 @@ export function AggregateApp({
   );
   const {
     mutate,
+    excludeAll,
     undo: undoOp,
     redo: redoOp,
     reset: resetOp,
@@ -418,6 +419,8 @@ export function AggregateApp({
   useEffect(() => {
     refreshViewRef.current = retry;
   }, [retry]);
+  // "Exclude all" requests in flight, by section id.
+  const excludeAllGuard = usePendingGuard();
   // A kernel argument row's refused edit or discard, kept here so it
   // survives the row's editor unmounting, and the draft of each one in
   // flight, by argument name. An edit or discard an earlier failure
@@ -1117,6 +1120,9 @@ export function AggregateApp({
                     activeSection={activeSection}
                     onSelect={handleSelectSection}
                     searchSlot={searchSlot}
+                    excludeTargets={aggregateView.batch_exclude_targets}
+                    onExcludeAll={excludeAll}
+                    excludeAllGuard={excludeAllGuard}
                   />
                 </div>
                 <div

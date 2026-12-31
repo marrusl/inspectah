@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **A fleet's sections have "Exclude all"**: when refine opens an aggregate, each section with something to exclude has the Actions menu a single host already had, with `Ctrl+Shift+X` and the confirmation for Packages. One undo reverses it. Locked items and the versions you chose stay as they are.
 - **Reset to defaults works on a fleet**: when refine opens an aggregate, the toolbar now has the button a single host already had. It clears every decision, every version you chose or edited, the steps you could redo and your "Reviewed" marks, after a confirmation. It cannot be undone.
 - **A fleet's Packages section lists the packages that are not carried**: when refine opens an aggregate, the "Not carried" group a single host already had now sits below the package list, with an Include on each row. The Export dialog's not-carried notice links to it.
 - **A fleet's Configuration Files names `tmpfiles.d` lines the image cannot apply**: when refine opens an aggregate, the notice a single host already had now lists each carried `tmpfiles.d` line whose user or group the image lacks, and says what to do about it.
@@ -33,6 +34,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **"Exclude all" covers compose files and the default target**: in refine, it left both in the export. On a single host a compose file has no checkbox, so use Undo to bring it back.
 - **"Exclude all" on Packages leaves dependencies alone**: in refine, it also excluded the packages that dnf installs with the ones listed. They then showed up as rows, and stayed excluded when you included the package that needs them.
 - **`batch_exclude_targets` counts items in the refine API**: it counted an item once for each version its hosts hold, and Packages counted dependencies that are not listed.
+- **The sidebar's Actions menu works from the keyboard**: in refine, the arrow keys and Escape did nothing on its button, and choosing "Exclude all" dropped the focus. Both keys now work, and the button has the focus again when the change is done.
 - **A fleet's Retry keeps the focus**: in refine, pressing Retry after a failed refresh removed the button, and the focus with it. It now stays, marked busy, and the focus moves to the section when the refresh works.
 - **A refused export on a fleet no longer says the view is current when it is not**: when the session had changed, the Export dialog said so even if the fleet's own refresh had failed. It now asks you to reload the page.
 - **`--include-unmanaged` no longer lists or copies FIFOs and sockets**: a FIFO under `/opt`, `/srv` or `/usr/local` hung the scan, and a socket ended it with an error. The unmanaged file listing now leaves out FIFOs, sockets and devices, and a warning in the audit report names some of them. A file that disappears before it is copied no longer ends the scan either, and the error for one it cannot read says how to exclude it.

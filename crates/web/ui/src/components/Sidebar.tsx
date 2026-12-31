@@ -7,25 +7,13 @@ import {
   Badge,
   Content,
   Skeleton,
-  Dropdown,
-  DropdownItem,
-  DropdownList,
-  MenuToggle,
-  Modal,
-  ModalBody,
-  ModalFooter,
-  ModalHeader,
-  Button,
 } from "@patternfly/react-core";
-import { EllipsisVIcon } from "@patternfly/react-icons";
 import type { PendingGuard } from "../hooks/usePendingGuard";
-import { useLiveAnnouncement } from "../hooks/useLiveAnnouncement";
 import type { ReferenceSection } from "../api/types";
 import type { HealthResponse } from "../api/types";
 import type { ViewResponse } from "../api/types";
 import type { SectionGroupMeta } from "../api/types";
-import { ApiError } from "../api/types";
-import { NOTHING_TO_CHANGE_PREFIX } from "./repoControl";
+import { NavItemWithKebab, useExcludeAll } from "./ExcludeAll";
 import { crontabSwitches } from "./crontabs";
 import { sectionName } from "../catalog/sectionText";
 import { sectionHref } from "./sectionHref";
@@ -96,32 +84,6 @@ export function ReferenceBadge({ sectionId }: { sectionId: string }) {
 }
 
 /**
- * The batch slugs whose toggle reaches the unit rows. The server's units
- * bulk toggle leaves the default target out: it keeps its own toggle.
- */
-const UNIT_BATCH_SLUGS = new Set(["units", "services-scheduling"]);
-
-/**
- * What a batch toggle on `slug` reaches, as its menu and announcement say
- * it: everything, or everything but a default target the view holds.
- */
-function batchScope(slug: string, viewData?: ViewResponse | null): string {
-  return UNIT_BATCH_SLUGS.has(slug) && viewData?.default_target
-    ? "all except the default target"
-    : "all";
-}
-
-/**
- * Whether "Exclude all" on `slug` has a row to exclude in the live view.
- * The server counts the rows its batch would exclude, so an all-advisory
- * section, or one with no decision row at all, offers no action that
- * would change nothing; before the view loads, nothing is offered.
- */
-function hasExcludeTarget(slug: string, viewData?: ViewResponse | null): boolean {
-  return (viewData?.batch_exclude_targets[slug] ?? 0) > 0;
-}
-
-/**
  * A triage section's decision count as badge text, "..." while its data
  * loads, or `null` for a section this sidebar does not count. That is a
  * section with no rule to count it (Kernel & Boot, Security & Access
@@ -164,59 +126,6 @@ function decisionCount(
   return null;
 }
 
-/**
- * A section link with its batch-action kebab beside it, as one list item.
- *
- * PatternFly's NavItem renders its own `<li>` and puts its children inside
- * the link, so it has no room for a second control. Wrapping a NavItem and
- * the kebab in a `<div>` put a non-list-item straight inside the nav list
- * (axe aria-required-children and listitem). This renders the `<li>` and
- * link NavItem would, with PatternFly's nav classes, and the kebab inside
- * the same item.
- *
- * The `data-group-*` attributes are what Ctrl+Shift+X looks up from the
- * focused link.
- */
-function NavItemWithKebab({
-  sectionId,
-  isActive,
-  onSelect,
-  groupSlug,
-  groupLabel,
-  kebab,
-  children,
-}: {
-  sectionId: string;
-  isActive: boolean;
-  onSelect: (sectionId: string) => void;
-  groupSlug: string;
-  groupLabel: string;
-  kebab: ReactNode;
-  children: ReactNode;
-}) {
-  return (
-    <li
-      className="pf-v6-c-nav__item inspectah-sidebar__group-wrapper inspectah-sidebar__group-wrapper--singleton"
-      data-group-slug={groupSlug}
-      data-group-actionable="true"
-      data-group-label={groupLabel}
-    >
-      <a
-        href={sectionHref(sectionId)}
-        className={isActive ? "pf-v6-c-nav__link pf-m-current" : "pf-v6-c-nav__link"}
-        aria-current={isActive ? "page" : undefined}
-        onClick={(e) => {
-          e.preventDefault();
-          onSelect(sectionId);
-        }}
-      >
-        <span className="pf-v6-c-nav__link-text">{children}</span>
-      </a>
-      {kebab}
-    </li>
-  );
-}
-
 function getInitialExpanded(): Record<string, boolean> {
   try {
     const stored = localStorage.getItem(EXPANDED_STORAGE_KEY);
@@ -251,12 +160,13 @@ export function Sidebar({
   >(getInitialExpanded);
   const [clearedState, setClearedState] = useState<Record<string, boolean>>({});
 
-  // --- Batch-toggle state ---
-  const [openMenuSlug, setOpenMenuSlug] = useState<string | null>(null);
   // Not shared with the per-item toggles in the main view.
-  const { pendingKeys: batchPending, runGuarded: runBatch } = batchGuard;
-  const [pkgConfirmSlug, setPkgConfirmSlug] = useState<string | null>(null);
-  const [batchAnnouncement, announceBatch] = useLiveAnnouncement();
+  const excludeAll = useExcludeAll(
+    viewData?.batch_exclude_targets,
+    onBatchToggle,
+    batchGuard,
+  );
+  const handleExcludeAllKey = excludeAll.handleKeyDown;
 
   // Auto-expand the group containing the active section when navigating.
   // This ensures keyboard (1-8) and search navigation reveal the target
@@ -367,88 +277,18 @@ export function Sidebar({
     [activeSection, groups],
   );
 
-  /** Execute "Exclude all" and announce the result. It is the only bulk
-   *  action: an include of every row has no request (spec § 9.1). */
-  const executeBatchExclude = useCallback(
-    (groupSlug: string, groupLabel: string) => {
-      if (!onBatchToggle) return;
-      // What the batch leaves out, a default target the view holds, said
-      // in both the success and the no-op announcement.
-      const except =
-        batchScope(groupSlug, viewData) === "all" ? "" : " except the default target";
-      runBatch(groupSlug, () =>
-        onBatchToggle(groupSlug, false)
-          .then(() => announceBatch(`All items${except} excluded from ${groupLabel}`))
-          .catch((err: unknown) => {
-            // A 422 `nothing to change:` is the server refusing a batch
-            // whose rows are all already excluded: nothing failed. Any
-            // other refusal is the owner's to show, on the page.
-            if (
-              err instanceof ApiError &&
-              err.status === 422 &&
-              err.message.startsWith(NOTHING_TO_CHANGE_PREFIX)
-            ) {
-              announceBatch(
-                `Nothing to change in ${groupLabel}: all items${except} are already excluded`,
-              );
-            }
-          }),
-      );
-    },
-    [announceBatch, onBatchToggle, runBatch, viewData],
-  );
-
-  /** Handle "Exclude all", gating Packages behind confirmation. */
-  const handleBatchAction = useCallback(
-    (groupSlug: string, groupLabel: string) => {
-      setOpenMenuSlug(null);
-      if (groupSlug === "packages-group") {
-        setPkgConfirmSlug(groupSlug);
-        return;
-      }
-      executeBatchExclude(groupSlug, groupLabel);
-    },
-    [executeBatchExclude],
-  );
-
-  /** Confirm Packages exclude from the safety dialog. */
-  const handlePkgConfirm = useCallback(() => {
-    const slug = pkgConfirmSlug;
-    if (!slug) return;
-    const group = groups?.find((g) => g.slug === slug);
-    setPkgConfirmSlug(null);
-    executeBatchExclude(slug, group?.label ?? slug);
-  }, [pkgConfirmSlug, groups, executeBatchExclude]);
-
   /** ArrowDown on a group heading focuses the first child when expanded.
    *  This completes the heading row Tab order contract:
    *  group label -> kebab menu (if present) -> no more stops.
    *  ArrowDown moves into children; ArrowUp on first child returns to heading.
    *
-   *  Ctrl+Shift+X (or Cmd+Shift+X): "Exclude all" when a section that
-   *  offers it has focus: only those render the actionable wrapper, so it
-   *  is a no-op on reference-only groups and on a section the live view
-   *  gives nothing to exclude. There is no include shortcut: "Include all" was removed
-   *  (spec § 9.1). */
+   *  Ctrl+Shift+X (or Cmd+Shift+X) is "Exclude all". There is no include
+   *  shortcut: "Include all" was removed (spec § 9.1). */
   const handleSidebarKeyDown = useCallback(
     (e: React.KeyboardEvent) => {
       const target = e.target as HTMLElement;
 
-      // --- Ctrl+Shift+X: exclude the focused group ---
-      if ((e.ctrlKey || e.metaKey) && e.shiftKey && !e.altKey) {
-        const key = e.key.toLowerCase();
-        if (key === "x") {
-          const wrapper = target.closest<HTMLElement>(
-            "[data-group-slug][data-group-actionable]",
-          );
-          if (wrapper) {
-            e.preventDefault();
-            const slug = wrapper.getAttribute("data-group-slug")!;
-            const label = wrapper.getAttribute("data-group-label")!;
-            handleBatchAction(slug, label);
-          }
-        }
-      }
+      handleExcludeAllKey(e);
 
       if (e.key === "ArrowDown" && target.tagName === "BUTTON") {
         // Only act on NavExpandable toggle buttons (identified by aria-expanded)
@@ -484,7 +324,7 @@ export function Sidebar({
         }
       }
     },
-    [handleBatchAction],
+    [handleExcludeAllKey],
   );
 
   /** Decision count for a triage section's badge. */
@@ -533,61 +373,7 @@ export function Sidebar({
 
     const items = namedGroups.map((group) => {
       // Identity batch-toggle deferred — handler only covers groups, not individual users
-      const hasKebab = group.has_actionable_sections && !!onBatchToggle && group.slug !== "identity";
-      const isPending = batchPending.has(group.slug);
-      const isMenuOpen = openMenuSlug === group.slug;
-
-      /** Render the kebab action menu for a triage group. */
-      const kebabMenu = hasKebab ? (
-        <span
-          className="inspectah-sidebar__kebab"
-          onClick={(e) => e.stopPropagation()}
-          onKeyDown={(e) => e.stopPropagation()}
-        >
-          <Dropdown
-            isOpen={isMenuOpen}
-            onSelect={(_event, value) => {
-              setOpenMenuSlug(null);
-              if (value === "exclude") {
-                handleBatchAction(group.slug, group.label);
-              }
-            }}
-            onOpenChange={(open) =>
-              setOpenMenuSlug(open ? group.slug : null)
-            }
-            popperProps={{ position: "right" }}
-            toggle={(toggleRef) => (
-              <MenuToggle
-                ref={toggleRef}
-                variant="plain"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  e.preventDefault();
-                  setOpenMenuSlug(isMenuOpen ? null : group.slug);
-                }}
-                isExpanded={isMenuOpen}
-                isDisabled={isPending}
-                aria-label={`Actions for ${group.label}`}
-                data-testid={`kebab-${group.slug}`}
-                className="inspectah-sidebar__kebab-toggle"
-              >
-                <EllipsisVIcon />
-              </MenuToggle>
-            )}
-          >
-            <DropdownList>
-              <DropdownItem
-                key="exclude"
-                value="exclude"
-                isDisabled={isPending}
-                data-testid={`exclude-all-${group.slug}`}
-              >
-                Exclude {batchScope(group.slug, viewData)}
-              </DropdownItem>
-            </DropdownList>
-          </Dropdown>
-        </span>
-      ) : null;
+      const hasKebab = group.has_actionable_sections && group.slug !== "identity";
 
       if (group.sections.length === 1) {
         // Singleton group — render as a plain NavItem (no chevron)
@@ -612,7 +398,8 @@ export function Sidebar({
           </>
         );
 
-        if (hasKebab && hasExcludeTarget(group.slug, viewData)) {
+        const kebab = hasKebab ? excludeAll.menuFor(group.slug, group.label) : null;
+        if (kebab) {
           return (
             <NavItemWithKebab
               key={sec.id}
@@ -621,7 +408,7 @@ export function Sidebar({
               onSelect={onSelect}
               groupSlug={group.slug}
               groupLabel={group.label}
-              kebab={kebabMenu}
+              kebab={kebab}
             >
               {sec.label}{" "}
               {linkExtras}
@@ -653,65 +440,6 @@ export function Sidebar({
         (s) => activeSection === s.id,
       );
 
-      /** Build a per-section kebab for a triage section inside a multi-section group. */
-      const sectionKebab = (sec: { id: string; label: string; is_triage: boolean }) => {
-        if (!sec.is_triage || !onBatchToggle || !hasExcludeTarget(sec.id, viewData)) {
-          return null;
-        }
-        const secMenuOpen = openMenuSlug === sec.id;
-        const secPending = batchPending.has(sec.id);
-        return (
-          <span
-            className="inspectah-sidebar__kebab"
-            onClick={(e) => e.stopPropagation()}
-            onKeyDown={(e) => e.stopPropagation()}
-          >
-            <Dropdown
-              isOpen={secMenuOpen}
-              onSelect={(_event, value) => {
-                setOpenMenuSlug(null);
-                if (value === "exclude") {
-                  handleBatchAction(sec.id, sec.label);
-                }
-              }}
-              onOpenChange={(open) =>
-                setOpenMenuSlug(open ? sec.id : null)
-              }
-              popperProps={{ position: "right" }}
-              toggle={(toggleRef) => (
-                <MenuToggle
-                  ref={toggleRef}
-                  variant="plain"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    e.preventDefault();
-                    setOpenMenuSlug(secMenuOpen ? null : sec.id);
-                  }}
-                  isExpanded={secMenuOpen}
-                  isDisabled={secPending}
-                  aria-label={`Actions for ${sec.label}`}
-                  data-testid={`kebab-${sec.id}`}
-                  className="inspectah-sidebar__kebab-toggle"
-                >
-                  <EllipsisVIcon />
-                </MenuToggle>
-              )}
-            >
-              <DropdownList>
-                <DropdownItem
-                  key="exclude"
-                  value="exclude"
-                  isDisabled={secPending}
-                  data-testid={`exclude-all-${sec.id}`}
-                >
-                  Exclude {batchScope(sec.id, viewData)}
-                </DropdownItem>
-              </DropdownList>
-            </Dropdown>
-          </span>
-        );
-      };
-
       return (
         <NavExpandable
           key={group.slug}
@@ -724,7 +452,8 @@ export function Sidebar({
           {group.sections.map((sec) => {
             const badgeText = sec.is_triage ? badge(sec.id) : undefined;
             const isCleared = sec.is_triage && clearedState[sec.id];
-            const secKebab = hasKebab ? sectionKebab(sec) : null;
+            const secKebab =
+              hasKebab && sec.is_triage ? excludeAll.menuFor(sec.id, sec.label) : null;
 
             // Badge and announcement after the label. NavItem treats a single
             // element child as its link, so the label stays a separate child.
@@ -825,48 +554,9 @@ export function Sidebar({
       <Nav aria-label="Sections" onToggle={handleNavToggle}>
         {renderNavContent()}
       </Nav>
-      {/* Polite: each result answers the key the user just pressed
-          rather than interrupting unprompted. A refusal is not said here;
-          the owner shows it on the page. */}
-      <div
-        role="status"
-        aria-live="polite"
-        aria-atomic="true"
-        className="pf-v6-screen-reader"
-        data-testid="batch-toggle-announce"
-      >
-        <span key={batchAnnouncement.id}>{batchAnnouncement.text}</span>
-      </div>
+      {excludeAll.announcer}
     </nav>
   );
-
-  const pkgConfirmModal = pkgConfirmSlug ? (
-    <Modal
-      isOpen
-      onClose={() => setPkgConfirmSlug(null)}
-      aria-label="Confirm package exclusion"
-      variant="small"
-      data-testid="packages-confirm-modal"
-    >
-      <ModalHeader title="Exclude all packages?" />
-      <ModalBody>
-        This will exclude all packages, producing an image missing critical
-        runtime dependencies. Continue?
-      </ModalBody>
-      <ModalFooter>
-        <Button
-          variant="danger"
-          onClick={handlePkgConfirm}
-          data-testid="packages-confirm-yes"
-        >
-          Exclude all
-        </Button>
-        <Button variant="link" onClick={() => setPkgConfirmSlug(null)}>
-          Cancel
-        </Button>
-      </ModalFooter>
-    </Modal>
-  ) : null;
 
   if (overlay) {
     return (
@@ -878,7 +568,7 @@ export function Sidebar({
         >
           <div onClick={(e) => e.stopPropagation()}>{sidebarContent}</div>
         </div>
-        {pkgConfirmModal}
+        {excludeAll.confirmDialog}
       </>
     );
   }
@@ -886,7 +576,7 @@ export function Sidebar({
   return (
     <>
       {sidebarContent}
-      {pkgConfirmModal}
+      {excludeAll.confirmDialog}
     </>
   );
 }

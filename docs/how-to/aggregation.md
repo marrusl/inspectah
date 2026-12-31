@@ -336,7 +336,8 @@ an edit". A row
 that is not included by default shows its reason, such as "Not on every
 host" or "Per-host content", and every row lists its advisories, such as
 "Tied winner" or "Content not read". A row the server marks read-only has
-no switch.
+no switch. To exclude everything in a section at once, use its Actions menu;
+see [Change a whole section at once](review-and-refine.md#change-a-whole-section-at-once).
 
 [How a fleet decides defaults](../explanation/aggregate-consensus.md#how-a-fleet-decides-defaults)
 gives the rules behind each default.

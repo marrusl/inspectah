@@ -498,16 +498,18 @@ nothing else would change, the switch is refused with
 
 Sections where you decide have an Actions menu, a kebab button (⋮) on the
 section's link in the sidebar, labeled "Actions for" and the section name. Its
-Exclude all item acts on every unlocked item with a checkbox in that section,
-and one undo reverses the whole change. When the section has a default-target
-row, that checkbox is left as it is, and the item reads "Exclude all except
-the default target". With focus on a section's sidebar link that has an
-Actions menu, `Ctrl+Shift+X` (`Cmd+Shift+X` on macOS) runs the same action.
+Exclude all item excludes every unlocked item in that section, and one undo
+reverses the whole change. A fleet has the same menu. An item with several
+versions is excluded once, and the version you chose stays chosen. With focus
+on a section's sidebar link that has an Actions menu, `Ctrl+Shift+X`
+(`Cmd+Shift+X` on macOS) runs the same action.
 It does nothing from a group heading. There is no
 "Include all": it would include rows that need confirmation with no prompt.
 Include rows one at a time, or by repository or directory. Excluding every package
-asks you to confirm first. There is no menu on Users & Identity, and none on
-the reference sections.
+asks you to confirm first, and leaves the switches under Repositories as they
+are. There is no menu on Users & Identity, and none on the reference sections.
+On a single host, some items without a checkbox are excluded too; see
+[Known limitations](../reference/known-limitations.md#exclude-all-also-excludes-items-a-single-host-shows-read-only).
 
 To discard every change, use Reset to defaults in the stats bar. It is
 available once you have made a change, and asks you to confirm. It cannot be

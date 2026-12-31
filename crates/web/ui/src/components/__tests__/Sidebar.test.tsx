@@ -1562,48 +1562,7 @@ describe("Sidebar", () => {
       }
     });
 
-    it("scopes a units no-op to the batch, which leaves the default target out", async () => {
-      const withTarget: ViewResponse = {
-        ...MOCK_VIEW_DATA,
-        default_target: {
-          ...recordedDefaultTarget(),
-          target: "graphical.target",
-          ...decidedRow(true),
-          declined: null,
-        },
-      };
-      const noop = vi.fn(() =>
-        Promise.reject(
-          new ApiError(422, {
-            error: "nothing to change: all 4 rows in the batch are already excluded",
-          }),
-        ),
-      );
-      render(
-        <Sidebar
-          activeSection="units"
-          onSelect={vi.fn()}
-          sections={MOCK_SECTIONS}
-          health={MOCK_HEALTH}
-          viewData={withTarget}
-          groups={MOCK_GROUPS}
-          onBatchToggle={noop}
-        />,
-      );
-
-      await userEvent.click(screen.getByTestId("kebab-units"));
-      await userEvent.click(
-        screen.getByRole("menuitem", { name: "Exclude all except the default target" }),
-      );
-
-      const announceEl = screen.getByTestId("batch-toggle-announce");
-      const text =
-        "Nothing to change in Services: all items except the default target are already excluded";
-      await vi.waitFor(() => expect(announceEl).toHaveTextContent(text));
-      expect(announceEl.textContent).toBe(text);
-    });
-
-    it("names the default target as outside the units bulk toggle", async () => {
+    it("offers and announces the same for a section with a default target", async () => {
       const withTarget: ViewResponse = {
         ...MOCK_VIEW_DATA,
         default_target: {
@@ -1620,34 +1579,6 @@ describe("Sidebar", () => {
           sections={MOCK_SECTIONS}
           health={MOCK_HEALTH}
           viewData={withTarget}
-          groups={MOCK_GROUPS}
-          onBatchToggle={onBatchToggle}
-        />,
-      );
-
-      await userEvent.click(screen.getByTestId("kebab-units"));
-      await userEvent.click(
-        screen.getByRole("menuitem", { name: "Exclude all except the default target" }),
-      );
-
-      expect(onBatchToggle).toHaveBeenCalledWith("units", false);
-      const announceEl = await screen.findByTestId("batch-toggle-announce");
-      await vi.waitFor(() =>
-        expect(announceEl).toHaveTextContent(
-          "All items except the default target excluded from Services",
-        ),
-      );
-      expect(announceEl.textContent).not.toMatch(/^All items excluded/);
-    });
-
-    it("keeps the plain units bulk labels when the view has no default target", async () => {
-      render(
-        <Sidebar
-          activeSection="units"
-          onSelect={vi.fn()}
-          sections={MOCK_SECTIONS}
-          health={MOCK_HEALTH}
-          viewData={MOCK_VIEW_DATA}
           groups={MOCK_GROUPS}
           onBatchToggle={onBatchToggle}
         />,
@@ -1655,6 +1586,7 @@ describe("Sidebar", () => {
 
       await userEvent.click(screen.getByTestId("kebab-units"));
       await userEvent.click(screen.getByRole("menuitem", { name: "Exclude all" }));
+      expect(onBatchToggle).toHaveBeenCalledWith("units", false);
       const announceEl = await screen.findByTestId("batch-toggle-announce");
       await vi.waitFor(() =>
         expect(announceEl).toHaveTextContent("All items excluded from Services"),

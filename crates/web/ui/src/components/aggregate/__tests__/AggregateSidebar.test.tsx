@@ -13,12 +13,21 @@ import {
 } from "./recordedRows";
 
 
+const guard = { pendingKeys: new Set<string>(), runGuarded: vi.fn() };
+const NO_EXCLUDE_ALL = {
+  excludeTargets: {},
+  onExcludeAll: vi.fn(),
+  excludeAllGuard: guard,
+};
+
 function renderSidebar(
   view: AggregateViewResponse,
   options: { activeSection?: string; onSelect?: (id: string) => void; groups?: typeof recordedGroups | null } = {},
 ) {
   return render(
     <AggregateSidebar
+      {...NO_EXCLUDE_ALL}
+      excludeTargets={view.batch_exclude_targets}
       sections={view.sections}
       stats={view.stats}
       groups={options.groups === undefined ? recordedGroups : options.groups}
@@ -217,6 +226,7 @@ describe("AggregateSidebar", () => {
   // keyboard before the groups answer keeps the focus.
   it("keeps keyboard focus on a link when the groups arrive", () => {
     const props = {
+      ...NO_EXCLUDE_ALL,
       sections: aggregate3View.sections,
       stats: aggregate3View.stats,
       activeSection: "packages",
@@ -237,6 +247,7 @@ describe("AggregateSidebar", () => {
 
   it("does not take the focus when no sidebar link had it", () => {
     const props = {
+      ...NO_EXCLUDE_ALL,
       sections: aggregate3View.sections,
       stats: aggregate3View.stats,
       activeSection: "packages",

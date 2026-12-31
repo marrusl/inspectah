@@ -41,15 +41,10 @@ function shortcutGroups(isAggregateMode: boolean): ShortcutGroup[] {
         { keys: "Ctrl+Shift+Z", description: "Redo" },
         { keys: "Ctrl+E", description: "Toggle Containerfile panel" },
         { keys: "Ctrl+Shift+E", description: "Export" },
-        ...(isAggregateMode
-          ? []
-          : [
-              {
-                keys: "Ctrl+Shift+X",
-                description:
-                  "Exclude all in the section whose sidebar link has focus, except a default target",
-              },
-            ]),
+        {
+          keys: "Ctrl+Shift+X",
+          description: "Exclude all in the section whose sidebar link has focus",
+        },
         { keys: "?", description: "Show keyboard shortcuts" },
         { keys: "Escape", description: "Close search / overlay" },
       ],

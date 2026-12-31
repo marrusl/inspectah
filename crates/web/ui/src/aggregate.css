@@ -803,6 +803,13 @@
   min-width: 0;
 }
 
+/* ─── Sidebar ─────────────────────────────────────────────────────────── */
+
+/* Keeps a long name's count from running under the Actions menu. */
+.aggregate-sidebar .inspectah-sidebar__group-wrapper > .pf-v6-c-nav__link {
+  padding-inline-end: 36px;
+}
+
 /* ─── Refetch error ──────────────────────────────────────────────────── */
 
 .refetch-error {

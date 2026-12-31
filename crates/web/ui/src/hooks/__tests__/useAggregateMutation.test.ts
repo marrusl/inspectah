@@ -12,6 +12,7 @@ const MOCK_AGGREGATE_VIEW: AggregateViewResponse = {
   containerfile_preview: "FROM ubi9\n",
   session_is_sensitive: false,
   stats: {},
+  batch_exclude_targets: {},
   fcontext_rules: [],
   repo_files: [],
   summary: {
@@ -341,6 +342,8 @@ describe("useAggregateMutation", () => {
     expect(onError).toHaveBeenCalledTimes(1);
   });
 
+  const EXCLUDE_ALL = "/api/batch-toggle/config";
+
   /** Routes the queue's requests, recording each POST in `sent`. */
   function serve(sent: string[], answers: Record<string, () => Response | Promise<Response>>) {
     const ok = (body: unknown) => ({ ok: true, json: () => Promise.resolve(body) }) as Response;
@@ -351,6 +354,7 @@ describe("useAggregateMutation", () => {
     mockFetch({
       "/api/op": route("/api/op"),
       "/api/reset": route("/api/reset"),
+      [EXCLUDE_ALL]: route(EXCLUDE_ALL),
       "/api/aggregate/view": () => {
         const answer = answers["/api/aggregate/view"]?.();
         return Promise.resolve(answer ?? ok(MOCK_AGGREGATE_VIEW_2));
@@ -440,6 +444,65 @@ describe("useAggregateMutation", () => {
     await act(async () => result.current.retry());
     await act(async () => expect(await result.current.mutate(EXCLUDE)).toBe("refused"));
     expect(result.current.refetchError).toBeNull();
+  });
+
+  describe("Exclude all", () => {
+    it("waits for the change in flight, and a reset waits for it", async () => {
+      const sent: string[] = [];
+      const held: Record<string, () => void> = {};
+      const hold = (path: string) => () =>
+        new Promise<Response>((resolve) => {
+          held[path] = () => resolve({ ok: true, json: () => Promise.resolve({}) } as Response);
+        });
+      serve(sent, { "/api/op": hold("/api/op"), [EXCLUDE_ALL]: hold(EXCLUDE_ALL) });
+      const onViewUpdate = vi.fn();
+      const { result } = renderHook(() => useAggregateMutation(onViewUpdate, vi.fn()));
+      let done: Promise<unknown> | undefined;
+      act(() => {
+        void result.current.mutate(EXCLUDE);
+        void result.current.excludeAll("config");
+        done = result.current.reset();
+      });
+      await waitFor(() => expect(held["/api/op"]).toBeDefined());
+      expect(sent).toEqual(["/api/op"]);
+      await act(async () => held["/api/op"]());
+      await waitFor(() => expect(held[EXCLUDE_ALL]).toBeDefined());
+      expect(sent).toEqual(["/api/op", EXCLUDE_ALL]);
+      // The answer is the single-host view: only the fleet's own is shown.
+      expect(onViewUpdate.mock.calls).toEqual([[MOCK_AGGREGATE_VIEW_2]]);
+      await act(async () => {
+        held[EXCLUDE_ALL]();
+        await done;
+      });
+      expect(sent).toEqual(["/api/op", EXCLUDE_ALL, "/api/reset"]);
+    });
+
+    it("rejects with the refusal, which the page is told of, and drops what waited", async () => {
+      const sent: string[] = [];
+      serve(sent, { [EXCLUDE_ALL]: () => refusal(422, "nothing to change: all excluded") });
+      const onError = vi.fn();
+      const { result } = renderHook(() => useAggregateMutation(vi.fn(), onError));
+      await act(async () => {
+        const excluded = result.current.excludeAll("config");
+        const behind = result.current.mutate(EXCLUDE);
+        await expect(excluded).rejects.toMatchObject({ status: 422 });
+        expect(await behind).toBe("dropped");
+      });
+      expect(sent).toEqual([EXCLUDE_ALL]);
+      expect(onError).toHaveBeenCalledTimes(1);
+      expect(onError.mock.calls[0][0]).toMatchObject({ status: 422 });
+    });
+
+    it("rejects when an earlier refusal dropped it, never sent", async () => {
+      const sent: string[] = [];
+      serve(sent, { "/api/op": () => refusal(409, "no") });
+      const { result } = renderHook(() => useAggregateMutation(vi.fn(), vi.fn()));
+      await act(async () => {
+        void result.current.mutate(EXCLUDE);
+        await expect(result.current.excludeAll("config")).rejects.toThrow();
+      });
+      expect(sent).toEqual(["/api/op"]);
+    });
   });
 
   describe("Retry", () => {

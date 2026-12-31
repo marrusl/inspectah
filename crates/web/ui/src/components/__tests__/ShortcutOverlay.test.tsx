@@ -81,15 +81,15 @@ describe("ShortcutOverlay", () => {
 
     const global = screen.getByTestId("shortcuts-global");
     expect(global).toHaveTextContent("Ctrl+Shift+X");
-    expect(global).toHaveTextContent("Exclude all in the section whose sidebar link has focus, except a default target");
+    expect(global).toHaveTextContent("Exclude all in the section whose sidebar link has focus");
     expect(global).not.toHaveTextContent("Ctrl+Shift+A");
   });
 
-  it("omits the sidebar exclude shortcut in aggregate mode", () => {
+  it("lists the sidebar exclude shortcut in aggregate mode", () => {
     render(<ShortcutOverlay isOpen={true} onClose={vi.fn()} isAggregateMode />);
 
     const global = screen.getByTestId("shortcuts-global");
-    expect(global).not.toHaveTextContent("Ctrl+Shift+X");
+    expect(global).toHaveTextContent("Ctrl+Shift+X");
   });
 
   it("calls onClose when modal close button is clicked", async () => {

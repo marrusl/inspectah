@@ -163,7 +163,7 @@ runGuarded(key, () =>
   included: it answers their own key or click, so it does not interrupt.
   PatternFly's `isLiveRegion` alerts are polite for every variant, danger
   too. A visually hidden region is `role="status"` with an explicit
-  `aria-live="polite"` and `aria-atomic="true"` (`Sidebar`'s Exclude all,
+  `aria-live="polite"` and `aria-atomic="true"` (`useExcludeAll`,
   `RepoBar`'s dismiss and restore). Keep assertive for an urgent change the
   operator did not trigger; if a component needs both, mount two persistent
   regions, because switching `aria-live` on one region is unreliable.

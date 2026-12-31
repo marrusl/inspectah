@@ -444,6 +444,19 @@ test.describe("Accessibility: the fleet flows", () => {
     await expectStrict(page, ['[data-testid="excluded-zone"]']);
   });
 
+  test("the sidebar's Exclude all menus and the Packages confirmation", async ({ page }) => {
+    await openFleet(page, "aggregate-view.json");
+    await page.getByRole("button", { name: "Actions for Packages" }).click();
+    await expect(page.getByRole("menuitem", { name: "Exclude all" })).toBeVisible();
+    await expectStrict(page, [
+      '[data-testid="aggregate-sidebar"]',
+      ".pf-v6-c-menu:has([data-testid='exclude-all-packages'])",
+    ]);
+    await page.getByRole("menuitem", { name: "Exclude all" }).click();
+    await expect(page.getByRole("dialog", { name: "Confirm package exclusion" })).toBeVisible();
+    await expectStrict(page, ['[role="dialog"]']);
+  });
+
   test("the configuration rows' controls, with their versions", async ({ page }) => {
     await openFleet(page, "aggregate-view.json");
     await section(page, /^Configuration Files /);

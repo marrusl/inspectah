@@ -116,7 +116,7 @@ switch, a machine-state decision, or an Exclude all batch that moves
 nothing) is a 422 whose `error` is free text starting `nothing to
 change:`, not a catalog key. The UI recognizes it by status 422 plus that
 prefix (`NOTHING_TO_CHANGE_PREFIX` in `components/repoControl.ts`, which
-`Sidebar`'s Exclude all announcement imports; `MainContent` keeps its own
+the Exclude all announcement in `components/ExcludeAll.tsx` imports; `MainContent` keeps its own
 copy for machine-state rows). Where the UI says anything about it, it
 words it as a statement, never as "failed" or "not saved"; every other
 error keeps its failure wording.
@@ -130,11 +130,21 @@ decision`, the refusal an op on an advisory row gets: a 200 there let the
 sidebar announce an exclusion that never happened. The UI must not offer
 it in the first place: the view's `batch_exclude_targets` maps every
 slug `/api/batch-toggle` accepts to the length of the batch
-`batch_exclude_ops` (`handlers.rs`) would build, and `Sidebar` renders a
-section's kebab, and with it the Ctrl+Shift+X wrapper, only where that
+`batch_exclude_ops` (`handlers.rs`) would build, on a single host and a
+fleet, and `useExcludeAll` (both sidebars) renders a section's kebab, and with it the Ctrl+Shift+X wrapper, only where that
 count is above zero. Build the count from the same function as the
 handler; a client-side count of view rows misses sections the view does
 not carry (SELinux, non-RPM software).
+
+**An Exclude all batch holds one op per item.** `decided_items` walks the
+snapshot, where a fleet has an entry for each version of an item, so
+`batch_exclude_ops` drops the repeats by `ItemId`. Packages are the
+exception: they come from the view's rows. A dependency the list leaves out
+is decided too, and excluded by name it would stay out when the package that
+needs it is included again. A new kind with a switch must be added to
+`decided_items`:
+`aggregate_dto_test::exclude_all_covers_every_switch_of_a_fleet_section_once`
+compares the batch with the switches the fleet view sends.
 
 **The `warn` acknowledgement** (convergence spec § 9.1, decision 33).
 `SetInclude` and the three variant ops carry `acknowledged: bool`,
@@ -467,8 +477,7 @@ The default target's pending-guard key is `["default_target"]`.
   flushes before paint and before a `requestAnimationFrame` lookup.
 - Vitest does not process CSS, so a style a jsdom test must see is inline.
 
-The Systemd units bulk toggle does not send `DefaultTarget`: the target has its
-own toggle. The fleet view shows none of these rows and still calls its section Services.
+The fleet view shows none of these rows and still calls its section Services.
 
 ## 2. The hand-built decision DTOs: `disposition`, `level`, `advisories`
 
@@ -754,7 +763,7 @@ an operator sees them.
   has port labels or file-context rules, and its `stats` count the
   file-context rows too (`build_stats`): a rule by its disposition, an
   unparsed line as informational. "Exclude all" on SELinux
-  (`batch_toggle_group`) adds every keyed, decided rule beside the port
+  (`batch_exclude_ops`) adds every keyed, decided rule beside the port
   labels, a `warn` rule included, in the one batch. A port label's id is
   `ItemId::SelinuxPort { protocol_port: "<protocol>:<port>" }`, the
   merge's key, built by `session::port_label_key` for the view and the
@@ -969,6 +978,9 @@ Who counts what:
   directly: one outside it can overlap a change, and its failure goes
   unrecorded. `retry` answers whether the refresh worked, which the Export
   dialog waits for before it says the view is current.
+- **A fleet's Exclude all is a queue entry too** (`excludeAll`). It rejects
+  with the refusal, or when an earlier failure dropped it, so
+  `useExcludeAll` announces an exclusion only when there was one.
 - `AggregateBanner` shows on every section while the list is not empty,
   the active section's links first and the rest behind a disclosure. A
   repo file and a machine-state file have no `AggregateItemRow`, so

@@ -2,6 +2,7 @@ import { useState, useCallback, useRef } from "react";
 import type { RefinementOp, AggregateViewResponse, ItemId } from "../api/types";
 import {
   applyOp,
+  batchToggleGroup,
   undo as apiUndo,
   redo as apiRedo,
   resetDefaults,
@@ -25,6 +26,13 @@ export interface UseAggregateMutationResult {
    * an owner whether a draft it sent was refused or never sent.
    */
   mutate: (op: RefinementOp) => Promise<MutationOutcome>;
+  /**
+   * Queues "Exclude all" on a section. Resolves once the server applied it
+   * and the view refresh after it is done. Rejects with the refusal, which
+   * `onError` was called with too, or when an earlier entry's failure
+   * dropped it.
+   */
+  excludeAll: (slug: string) => Promise<void>;
   undo: () => void;
   redo: () => void;
   /**
@@ -50,6 +58,7 @@ export interface UseAggregateMutationResult {
 
 type QueueWork =
   | { kind: "op"; op: RefinementOp }
+  | { kind: "excludeAll"; slug: string }
   | { kind: "undo" }
   | { kind: "redo" }
   | { kind: "reset" }
@@ -69,7 +78,7 @@ async function resetSession(): Promise<void> {
 }
 
 /** A refresh of the view alone is `applied` when it worked. */
-type Settle = (outcome: MutationOutcome) => void;
+type Settle = (outcome: MutationOutcome, refusal?: Error) => void;
 
 type QueueEntry = QueueWork & {
   /** Called once the entry is done or dropped, with its outcome. */
@@ -126,6 +135,8 @@ export function useAggregateMutation(
           const response = await applyOp(entry.op);
           const left = response?.left_unchanged ?? [];
           if (left.length > 0) onLeftUnchanged?.(left);
+        } else if (entry.kind === "excludeAll") {
+          await batchToggleGroup(entry.slug, false);
         } else if (entry.kind === "undo") {
           await apiUndo();
         } else if (entry.kind === "redo") {
@@ -158,11 +169,9 @@ export function useAggregateMutation(
       } catch (err: unknown) {
         queueRef.current.shift();
         dropQueue();
-        onError(
-          err instanceof Error ? err : new Error(String(err)),
-          entry.kind === "op" ? entry.op : undefined,
-        );
-        entry.settle("refused");
+        const refusal = err instanceof Error ? err : new Error(String(err));
+        onError(refusal, entry.kind === "op" ? entry.op : undefined);
+        entry.settle("refused", refusal);
       }
     }
 
@@ -184,6 +193,19 @@ export function useAggregateMutation(
     [enqueue],
   );
 
+  const excludeAll = useCallback(
+    (slug: string) =>
+      new Promise<void>((resolve, reject) => {
+        const settle: Settle = (outcome, refusal) =>
+          outcome === "applied"
+            ? resolve()
+            : reject(refusal ?? new Error("an earlier change failed"));
+        queueRef.current.push({ kind: "excludeAll", slug, settle });
+        processQueue();
+      }),
+    [processQueue],
+  );
+
   const undo = useCallback(() => {
     void enqueue({ kind: "undo" });
   }, [enqueue]);
@@ -201,6 +223,7 @@ export function useAggregateMutation(
 
   return {
     mutate,
+    excludeAll,
     undo,
     redo,
     reset,
