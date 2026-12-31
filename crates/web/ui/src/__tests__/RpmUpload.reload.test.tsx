@@ -40,8 +40,9 @@ interface ViewPackage {
 function viewWith(
   toolA: Record<string, unknown>,
   generation = 0,
+  recording = "repos.view",
 ): { generation: number } {
-  const view = fixture("repos.view") as {
+  const view = fixture(recording) as {
     generation: number;
     packages: ViewPackage[];
   };
@@ -141,6 +142,22 @@ describe("an RPM uploaded before the page loaded", () => {
     expect(
       within(cached).queryByRole("button", { name: /Remove uploaded RPM/ }),
     ).toBeNull();
+  });
+
+  it.each([
+    ["shows both versions when they differ", { uploaded_version: "2.0-1.el9" }, true],
+    // The server sends no uploaded version when the two are the same.
+    ["shows no version when they are the same", {}, false],
+  ])("%s, under From excluded repos", async (_, version, shown) => {
+    const included = { disposition: { kind: "decided", include: true, edited: true } };
+    serve(viewWith({ ...UPLOADED, ...included, ...version }, 0, "repos-excluded.view"), null);
+    render(<App />);
+
+    const row = await screen.findByTestId("excluded-package-row-tool-a.x86_64");
+    expect(await within(row).findByText("RPM provided")).toBeVisible();
+    if (shown) expect(row).toHaveTextContent("Uploaded: 2.0-1.el9 (installed: 1.0)");
+    else expect(row).not.toHaveTextContent("Uploaded:");
+    expect(within(row).getByRole("checkbox")).toHaveAccessibleName("tool-a.x86_64");
   });
 
   it("asks for an upload again once the server has removed it", async () => {

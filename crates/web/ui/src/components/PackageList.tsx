@@ -31,7 +31,12 @@ import {
 import { packageWarnConfirmation } from "./packageConfirmation";
 import { PRESSED_REPO_FILTER_SELECTOR } from "./RepoBar";
 import { repoDisplayName, repoToTurnOn } from "./repoControl";
-import { FleetRpmButton, FleetRpmState, RpmStateLabel } from "./RpmStateLabel";
+import {
+  FleetRpmButton,
+  FleetRpmState,
+  RpmStateLabel,
+  RpmVersionComparison,
+} from "./RpmStateLabel";
 import {
   offersRpmUpload,
   packagePendingKey,
@@ -277,6 +282,8 @@ export function PackageList({
           level: pkg.level,
           advisories: pkg.advisories,
           prevalence: pkg.prevalence,
+          uploaded_version: pkg.uploaded_version,
+          installed_version: pkg.installed_version,
         });
       } else {
         included.push(pkg);
@@ -935,20 +942,7 @@ function PackageRow({
             )}
           </RpmStateLabel>
         )}
-        {pkg.uploaded_version && pkg.installed_version && (
-          <span
-            data-testid="version-mismatch-info"
-            className="inspectah-package-row__version-mismatch"
-            style={{
-              color: "var(--pf-t--global--text--color--subtle)",
-              fontSize: "var(--pf-t--global--font--size--xs)",
-            }}
-          >
-            Uploaded: {pkg.uploaded_version} (
-            {mode === "single" ? "installed" : "scanned"}:{" "}
-            {pkg.installed_version})
-          </span>
-        )}
+        <RpmVersionComparison mode={mode} pkg={pkg} />
         {mode === "aggregate" && (
           <>
             <span

@@ -172,10 +172,10 @@ describe("a fleet package row's upload", () => {
   afterEach(() => vi.unstubAllGlobals());
 
   /** Opens the row's dialog and sends a file; resolves with both. */
-  async function send() {
+  async function send(upload = UPLOAD) {
     const user = userEvent.setup();
-    await user.click(screen.getByRole("button", { name: UPLOAD }));
-    const dialog = await screen.findByRole("dialog", { name: UPLOAD });
+    await user.click(screen.getByRole("button", { name: upload }));
+    const dialog = await screen.findByRole("dialog", { name: upload });
     await user.upload(
       dialog.querySelector<HTMLInputElement>("input[type=file]")!,
       new File(["rpm"], "vendor-tool-2.0-1.el9.x86_64.rpm"),
@@ -205,6 +205,41 @@ describe("a fleet package row's upload", () => {
     expect(within(tool).queryByRole("button", { name: UPLOAD })).toBeNull();
     expect(within(tool).getByRole("checkbox")).toBeEnabled();
     expect(screen.queryByRole("button", { name: /^Upload RPMs/ })).toBeNull();
+  });
+
+  it.each([
+    [
+      "shows both versions when they differ",
+      { uploaded_version: "2.0-1.el9", scanned_version: "1.0-1.el9" },
+      "Uploaded: 2.0-1.el9 (scanned: 1.0-1.el9)",
+    ],
+    // The server sends neither field when the versions are the same.
+    ["shows no version when they are the same", {}, null],
+  ])("%s, under From excluded repos", async (_, versions, comparison) => {
+    const excluded = excludedRepoJson as unknown as AggregateViewResponse;
+    const uploaded = structuredClone(excluded);
+    uploaded.generation += 1;
+    const item = uploaded.sections
+      .flatMap(sectionRows)
+      .find((i) => JSON.stringify(i.item_id).includes('"vendor-tools"'))!;
+    Object.assign(item, { uploaded: true, ...versions });
+    await open(excluded);
+    fetchMock.mockImplementation(async () => {
+      mockFetchAggregateView.mockResolvedValue(uploaded);
+      return answer(200, {
+        ...matchedJson,
+        matched: "vendor-tools.x86_64",
+        matched_name: "vendor-tools",
+        generation: uploaded.generation,
+      });
+    });
+    const { user, dialog } = await send("Upload RPM for vendor-tools.x86_64");
+    await user.click(await dialog.findByRole("button", { name: "Done" }));
+    const pkg = screen.getByTestId("excluded-package-row-vendor-tools.x86_64");
+    await waitFor(() => expect(pkg).toHaveTextContent("RPM provided"));
+    if (comparison) expect(pkg).toHaveTextContent(comparison);
+    else expect(pkg).not.toHaveTextContent("Uploaded:");
+    expect(within(pkg).getByRole("checkbox")).toHaveAccessibleName("vendor-tools.x86_64");
   });
 
   it("waits for the change ahead of it, and holds the dialog open meanwhile", async () => {
@@ -287,7 +322,7 @@ describe("a fleet package row's upload", () => {
     const item = uploaded.sections
       .flatMap(sectionRows)
       .find((i) => JSON.stringify(i.item_id).includes('"vendor-tools"'))!;
-    Object.assign(item, { uploaded: true, uploaded_version: "1-1", scanned_version: "1-1" });
+    Object.assign(item, { uploaded: true });
     await open(uploaded);
     fetchMock.mockImplementation(async () => {
       mockFetchAggregateView.mockResolvedValue({

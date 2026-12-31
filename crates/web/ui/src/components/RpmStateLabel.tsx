@@ -31,6 +31,33 @@ export function RpmStateLabel({
 }
 
 /**
+ * The version of a package's uploaded RPM beside the one the scan found,
+ * when they differ: the image gets the uploaded one.
+ */
+export function RpmVersionComparison({
+  mode,
+  pkg,
+}: {
+  mode: "single" | "aggregate";
+  pkg: { uploaded_version?: string; installed_version?: string };
+}) {
+  if (!pkg.uploaded_version || !pkg.installed_version) return null;
+  return (
+    <span
+      data-testid="version-mismatch-info"
+      className="inspectah-package-row__version-mismatch"
+      style={{
+        color: "var(--pf-t--global--text--color--subtle)",
+        fontSize: "var(--pf-t--global--font--size--xs)",
+      }}
+    >
+      Uploaded: {pkg.uploaded_version} ({mode === "single" ? "installed" : "scanned"}:{" "}
+      {pkg.installed_version})
+    </span>
+  );
+}
+
+/**
  * The same label on a fleet row, which keeps its switch beside the upload:
  * a needed RPM also says what the build does without it, and what to do.
  * `id` holds both, for the switch's description.

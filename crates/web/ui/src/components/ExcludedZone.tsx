@@ -11,7 +11,12 @@ import type {
 import { isIncluded } from "../api/disposition";
 import { DispositionControl } from "./DispositionControl";
 import { packageWarnConfirmation } from "./packageConfirmation";
-import { FleetRpmButton, RPM_BUTTON_TESTID, RpmStateLabel } from "./RpmStateLabel";
+import {
+  FleetRpmButton,
+  RPM_BUTTON_TESTID,
+  RpmStateLabel,
+  RpmVersionComparison,
+} from "./RpmStateLabel";
 import { catalogSentence } from "../catalog/catalog";
 import {
   offersRpmUpload,
@@ -38,6 +43,10 @@ export interface ExcludedPackage {
   advisories: CarryAdvisory[];
   /** The fleet counts, on a fleet row only (spec § 9.3). */
   prevalence?: AggregateItemPrevalence;
+  /** Version of the uploaded RPM when it differs from installed. */
+  uploaded_version?: string;
+  /** The version the scan found, to show beside `uploaded_version`. */
+  installed_version?: string;
 }
 
 export interface ExcludedZoneProps {
@@ -282,6 +291,7 @@ export function ExcludedZone({
                   onRemove={() => pkg.identity && onRemoveRpmUpload?.(pkg.identity)}
                 />
               )}
+              <RpmVersionComparison mode={mode} pkg={pkg} />
             </Container>
           );
         })}
