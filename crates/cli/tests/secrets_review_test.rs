@@ -4,7 +4,8 @@
 //! path, and no byte of any secret in it.
 
 use crate::sysctl_hosts::{
-    SysctlHost, export_session, reload, render_export, scan, scan_exec_raw, scan_with, session,
+    SysctlHost, export_session, reload, render_export, scan, scan_exec, scan_exec_raw, scan_with,
+    session,
 };
 use inspectah_collect::inspectors::{
     config::ConfigInspector, containers::ContainersInspector, network::NetworkInspector,
@@ -538,5 +539,79 @@ fn a_value_is_listed_and_counted_once() {
         want.resize(want.len() + usize::from(*unplaced > 0), None);
         let section = file_section(&md, path);
         assert_eq!(row_lines(section), want, "{path}\n{section}");
+    }
+}
+
+/// A credential the scan could not read is not carried, so both reports say
+/// to supply it on each machine, never to add it to the image. Any other
+/// file it could not read keeps the usual advice.
+#[test]
+fn an_unread_credential_is_supplied_and_not_added_to_the_image() {
+    const PLAIN: &str = "/etc/credstore/api key";
+    const BELOW: &str = "/etc/credstore/sub/api.key";
+    const LARGE: &str = "/etc/credstore/large";
+    const ENCRYPTED: &str = "/etc/credstore.encrypted/api.key";
+    const OTHER: &str = "/etc/app/blob";
+    const PLAIN_ADVICE: &str = "supply it on each deployed machine at deploy time";
+    const ENCRYPTED_ADVICE: &str = "encrypt it again on each deployed machine, because an \
+                                    encrypted credential opens only on the machine that made it";
+    const BY_HAND: &str = "Add the file to the image by hand if it is needed.";
+    let not_text = b"\xff\xfecanary-unread\n";
+    let host = [PLAIN, BELOW, ENCRYPTED, OTHER]
+        .iter()
+        .fold(SysctlHost::new(), |host, path| {
+            host.file_bytes(path, not_text)
+        })
+        .file(LARGE, &"canary-unread ".repeat(20_000));
+    let exec = host.build();
+    let inspectors = || -> Vec<Box<dyn Inspector>> {
+        vec![
+            Box::new(RpmInspector::new()),
+            Box::new(ConfigInspector::new()),
+        ]
+    };
+    let redacted = reload(&scan_exec(&exec, inspectors()));
+    let mut raw = scan_exec_raw(&exec, inspectors());
+    raw.secrets_in_place = inspectah_pipeline::redaction::in_place::secrets_in_place(&raw);
+    let raw = reload(&raw);
+    for tree in [
+        render_export(&redacted),
+        export_session(&session(&redacted)),
+        render_export(&raw),
+    ] {
+        assert!(!everything(tree.path()).contains("canary-unread"));
+        let md = read(&tree, "secrets-review.md");
+        let audit = read(&tree, "audit-report.md");
+        let section = md
+            .split("\n## ")
+            .find(|section| section.starts_with("Credential files to supply\n"))
+            .unwrap_or_else(|| panic!("{md}"));
+        for (path, advice) in [
+            (PLAIN, PLAIN_ADVICE),
+            (BELOW, PLAIN_ADVICE),
+            (LARGE, PLAIN_ADVICE),
+            (ENCRYPTED, ENCRYPTED_ADVICE),
+        ] {
+            assert!(
+                section.contains(&format!("\n- `{path}`: {advice}.\n")),
+                "{md}"
+            );
+            let line = audit
+                .lines()
+                .find(|l| l.contains(path) && l.contains("Content not captured"))
+                .unwrap_or_else(|| panic!("{path}: {audit}"));
+            let advice = format!("Do not add this credential to the image: {advice}.");
+            assert!(line.contains(&advice), "{line}");
+            assert!(!line.contains(BY_HAND), "{line}");
+        }
+        assert!(!md.contains(OTHER), "{md}");
+        assert!(
+            audit
+                .lines()
+                .any(|l| l.contains(OTHER) && l.contains(BY_HAND)),
+            "{audit}"
+        );
+        // They are files to supply, not values found.
+        assert!(!md.contains("for you to check"), "{md}");
     }
 }

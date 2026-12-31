@@ -195,7 +195,7 @@ impl<'e> ConfigCollector<'e> {
                     Disposition::Informational {
                         advisory: Some(ReportAdvisory::new(
                             AdvisoryType::ContentNotCaptured,
-                            failure.rationale(),
+                            failure.rationale(c.path),
                         )),
                     },
                 )

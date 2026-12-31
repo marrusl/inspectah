@@ -2,7 +2,7 @@ use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use inspectah_collect::password_hash::{Detection, hash_alternation, is_password_hash};
 use inspectah_core::machine_state::rpm_backup_base;
-use inspectah_core::redaction::SCHEME_SEPARATORS;
+use inspectah_core::redaction::{CredentialStore, SCHEME_SEPARATORS};
 use inspectah_core::types::account_name::AccountName;
 use inspectah_core::types::redaction::{
     Confidence, DetectionMethod, FindingKind, RedactionFinding, RedactionKind,
@@ -2233,17 +2233,11 @@ fn holds_mount_options(path: &str) -> bool {
         || dir.ends_with(".mount.d")
 }
 
-/// Where systemd looks up a plain credential by its name (systemd.exec(5),
-/// `LoadCredential=`). The encrypted ones are in `/etc/credstore.encrypted/`.
-const CREDENTIAL_DIR: &str = "/etc/credstore/";
-
 /// Whether the file at `path` is a plain systemd credential: one directly in
-/// [`CREDENTIAL_DIR`], since a credential's name has no `/`. The non-RPM
-/// section keeps a `.env` file's path without its leading `/`.
+/// [`CredentialStore::Plain`], since a credential's name has no `/`.
 fn is_plain_credential(path: &str) -> bool {
-    format!("/{}", path.trim_start_matches('/'))
-        .strip_prefix(CREDENTIAL_DIR)
-        .is_some_and(|name| !name.contains('/'))
+    CredentialStore::holding(path)
+        .is_some_and(|(store, name)| store == CredentialStore::Plain && !name.contains('/'))
 }
 
 /// Whether an assignment that opens a line in the file at `path` takes the

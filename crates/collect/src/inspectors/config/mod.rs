@@ -12,6 +12,7 @@ pub mod rpmva;
 pub mod walk;
 
 use collector::{Candidate, ConfigCollector};
+use inspectah_core::redaction::CredentialStore;
 use inspectah_core::traits::executor::{Executor, FileKind};
 use inspectah_core::traits::inspector::{
     InspectionContext, Inspector, InspectorError, InspectorOutput, RpmState,
@@ -1106,9 +1107,9 @@ pub(super) enum CaptureFailure {
 }
 
 impl CaptureFailure {
-    /// The rationale the `ContentNotCaptured` advisory carries to the
-    /// audit report, the HTML report and refine.
-    pub(super) fn rationale(&self) -> String {
+    /// The rationale the `ContentNotCaptured` advisory for the file at
+    /// `path` carries to the audit report, the HTML report and refine.
+    pub(super) fn rationale(&self, path: &str) -> String {
         let cause = match self {
             Self::TooLarge { bytes } => {
                 format!("file too large ({bytes} bytes, limit {MAX_CONFIG_FILE_SIZE})")
@@ -1117,7 +1118,14 @@ impl CaptureFailure {
             Self::Unreadable(e) => format!("file could not be read as text ({e})"),
             Self::Refused(member) => format!("machine-state file ({})", member.as_str()),
         };
-        format!("Content not captured: {cause}. Add the file to the image by hand if it is needed.")
+        let advice = match CredentialStore::holding(path) {
+            Some((store, _)) => format!(
+                "Do not add this credential to the image: {}.",
+                store.supply()
+            ),
+            None => "Add the file to the image by hand if it is needed.".to_string(),
+        };
+        format!("Content not captured: {cause}. {advice}")
     }
 }
 

@@ -1102,6 +1102,13 @@ below High is "for you to check", never "left in place". A flagged row prints th
 The scan, the fleet aggregate and the refine export all write the file
 through this one function.
 
+**An unread credential is a file to supply, not a finding.** A file under a
+`CredentialStore` (`crates/core/src/redaction.rs`, the one place that names
+the directories) whose content was not captured is listed from its
+`ContentNotCaptured` row, under a heading of its own, and never counted. Its
+advice, there and in the audit report, comes from `CredentialStore::supply`:
+advice to add such a file to the image puts a credential in the image.
+
 **One value is one row** (`crates/pipeline/src/redaction/one_row.rs`). A
 finding carries no matched text, so two equal findings can be two values on
 one line. Drop a second row only when the texts prove that it is the same

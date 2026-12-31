@@ -83,7 +83,7 @@ system state.
 | `Containerfile` | Yes | Image build definition. COPY lines are derived from the materialized config tree roots. |
 | `audit-report.html` | No | HTML audit report (PatternFly). |
 | `audit-report.md` | Yes | Findings, recommendations, storage plan, version drift. |
-| `secrets-review.md` | Yes | What redaction found, by file and line, for operator review. After `--no-redaction`, the possible secrets left in place. It holds no values. |
+| `secrets-review.md` | Yes | What redaction found, by file and line, for operator review. After `--no-redaction`, the possible secrets left in place. It also names each file in `/etc/credstore/` and `/etc/credstore.encrypted/` that the scan could not read, for you to supply on each machine. It holds no values. |
 | `README.md` | No | Summary with build commands and FIXME checklist. |
 | `kickstart-suggestion.ks` | No | Deploy-time settings (network, storage, bootloader). |
 | `inspection-snapshot.json` | Yes | Full structured snapshot (JSON). Can be re-rendered or imported into refine. |

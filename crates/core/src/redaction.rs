@@ -1,6 +1,48 @@
 use std::borrow::Cow;
 use std::ops::Range;
 
+/// A directory where systemd looks up a service's credentials by name
+/// (systemd.exec(5), `LoadCredential=` and `LoadCredentialEncrypted=`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CredentialStore {
+    /// `/etc/credstore/`: each file is a credential as it is.
+    Plain,
+    /// `/etc/credstore.encrypted/`: each file is one that `systemd-creds`
+    /// encrypted.
+    Encrypted,
+}
+
+impl CredentialStore {
+    /// The store the file at `path` is under, and the file's name in it. A
+    /// name with a `/` is one systemd does not look up. Some sections of the
+    /// snapshot keep a path without its leading `/`.
+    pub fn holding(path: &str) -> Option<(Self, &str)> {
+        let path = path.trim_start_matches('/');
+        [Self::Plain, Self::Encrypted]
+            .into_iter()
+            .find_map(|store| Some((store, path.strip_prefix(store.dir())?)))
+    }
+
+    /// The directory, without its leading `/`.
+    const fn dir(self) -> &'static str {
+        match self {
+            Self::Plain => "etc/credstore/",
+            Self::Encrypted => "etc/credstore.encrypted/",
+        }
+    }
+
+    /// How a deployed machine gets a credential the image does not have.
+    pub const fn supply(self) -> &'static str {
+        match self {
+            Self::Plain => "supply it on each deployed machine at deploy time",
+            Self::Encrypted => {
+                "encrypt it again on each deployed machine, because an encrypted credential \
+                 opens only on the machine that made it"
+            }
+        }
+    }
+}
+
 /// How a key and its value are written on a single line.
 ///
 /// Every hand-rolled scrubber in this codebase shared one defect: it

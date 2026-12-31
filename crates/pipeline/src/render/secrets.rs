@@ -8,8 +8,11 @@
 
 use std::collections::BTreeMap;
 
-use inspectah_core::redaction::{URL_CREDENTIAL_MASK, URL_USERINFO_PLACEHOLDER, redaction_token};
+use inspectah_core::redaction::{
+    CredentialStore, URL_CREDENTIAL_MASK, URL_USERINFO_PLACEHOLDER, redaction_token,
+};
 use inspectah_core::snapshot::InspectionSnapshot;
+use inspectah_core::types::AdvisoryType;
 use inspectah_core::types::machine_state::{ProvisioningNotice, ProvisioningStep};
 use inspectah_core::types::redaction::{
     DetectionMethod, InPlaceBasis, RedactionFinding, RedactionKind, SecretInPlace,
@@ -560,6 +563,23 @@ pub(crate) fn group_key(path: &str) -> String {
         .unwrap_or_else(|_| path.to_owned())
 }
 
+/// The files in a systemd credential store whose content the scan could not
+/// capture, each with its store.
+fn unread_credentials(snap: &InspectionSnapshot) -> BTreeMap<String, CredentialStore> {
+    let files = snap.config.iter().flat_map(|config| &config.files);
+    files
+        .filter(|file| {
+            file.disposition
+                .advisory()
+                .is_some_and(|a| a.advisory_type == AdvisoryType::ContentNotCaptured)
+        })
+        .filter_map(|file| {
+            let (store, _) = CredentialStore::holding(&file.path)?;
+            Some((group_key(&file.path), store))
+        })
+        .collect()
+}
+
 /// Render the secrets review markdown from a snapshot.
 pub fn render_secrets_review(snap: &InspectionSnapshot) -> String {
     let mut lines = Vec::new();
@@ -594,7 +614,12 @@ pub fn render_secrets_review(snap: &InspectionSnapshot) -> String {
         lines.push(note.into());
         lines.push(String::new());
     }
-    if by_file.is_empty() && skipped_note.is_none() && !snap.preserved_subscription {
+    let unread = unread_credentials(snap);
+    if by_file.is_empty()
+        && skipped_note.is_none()
+        && unread.is_empty()
+        && !snap.preserved_subscription
+    {
         return lines.join("\n");
     }
 
@@ -661,6 +686,25 @@ pub fn render_secrets_review(snap: &InspectionSnapshot) -> String {
 
     if let Some(counts) = InPlaceCounts::of(snap) {
         lines.extend(in_place_section(snap, counts, &carriage));
+    }
+
+    if !unread.is_empty() {
+        lines.push("## Credential files to supply".into());
+        lines.push(String::new());
+        lines.push(format!(
+            "inspectah could not read these files{}, so it copied none of their content and did \
+             not look for a value in it. The audit report says why. Do not add them to the image.",
+            if snap.aggregate_meta.is_some() {
+                " on at least one host"
+            } else {
+                ""
+            }
+        ));
+        lines.push(String::new());
+        for (path, store) in unread {
+            lines.push(format!("- {}: {}.", md_code(&path), store.supply()));
+        }
+        lines.push(String::new());
     }
 
     // Subscription material
