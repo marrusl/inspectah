@@ -52,21 +52,22 @@ test.describe("Aggregate mode", () => {
     const sidebar = page.locator(".inspectah-layout__sidebar");
     await sidebar.getByText("Configuration Files").click();
 
-    // The configs fixture has consensus (1 item) and divergent (1 item) zones.
-    // Divergent is expanded by default.
+    // The configs fixture has a file in two versions, in the first group,
+    // and one that is the same everywhere, in the last. The first is
+    // expanded by default.
     const divergent = page.getByTestId("zone-divergent");
     await expect(divergent).toBeVisible();
 
-    // Consensus zone exists (collapsed by default)
+    // The last group exists (collapsed by default)
     const consensus = page.getByTestId("zone-consensus");
     await expect(consensus).toBeVisible();
 
     // Zone labels
-    await expect(divergent.locator(".aggregate-zone-group__label")).toContainText(
-      "Divergent",
+    await expect(divergent.locator(".aggregate-zone-group__label")).toHaveText(
+      "Versions differ, or on few hosts",
     );
-    await expect(consensus.locator(".aggregate-zone-group__label")).toContainText(
-      "Consensus",
+    await expect(consensus.locator(".aggregate-zone-group__label")).toHaveText(
+      "Same on every host",
     );
 
     // Each zone has a badge showing item count

@@ -1485,3 +1485,591 @@ async fn aggregate_view_has_no_kernel_argument_list() {
         .collect();
     assert_eq!(names, vec![&json!("nosmt"), &json!("hugepages")]);
 }
+
+/// Hosts of the grouping fleet. The last one is the odd one out.
+const GROUPING_HOSTS: [&str; 4] = ["host-a", "host-b", "host-c", "host-d"];
+
+/// Host `i` of a four-host fleet with a row of every kind the page
+/// groups: `-same` and `-all` on every host alike, `-differs` with another
+/// version on `host-d`, `-half` on two hosts and `-one` on one.
+fn grouping_host(i: usize) -> InspectionSnapshot {
+    use inspectah_core::accounts::account_ref;
+    use inspectah_core::types::containers::{
+        ComposeFile, ComposeService, ContainerSection, FlatpakApp, QuadletUnit,
+    };
+    use inspectah_core::types::destination::Destination;
+    use inspectah_core::types::network::FirewallZone;
+    use inspectah_core::types::nonrpm::{
+        FileType, LanguagePackage, NonRpmItem, NonRpmSoftwareSection, PayloadRedaction,
+        UncheckedPayload, UnmanagedFile, UnmanagedFileSection,
+    };
+    use inspectah_core::types::ownership::{Mode, Ownership, OwnershipSection, PathRecord};
+    use inspectah_core::types::scheduled::{CronJob, Crontab, ScheduledTaskSection};
+    use inspectah_core::types::selinux::SelinuxPortLabel;
+    use inspectah_core::types::storage::{FstabEntry, StorageSection};
+    use inspectah_core::types::units::{
+        CarriedUnit, PresetDefault, SystemdDropIn, UnitState, UnitStateChange,
+    };
+
+    let odd = i == 3;
+    let version = if odd { "2" } else { "1" };
+    let text = |differs: bool| format!("value = {}\n", if differs { version } else { "1" });
+    let mut h = value_host(
+        GROUPING_HOSTS[i],
+        if odd {
+            "graphical.target"
+        } else {
+            "multi-user.target"
+        },
+        if odd { "db-tuned" } else { "web-tuned" },
+        "httpd_sys_content_t",
+        "nosmt",
+    );
+
+    let mut packages = vec![PackageEntry {
+        version: format!("{version}.0"),
+        release: "1".into(),
+        ..added("newer-on-one")
+    }];
+    packages.extend((i < 2).then(|| added("half")));
+    packages.extend(odd.then(|| added("one")));
+    h.rpm = Some(RpmSection {
+        packages_added: packages,
+        ..Default::default()
+    });
+
+    let file = |path: &str, content: String| ConfigFileEntry {
+        path: path.into(),
+        kind: ConfigFileKind::Unowned,
+        content,
+        disposition: Disposition::included(),
+        ..Default::default()
+    };
+    let mut files = vec![
+        file("/etc/same.conf", text(false)),
+        file("/etc/differs.conf", text(true)),
+        file("/etc/owner-differs.conf", text(false)),
+        file("/etc/cron.d/same", text(false)),
+        file("/etc/cron.d/differs", text(true)),
+        file(
+            "/etc/NetworkManager/system-connections/same.nmconnection",
+            text(false),
+        ),
+        file(
+            "/etc/NetworkManager/system-connections/differs.nmconnection",
+            text(true),
+        ),
+    ];
+    files.extend((i < 2).then(|| file("/etc/half.conf", text(false))));
+    files.extend(odd.then(|| file("/etc/one.conf", text(false))));
+    h.config = Some(ConfigSection {
+        files,
+        ..Default::default()
+    });
+    h.ownership = Some(OwnershipSection {
+        paths: [(
+            Destination::new("/etc/owner-differs.conf").expect("a path"),
+            PathRecord::File {
+                host: Ownership::Recorded {
+                    owner: account_ref(0, Some("root".into())),
+                    group: if odd {
+                        account_ref(8, Some("mail".into()))
+                    } else {
+                        account_ref(0, Some("root".into()))
+                    },
+                    mode: Mode::new(0o644).expect("a mode"),
+                },
+                clamp: None,
+            },
+        )]
+        .into(),
+        ..Default::default()
+    });
+
+    let unit = |name: &str, state: UnitState, preset: PresetDefault| {
+        let name = unit_name(name);
+        let subject = UnitSubject::new(
+            name.clone(),
+            UnitFragment::Vendor {
+                file: name,
+                owning_package: Some("chrony".into()),
+            },
+        )
+        .expect("a subject");
+        let unit = CarriedUnit::try_from(subject).expect("a carried unit");
+        let mut change = UnitStateChange::new(unit, state, Some(preset)).expect("a change");
+        change.disposition = Disposition::included();
+        change
+    };
+    let drop_in = |unit: &str, content: String| SystemdDropIn {
+        unit: unit.into(),
+        path: format!("/etc/systemd/system/{unit}.d/10.conf"),
+        content,
+        disposition: Disposition::included(),
+        ..Default::default()
+    };
+    let units = h.units.as_mut().expect("the value host's units");
+    units.state_changes = vec![
+        unit("same.service", UnitState::Enabled, PresetDefault::Disable),
+        if odd {
+            unit(
+                "differs.service",
+                UnitState::Disabled,
+                PresetDefault::Enable,
+            )
+        } else {
+            unit(
+                "differs.service",
+                UnitState::Enabled,
+                PresetDefault::Disable,
+            )
+        },
+    ];
+    units.drop_ins = vec![
+        drop_in("same.service", text(false)),
+        drop_in("differs.service", text(true)),
+    ];
+
+    let quadlet = |name: &str, tag: &str| QuadletUnit {
+        path: format!("/etc/containers/systemd/{name}.container"),
+        name: format!("{name}.container"),
+        content: format!("[Container]\nImage=quay.io/app:{tag}\n"),
+        image: format!("quay.io/app:{tag}"),
+        disposition: Disposition::included(),
+        ..Default::default()
+    };
+    let compose = |name: &str, tag: &str| ComposeFile {
+        path: format!("/opt/{name}/compose.yml"),
+        images: vec![ComposeService {
+            service: "web".into(),
+            image: format!("app:{tag}"),
+        }],
+        disposition: Disposition::included(),
+        ..Default::default()
+    };
+    let flatpak = |app_id: &str| FlatpakApp {
+        app_id: app_id.into(),
+        remote: "flathub".into(),
+        branch: "stable".into(),
+        disposition: Disposition::included(),
+        ..Default::default()
+    };
+    let mut flatpaks = vec![flatpak("org.all")];
+    flatpaks.extend((i < 2).then(|| flatpak("org.half")));
+    flatpaks.extend(odd.then(|| flatpak("org.one")));
+    h.containers = Some(ContainerSection {
+        quadlet_units: vec![quadlet("same", "1"), quadlet("differs", version)],
+        compose_files: vec![compose("same", "1"), compose("differs", version)],
+        flatpak_apps: flatpaks,
+        ..Default::default()
+    });
+
+    let connection = |name: &str| NMConnection {
+        path: format!("/etc/NetworkManager/system-connections/{name}.nmconnection"),
+        name: name.into(),
+        method: "manual".into(),
+        conn_type: "ethernet".into(),
+        ..Default::default()
+    };
+    let zone = |name: &str, service: &str| FirewallZone {
+        path: format!("/etc/firewalld/zones/{name}.xml"),
+        name: name.into(),
+        services: vec![service.into()],
+        ..Default::default()
+    };
+    h.network = Some(NetworkSection {
+        connections: ["same", "differs", "no-text"].map(connection).to_vec(),
+        firewall_zones: vec![
+            zone("same", "ssh"),
+            zone("differs", if odd { "https" } else { "ssh" }),
+        ],
+        ..Default::default()
+    });
+
+    let mount = |point: &str, options: &str| FstabEntry {
+        device: "/dev/sdb1".into(),
+        mount_point: point.into(),
+        fstype: "xfs".into(),
+        options: options.into(),
+        disposition: Disposition::informational(),
+        ..Default::default()
+    };
+    h.storage = Some(StorageSection {
+        fstab_entries: vec![
+            mount("/same", "defaults"),
+            mount("/differs", if odd { "ro" } else { "defaults" }),
+        ],
+        ..Default::default()
+    });
+
+    let cron = |path: &str| CronJob {
+        path: path.into(),
+        source: "cron.d".into(),
+        ..Default::default()
+    };
+    let crontab = |user: &str, minute: &str| {
+        CronJob::personal(user, Crontab::Text(format!("{minute} * * * * /bin/true\n")))
+    };
+    h.scheduled_tasks = Some(ScheduledTaskSection {
+        cron_jobs: vec![
+            cron("/etc/cron.d/same"),
+            cron("/etc/cron.d/differs"),
+            cron("/etc/cron.d/no-text"),
+            crontab("same", "1"),
+            crontab("differs", version),
+        ],
+        ..Default::default()
+    });
+
+    let port = |port: &str, label: &str| SelinuxPortLabel {
+        protocol: "tcp".into(),
+        port: port.into(),
+        label_type: label.into(),
+        disposition: Disposition::included(),
+        aggregate: None,
+    };
+    h.selinux
+        .as_mut()
+        .expect("the value host's selinux")
+        .port_labels = vec![
+        port("1", "http_port_t"),
+        port("2", if odd { "websm_port_t" } else { "http_port_t" }),
+    ];
+
+    let venv = |name: &str, version: &str| NonRpmItem {
+        path: format!("/opt/{name}/venv"),
+        name: name.into(),
+        method: "venv".into(),
+        packages: vec![LanguagePackage {
+            name: "flask".into(),
+            version: version.into(),
+            pinned: true,
+        }],
+        disposition: Disposition::included(),
+        ..Default::default()
+    };
+    h.non_rpm_software = Some(NonRpmSoftwareSection {
+        items: vec![
+            venv("same", "1"),
+            venv("differs", version),
+            NonRpmItem {
+                path: "/opt/bin/tool".into(),
+                name: "tool".into(),
+                method: "readelf (go)".into(),
+                disposition: Disposition::included(),
+                ..Default::default()
+            },
+        ],
+        ..Default::default()
+    });
+
+    let unmanaged = |path: &str, digest: &str| UnmanagedFile {
+        path: path.into(),
+        file_type: FileType::ElfBinary,
+        content_hash: digest.into(),
+        disposition: Disposition::included(),
+        ..Default::default()
+    };
+    let link = |path: &str, target: &str| UnmanagedFile {
+        file_type: FileType::Symlink,
+        link_target: target.into(),
+        ..unmanaged(path, "")
+    };
+    h.unmanaged_files = Some(UnmanagedFileSection {
+        items: vec![
+            unmanaged("/opt/same", &"1".repeat(64)),
+            unmanaged("/opt/differs", &version.repeat(64)),
+            link("/opt/link-same", "/opt/same"),
+            link("/opt/link-differs", if odd { "/opt/x" } else { "/opt/y" }),
+            UnmanagedFile {
+                payload_redaction: PayloadRedaction::Withheld(UncheckedPayload::NotUtf8),
+                ..unmanaged("/opt/withheld", "")
+            },
+        ],
+        total_count: 5,
+        ..Default::default()
+    });
+    h
+}
+
+/// One rule places every fleet row: hosts that hold more than one version
+/// or state put it in the first group, and any other row goes by how many
+/// hosts have it. A row whose hosts could differ with nothing on it to say
+/// so is never placed in the last group, "Same on every host".
+#[tokio::test]
+async fn every_row_kind_is_grouped_by_one_rule() {
+    const FIRST: Option<&str> = Some("Divergent");
+    const MIDDLE: Option<&str> = Some("NearConsensus");
+    const LAST: Option<&str> = Some("Consensus");
+    let path = |p: &str| json!({ "path": p });
+    let nm = |n: &str| {
+        path(&format!(
+            "/etc/NetworkManager/system-connections/{n}.nmconnection"
+        ))
+    };
+    let package = |n: &str| json!({"name": n, "arch": "x86_64"});
+    let flatpak = |id: &str| json!({"app_id": id, "remote": "flathub", "branch": "stable"});
+    let env = |n: &str| json!({"ecosystem": "pip", "path": format!("/opt/{n}/venv")});
+    let nonrpm = |eco: &str, p: &str| json!({"by": "path", "ecosystem": eco, "path": p});
+    let port = |p: &str| json!({"protocol_port": format!("tcp:{p}")});
+
+    let app = served(fleet((0..4).map(grouping_host).collect()));
+    let (_, view) = send(&app, "GET", "/api/aggregate/view", Value::Null).await;
+    let cases: Vec<(&str, &str, Value, Option<&str>)> = vec![
+        // A newer package on one host is not a version to choose, so a
+        // package goes by its host count alone.
+        ("packages", "Package", package("newer-on-one"), LAST),
+        ("packages", "Package", package("half"), MIDDLE),
+        ("packages", "Package", package("one"), FIRST),
+        ("config", "Config", path("/etc/same.conf"), LAST),
+        ("config", "Config", path("/etc/differs.conf"), FIRST),
+        ("config", "Config", path("/etc/owner-differs.conf"), FIRST),
+        ("config", "Config", path("/etc/half.conf"), MIDDLE),
+        ("config", "Config", path("/etc/one.conf"), FIRST),
+        ("units", "Unit", json!({"unit": "same.service"}), LAST),
+        ("units", "Unit", json!({"unit": "differs.service"}), FIRST),
+        (
+            "units",
+            "DropIn",
+            path("/etc/systemd/system/same.service.d/10.conf"),
+            LAST,
+        ),
+        (
+            "units",
+            "DropIn",
+            path("/etc/systemd/system/differs.service.d/10.conf"),
+            FIRST,
+        ),
+        ("units", "DefaultTarget", Value::Null, FIRST),
+        (
+            "containers",
+            "Quadlet",
+            path("/etc/containers/systemd/same.container"),
+            LAST,
+        ),
+        (
+            "containers",
+            "Quadlet",
+            path("/etc/containers/systemd/differs.container"),
+            FIRST,
+        ),
+        ("containers", "Flatpak", flatpak("org.all"), LAST),
+        ("containers", "Flatpak", flatpak("org.half"), MIDDLE),
+        ("containers", "Flatpak", flatpak("org.one"), FIRST),
+        // Only a compose file's images are compared, never its text.
+        (
+            "containers",
+            "Compose",
+            path("/opt/same/compose.yml"),
+            MIDDLE,
+        ),
+        (
+            "containers",
+            "Compose",
+            path("/opt/differs/compose.yml"),
+            FIRST,
+        ),
+        // A connection and a cron file hold no text: their configuration
+        // rows do, and one with no configuration row was not compared.
+        ("network", "NMConnection", nm("same"), LAST),
+        ("network", "NMConnection", nm("differs"), FIRST),
+        ("network", "NMConnection", nm("no-text"), MIDDLE),
+        (
+            "network",
+            "FirewallZone",
+            path("/etc/firewalld/zones/same.xml"),
+            LAST,
+        ),
+        (
+            "network",
+            "FirewallZone",
+            path("/etc/firewalld/zones/differs.xml"),
+            FIRST,
+        ),
+        ("storage", "Fstab", json!({"mount_point": "/same"}), LAST),
+        (
+            "storage",
+            "Fstab",
+            json!({"mount_point": "/differs"}),
+            FIRST,
+        ),
+        ("scheduled_tasks", "CronJob", path("/etc/cron.d/same"), LAST),
+        (
+            "scheduled_tasks",
+            "CronJob",
+            path("/etc/cron.d/differs"),
+            FIRST,
+        ),
+        (
+            "scheduled_tasks",
+            "CronJob",
+            path("/etc/cron.d/no-text"),
+            MIDDLE,
+        ),
+        (
+            "scheduled_tasks",
+            "CronJob",
+            path("var/spool/cron/same"),
+            LAST,
+        ),
+        (
+            "scheduled_tasks",
+            "CronJob",
+            path("var/spool/cron/differs"),
+            FIRST,
+        ),
+        ("selinux", "SelinuxPort", port("1"), LAST),
+        ("selinux", "SelinuxPort", port("2"), FIRST),
+        (
+            "non_rpm_software",
+            "NonRpm",
+            nonrpm("pip", "/opt/same/venv"),
+            LAST,
+        ),
+        (
+            "non_rpm_software",
+            "NonRpm",
+            nonrpm("pip", "/opt/differs/venv"),
+            FIRST,
+        ),
+        // A program found by its path has no digest to compare.
+        (
+            "non_rpm_software",
+            "NonRpm",
+            nonrpm("other", "/opt/bin/tool"),
+            MIDDLE,
+        ),
+        ("language_packages", "LanguageEnv", env("same"), LAST),
+        ("language_packages", "LanguageEnv", env("differs"), FIRST),
+        ("unmanaged_files", "UnmanagedFile", path("/opt/same"), LAST),
+        (
+            "unmanaged_files",
+            "UnmanagedFile",
+            path("/opt/differs"),
+            FIRST,
+        ),
+        (
+            "unmanaged_files",
+            "UnmanagedFile",
+            path("/opt/link-same"),
+            LAST,
+        ),
+        (
+            "unmanaged_files",
+            "UnmanagedFile",
+            path("/opt/link-differs"),
+            FIRST,
+        ),
+        // A withheld file records why, not what it holds.
+        (
+            "unmanaged_files",
+            "UnmanagedFile",
+            path("/opt/withheld"),
+            MIDDLE,
+        ),
+        // System Tuning is one open list, with no groups.
+        ("system_tuning", "TunedSelection", Value::Null, None),
+        (
+            "system_tuning",
+            "KernelArgument",
+            json!({"name": "nosmt"}),
+            None,
+        ),
+    ];
+    let wrong: Vec<String> = cases
+        .iter()
+        .filter_map(|(id, kind, key, expected)| {
+            let row = row(&view, id, kind, key.clone());
+            // The zone a row says and the group it is sent in agree.
+            let zone = row["triage"]["zone"].as_str();
+            let group = match zone {
+                FIRST => "divergent",
+                MIDDLE => "near_consensus",
+                _ => "consensus",
+            };
+            let items = section(&view, id)["zones"][group]["items"].as_array();
+            assert!(items.expect("a group").contains(row), "{row}");
+            (zone != *expected).then(|| format!("{id} {kind} {key}: {zone:?}, not {expected:?}"))
+        })
+        .collect();
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+
+    // Every kind the page sends is in the table.
+    let tabled: std::collections::BTreeSet<&str> = cases.iter().map(|(_, k, ..)| *k).collect();
+    for r in view["sections"].as_array().expect("sections") {
+        for r in rows(r) {
+            let kind = r["item_id"]["kind"].as_str().expect("a kind");
+            assert!(tabled.contains(kind), "no case for {kind}");
+        }
+    }
+
+    // Choosing the version one host holds, or the one three hold, leaves
+    // the row where it is.
+    let id = json!({"kind": "Config", "key": {"path": "/etc/differs.conf"}});
+    for host_count in [1, 3] {
+        let (_, view) = send(&app, "GET", "/api/aggregate/view", Value::Null).await;
+        let config = row(&view, "config", "Config", path("/etc/differs.conf"));
+        let target = config["variants"]["options"]
+            .as_array()
+            .expect("options")
+            .iter()
+            .find(|o| o["host_count"] == host_count)
+            .expect("an option")["hash"]
+            .clone();
+        let (status, answer) = op(
+            &app,
+            "SelectVariant",
+            json!({"item_id": id, "target": target}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{answer}");
+        let (_, view) = send(&app, "GET", "/api/aggregate/view", Value::Null).await;
+        let config = row(&view, "config", "Config", path("/etc/differs.conf"));
+        assert_eq!(config["variants"]["selected"], target);
+        assert_eq!(config["triage"]["zone"].as_str(), FIRST, "{config}");
+    }
+}
+
+/// The first group lists the rows that offer a version to choose, then
+/// the rest, each part in the section's own order.
+#[tokio::test]
+async fn rows_with_a_version_to_choose_come_first_in_the_first_group() {
+    let view = aggregate_view(fleet((0..4).map(grouping_host).collect())).await;
+    let first = |id: &str| -> Vec<&str> {
+        section(&view, id)["zones"]["divergent"]["items"]
+            .as_array()
+            .expect("the first group")
+            .iter()
+            .map(|r| r["item_id"]["kind"].as_str().expect("a kind"))
+            .collect()
+    };
+    assert_eq!(first("units"), ["DropIn", "DefaultTarget", "Unit"]);
+    assert_eq!(first("containers"), ["Quadlet", "Compose", "Flatpak"]);
+    let config: Vec<&Value> = section(&view, "config")["zones"]["divergent"]["items"]
+        .as_array()
+        .expect("the first group")
+        .iter()
+        .map(|r| &r["variants"])
+        .collect();
+    let picker_count = config.iter().filter(|v| !v.is_null()).count();
+    assert!(
+        picker_count > 0 && picker_count < config.len(),
+        "{config:?}"
+    );
+    assert!(
+        config[..picker_count].iter().all(|v| !v.is_null()),
+        "{config:?}"
+    );
+}
+
+/// Under three hosts there are no groups, and no row names one.
+#[tokio::test]
+async fn two_hosts_have_no_groups() {
+    let view = aggregate_view(fleet((2..4).map(grouping_host).collect())).await;
+    for section in view["sections"].as_array().expect("sections") {
+        assert!(section["zones"].is_null(), "{section}");
+        for row in rows(section) {
+            assert!(row["triage"].get("zone").is_none(), "{row}");
+        }
+    }
+}

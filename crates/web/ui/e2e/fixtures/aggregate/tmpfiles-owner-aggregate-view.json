@@ -45,8 +45,7 @@
           "source_repo": "",
           "triage": {
             "bucket": "baseline",
-            "reason": "config_unowned",
-            "zone": "Consensus"
+            "reason": "config_unowned"
           }
         }
       ]

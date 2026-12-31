@@ -248,6 +248,7 @@ describe("AggregateApp", () => {
     );
     renderAggregateApp();
     await userEvent.click(await sidebarLink(/^Non-RPM Software /));
+    await userEvent.click(screen.getByRole("button", { name: /^Same on every host/ }));
     const toggle = screen.getByRole("checkbox", { name: "/opt/app/venv" });
 
     await userEvent.click(toggle);

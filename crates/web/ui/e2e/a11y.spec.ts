@@ -460,6 +460,47 @@ test.describe("Accessibility: the fleet flows", () => {
     await expectStrict(page, [CONTROLS]);
   });
 
+  test("the groups: rows whose hosts differ are first and open, and a key opens the last", async ({
+    page,
+  }) => {
+    await openFleet(page, "variant-kinds-aggregate-view.json");
+    const groups = page.locator(".aggregate-zone-group");
+    const rows = page.getByTestId("aggregate-item-row");
+    await expect(page.getByTestId("divergent-progress")).toContainText(
+      "Versions differ, or on few hosts:",
+    );
+
+    // Every unit row differs, so the section is one open list: the target
+    // whose version is chosen, then the unit whose hosts disagree.
+    await section(page, /^Systemd units /);
+    await expect(rows).toHaveText([/default\.target/, /chronyd\.service/]);
+    await expect(groups).toHaveCount(0);
+
+    // An environment in two versions, over two programs on every host that
+    // nothing on the page can tell apart.
+    await section(page, /^Non-RPM Software /);
+    await expect(groups.locator(".aggregate-zone-group__label")).toHaveText([
+      "Versions differ, or on few hosts",
+      "On at least half the hosts",
+    ]);
+    await expect(rows.filter({ hasText: "/opt/app/venv" })).toBeVisible();
+    await expect(rows.first()).toContainText("/opt/app/venv");
+    await expectStrict(page, [".aggregate-zone-group .pf-v6-c-expandable-section__toggle"]);
+
+    // Only the last group starts closed, and the keyboard opens it.
+    await openFleet(page, "aggregate-view.json");
+    await section(page, /^Configuration Files /);
+    const last = groups.getByRole("button", { name: /^Same on every host/ });
+    await expect(last).toHaveAttribute("aria-expanded", "false");
+    await expect(groups.getByRole("button", { name: /^Versions differ/ })).toHaveAttribute(
+      "aria-expanded",
+      "true",
+    );
+    await expectStrict(page, [".aggregate-zone-group .pf-v6-c-expandable-section__toggle"]);
+    await last.press("Enter");
+    await expect(rows.filter({ hasText: "/etc/sysconfig/network" })).toBeVisible();
+  });
+
   test("the value rows' and the file-context rules' controls", async ({ page }) => {
     await openFleet(page, "variant-kinds-aggregate-view.json");
     await section(page, /^System Tuning /);

@@ -10,7 +10,7 @@ describe("ZoneGroup", () => {
         <div>child content</div>
       </ZoneGroup>,
     );
-    expect(screen.getByText("Consensus")).toBeInTheDocument();
+    expect(screen.getByText("Same on every host")).toBeInTheDocument();
     expect(screen.getByText("5")).toBeInTheDocument();
   });
 
@@ -43,7 +43,7 @@ describe("ZoneGroup", () => {
     expect(screen.getByText("toggle me")).toBeVisible();
 
     // PF6 ExpandableSection toggle button has accessible name from toggleContent
-    const toggle = screen.getByRole("button", { name: /divergent/i });
+    const toggle = screen.getByRole("button", { name: /versions differ/i });
     await user.click(toggle);
     expect(screen.getByText("toggle me")).not.toBeVisible();
   });
@@ -76,20 +76,20 @@ describe("ZoneGroup", () => {
         <div />
       </ZoneGroup>,
     );
-    expect(screen.getByText("Consensus")).toBeInTheDocument();
+    expect(screen.getByText("Same on every host")).toBeInTheDocument();
 
     rerender(
       <ZoneGroup zone="near_consensus" count={1} defaultExpanded={true}>
         <div />
       </ZoneGroup>,
     );
-    expect(screen.getByText("Near Consensus")).toBeInTheDocument();
+    expect(screen.getByText("On at least half the hosts")).toBeInTheDocument();
 
     rerender(
       <ZoneGroup zone="divergent" count={1} defaultExpanded={true}>
         <div />
       </ZoneGroup>,
     );
-    expect(screen.getByText("Divergent")).toBeInTheDocument();
+    expect(screen.getByText("Versions differ, or on few hosts")).toBeInTheDocument();
   });
 });

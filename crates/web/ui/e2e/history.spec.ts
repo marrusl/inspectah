@@ -292,7 +292,7 @@ test.describe("Section history: fleet", () => {
     const link = (name: string) => sidebar.getByRole("link", { name: new RegExp(`^${name}( |$)`) });
     const divergentToggle = page
       .getByTestId("zone-divergent")
-      .getByRole("button", { name: /Divergent/ });
+      .getByRole("button", { name: /^Versions differ/ });
     await divergentToggle.click();
     await expect(divergentToggle).toHaveAttribute("aria-expanded", "false");
 

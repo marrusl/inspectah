@@ -1,4 +1,4 @@
-use inspectah_core::aggregate::classify_zone;
+use inspectah_core::aggregate::{classify_zone, host_count_zone};
 use inspectah_core::types::aggregate::{AggregatePrevalence, PrevalenceZone};
 
 #[test]
@@ -67,6 +67,54 @@ fn consensus_when_count_equals_total_min_case() {
         ..Default::default()
     };
     assert_eq!(classify_zone(&fp), PrevalenceZone::Consensus);
+}
+
+/// An item whose hosts hold more than one version or state is in the
+/// first group however many hosts have it, whichever version its row
+/// holds. The host count alone ignores the difference.
+#[test]
+fn an_item_whose_hosts_differ_is_divergent_on_any_host_count() {
+    let on = |count: i32| AggregatePrevalence {
+        count,
+        total: 4,
+        ..Default::default()
+    };
+    // (what differs, the record, its zone by host count alone)
+    let cases = [
+        (
+            "the version most hosts hold",
+            AggregatePrevalence {
+                aggregate_count: Some(4),
+                ..on(3)
+            },
+            PrevalenceZone::NearConsensus,
+        ),
+        (
+            "the version one host holds",
+            AggregatePrevalence {
+                aggregate_count: Some(4),
+                ..on(1)
+            },
+            PrevalenceZone::Divergent,
+        ),
+        (
+            "one kept payload of two, on every host",
+            AggregatePrevalence {
+                payload_hosts: Some(vec!["a".into(), "b".into(), "c".into()]),
+                other_payload_counts: vec![1],
+                ..on(4)
+            },
+            PrevalenceZone::Consensus,
+        ),
+    ];
+    for (what, prevalence, by_count) in cases {
+        assert_eq!(
+            classify_zone(&prevalence),
+            PrevalenceZone::Divergent,
+            "{what}"
+        );
+        assert_eq!(host_count_zone(&prevalence), by_count, "{what}");
+    }
 }
 
 #[test]

@@ -586,6 +586,20 @@ an operator sees them.
   `total`, `included_on`, `edited_on`, `no_decision`, `explicit_on`
   (packages only) and `reasons`. `triage` is `{ bucket, reason, zone? }`
   and carries no count.
+- **One rule sets `triage.zone`, and with it a row's group**: `row_zone`,
+  which `AggregateItem::new` calls for every row, so a section builder
+  never sets a zone. Hosts that hold more than one version or state put the
+  row in `Divergent` (`AggregatePrevalence::hosts_differ`, or an
+  ownership advisory); any other row goes by its host count. Packages go
+  by host count alone, and the System Tuning rows and a two-host fleet
+  have no zone. A builder says what it knows through `HostCopies`: when
+  the merge does not compare what the hosts hold (a compose file's text, a
+  program's bytes, a withheld file, a connection or `/etc` cron file with
+  no configuration row to compare), pass `NotCompared`, which keeps the
+  row out of the last group, since the page calls that group "Same on
+  every host". The page's names are `ZONE_LABELS` in `ZoneGroup.tsx`; the
+  wire values stay. A new kind of row needs a case in
+  `every_row_kind_is_grouped_by_one_rule`.
 - `section_metadata` and `variant_payload` are tagged on `kind`
   (`language_env`, `unmanaged_file`, and `values` for the default target
   and the tuned profile, each value's display text with its hosts).

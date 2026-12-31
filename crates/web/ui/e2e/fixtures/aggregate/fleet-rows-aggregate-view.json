@@ -302,10 +302,6 @@
           "items": []
         },
         "divergent": {
-          "count": 0,
-          "items": []
-        },
-        "near_consensus": {
           "count": 1,
           "items": [
             {
@@ -334,7 +330,7 @@
               "triage": {
                 "bucket": "site",
                 "reason": "context_item",
-                "zone": "NearConsensus"
+                "zone": "Divergent"
               },
               "variants": {
                 "count": 2,
@@ -378,6 +374,10 @@
               }
             }
           ]
+        },
+        "near_consensus": {
+          "count": 0,
+          "items": []
         }
       }
     },

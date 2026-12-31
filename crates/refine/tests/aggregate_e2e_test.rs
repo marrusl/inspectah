@@ -53,6 +53,7 @@ fn make_e2e_snapshot() -> InspectionSnapshot {
                     count: 3,
                     total: 5,
                     hosts: vec!["host-0".into(), "host-1".into(), "host-2".into()],
+                    aggregate_count: Some(5),
                     ..Default::default()
                 }),
                 ..Default::default()
@@ -67,6 +68,7 @@ fn make_e2e_snapshot() -> InspectionSnapshot {
                     count: 1,
                     total: 5,
                     hosts: vec!["host-3".into()],
+                    aggregate_count: Some(5),
                     ..Default::default()
                 }),
                 ..Default::default()
@@ -81,6 +83,7 @@ fn make_e2e_snapshot() -> InspectionSnapshot {
                     count: 1,
                     total: 5,
                     hosts: vec!["host-4".into()],
+                    aggregate_count: Some(5),
                     ..Default::default()
                 }),
                 ..Default::default()
@@ -100,6 +103,7 @@ fn make_e2e_snapshot() -> InspectionSnapshot {
                         "host-2".into(),
                         "host-3".into(),
                     ],
+                    aggregate_count: Some(5),
                     ..Default::default()
                 }),
                 ..Default::default()
@@ -114,6 +118,7 @@ fn make_e2e_snapshot() -> InspectionSnapshot {
                     count: 1,
                     total: 5,
                     hosts: vec!["host-4".into()],
+                    aggregate_count: Some(5),
                     ..Default::default()
                 }),
                 ..Default::default()
@@ -256,12 +261,12 @@ fn aggregate_refine_full_lifecycle() {
     let main_id = ItemId::Config {
         path: "/etc/app/main.conf".into(),
     };
-    // Zone uses most-divergent variant: 3/5→NearConsensus, 1/5→Divergent, 1/5→Divergent.
-    // The path-level zone is the min (most-divergent): Divergent.
+    // More than one version is Divergent, though 3 of 5 hosts hold the
+    // selected one.
     assert_eq!(
         aggregate_ctx.zones.get(&main_id),
         Some(&PrevalenceZone::Divergent),
-        "main.conf zone should use most-divergent variant (1/5 → Divergent)",
+        "main.conf holds three versions",
     );
 
     // logging.conf — single variant, 5/5 → Consensus

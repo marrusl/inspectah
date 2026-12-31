@@ -68,18 +68,46 @@ describe("AggregateSectionContent", () => {
   });
 
   it("suppresses zone headers when only one zone has items", () => {
-    // Every recorded language environment is on every host.
-    renderSection(recordedSection(softwareView, "language_packages"));
+    // The hosts hold two versions of every recorded variant-kinds file.
+    renderSection(recordedSection(variantKindsView, "unmanaged_files"));
 
     expect(screen.queryByTestId("zone-consensus")).not.toBeInTheDocument();
     expect(screen.queryByTestId("zone-near_consensus")).not.toBeInTheDocument();
     expect(screen.queryByTestId("zone-divergent")).not.toBeInTheDocument();
-    expect(screen.getByText("pip:/opt/app/venv")).toBeInTheDocument();
+    expect(screen.getByText("/opt/tool/bin")).toBeVisible();
   });
 
   it("renders AggregateItemRow for each item", () => {
     renderSection(recordedSection(reposView, "config"));
     expect(screen.getAllByTestId("aggregate-item-row")).toHaveLength(2);
+  });
+
+  it("draws the rows whose hosts differ first and open, and only the last group closed", () => {
+    // The recorded variant-kinds binaries, on every host with nothing to
+    // compare them by, and a row placed in each other group.
+    const section = recordedSection(variantKindsView, "non_rpm_software");
+    const [binary, other] = section.zones!.near_consensus.items;
+    section.zones!.near_consensus = { count: 1, items: [binary] };
+    section.zones!.consensus = { count: 1, items: [other] };
+    renderSection(section);
+
+    const toggles = screen
+      .getAllByRole("button", { expanded: undefined })
+      .filter((b) => b.closest(".pf-v6-c-expandable-section__toggle"));
+    expect(toggles.map((t) => [t.textContent, t.getAttribute("aria-expanded")])).toEqual([
+      ["Versions differ, or on few hosts 1", "true"],
+      ["On at least half the hosts 1", "true"],
+      ["Same on every host 1", "false"],
+    ]);
+    expect(screen.getByText("/opt/app/venv")).toBeVisible();
+    expect(screen.getByText("/opt/b/tool")).not.toBeVisible();
+  });
+
+  it("keeps the server's order inside a group: rows with a version to choose first", () => {
+    renderSection(recordedSection(variantKindsView, "units"));
+    expect(
+      screen.getAllByTestId("aggregate-item-row").map((r) => JSON.parse(r.dataset.itemId!).kind),
+    ).toEqual(["DefaultTarget", "Unit"]);
   });
 
   it("lists a section's rows in the order the groups draw them", () => {
@@ -244,8 +272,6 @@ describe("AggregateSectionContent", () => {
         ack={defaultAck}
       />,
     );
-    // The two binaries are on every host: open the consensus zone.
-    fireEvent.click(within(screen.getByTestId("zone-consensus")).getByRole("button"));
     const rowFor = (path: string) =>
       screen.getAllByTestId("aggregate-item-row").find((r) => within(r).queryByText(path))!;
     const a = rowFor("/opt/a/tool");

@@ -192,6 +192,15 @@ pub struct AggregatePrevalence {
     pub unread_hosts: Vec<String>,
 }
 
+impl AggregatePrevalence {
+    /// Whether the hosts that have the item hold more than one version or
+    /// state of it: a content item with more than one entry, or an item
+    /// merged to one payload that not every host holds.
+    pub fn hosts_differ(&self) -> bool {
+        self.aggregate_count.is_some() || self.payload_hosts.is_some()
+    }
+}
+
 /// Serde helper: skip a zero count.
 fn is_zero(n: &u32) -> bool {
     *n == 0

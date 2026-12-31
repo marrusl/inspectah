@@ -2,11 +2,10 @@ use inspectah_core::types::Disposition;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
-use inspectah_core::aggregate::classify_zone;
+use inspectah_core::aggregate::{classify_zone, host_count_zone};
 use inspectah_core::defaults::reasons::DefaultReason;
 use inspectah_core::repo_ownership::OwnedKind;
 use inspectah_core::snapshot::InspectionSnapshot;
-use inspectah_core::types::aggregate::PrevalenceZone;
 use inspectah_core::types::destination::Destination;
 use inspectah_core::types::redaction::RedactionState;
 use inspectah_core::types::repo::{RepoId, RepoParses, SectionId};
@@ -1061,103 +1060,34 @@ impl RefineSession {
             let zones_active = aggregate_meta.host_count >= 3;
             let mut zones = HashMap::new();
 
-            // Classify multi-variant config paths by most-divergent variant.
-            // When a path has 2+ variants (e.g., 3 hosts have version A, 2 have
-            // version B), the path-level zone should reflect the divergence, not
-            // hide it. We classify each variant individually and take the min
-            // (Divergent < NearConsensus < Consensus).
+            // Every entry of a config path with more than one version says
+            // that its hosts differ, so any of them gives the path's zone.
             if let Some(ref cfg) = snapshot.config {
-                let mut path_zones: HashMap<&str, PrevalenceZone> = HashMap::new();
                 for entry in &cfg.files {
                     if let Some(ref prevalence) = entry.aggregate {
-                        let variant_zone = classify_zone(prevalence);
-                        path_zones
-                            .entry(entry.path.as_str())
-                            .and_modify(|current| {
-                                *current = (*current).min(variant_zone);
-                            })
-                            .or_insert(variant_zone);
+                        zones.insert(
+                            ItemId::Config {
+                                path: entry.path.clone(),
+                            },
+                            classify_zone(prevalence),
+                        );
                     }
-                }
-                for (path, zone) in &path_zones {
-                    zones.insert(
-                        ItemId::Config {
-                            path: path.to_string(),
-                        },
-                        *zone,
-                    );
                 }
             }
 
-            // Populate zone map from packages.
+            // Populate zone map from packages, by host count alone: a newer
+            // version on some hosts is no difference to settle, and would
+            // put most packages in the first zone.
             if let Some(ref rpm) = snapshot.rpm {
                 for entry in &rpm.packages_added {
                     if let Some(ref prevalence) = entry.aggregate {
-                        let zone = classify_zone(prevalence);
+                        let zone = host_count_zone(prevalence);
                         let item_id = ItemId::Package {
                             name: entry.name.clone(),
                             arch: entry.arch.clone(),
                         };
                         zones.insert(item_id, zone);
                     }
-                }
-            }
-
-            // Zone classification for drop-ins (services section).
-            if let Some(ref svc) = snapshot.units {
-                let mut dropin_sum: HashMap<&str, (i32, i32)> = HashMap::new();
-                for entry in &svc.drop_ins {
-                    if let Some(ref prevalence) = entry.aggregate {
-                        dropin_sum
-                            .entry(entry.path.as_str())
-                            .and_modify(|(sum, _)| {
-                                *sum += prevalence.count;
-                            })
-                            .or_insert((prevalence.count, prevalence.total));
-                    }
-                }
-                for (path, (count, total)) in &dropin_sum {
-                    let item_prev = inspectah_core::types::aggregate::AggregatePrevalence {
-                        count: *count,
-                        total: *total,
-                        hosts: vec![],
-                        ..Default::default()
-                    };
-                    zones.insert(
-                        ItemId::DropIn {
-                            path: path.to_string(),
-                        },
-                        classify_zone(&item_prev),
-                    );
-                }
-            }
-
-            // Zone classification for quadlets (containers section).
-            if let Some(ref containers) = snapshot.containers {
-                let mut quadlet_sum: HashMap<&str, (i32, i32)> = HashMap::new();
-                for entry in &containers.quadlet_units {
-                    if let Some(ref prevalence) = entry.aggregate {
-                        quadlet_sum
-                            .entry(entry.path.as_str())
-                            .and_modify(|(sum, _)| {
-                                *sum += prevalence.count;
-                            })
-                            .or_insert((prevalence.count, prevalence.total));
-                    }
-                }
-                for (path, (count, total)) in &quadlet_sum {
-                    let item_prev = inspectah_core::types::aggregate::AggregatePrevalence {
-                        count: *count,
-                        total: *total,
-                        hosts: vec![],
-                        ..Default::default()
-                    };
-                    zones.insert(
-                        ItemId::Quadlet {
-                            path: path.to_string(),
-                        },
-                        classify_zone(&item_prev),
-                    );
                 }
             }
 

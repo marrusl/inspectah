@@ -520,8 +520,70 @@
       "id": "units",
       "zones": {
         "consensus": {
-          "count": 1,
+          "count": 0,
+          "items": []
+        },
+        "divergent": {
+          "count": 2,
           "items": [
+            {
+              "advisories": [
+                {
+                  "key": "payload_differs",
+                  "total": 4,
+                  "winner_hosts": 3
+                }
+              ],
+              "disposition": {
+                "edited": false,
+                "include": true,
+                "kind": "decided"
+              },
+              "item_id": {
+                "kind": "DefaultTarget"
+              },
+              "level": "plain",
+              "prevalence": {
+                "count": 4,
+                "edited_on": 0,
+                "included_on": 4,
+                "no_decision": 0,
+                "reasons": [],
+                "total": 4
+              },
+              "source_repo": "",
+              "triage": {
+                "bucket": "site",
+                "reason": "context_item",
+                "zone": "Divergent"
+              },
+              "variants": {
+                "count": 2,
+                "options": [
+                  {
+                    "hash": "b56f3a84b944f46f73e8c4854129c664250a427638dcb5d431cbadb8d70bb076",
+                    "host_count": 3,
+                    "hosts": [
+                      "var-a.example.com",
+                      "var-b.example.com",
+                      "var-c.example.com"
+                    ],
+                    "selected": true,
+                    "value": "multi-user.target"
+                  },
+                  {
+                    "hash": "1e935d031cd955519fea696b73e7304c4be8a999a042346cdd0f6371cd09c6c5",
+                    "host_count": 1,
+                    "hosts": [
+                      "var-d.example.com"
+                    ],
+                    "selected": false,
+                    "value": "graphical.target"
+                  }
+                ],
+                "selected": "b56f3a84b944f46f73e8c4854129c664250a427638dcb5d431cbadb8d70bb076"
+              }
+            },
             {
               "advisories": [
                 {
@@ -554,7 +616,7 @@
               "triage": {
                 "bucket": "site",
                 "reason": "servicenondefaultstate",
-                "zone": "Consensus"
+                "zone": "Divergent"
               },
               "variant_payload": {
                 "kept_hosts": [
@@ -576,72 +638,9 @@
             }
           ]
         },
-        "divergent": {
+        "near_consensus": {
           "count": 0,
           "items": []
-        },
-        "near_consensus": {
-          "count": 1,
-          "items": [
-            {
-              "advisories": [
-                {
-                  "key": "payload_differs",
-                  "total": 4,
-                  "winner_hosts": 3
-                }
-              ],
-              "disposition": {
-                "edited": false,
-                "include": true,
-                "kind": "decided"
-              },
-              "item_id": {
-                "kind": "DefaultTarget"
-              },
-              "level": "plain",
-              "prevalence": {
-                "count": 4,
-                "edited_on": 0,
-                "included_on": 4,
-                "no_decision": 0,
-                "reasons": [],
-                "total": 4
-              },
-              "source_repo": "",
-              "triage": {
-                "bucket": "site",
-                "reason": "context_item",
-                "zone": "NearConsensus"
-              },
-              "variants": {
-                "count": 2,
-                "options": [
-                  {
-                    "hash": "b56f3a84b944f46f73e8c4854129c664250a427638dcb5d431cbadb8d70bb076",
-                    "host_count": 3,
-                    "hosts": [
-                      "var-a.example.com",
-                      "var-b.example.com",
-                      "var-c.example.com"
-                    ],
-                    "selected": true,
-                    "value": "multi-user.target"
-                  },
-                  {
-                    "hash": "1e935d031cd955519fea696b73e7304c4be8a999a042346cdd0f6371cd09c6c5",
-                    "host_count": 1,
-                    "hosts": [
-                      "var-d.example.com"
-                    ],
-                    "selected": false,
-                    "value": "graphical.target"
-                  }
-                ],
-                "selected": "b56f3a84b944f46f73e8c4854129c664250a427638dcb5d431cbadb8d70bb076"
-              }
-            }
-          ]
         }
       }
     },
@@ -789,6 +788,10 @@
       "id": "selinux",
       "zones": {
         "consensus": {
+          "count": 0,
+          "items": []
+        },
+        "divergent": {
           "count": 2,
           "items": [
             {
@@ -823,7 +826,7 @@
               "triage": {
                 "bucket": "site",
                 "reason": "context_item",
-                "zone": "Consensus"
+                "zone": "Divergent"
               },
               "variant_payload": {
                 "kept_hosts": [
@@ -872,7 +875,7 @@
               "triage": {
                 "bucket": "site",
                 "reason": "context_item",
-                "zone": "Consensus"
+                "zone": "Divergent"
               },
               "variant_payload": {
                 "kept_hosts": [
@@ -892,10 +895,6 @@
             }
           ]
         },
-        "divergent": {
-          "count": 0,
-          "items": []
-        },
         "near_consensus": {
           "count": 0,
           "items": []
@@ -907,77 +906,10 @@
       "id": "non_rpm_software",
       "zones": {
         "consensus": {
-          "count": 2,
-          "items": [
-            {
-              "advisories": [],
-              "disposition": {
-                "edited": false,
-                "include": true,
-                "kind": "decided"
-              },
-              "item_id": {
-                "key": {
-                  "by": "path",
-                  "ecosystem": "other",
-                  "path": "/opt/a/tool"
-                },
-                "kind": "NonRpm"
-              },
-              "level": "plain",
-              "prevalence": {
-                "count": 4,
-                "edited_on": 0,
-                "included_on": 4,
-                "no_decision": 0,
-                "reasons": [],
-                "total": 4
-              },
-              "source_repo": "",
-              "triage": {
-                "bucket": "site",
-                "reason": "context_item",
-                "zone": "Consensus"
-              }
-            },
-            {
-              "advisories": [],
-              "disposition": {
-                "edited": false,
-                "include": true,
-                "kind": "decided"
-              },
-              "item_id": {
-                "key": {
-                  "by": "path",
-                  "ecosystem": "other",
-                  "path": "/opt/b/tool"
-                },
-                "kind": "NonRpm"
-              },
-              "level": "plain",
-              "prevalence": {
-                "count": 4,
-                "edited_on": 0,
-                "included_on": 4,
-                "no_decision": 0,
-                "reasons": [],
-                "total": 4
-              },
-              "source_repo": "",
-              "triage": {
-                "bucket": "site",
-                "reason": "context_item",
-                "zone": "Consensus"
-              }
-            }
-          ]
-        },
-        "divergent": {
           "count": 0,
           "items": []
         },
-        "near_consensus": {
+        "divergent": {
           "count": 1,
           "items": [
             {
@@ -1014,6 +946,73 @@
               "triage": {
                 "bucket": "site",
                 "reason": "context_item",
+                "zone": "Divergent"
+              }
+            }
+          ]
+        },
+        "near_consensus": {
+          "count": 2,
+          "items": [
+            {
+              "advisories": [],
+              "disposition": {
+                "edited": false,
+                "include": true,
+                "kind": "decided"
+              },
+              "item_id": {
+                "key": {
+                  "by": "path",
+                  "ecosystem": "other",
+                  "path": "/opt/a/tool"
+                },
+                "kind": "NonRpm"
+              },
+              "level": "plain",
+              "prevalence": {
+                "count": 4,
+                "edited_on": 0,
+                "included_on": 4,
+                "no_decision": 0,
+                "reasons": [],
+                "total": 4
+              },
+              "source_repo": "",
+              "triage": {
+                "bucket": "site",
+                "reason": "context_item",
+                "zone": "NearConsensus"
+              }
+            },
+            {
+              "advisories": [],
+              "disposition": {
+                "edited": false,
+                "include": true,
+                "kind": "decided"
+              },
+              "item_id": {
+                "key": {
+                  "by": "path",
+                  "ecosystem": "other",
+                  "path": "/opt/b/tool"
+                },
+                "kind": "NonRpm"
+              },
+              "level": "plain",
+              "prevalence": {
+                "count": 4,
+                "edited_on": 0,
+                "included_on": 4,
+                "no_decision": 0,
+                "reasons": [],
+                "total": 4
+              },
+              "source_repo": "",
+              "triage": {
+                "bucket": "site",
+                "reason": "context_item",
                 "zone": "NearConsensus"
               }
             }
@@ -1030,10 +1029,6 @@
           "items": []
         },
         "divergent": {
-          "count": 0,
-          "items": []
-        },
-        "near_consensus": {
           "count": 1,
           "items": [
             {
@@ -1088,7 +1083,7 @@
               "triage": {
                 "bucket": "site",
                 "reason": "context_item",
-                "zone": "NearConsensus"
+                "zone": "Divergent"
               },
               "variant_payload": {
                 "kind": "language_env",
@@ -1163,6 +1158,10 @@
               }
             }
           ]
+        },
+        "near_consensus": {
+          "count": 0,
+          "items": []
         }
       }
     },
@@ -1175,10 +1174,6 @@
           "items": []
         },
         "divergent": {
-          "count": 0,
-          "items": []
-        },
-        "near_consensus": {
           "count": 3,
           "items": [
             {
@@ -1225,7 +1220,7 @@
               "triage": {
                 "bucket": "site",
                 "reason": "context_item",
-                "zone": "NearConsensus"
+                "zone": "Divergent"
               },
               "variant_payload": {
                 "kind": "unmanaged_file",
@@ -1338,7 +1333,7 @@
               "triage": {
                 "bucket": "site",
                 "reason": "context_item",
-                "zone": "NearConsensus"
+                "zone": "Divergent"
               },
               "variant_payload": {
                 "kind": "unmanaged_file",
@@ -1417,7 +1412,7 @@
               "triage": {
                 "bucket": "site",
                 "reason": "context_item",
-                "zone": "NearConsensus"
+                "zone": "Divergent"
               },
               "variant_payload": {
                 "kind": "unmanaged_file",
@@ -1452,6 +1447,10 @@
               }
             }
           ]
+        },
+        "near_consensus": {
+          "count": 0,
+          "items": []
         }
       }
     }

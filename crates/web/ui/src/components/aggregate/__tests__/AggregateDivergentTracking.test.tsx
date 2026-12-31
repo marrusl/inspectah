@@ -7,7 +7,7 @@ import type {
   AggregateHealthInfo,
   HealthResponse,
 } from "../../../api/types";
-import { aggregate3View, unitStatesView } from "./recordedRows";
+import { aggregate3View } from "./recordedRows";
 import { applyOp } from "../../../api/client";
 
 // Mock aggregate-client
@@ -60,7 +60,7 @@ const MOCK_HEALTH: HealthResponse = {
 /**
  * The recorded `aggregate-3` view (`e2e_fixtures_test`): two divergent rows,
  * `vim-enhanced` (on one host of three) and `/etc/chrony.conf` (two
- * versions), and `httpd.service`, near consensus.
+ * versions), and `httpd.service`, on two hosts of three.
  */
 function divergentView(): AggregateViewResponse {
   return structuredClone(aggregate3View);
@@ -85,13 +85,17 @@ describe("AggregateApp divergent review tracking", () => {
 
     // Both divergent rows are unconfirmed initially
     expect(await screen.findByTestId("divergent-progress")).toHaveTextContent(
-      "Divergent: 2 (2 unconfirmed)",
+      "Versions differ, or on few hosts: 2 (2 unconfirmed)",
     );
   });
 
   it("hides divergent progress when no divergent items exist", async () => {
-    // The recorded unit-states fleet: three hosts, zoned, nothing divergent.
-    mockFetchAggregateView.mockResolvedValue(structuredClone(unitStatesView));
+    // The recorded aggregate-3 fleet without its two divergent rows.
+    const view = divergentView();
+    for (const { zones } of view.sections) {
+      if (zones) zones.divergent = { count: 0, items: [] };
+    }
+    mockFetchAggregateView.mockResolvedValue(view);
 
     render(<AggregateApp aggregate={MOCK_AGGREGATE} health={MOCK_HEALTH} />);
 
@@ -109,7 +113,7 @@ describe("AggregateApp divergent review tracking", () => {
     render(<AggregateApp aggregate={MOCK_AGGREGATE} health={MOCK_HEALTH} />);
 
     expect(await screen.findByTestId("divergent-progress")).toHaveTextContent(
-      "Divergent: 2 (2 unconfirmed)",
+      "Versions differ, or on few hosts: 2 (2 unconfirmed)",
     );
 
     await userEvent.click(await sidebarLink("Configuration Files"));
@@ -120,7 +124,7 @@ describe("AggregateApp divergent review tracking", () => {
     // After toggling, the unconfirmed count drops by 1
     await waitFor(() => {
       expect(screen.getByTestId("divergent-progress")).toHaveTextContent(
-        "Divergent: 2 (1 unconfirmed)",
+        "Versions differ, or on few hosts: 2 (1 unconfirmed)",
       );
     });
   });
@@ -131,10 +135,10 @@ describe("AggregateApp divergent review tracking", () => {
     render(<AggregateApp aggregate={MOCK_AGGREGATE} health={MOCK_HEALTH} />);
 
     expect(await screen.findByTestId("divergent-progress")).toHaveTextContent(
-      "Divergent: 2 (2 unconfirmed)",
+      "Versions differ, or on few hosts: 2 (2 unconfirmed)",
     );
 
-    // httpd.service is near consensus, not divergent.
+    // httpd.service is on two hosts of three, not divergent.
     await userEvent.click(await sidebarLink("Systemd units"));
     const toggle = await screen.findByRole("checkbox", { name: /httpd\.service/ });
     await userEvent.click(toggle);
@@ -142,7 +146,7 @@ describe("AggregateApp divergent review tracking", () => {
 
     // The divergent count is unchanged by a non-divergent toggle
     expect(screen.getByTestId("divergent-progress")).toHaveTextContent(
-      "Divergent: 2 (2 unconfirmed)",
+      "Versions differ, or on few hosts: 2 (2 unconfirmed)",
     );
   });
 });

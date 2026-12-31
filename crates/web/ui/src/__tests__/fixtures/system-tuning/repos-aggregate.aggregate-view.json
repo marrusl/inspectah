@@ -130,8 +130,7 @@
           "source_repo": "",
           "triage": {
             "bucket": "site",
-            "reason": "config_unowned",
-            "zone": "NearConsensus"
+            "reason": "config_unowned"
           }
         },
         {
@@ -158,8 +157,7 @@
           "source_repo": "",
           "triage": {
             "bucket": "site",
-            "reason": "config_unowned",
-            "zone": "NearConsensus"
+            "reason": "config_unowned"
           }
         }
       ]

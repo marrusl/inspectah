@@ -121,9 +121,8 @@
           },
           "source_repo": "",
           "triage": {
-            "bucket": "site",
-            "reason": "config_unowned",
-            "zone": "NearConsensus"
+            "bucket": "investigate",
+            "reason": "config_unowned"
           },
           "variants": {
             "count": 2,

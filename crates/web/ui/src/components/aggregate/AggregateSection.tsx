@@ -262,7 +262,7 @@ export function AggregateSectionContent({
     );
   }
 
-  // Zone mode: group items by consensus zone
+  // Zone mode: the rows in the groups the server placed them in
   const zones = section.zones;
   const consensusFiltered = filterItems(zones.consensus.items, filterText, section.id);
   const nearConsensusFiltered = filterItems(

@@ -64,6 +64,7 @@ import {
 } from "./aggregate/AggregateSidebar";
 import { AggregateBanner } from "./aggregate/AggregateBanner";
 import { AggregateSectionContent, sectionRows } from "./aggregate/AggregateSection";
+import { ZONE_LABELS } from "./aggregate/ZoneGroup";
 import type { KernelArgumentEdits } from "./aggregate/VariantView";
 import { itemDisplayName } from "./aggregate/AggregateItemRow";
 import { RepoBar } from "./RepoBar";
@@ -125,7 +126,7 @@ function AckProgress({
   );
 }
 
-/** Toolbar indicator showing unconfirmed divergent item count. */
+/** Toolbar indicator showing how many first-group rows are unconfirmed. */
 function DivergentProgress({
   unconfirmedCount,
   totalCount,
@@ -136,7 +137,7 @@ function DivergentProgress({
   if (totalCount === 0) return null;
   return (
     <span className="aggregate-ack-progress" data-testid="divergent-progress">
-      Divergent: {totalCount} ({unconfirmedCount} unconfirmed)
+      {ZONE_LABELS.divergent}: {totalCount} ({unconfirmedCount} unconfirmed)
     </span>
   );
 }

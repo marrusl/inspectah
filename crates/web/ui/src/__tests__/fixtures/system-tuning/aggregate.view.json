@@ -81,7 +81,7 @@
       "triage": {
         "primary_reason": "config_unowned",
         "triage": {
-          "bucket": "partial",
+          "bucket": "divergent",
           "mode": "aggregate",
           "prevalence": {
             "count": 1,
@@ -141,7 +141,7 @@
       "triage": {
         "primary_reason": "config_unowned",
         "triage": {
-          "bucket": "partial",
+          "bucket": "divergent",
           "mode": "aggregate",
           "prevalence": {
             "count": 1,
@@ -204,7 +204,7 @@
   "stats": {
     "can_redo": false,
     "can_undo": false,
-    "needs_review_count": 0,
+    "needs_review_count": 2,
     "ops_applied": 0,
     "sections": [
       {

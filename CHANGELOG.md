@@ -15,8 +15,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 - **Breaking: `tmpfiles_owner_remedy` is gone from the refine API**: the view response still sends the lines, in `tmpfiles_missing_owners`, and the page holds the advice itself. Scripts that read the old field must take the advice from the audit report.
+- **A fleet's rows are in clearer groups**: when refine opens an aggregate of three or more hosts, "Divergent" is now "Versions differ, or on few hosts", "Near Consensus" is "On at least half the hosts", and "Consensus" is "Same on every host". The count at the top of the page uses the new name too. In the first group, rows with a version to choose come first.
+- **Breaking: rows of a two-host aggregate have no `zone` in the refine API**: packages and configuration files sent `triage.zone` though the page draws no groups for two hosts. Scripts that read it must use the row's `prevalence`.
 
 ### Fixed
+- **A fleet's rows whose hosts disagree are no longer under "Consensus"**: in refine, a unit enabled on three hosts and disabled on one, or an SELinux port, firewall zone, cron job or mount that differs, was in that group, which starts closed. Any row whose hosts hold more than one version or state is now in the first group, which starts open, and stays there whichever version you select. Flatpaks go by how many hosts have them. A file or program that the scan cannot compare across hosts, such as a compose file, is never listed as the same on every host.
 - **Search opens a package from an excluded repository**: in refine, picking such a package in the sidebar search opened Packages and stopped there, and a later change could move focus to the package. Its row under "From excluded repos" is now shown and takes focus.
 - **Search opens a package shown only in a package group**: in refine, picking such a package in the sidebar search opened Packages and stopped there. Its group now opens, and the package takes focus.
 - **A package installed from a disabled repository no longer asks for an RPM**: on a single host, refine showed "RPM needed" and an Upload button for a package the export installs with `--enablerepo` from a repository the host keeps disabled. The package now has its switch.

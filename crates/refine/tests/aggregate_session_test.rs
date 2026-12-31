@@ -4,10 +4,7 @@ use inspectah_core::types::aggregate::{
     AggregatePrevalence, AggregateSnapshotMeta, PrevalenceZone, VariantSelection,
 };
 use inspectah_core::types::config::{ConfigFileEntry, ConfigSection};
-use inspectah_core::types::containers::{
-    ComposeFile, ComposeService, ContainerSection, QuadletUnit,
-};
-use inspectah_core::types::units::{SystemdDropIn, UnitSection};
+use inspectah_core::types::containers::{ComposeFile, ComposeService, ContainerSection};
 use inspectah_refine::session::RefineSession;
 use inspectah_refine::types::{ContentHash, ItemId, RefinementOp};
 use std::collections::BTreeMap;
@@ -56,7 +53,7 @@ fn aggregate_of_three_has_zones_active() {
 }
 
 // ---------------------------------------------------------------------------
-// R1 fixup tests: multi-variant zone, drop-in/quadlet zones, aggregate_attention
+// R1 fixup tests: multi-variant zone, aggregate_attention
 // ---------------------------------------------------------------------------
 
 fn aggregate_prevalence(count: i32, total: i32) -> Option<AggregatePrevalence> {
@@ -68,34 +65,28 @@ fn aggregate_prevalence(count: i32, total: i32) -> Option<AggregatePrevalence> {
     })
 }
 
+/// A path whose hosts hold more than one version is in the first zone
+/// whichever version is read, an even split included; the bucket of its
+/// row is read from that zone.
 #[test]
-fn multi_variant_path_zone_uses_most_divergent_variant() {
-    // Three config variants for /etc/app/main.conf: 3/5, 1/5, 1/5.
-    // Each variant is classified individually: NearConsensus, Divergent, Divergent.
-    // The path-level zone uses the most-divergent (min): Divergent.
-    // This surfaces the decision: the user must choose among variants.
-    let mut snap = make_aggregate_snapshot(5);
+fn multi_variant_path_zone_is_divergent_on_an_even_split() {
+    let version = |content: &str, hosts: [&str; 2]| ConfigFileEntry {
+        path: "/etc/app/main.conf".into(),
+        content: content.into(),
+        disposition: Disposition::included(),
+        aggregate: Some(AggregatePrevalence {
+            hosts: hosts.map(String::from).to_vec(),
+            aggregate_count: Some(4),
+            ..aggregate_prevalence(2, 4).expect("a prevalence")
+        }),
+        ..Default::default()
+    };
+    let mut snap = make_aggregate_snapshot(4);
     snap.config = Some(ConfigSection {
         withheld: Vec::new(),
         files: vec![
-            ConfigFileEntry {
-                path: "/etc/app/main.conf".into(),
-                disposition: Disposition::included(),
-                aggregate: aggregate_prevalence(3, 5),
-                ..Default::default()
-            },
-            ConfigFileEntry {
-                path: "/etc/app/main.conf".into(),
-                disposition: Disposition::included(),
-                aggregate: aggregate_prevalence(1, 5),
-                ..Default::default()
-            },
-            ConfigFileEntry {
-                path: "/etc/app/main.conf".into(),
-                disposition: Disposition::included(),
-                aggregate: aggregate_prevalence(1, 5),
-                ..Default::default()
-            },
+            version("a", ["host-0", "host-1"]),
+            version("b", ["host-2", "host-3"]),
         ],
     });
 
@@ -104,11 +95,35 @@ fn multi_variant_path_zone_uses_most_divergent_variant() {
     let item = ItemId::Config {
         path: "/etc/app/main.conf".into(),
     };
-    assert_eq!(
-        ctx.zones.get(&item),
-        Some(&PrevalenceZone::Divergent),
-        "multi-variant path must use most-divergent variant zone (1/5 → Divergent)",
-    );
+    assert_eq!(ctx.zones.get(&item), Some(&PrevalenceZone::Divergent));
+}
+
+/// A package's zone is its host count's, whatever versions the hosts hold.
+#[test]
+fn package_zone_ignores_a_version_difference() {
+    use inspectah_core::types::rpm::{PackageEntry, RpmSection};
+    let mut snap = make_aggregate_snapshot(4);
+    snap.rpm = Some(RpmSection {
+        packages_added: vec![PackageEntry {
+            name: "curl".into(),
+            arch: "x86_64".into(),
+            aggregate: Some(AggregatePrevalence {
+                payload_hosts: Some(vec!["host-0".into()]),
+                other_payload_counts: vec![3],
+                ..aggregate_prevalence(4, 4).expect("a prevalence")
+            }),
+            ..Default::default()
+        }],
+        ..Default::default()
+    });
+
+    let session = RefineSession::new(snap);
+    let ctx = session.aggregate_context().unwrap();
+    let item = ItemId::Package {
+        name: "curl".into(),
+        arch: "x86_64".into(),
+    };
+    assert_eq!(ctx.zones.get(&item), Some(&PrevalenceZone::Consensus));
 }
 
 #[test]
@@ -135,59 +150,6 @@ fn zone_for_partial_path_is_divergent() {
         ctx.zones.get(&item),
         Some(&PrevalenceZone::Divergent),
         "path on 2/5 hosts must be Divergent (2*2=4 < 5)",
-    );
-}
-
-#[test]
-fn dropin_zone_classified_on_aggregate_init() {
-    let mut snap = make_aggregate_snapshot(5);
-    snap.units = Some(UnitSection {
-        drop_ins: vec![SystemdDropIn {
-            unit: "httpd.service".into(),
-            path: "/etc/systemd/system/httpd.service.d/override.conf".into(),
-            content: "test".into(),
-            disposition: Disposition::included(),
-            aggregate: aggregate_prevalence(4, 5),
-            ..Default::default()
-        }],
-        ..Default::default()
-    });
-
-    let session = RefineSession::new(snap);
-    let ctx = session.aggregate_context().unwrap();
-    let item = ItemId::DropIn {
-        path: "/etc/systemd/system/httpd.service.d/override.conf".into(),
-    };
-    assert_eq!(
-        ctx.zones.get(&item),
-        Some(&PrevalenceZone::NearConsensus),
-        "drop-in must appear in zone map",
-    );
-}
-
-#[test]
-fn quadlet_zone_classified_on_aggregate_init() {
-    let mut snap = make_aggregate_snapshot(5);
-    snap.containers = Some(ContainerSection {
-        quadlet_units: vec![QuadletUnit {
-            path: "/etc/containers/systemd/myapp.container".into(),
-            name: "myapp".into(),
-            disposition: Disposition::included(),
-            aggregate: aggregate_prevalence(5, 5),
-            ..Default::default()
-        }],
-        ..Default::default()
-    });
-
-    let session = RefineSession::new(snap);
-    let ctx = session.aggregate_context().unwrap();
-    let item = ItemId::Quadlet {
-        path: "/etc/containers/systemd/myapp.container".into(),
-    };
-    assert_eq!(
-        ctx.zones.get(&item),
-        Some(&PrevalenceZone::Consensus),
-        "quadlet must appear in zone map",
     );
 }
 

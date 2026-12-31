@@ -4,7 +4,7 @@ use axum::response::IntoResponse;
 use axum::response::Json;
 use inspectah_core::aggregate::advisories::{advisories_by_item, item_advisories};
 use inspectah_core::aggregate::merge::AggregateMergeable;
-use inspectah_core::aggregate::{ItemKey, RowKind};
+use inspectah_core::aggregate::{ItemKey, RowKind, classify_zone, host_count_zone};
 use inspectah_core::defaults::reasons::DefaultReason;
 use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::types::Disposition;
@@ -19,10 +19,11 @@ use inspectah_core::types::kernelboot::{
     ArgumentSelection, ArgumentValue, argument_text, value_writable,
 };
 use inspectah_core::types::machine_state::OverrideLevel;
-use inspectah_core::types::nonrpm::NonRpmIdentity;
+use inspectah_core::types::nonrpm::{FileType, NonRpmIdentity, NonRpmItem, UnmanagedFile};
+use inspectah_core::types::scheduled::{CronJob, Crontab, CrontabProblem};
 use inspectah_core::types::selinux::{FcontextFileType, FcontextRule, FcontextValue};
 use inspectah_pipeline::classify::{
-    Triage, TriageBucket, TriageReason, TriageTag, UNRESOLVED_REDACTION_HINT,
+    TriageBucket, TriageReason, TriageTag, UNRESOLVED_REDACTION_HINT,
 };
 use inspectah_refine::aggregate::variant_ops::value_option_hash;
 use inspectah_refine::classify::{classify_containers, classify_services, classify_tuned};
@@ -260,21 +261,28 @@ pub struct AggregateItem {
 }
 
 impl AggregateItem {
-    /// A row with no variants, payload, metadata, repo or shadow.
+    /// A row with no variants, payload, metadata, repo or shadow. Its
+    /// `triage.zone` is always [`row_zone`]'s.
     fn new(
         item_id: ItemId,
         disposition: &Disposition,
         advisories: Vec<CarryAdvisory>,
         triage: AggregateTriageDto,
-        prevalence: AggregatePrevalenceDto,
+        copies: HostCopies,
+        fp: Option<&AggregatePrevalence>,
+        ctx: &AggregateContext,
     ) -> Self {
+        let triage = AggregateTriageDto {
+            zone: row_zone(&item_id, copies, &advisories, fp, ctx),
+            ..triage
+        };
         Self {
             item_id,
             level: disposition.level(FLEET),
             disposition: disposition.clone(),
             advisories,
             triage,
-            prevalence,
+            prevalence: aggregate_prevalence_dto(fp, ctx),
             variants: None,
             source_repo: String::new(),
             repo_conflict: None,
@@ -292,6 +300,119 @@ impl AggregateItem {
 
 fn is_false(value: &bool) -> bool {
     !value
+}
+
+/// What is known of whether a row's hosts hold the same thing, beyond what
+/// the merge recorded in the row's own prevalence.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum HostCopies {
+    /// The merge compared what the hosts hold, so the row's prevalence
+    /// says whether they differ.
+    Compared,
+    /// The hosts hold different things, and something other than the row's
+    /// prevalence says so.
+    Differ,
+    /// The snapshot does not hold what would tell the hosts' copies apart,
+    /// so a row with no recorded difference may still have one.
+    NotCompared,
+}
+
+/// The one rule that places a fleet row in a group: the first group when
+/// its hosts hold more than one version or state, whichever is selected,
+/// otherwise the group of its host count. `None` where the page draws no
+/// groups: a fleet of two, and the System Tuning rows, which are one list.
+///
+/// A row that may differ unseen is never in the last group, which says the
+/// hosts are the same. A package goes by its host count alone, as its
+/// triage bucket does.
+fn row_zone(
+    item_id: &ItemId,
+    copies: HostCopies,
+    advisories: &[CarryAdvisory],
+    fp: Option<&AggregatePrevalence>,
+    ctx: &AggregateContext,
+) -> Option<PrevalenceZone> {
+    if !ctx.zones_active {
+        return None;
+    }
+    match item_id {
+        ItemId::TunedSelection | ItemId::KernelArgument { .. } => return None,
+        ItemId::Package { .. } => return fp.map(host_count_zone),
+        _ => {}
+    }
+    let owners_differ = advisories.iter().any(|a| {
+        matches!(
+            a,
+            CarryAdvisory::OwnershipDiffers { .. } | CarryAdvisory::NarrowerModeElsewhere { .. }
+        )
+    });
+    if copies == HostCopies::Differ || owners_differ {
+        return Some(PrevalenceZone::Divergent);
+    }
+    let zone = classify_zone(fp?);
+    Some(match copies {
+        HostCopies::NotCompared => zone.min(PrevalenceZone::NearConsensus),
+        _ => zone,
+    })
+}
+
+/// What the configuration rows say of a file another section lists without
+/// its text (a cron file, a NetworkManager connection) and finds on `on`
+/// hosts: whether the hosts that hold the configuration file differ, or
+/// that its text is not known on every one of `on`.
+fn config_copies(
+    snap: &InspectionSnapshot,
+    path: &str,
+    on: Option<&AggregatePrevalence>,
+) -> HostCopies {
+    let entry = snap
+        .config
+        .iter()
+        .flat_map(|c| &c.files)
+        .find(|f| f.path == path);
+    match (entry.and_then(|e| e.aggregate.as_ref()), on) {
+        (Some(config), _) if config.hosts_differ() => HostCopies::Differ,
+        (Some(config), Some(on))
+            if config.count == on.count && entry.is_some_and(|e| e.content_captured()) =>
+        {
+            HostCopies::Compared
+        }
+        _ => HostCopies::NotCompared,
+    }
+}
+
+/// A scheduled task row's: a personal crontab holds its text, or that the
+/// hosts' texts differ, or why it has none; a cron file under `/etc` is
+/// its configuration row's.
+fn cron_copies(snap: &InspectionSnapshot, cron: &CronJob) -> HostCopies {
+    match &cron.crontab {
+        Some(Crontab::Text(_)) => HostCopies::Compared,
+        Some(Crontab::NotCarried(CrontabProblem::HostsDiffer)) => HostCopies::Differ,
+        Some(Crontab::NotCarried(_)) => HostCopies::NotCompared,
+        None => config_copies(snap, &cron.path, cron.aggregate.as_ref()),
+    }
+}
+
+/// A non-RPM item's: a language environment is compared by its packages,
+/// and any other item by its name, method and version, which two builds of
+/// one program share.
+fn non_rpm_copies(item: &NonRpmItem) -> HostCopies {
+    if item.packages.is_empty() {
+        HostCopies::NotCompared
+    } else {
+        HostCopies::Compared
+    }
+}
+
+/// An unmanaged file's: one with a digest, or a link with its target, is
+/// compared by it. Any other records only why nothing ships.
+fn unmanaged_copies(file: &UnmanagedFile) -> HostCopies {
+    let link = file.file_type == FileType::Symlink && file.payload_redaction.is_unchanged();
+    if link || !file.content_hash.is_empty() {
+        HostCopies::Compared
+    } else {
+        HostCopies::NotCompared
+    }
 }
 
 /// The row's triage: a triage key, not its exclusion reason, which is
@@ -1328,8 +1449,10 @@ fn build_aggregate_sections_with(
                         item_id,
                         &pkg.entry.disposition,
                         advisories.row(Vec::new(), RowKind::Package, &pkg.entry, None),
-                        build_triage_dto(&pkg.triage, fp, ctx),
-                        aggregate_prevalence_dto(fp, ctx),
+                        build_triage_dto(&pkg.triage),
+                        HostCopies::Compared,
+                        fp,
+                        ctx,
                     )
                 }
             })
@@ -1432,8 +1555,14 @@ fn build_aggregate_sections_with(
                             &cfg.entry,
                             Some(&cfg.entry.path),
                         ),
-                        build_triage_dto(&cfg.triage, fp, ctx),
-                        aggregate_prevalence_dto(fp, ctx),
+                        build_triage_dto(&cfg.triage),
+                        if cfg.entry.content_captured() {
+                            HostCopies::Compared
+                        } else {
+                            HostCopies::NotCompared
+                        },
+                        fp,
+                        ctx,
                     )
                 }
             })
@@ -1468,8 +1597,10 @@ fn build_aggregate_sections_with(
                             &s.entry,
                             None,
                         ),
-                        build_triage_dto(&s.triage, fp, ctx),
-                        aggregate_prevalence_dto(fp, ctx),
+                        build_triage_dto(&s.triage),
+                        HostCopies::Compared,
+                        fp,
+                        ctx,
                     )
                 }
             })
@@ -1521,8 +1652,10 @@ fn build_aggregate_sections_with(
                             &d.entry,
                             Some(path),
                         ),
-                        build_triage_dto(&d.triage, fp, ctx),
-                        aggregate_prevalence_dto(fp, ctx),
+                        build_triage_dto(&d.triage),
+                        HostCopies::Compared,
+                        fp,
+                        ctx,
                     )
                 });
             }
@@ -1542,8 +1675,10 @@ fn build_aggregate_sections_with(
                     ItemId::DefaultTarget,
                     &target.disposition,
                     item_advisories(snap, &ItemKey::default_target()),
-                    default_context_triage(fp, ctx),
-                    aggregate_prevalence_dto(fp, ctx),
+                    default_context_triage(),
+                    HostCopies::Compared,
+                    fp,
+                    ctx,
                 )
             });
         }
@@ -1614,8 +1749,10 @@ fn build_aggregate_sections_with(
                         },
                         &q.entry.disposition,
                         advisories.row(Vec::new(), RowKind::Quadlet, &q.entry, Some(path)),
-                        build_triage_dto(&q.triage, fp, ctx),
-                        aggregate_prevalence_dto(fp, ctx),
+                        build_triage_dto(&q.triage),
+                        HostCopies::Compared,
+                        fp,
+                        ctx,
                     )
                 });
             }
@@ -1634,8 +1771,10 @@ fn build_aggregate_sections_with(
                     },
                     &f.entry.disposition,
                     advisories.row(Vec::new(), RowKind::Flatpak, &f.entry, None),
-                    build_triage_dto(&f.triage, None, ctx),
-                    aggregate_prevalence_dto(f.entry.aggregate.as_ref(), ctx),
+                    build_triage_dto(&f.triage),
+                    HostCopies::Compared,
+                    f.entry.aggregate.as_ref(),
+                    ctx,
                 )
             });
         }
@@ -1663,8 +1802,10 @@ fn build_aggregate_sections_with(
                     ItemId::TunedSelection,
                     &t.disposition,
                     item_advisories(snap, &ItemKey::tuned_profile()),
-                    build_triage_dto(&t.triage, None, ctx),
-                    aggregate_prevalence_dto(fp, ctx),
+                    build_triage_dto(&t.triage),
+                    HostCopies::Compared,
+                    fp,
+                    ctx,
                 )
             })
             .collect();
@@ -1712,9 +1853,13 @@ fn build_section(id: &str, items: &[AggregateItem], ctx: &AggregateContext) -> A
                 Some(PrevalenceZone::Consensus) => consensus.push(item),
                 Some(PrevalenceZone::NearConsensus) => near_consensus.push(item),
                 Some(PrevalenceZone::Divergent) => divergent.push(item),
-                None => consensus.push(item), // unclassified → consensus bucket
+                // The System Tuning rows, which are one list.
+                None => consensus.push(item),
             }
         }
+        // The rows that offer a version to choose first, each part in the
+        // section's own order.
+        divergent.sort_by_key(|item| !(item.variants.is_some() && offers_variant_picker(item)));
 
         AggregateSection {
             id: id.to_string(),
@@ -1846,10 +1991,10 @@ fn kernel_argument_items(snap: &InspectionSnapshot, ctx: &AggregateContext) -> V
                     },
                     &tally.disposition,
                     item_advisories(snap, &ItemKey::kernel_argument(&tally.name)),
-                    // Unzoned, as the tuned row is, so the System Tuning
-                    // rows stay one list.
-                    default_context_triage(None, ctx),
-                    aggregate_prevalence_dto(fp, ctx),
+                    default_context_triage(),
+                    HostCopies::Compared,
+                    fp,
+                    ctx,
                 )
             }
         })
@@ -1896,8 +2041,11 @@ fn compose_items(
                     },
                     &c.disposition,
                     advisories.row(Vec::new(), RowKind::ComposeFile, *c, Some(path)),
-                    default_context_triage(fp, ctx),
-                    aggregate_prevalence_dto(fp, ctx),
+                    default_context_triage(),
+                    // Only the images of a compose file are compared.
+                    HostCopies::NotCompared,
+                    fp,
+                    ctx,
                 )
             });
         }
@@ -1925,8 +2073,10 @@ fn build_reference_sections(
                 },
                 &conn.disposition,
                 advisories.row(Vec::new(), RowKind::NmConnection, conn, Some(&conn.path)),
-                default_context_triage(fp, ctx),
-                aggregate_prevalence_dto(fp, ctx),
+                default_context_triage(),
+                config_copies(snap, &conn.path, fp),
+                fp,
+                ctx,
             ));
         }
         for zone in &net.firewall_zones {
@@ -1937,8 +2087,10 @@ fn build_reference_sections(
                 },
                 &zone.disposition,
                 advisories.row(Vec::new(), RowKind::FirewallZone, zone, Some(&zone.path)),
-                default_context_triage(fp, ctx),
-                aggregate_prevalence_dto(fp, ctx),
+                default_context_triage(),
+                HostCopies::Compared,
+                fp,
+                ctx,
             ));
         }
         if !items.is_empty() {
@@ -1959,8 +2111,10 @@ fn build_reference_sections(
                     },
                     &entry.disposition,
                     advisories.row(Vec::new(), RowKind::Fstab, entry, None),
-                    default_context_triage(fp, ctx),
-                    aggregate_prevalence_dto(fp, ctx),
+                    default_context_triage(),
+                    HostCopies::Compared,
+                    fp,
+                    ctx,
                 )
             })
             .collect();
@@ -1993,8 +2147,10 @@ fn build_reference_sections(
                         },
                         &disposition,
                         advisories.row(Vec::new(), RowKind::CronJob, cron, Some(&cron.path)),
-                        default_context_triage(fp, ctx),
-                        aggregate_prevalence_dto(fp, ctx),
+                        default_context_triage(),
+                        cron_copies(snap, cron),
+                        fp,
+                        ctx,
                     )
                 }
             })
@@ -2021,8 +2177,10 @@ fn build_reference_sections(
                         },
                         &port.disposition,
                         advisories.row(Vec::new(), RowKind::PortLabel, port, None),
-                        default_context_triage(fp, ctx),
-                        aggregate_prevalence_dto(fp, ctx),
+                        default_context_triage(),
+                        HostCopies::Compared,
+                        fp,
+                        ctx,
                     )
                 }
             })
@@ -2066,8 +2224,10 @@ fn build_reference_sections(
                     ItemId::NonRpm(entry.identity()),
                     &entry.disposition,
                     advisories.row(Vec::new(), RowKind::NonRpmItem, entry, None),
-                    default_context_triage(fp, ctx),
-                    aggregate_prevalence_dto(fp, ctx),
+                    default_context_triage(),
+                    non_rpm_copies(entry),
+                    fp,
+                    ctx,
                 )
             })
             .collect();
@@ -2134,8 +2294,10 @@ fn build_reference_sections(
                             item_id.clone(),
                             &entry.disposition,
                             advisories.row(Vec::new(), RowKind::NonRpmItem, *entry, None),
-                            default_context_triage(fp, ctx),
-                            aggregate_prevalence_dto(fp, ctx),
+                            default_context_triage(),
+                            non_rpm_copies(entry),
+                            fp,
+                            ctx,
                         )
                     }
                 })
@@ -2200,8 +2362,10 @@ fn build_reference_sections(
                         },
                         &f.disposition,
                         advisories.row(Vec::new(), RowKind::UnmanagedFile, f, Some(&f.path)),
-                        default_context_triage(fp, ctx),
-                        aggregate_prevalence_dto(fp, ctx),
+                        default_context_triage(),
+                        unmanaged_copies(f),
+                        fp,
+                        ctx,
                     )
                 }
             })
@@ -2507,54 +2671,20 @@ fn build_unmanaged_file_variant_payload(
     })
 }
 
-fn build_triage_dto(
-    tag: &TriageTag,
-    fp: Option<&AggregatePrevalence>,
-    ctx: &AggregateContext,
-) -> AggregateTriageDto {
-    let bucket = triage_bucket_to_string(tag.bucket());
-    let reason = triage_reason_to_string(&tag.primary_reason);
-    let zone = match &tag.triage {
-        Triage::Aggregate(ft) => {
-            // Derive zone from aggregate bucket for wire compat
-            Some(match ft.bucket {
-                inspectah_pipeline::classify::AggregateBucket::Investigate => {
-                    PrevalenceZone::Divergent
-                }
-                inspectah_pipeline::classify::AggregateBucket::Divergent => {
-                    PrevalenceZone::Divergent
-                }
-                inspectah_pipeline::classify::AggregateBucket::Partial => {
-                    PrevalenceZone::NearConsensus
-                }
-                inspectah_pipeline::classify::AggregateBucket::Universal => {
-                    PrevalenceZone::Consensus
-                }
-            })
-        }
-        Triage::SingleHost(_) => {
-            // Fall back to zone classification from aggregate prevalence
-            let z = fp.map(inspectah_core::aggregate::classify_zone);
-            if ctx.zones_active { z } else { None }
-        }
-    };
+/// A row's triage, its zone left to [`AggregateItem::new`].
+fn build_triage_dto(tag: &TriageTag) -> AggregateTriageDto {
     AggregateTriageDto {
-        bucket,
-        reason,
-        zone,
+        bucket: triage_bucket_to_string(tag.bucket()),
+        reason: triage_reason_to_string(&tag.primary_reason),
+        zone: None,
     }
 }
 
-fn default_context_triage(
-    fp: Option<&AggregatePrevalence>,
-    ctx: &AggregateContext,
-) -> AggregateTriageDto {
-    let zone = fp.map(inspectah_core::aggregate::classify_zone);
-    let zone = if ctx.zones_active { zone } else { None };
+fn default_context_triage() -> AggregateTriageDto {
     AggregateTriageDto {
         bucket: "site".to_string(),
         reason: "context_item".to_string(),
-        zone,
+        zone: None,
     }
 }
 
@@ -2779,25 +2909,31 @@ mod tests {
     /// Configuration row the repo toggle decides do not.
     #[test]
     fn variant_picker_follows_the_row_not_its_section() {
+        use inspectah_core::types::aggregate::AggregateSnapshotMeta;
+        let ctx = AggregateContext {
+            aggregate_meta: AggregateSnapshotMeta {
+                label: "test".into(),
+                host_count: 2,
+                hostnames: vec!["host-a".into(), "host-b".into()],
+                merged_at: "2026-01-01T00:00:00Z".into(),
+                baseline_provisional: false,
+                section_host_counts: BTreeMap::new(),
+                hosts: Vec::new(),
+            },
+            zones: HashMap::new(),
+            total_hosts: 2,
+            zones_active: false,
+            repo_conflicts: BTreeMap::new(),
+        };
         let row = |item_id: ItemId| {
             AggregateItem::new(
                 item_id,
                 &Disposition::included(),
                 Vec::new(),
-                AggregateTriageDto {
-                    bucket: "site".into(),
-                    reason: "context_item".into(),
-                    zone: None,
-                },
-                AggregatePrevalenceDto {
-                    count: 2,
-                    total: 2,
-                    included_on: 2,
-                    edited_on: 0,
-                    no_decision: 0,
-                    explicit_on: None,
-                    reasons: Vec::new(),
-                },
+                default_context_triage(),
+                HostCopies::Compared,
+                None,
+                &ctx,
             )
         };
         assert!(offers_variant_picker(&row(ItemId::Compose {

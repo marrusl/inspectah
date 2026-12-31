@@ -63,8 +63,7 @@
           "source_repo": "rhel-9-for-x86_64-baseos-rpms",
           "triage": {
             "bucket": "baseline",
-            "reason": "package_user_added",
-            "zone": "Consensus"
+            "reason": "package_user_added"
           }
         },
         {
@@ -106,8 +105,7 @@
           "source_repo": "rhel-9-for-x86_64-baseos-rpms",
           "triage": {
             "bucket": "site",
-            "reason": "package_user_added",
-            "zone": "NearConsensus"
+            "reason": "package_user_added"
           }
         }
       ]

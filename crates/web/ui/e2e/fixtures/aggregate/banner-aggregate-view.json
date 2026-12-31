@@ -63,8 +63,7 @@
           "source_repo": "rhel-9-for-x86_64-baseos-rpms",
           "triage": {
             "bucket": "baseline",
-            "reason": "package_user_added",
-            "zone": "Consensus"
+            "reason": "package_user_added"
           }
         }
       ]
@@ -98,8 +97,7 @@
           "source_repo": "",
           "triage": {
             "bucket": "baseline",
-            "reason": "config_unowned",
-            "zone": "Consensus"
+            "reason": "config_unowned"
           }
         },
         {
@@ -136,9 +134,8 @@
           },
           "source_repo": "",
           "triage": {
-            "bucket": "site",
-            "reason": "config_unowned",
-            "zone": "NearConsensus"
+            "bucket": "investigate",
+            "reason": "config_unowned"
           },
           "variants": {
             "count": 2,
@@ -196,9 +193,8 @@
           "shadowed_by": "units",
           "source_repo": "",
           "triage": {
-            "bucket": "site",
-            "reason": "config_unowned",
-            "zone": "NearConsensus"
+            "bucket": "investigate",
+            "reason": "config_unowned"
           },
           "variants": {
             "count": 2,

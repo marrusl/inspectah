@@ -87,6 +87,10 @@
       "id": "units",
       "zones": {
         "consensus": {
+          "count": 0,
+          "items": []
+        },
+        "divergent": {
           "count": 1,
           "items": [
             {
@@ -138,7 +142,7 @@
               "triage": {
                 "bucket": "site",
                 "reason": "servicenondefaultstate",
-                "zone": "Consensus"
+                "zone": "Divergent"
               },
               "variant_payload": {
                 "kept_hosts": [
@@ -163,10 +167,6 @@
               }
             }
           ]
-        },
-        "divergent": {
-          "count": 0,
-          "items": []
         },
         "near_consensus": {
           "count": 0,

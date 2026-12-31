@@ -10,10 +10,14 @@ export interface ZoneGroupProps {
   children: React.ReactNode;
 }
 
-const ZONE_LABELS: Record<ZoneGroupProps["zone"], string> = {
-  consensus: "Consensus",
-  near_consensus: "Near Consensus",
-  divergent: "Divergent",
+/**
+ * What each group is called on the page. Each name holds for every row the
+ * server's one grouping rule (`row_zone`) puts there.
+ */
+export const ZONE_LABELS: Record<ZoneGroupProps["zone"], string> = {
+  consensus: "Same on every host",
+  near_consensus: "On at least half the hosts",
+  divergent: "Versions differ, or on few hosts",
 };
 
 export function ZoneGroup({

@@ -32,12 +32,23 @@ use self::validate::{
     AggregateValidationError, AggregateWarning, HostIdentity, InputWarning, host_labels,
 };
 
-/// Classify an aggregate prevalence into a zone based on its distribution across hosts.
+/// The zone of an item: `Divergent` when its hosts hold more than one
+/// version or state of it, however many hosts have it, otherwise the zone
+/// of its host count ([`host_count_zone`]).
+pub fn classify_zone(prevalence: &AggregatePrevalence) -> PrevalenceZone {
+    if prevalence.hosts_differ() {
+        PrevalenceZone::Divergent
+    } else {
+        host_count_zone(prevalence)
+    }
+}
+
+/// The zone of a host count alone, whatever the hosts hold.
 ///
 /// - **Consensus**: Item appears on all hosts (count == total)
 /// - **NearConsensus**: Item appears on at least half the hosts (count * 2 >= total)
 /// - **Divergent**: Item appears on fewer than half the hosts (count * 2 < total)
-pub fn classify_zone(prevalence: &AggregatePrevalence) -> PrevalenceZone {
+pub fn host_count_zone(prevalence: &AggregatePrevalence) -> PrevalenceZone {
     if prevalence.count == prevalence.total {
         PrevalenceZone::Consensus
     } else if prevalence.count * 2 >= prevalence.total {

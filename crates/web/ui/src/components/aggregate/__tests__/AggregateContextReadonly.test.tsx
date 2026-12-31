@@ -132,6 +132,7 @@ describe("read-only rows in the fleet view", () => {
 
   it("a decided row in a section the old flag called non-decision has its switch and opens", async () => {
     const user = await openSection(softwareView, "Non-RPM Software");
+    await user.click(screen.getByRole("button", { name: /^Same on every host/ }));
     const row = screen
       .getAllByTestId("aggregate-item-row")
       .find((r) => r.textContent?.includes("venv"));
