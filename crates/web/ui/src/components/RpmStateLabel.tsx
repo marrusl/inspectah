@@ -31,15 +31,18 @@ export function RpmStateLabel({
 
 /**
  * The same label on a fleet row, which keeps its switch and has no upload:
- * a needed RPM also says what the build does without it. `id` holds both,
- * for the switch's description.
+ * a needed RPM also says what the build does without it, and what to do.
+ * `id` holds both, for the switch's description.
  */
 export function FleetRpmState({
   id,
   rowState,
+  repoOff,
 }: {
   id: string;
   rowState: RpmUploadRowState;
+  /** The package's repo, when turning it on is what installs the package. */
+  repoOff?: string;
 }) {
   return (
     <span id={id} data-testid="fleet-rpm-state" style={{ display: "contents" }}>
@@ -48,7 +51,11 @@ export function FleetRpmState({
         <>
           {" "}
           <span className="inspectah-disposition-control__notes">
-            {catalogSentence({ kind: "rpm_needed_in_fleet" })}
+            {catalogSentence(
+              repoOff === undefined
+                ? { kind: "rpm_needed_in_fleet" }
+                : { kind: "rpm_needed_repo_off", repo: repoOff },
+            )}
           </span>
         </>
       )}

@@ -23,7 +23,7 @@ import {
 } from "./DispositionControl";
 import { packageWarnConfirmation } from "./packageConfirmation";
 import { PRESSED_REPO_FILTER_SELECTOR } from "./RepoBar";
-import { repoDisplayName } from "./repoControl";
+import { repoDisplayName, repoToTurnOn } from "./repoControl";
 import { FleetRpmState, RpmStateLabel } from "./RpmStateLabel";
 import {
   packagePendingKey,
@@ -656,6 +656,7 @@ export function PackageList({
             isPending={pendingKeys?.has(packagePendingKey(pkg))}
             onDismiss={handleDismiss}
             rowState={rpmRowState(rpmRowStates, pkg.identity)}
+            repoOff={repoToTurnOn(repoGroups, pkg.source_repo)}
             onUploadClick={onUploadClick}
             onRemoveRpmUpload={onRemoveRpmUpload}
           />
@@ -688,6 +689,8 @@ interface PackageRowProps {
   isPending?: boolean;
   onDismiss: (key: string) => void;
   rowState?: RpmUploadRowState;
+  /** The package's repo, when it is off and turning it on installs the package. */
+  repoOff?: string;
   onUploadClick?: PackageListProps["onUploadClick"];
   onRemoveRpmUpload?: (pkg: PackageIdentity) => void;
 }
@@ -702,6 +705,7 @@ function PackageRow({
   isPending = false,
   onDismiss,
   rowState,
+  repoOff,
   onUploadClick,
   onRemoveRpmUpload,
 }: PackageRowProps) {
@@ -832,7 +836,7 @@ function PackageRow({
           )}
         </div>
         {rowState && mode === "aggregate" && (
-          <FleetRpmState id={rpmStateId} rowState={rowState} />
+          <FleetRpmState id={rpmStateId} rowState={rowState} repoOff={repoOff} />
         )}
         {rowState && mode === "single" && (
           <RpmStateLabel rowState={rowState}>

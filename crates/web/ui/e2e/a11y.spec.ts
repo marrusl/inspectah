@@ -435,8 +435,11 @@ test.describe("Accessibility: the fleet flows", () => {
     await expect(page.getByRole("button", { name: /upload/i })).toHaveCount(0);
     await expectStrict(page, [label, '[data-testid="individual-packages-zone"]']);
 
-    await openFleet(page, "../sequences/repo-disagree/10-disabled-all-included.json");
-    await expect(page.getByTestId("excluded-zone").locator(label)).toHaveCount(2);
+    // One of the two is included.
+    await openFleet(page, "../sequences/repo-disagree/20-disabled-one-included.json");
+    const zone = page.getByTestId("excluded-zone");
+    await expect(zone.locator(label)).toHaveText(["RPM needed", "RPM needed"]);
+    await expect(zone.getByText(/Turn the repository on under Repositories/)).toBeVisible();
     await expectStrict(page, ['[data-testid="excluded-zone"]']);
   });
 

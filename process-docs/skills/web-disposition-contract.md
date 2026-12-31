@@ -518,13 +518,21 @@ an operator sees them.
 
 - **A fleet package row's RPM fields follow the export's route.** They have
   the single-host entry's names (`repoless_annotation`, `repoless_cached`,
-  `uploaded`, `uploaded_version`), but `PackageRpm::of` asks `route_for`
-  first. A package the export installs from a repo the hosts keep disabled
-  sends none of them, though the snapshot's row is annotated, and
-  `repoless_cached` is true only when the export copies the RPM. The page's
-  "RPM needed" and "RPM from host cache" labels (`fleetRpmRowStates`,
-  `FleetRpmState`) read nothing else. A fleet has no upload in the UI: the
-  row keeps its switch, and no Upload or remove button shows.
+  `uploaded`, `uploaded_version`), but `PackageRpm::of`
+  (`crates/web/src/package_rpm.rs`) asks `route_for` first. A package the
+  export installs from a repo the hosts keep disabled sends none of them,
+  though the snapshot's row is annotated, and `repoless_cached` is true
+  only when the export copies the RPM. An excluded package whose repo the
+  export lost has no annotation in the projection, since
+  `demote_lost_routes` annotates only included ones; its row sends the one
+  it would get (`lost_route_annotation`), so the label shows before the
+  operator includes it. The page's "RPM needed" and "RPM from host cache"
+  labels (`fleetRpmRowStates`, `FleetRpmState`) read nothing else. The
+  sentence beside "RPM needed" names the repo when its switch reads off
+  (`repoToTurnOn`), since turning it on installs the package with no RPM;
+  "From excluded repos" says that once for all its rows. A fleet has no
+  upload in the UI: the row keeps its switch, and no Upload or remove
+  button shows.
 
 - **The section a row is listed in decides nothing.** The aggregate
   section DTO has no `is_decision_section`, and the UI has no

@@ -72,6 +72,18 @@ export function repoSwitchChecked(repo: RepoGroupInfo): boolean {
   return repo.kept && repo.carriage_included === repo.carriage_count;
 }
 
+/**
+ * The repo to turn on to install a package from `sourceRepo` again: that
+ * repo, when it has a switch and the switch is off.
+ */
+export function repoToTurnOn(
+  repos: RepoGroupInfo[],
+  sourceRepo: string,
+): string | undefined {
+  const repo = repos.find((r) => r.section_id === sourceRepo);
+  return repo && hasRepoSwitch(repo) && !repoSwitchChecked(repo) ? sourceRepo : undefined;
+}
+
 function counted(n: number, one: string, many: string): string {
   return `${n} ${n === 1 ? one : many}`;
 }

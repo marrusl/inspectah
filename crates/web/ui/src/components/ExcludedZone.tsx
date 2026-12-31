@@ -11,7 +11,8 @@ import type {
 import { isIncluded } from "../api/disposition";
 import { DispositionControl } from "./DispositionControl";
 import { packageWarnConfirmation } from "./packageConfirmation";
-import { FleetRpmState } from "./RpmStateLabel";
+import { RpmStateLabel } from "./RpmStateLabel";
+import { catalogSentence } from "../catalog/catalog";
 import {
   packagePendingKey,
   rpmRowState,
@@ -125,6 +126,14 @@ export function ExcludedZone({
 
   const collapsed = packages.length >= COLLAPSE_THRESHOLD && !expanded;
   const packageWord = packages.length === 1 ? "package" : "packages";
+  // Every package here is from a repo that is off, so a fleet says once
+  // what that means for the ones that need an RPM. A single host's row has
+  // an upload.
+  const rpmNoteId =
+    mode === "aggregate" &&
+    packages.some((pkg) => rpmRowState(rpmRowStates, pkg.identity) === "needs_upload")
+      ? `${rpmStateId}-note`
+      : undefined;
 
   return (
     <div data-testid="excluded-zone">
@@ -153,6 +162,19 @@ export function ExcludedZone({
             ? `Hide ${packages.length} excluded`
             : `Show ${packages.length} excluded`}
         </Button>
+      )}
+      {rpmNoteId && (
+        <p
+          id={rpmNoteId}
+          hidden={collapsed}
+          style={{
+            margin: "0 0 var(--pf-t--global--spacer--sm)",
+            fontSize: "var(--pf-t--global--font--size--xs)",
+            color: "var(--pf-t--global--text--color--subtle)",
+          }}
+        >
+          {catalogSentence({ kind: "rpm_needed_excluded_repos" })}
+        </p>
       )}
       <div
         id="excluded-zone-content"
@@ -214,7 +236,11 @@ export function ExcludedZone({
                   fleet={mode === "aggregate" ? pkg.prevalence : undefined}
                   label={pkg.name}
                   pending={pending}
-                  describedBy={fleetRpmStateId}
+                  describedBy={
+                    fleetRpmStateId && rowState === "needs_upload"
+                      ? `${fleetRpmStateId} ${rpmNoteId}`
+                      : fleetRpmStateId
+                  }
                   onChange={(include, acknowledged) =>
                     onToggle(pkg.name, include, acknowledged, pkg.identity)
                   }
@@ -231,7 +257,9 @@ export function ExcludedZone({
                 {pkg.name}
               </span>
               {fleetRpmStateId && rowState && (
-                <FleetRpmState id={fleetRpmStateId} rowState={rowState} />
+                <span id={fleetRpmStateId} data-testid="fleet-rpm-state">
+                  <RpmStateLabel rowState={rowState} />
+                </span>
               )}
             </Container>
           );

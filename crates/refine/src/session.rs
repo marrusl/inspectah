@@ -2773,6 +2773,13 @@ impl RefineSession {
         self.project_snapshot()
     }
 
+    /// The repos an export of `projected`, this session's
+    /// [`Self::snapshot_projected`], installs from, with no upload proved.
+    /// Repo files are read from the session's memo.
+    pub fn install_repos(&self, projected: &InspectionSnapshot) -> InstallRepos {
+        InstallRepos::with_parses(projected, &VerifiedUploads::new(), &self.repo_parses)
+    }
+
     /// Derive baseline summary from the current view's classified packages.
     ///
     /// Counts reflect classification state, not triage state — they are

@@ -2,12 +2,13 @@
  * A fleet package no repository provides says whether the export has its
  * RPM, and keeps its switch: a fleet has no upload. On the recorded
  * three-host fleet (`e2e_fixtures_test::aggregate_rpm_needed_preset`) and
- * the one whose excluded repo's packages are included.
+ * the one that excluded a repo and included one of its two packages.
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import excludedRepoJson from "../../../../e2e/fixtures/sequences/repo-disagree/10-disabled-all-included.json";
+import excludedRepoJson from "../../../../e2e/fixtures/sequences/repo-disagree/20-disabled-one-included.json";
+import repoFilesOffJson from "../../../../e2e/fixtures/sequences/rpm-needed-fleet/02-after-repo-exclude.json";
 import { AggregateApp } from "../../AggregateApp";
 import { applyOp } from "../../../api/client";
 import { catalogSentence } from "../../../catalog/catalog";
@@ -126,12 +127,34 @@ describe("a fleet package row's RPM", () => {
     expect(row("vendor-tool")).not.toContainElement(document.activeElement as HTMLElement);
   });
 
-  it("is named under From excluded repos, with the switch", async () => {
+  it("sends the operator to the repository's switch when that is off", async () => {
+    await open(repoFilesOffJson as unknown as AggregateViewResponse);
+    const note = catalogSentence({ kind: "rpm_needed_repo_off", repo: "epel-cisco-openh264" });
+    const openh264 = within(row("openh264"));
+    expect(openh264.getByText("RPM needed")).toBeVisible();
+    expect(openh264.getByRole("checkbox")).toHaveAccessibleDescription(
+      expect.stringContaining(`RPM needed ${note}`),
+    );
+    expect(openh264.queryByText(NOTE)).toBeNull();
+    // A local install has no repository to turn on.
+    expect(within(row("vendor-tool")).getByText(NOTE)).toBeVisible();
+  });
+
+  it("is named under From excluded repos, before and after the switch, with one note", async () => {
     await open(excludedRepoJson as unknown as AggregateViewResponse);
+    const note = catalogSentence({ kind: "rpm_needed_excluded_repos" });
     const zone = within(screen.getByTestId("excluded-zone"));
-    expect(zone.getAllByText("RPM needed")).toHaveLength(2);
-    const toggle = zone.getByRole("checkbox", { name: "vendor-tools.x86_64" });
-    expect(toggle).toHaveAccessibleDescription(expect.stringContaining(`RPM needed ${NOTE}`));
+    expect(zone.getByText(note)).toBeVisible();
+    for (const [name, included] of [
+      ["vendor-agent", false],
+      ["vendor-tools", true],
+    ] as const) {
+      const pkg = within(zone.getByTestId(`excluded-package-row-${name}.x86_64`));
+      expect(pkg.getByText("RPM needed")).toBeVisible();
+      const toggle = pkg.getByRole("checkbox", { name: `${name}.x86_64` });
+      expect((toggle as HTMLInputElement).checked).toBe(included);
+      expect(toggle).toHaveAccessibleDescription(expect.stringContaining(`RPM needed ${note}`));
+    }
     expect(zone.queryByRole("button", { name: /upload/i })).toBeNull();
   });
 });

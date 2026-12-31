@@ -280,6 +280,10 @@ expression: value
       "category": "body",
       "schema": "AggregateViewResponse"
     },
+    "sequences/repo-disagree/20-disabled-one-included.json": {
+      "category": "body",
+      "schema": "AggregateViewResponse"
+    },
     "sequences/repo-epel-single-host/00-scanned.json": {
       "category": "body",
       "schema": "ViewResponse"

@@ -417,12 +417,14 @@ carries says "RPM from host cache", and you include it as on a single host.
 
 Including a package that says "RPM needed" does not install it. The
 Containerfile holds only comments about it, and the image is built without
-it. The aggregate uses the package record most hosts share, so the label can
+it. The label shows before you include the package too, so you can see it
+under "From excluded repos" as soon as you turn a repository off. The aggregate uses the package record most hosts share, so the label can
 show although some hosts had the RPM in their dnf cache.
 
-To install such a package, first see whether refine lists its repository as
-excluded, and include the repository again if so. Otherwise, export the
-aggregate and edit the result:
+When the package's repository is off, refine says so beside the label. Turn
+the repository on under Repositories, and the image installs the package
+from there with no RPM. Otherwise, export the aggregate and edit the
+result:
 
 1. Extract the export and copy the `.rpm` into its `repoless-packages/`
    directory. Create the directory if it is not there.

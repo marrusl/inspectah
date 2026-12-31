@@ -456,10 +456,32 @@ pub(crate) fn owned_repo_file_name<'a>(rpm: &'a RpmSection, pkg: &PackageEntry) 
         .and_then(|path| path.rsplit('/').next())
 }
 
-/// Annotate every included package whose route this export lost: a
-/// repo-enabling package whose serving definition it no longer carries,
-/// and any other package whose repo it no longer carries
-/// ([`InstallRepos::lost_route`]).
+/// The repo-less annotation of a package whose route this export lost: a
+/// repo-enabling package whose serving definition it no longer carries, or
+/// any other package whose repo it no longer carries
+/// ([`InstallRepos::lost_route`]). `None` when the route stands.
+///
+/// The package's disposition plays no part, so this is also what an
+/// excluded package's annotation becomes once it is included
+/// ([`demote_lost_routes`]).
+pub fn lost_route_annotation(
+    rpm: &RpmSection,
+    repos: &InstallRepos,
+    pkg: &PackageEntry,
+) -> Option<String> {
+    let id = match repo_enabling_export(rpm, repos, pkg) {
+        RepoEnablingExport::Lost => pkg.repo_enabling_from.first()?.clone(),
+        RepoEnablingExport::Served => return None,
+        RepoEnablingExport::NotEnabling => RepoId::new(repos.lost_route(pkg)?.as_str()),
+    };
+    Some(format!(
+        "No repo source: the repo that served {} ({id}) is not carried by this export",
+        pkg.name
+    ))
+}
+
+/// Annotate every included package whose route this export lost
+/// ([`lost_route_annotation`]).
 ///
 /// The annotation is what the refine view keys the upload control off, so
 /// the demotion has to land on the projection rather than only in the
@@ -481,36 +503,16 @@ pub fn demote_lost_routes(snap: &mut InspectionSnapshot, repos: &InstallRepos) {
         repos.uploads().is_empty(),
         "repo loss is decided before any upload is proved"
     );
-    let demoted: Vec<(usize, String)> = {
-        let read: &InspectionSnapshot = snap;
-        let Some(rpm) = read.rpm.as_ref() else {
-            return;
-        };
-        rpm.packages_added
-            .iter()
-            .enumerate()
-            .filter(|(_, pkg)| pkg.disposition.is_included())
-            .filter_map(|(i, pkg)| {
-                let id = match repo_enabling_export(rpm, repos, pkg) {
-                    RepoEnablingExport::Lost => serving_loss(read, pkg)?.id,
-                    RepoEnablingExport::Served => return None,
-                    RepoEnablingExport::NotEnabling => {
-                        RepoId::new(repos.lost_route(pkg)?.as_str())
-                    }
-                };
-                Some((
-                    i,
-                    format!(
-                        "No repo source: the repo that served {} ({id}) is not carried by this export",
-                        pkg.name
-                    ),
-                ))
-            })
-            .collect()
-    };
     let Some(rpm) = snap.rpm.as_mut() else {
         return;
     };
+    let demoted: Vec<(usize, String)> = rpm
+        .packages_added
+        .iter()
+        .enumerate()
+        .filter(|(_, pkg)| pkg.disposition.is_included())
+        .filter_map(|(i, pkg)| Some((i, lost_route_annotation(rpm, repos, pkg)?)))
+        .collect();
     for (i, annotation) in demoted {
         rpm.packages_added[i].repoless_annotation = annotation;
     }
@@ -602,6 +604,48 @@ mod tests {
             repo_enabling_export(rpm, &InstallRepos::of(&snap, &Default::default()), &pkg),
             RepoEnablingExport::Served
         ));
+    }
+
+    /// The annotation does not read the package's disposition: an excluded
+    /// `epel-release` whose repo file is left out says what it will say
+    /// once included.
+    #[test]
+    fn a_lost_route_is_annotated_whether_or_not_the_package_is_included() {
+        let mut epel = repo_file(
+            "/etc/yum.repos.d/epel.repo",
+            "[epel]\nbaseurl=https://example.invalid/epel\n",
+        );
+        let annotation = |epel: &RepoFile, disposition: Disposition| {
+            let snap = InspectionSnapshot {
+                rpm: Some(RpmSection {
+                    repo_files: vec![epel.clone()],
+                    ..Default::default()
+                }),
+                ..Default::default()
+            };
+            let pkg = PackageEntry {
+                name: "epel-release".into(),
+                repo_enabling_from: vec![RepoId::new("epel")],
+                disposition,
+                ..Default::default()
+            };
+            lost_route_annotation(
+                snap.rpm.as_ref().expect("an rpm section"),
+                &InstallRepos::of(&snap, &Default::default()),
+                &pkg,
+            )
+        };
+        assert_eq!(annotation(&epel, Disposition::excluded()), None);
+        epel.disposition = Disposition::excluded();
+        for disposition in [Disposition::excluded(), Disposition::included()] {
+            assert_eq!(
+                annotation(&epel, disposition).as_deref(),
+                Some(
+                    "No repo source: the repo that served epel-release (epel) is not carried \
+                     by this export"
+                )
+            );
+        }
     }
 
     fn repo_file(path: &str, content: &str) -> RepoFile {

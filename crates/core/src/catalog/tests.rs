@@ -65,7 +65,9 @@ const RENDER_FIXTURE: &str =
 /// of the views' `tmpfiles_missing_owners`, which the pipeline's
 /// `the_catalog_remedy_is_the_reports` holds to the audit reports' text;
 /// `rpm_needed_in_fleet` is the UI key for a fleet package row with a
-/// `repoless_annotation` and no RPM.
+/// `repoless_annotation` and no RPM, `rpm_needed_repo_off` for one whose
+/// repo's switch is off, and `rpm_needed_excluded_repos` for the fleet's
+/// list of packages from excluded repos.
 const KEYS_OUTSIDE_CORE: &[&str] = &[
     "row_locked",
     "locks_contradicted",
@@ -89,6 +91,8 @@ const KEYS_OUTSIDE_CORE: &[&str] = &[
     "cron_user_provisioned_with_reboot_job",
     "tmpfiles_owner_remedy",
     "rpm_needed_in_fleet",
+    "rpm_needed_repo_off",
+    "rpm_needed_excluded_repos",
 ];
 
 /// The typed fields of a key outside core that has any, with an example
@@ -106,6 +110,7 @@ const OUTSIDE_CORE_FIELDS: &[(&str, &[(&str, &str)])] = &[
         "cron_user_provisioned_with_reboot_job",
         &[("name", "appuser")],
     ),
+    ("rpm_needed_repo_off", &[("repo", "epel")]),
 ];
 
 /// The whole serialized message, as JSON text, of each key outside core

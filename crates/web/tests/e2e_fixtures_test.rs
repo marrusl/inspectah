@@ -1111,6 +1111,11 @@ fn rpm_fields(view: &Value, name: &str) -> Value {
         .flat_map(|zone| zone["items"].as_array().expect("items"))
         .find(|row| row["item_id"]["key"]["name"] == name)
         .unwrap_or_else(|| panic!("no row for {name}"));
+    present_rpm_fields(row)
+}
+
+/// The RPM fields of `row` that the server sent.
+fn present_rpm_fields(row: &Value) -> Value {
     let fields = [
         "repoless_annotation",
         "repoless_cached",
@@ -1127,6 +1132,10 @@ fn rpm_fields(view: &Value, name: &str) -> Value {
 /// The annotation the scan writes for a local install with no cached RPM.
 const NEEDED_ANNOTATION: &str =
     "No repo source: repo '@commandline' not in enabled repos, manual resolution needed";
+
+/// The annotation the scan writes for the package from the disabled repo.
+const DISABLED_REPO_ANNOTATION: &str =
+    "No repo source: repo 'epel-cisco-openh264' not in enabled repos, manual resolution needed";
 
 /// A three-host fleet with packages no enabled repo provides. A row says
 /// an RPM is needed, or that the scan captured one, only when that is what
@@ -1195,14 +1204,47 @@ async fn aggregate_rpm_needed_preset() {
     let excluded = aggregate_view(&app).await;
     assert_eq!(
         rpm_fields(&excluded, "openh264"),
-        json!({
-            "repoless_annotation": "No repo source: repo 'epel-cisco-openh264' not in enabled \
-                repos, manual resolution needed",
-        })
+        json!({ "repoless_annotation": DISABLED_REPO_ANNOTATION })
     );
     record(
         "sequences/rpm-needed-fleet/02-after-repo-exclude.json",
         excluded,
+        None,
+    );
+}
+
+/// A fleet's packages from a repo excluded in refine: each says it needs
+/// an RPM, included or not, in the words the export's own demotion uses.
+#[tokio::test]
+async fn aggregate_packages_of_an_excluded_repo_need_an_rpm() {
+    let app = app(fleet(e2e_presets::vendor_repo_hosts(true)));
+    op(&app, set_include(repo("vendor"), false)).await;
+    op(&app, set_include(package("vendor-tools"), true)).await;
+    let view = aggregate_view(&app).await;
+    let included = |name: &str| {
+        aggregate_rows(&view, "packages")
+            .into_iter()
+            .find(|row| row["item_id"]["key"]["name"] == name)
+            .expect("a row")["disposition"]["include"]
+            .clone()
+    };
+    assert_eq!(included("vendor-agent"), json!(false));
+    assert_eq!(included("vendor-tools"), json!(true));
+    for name in ["vendor-agent", "vendor-tools"] {
+        assert_eq!(
+            rpm_fields(&view, name),
+            json!({
+                "repoless_annotation": format!(
+                    "No repo source: the repo that served {name} (vendor) is not carried by \
+                     this export"
+                ),
+            }),
+            "{name}"
+        );
+    }
+    record(
+        "sequences/repo-disagree/20-disabled-one-included.json",
+        view,
         None,
     );
 }
