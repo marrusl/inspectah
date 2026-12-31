@@ -27,6 +27,7 @@ import type {
 import type { ExportWarning } from "../api/exportWarnings";
 import type { DecisionItemKind } from "./DecisionItem";
 import type { UserDecision } from "../api/types";
+import { focusFirstShown } from "../hooks/useCurrentRow";
 import type { AggregateSummary } from "./StatsBar";
 import type { MissingRpmPackage } from "./MissingRpmNotice";
 import type { PackageIdentity } from "../hooks/useRpmUpload";
@@ -116,6 +117,8 @@ export interface AppShellProps {
   onReviewMachineState?: () => void;
   /** GlobalSearch result navigation. */
   onSearchNavigate: (sectionId: string, itemId: string) => void;
+  /** Gives the active section the focus, as a section change does. */
+  focusSectionContent: () => void;
   /** Aggregate-specific toolbar additions. */
   toolbarExtra?: React.ReactNode;
   /** Hamburger button for mobile responsive layout. */
@@ -192,6 +195,7 @@ export function AppShell({
   machineStateNotices,
   onReviewMachineState,
   onSearchNavigate,
+  focusSectionContent,
   toolbarExtra,
   hamburger,
   aggregateSummary,
@@ -246,13 +250,32 @@ export function AppShell({
     globalSearchRef.current?.focus();
   }, []);
 
+  // The section filter opens from a key, not a button, and its input takes
+  // the focus with it when it closes. What had the focus gets it back; a
+  // row the filter took off the page is drawn anew, so then the section
+  // does, as after a section change.
+  const filterOpenedFrom = useRef<HTMLElement | null>(null);
+  const filterClosed = useRef(false);
+
   const handleOpenSectionSearch = useCallback(() => {
+    if (sectionSearchOpen) return;
+    const active = document.activeElement;
+    filterOpenedFrom.current =
+      active instanceof HTMLElement && active !== document.body ? active : null;
     setSectionSearchOpen(true);
-  }, []);
+  }, [sectionSearchOpen]);
 
   const handleSectionSearchClose = useCallback(() => {
+    filterClosed.current = true;
     setSectionSearchOpen(false);
   }, []);
+
+  useEffect(() => {
+    if (sectionSearchOpen || !filterClosed.current) return;
+    filterClosed.current = false;
+    const opener = filterOpenedFrom.current;
+    if (!opener || !focusFirstShown([opener])) focusSectionContent();
+  }, [sectionSearchOpen, focusSectionContent]);
 
   const handleSearchNavigate = useCallback(
     (sectionId: string, itemId: string) => {

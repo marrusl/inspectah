@@ -55,6 +55,7 @@ function renderAppShell(overrides: Partial<AppShellProps> = {}) {
     searchConfigItems: [],
     searchContextSections: null,
     onSearchNavigate: vi.fn(),
+    focusSectionContent: vi.fn(),
     ...overrides,
   };
   return { ...render(<AppShell {...defaultProps} />), props: defaultProps };
@@ -71,6 +72,22 @@ describe("AppShell", () => {
     const h1 = screen.getByRole("heading", { level: 1 });
     expect(h1).toHaveTextContent("inspectah refine");
     expect(h1).toHaveClass("inspectah-sr-only");
+  });
+
+  it.each([
+    ["back to what had it", true],
+    ["to the section, once that is gone", false],
+  ])("gives the focus %s when the section filter closes", async (_, stays) => {
+    const user = userEvent.setup();
+    const opener = document.body.appendChild(document.createElement("button"));
+    const { props } = renderAppShell();
+    opener.focus();
+    await user.keyboard("/");
+    if (!stays) opener.remove();
+    await user.click(screen.getByTestId("close-search"));
+    if (stays) expect(opener).toHaveFocus();
+    expect(props.focusSectionContent).toHaveBeenCalledTimes(stays ? 0 : 1);
+    opener.remove();
   });
 
   it("renders sidebar slot", () => {
@@ -197,6 +214,7 @@ describe("AppShell", () => {
     rerender(
       <AppShell
         sidebar={<div>Sidebar</div>}
+        focusSectionContent={vi.fn()}
         children={updatedChildren}
         stats={MOCK_STATS}
         generation={1}

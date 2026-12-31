@@ -39,6 +39,23 @@ test.describe("Keyboard navigation", () => {
     await expect(searchInput).not.toBeVisible({ timeout: 2000 });
   });
 
+  test("Escape in the filter returns focus to the row it was opened from", async ({ page }) => {
+    await sidebarLink(page.locator(".inspectah-layout__sidebar"), "Configuration Files").click();
+    const rows = page.locator('.inspectah-layout__main [data-testid^="decision-item-"]');
+    await rows.first().focus();
+    await page.keyboard.press("/");
+    const searchInput = page.locator('[data-testid="section-search"] input');
+    await expect(searchInput).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(rows.first()).toBeFocused();
+    // With the row filtered away and drawn again, the section's first row.
+    await page.keyboard.press("/");
+    await searchInput.fill("no such file");
+    await expect(rows).toHaveCount(0);
+    await page.keyboard.press("Escape");
+    await expect(rows.first()).toBeFocused();
+  });
+
   test("Ctrl+K focuses global search", async ({ page }) => {
     await page.keyboard.press("Control+k");
     const searchInput = page.locator('[data-testid="global-search-input"] input');

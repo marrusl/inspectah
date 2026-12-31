@@ -968,6 +968,7 @@ function SingleHostApp({
         searchLanguagePackageEnvs={view.data?.language_packages}
         searchUnmanagedFileGroups={view.data?.unmanaged_files}
         onSearchNavigate={handleNavigateFromSearch}
+        focusSectionContent={focusSectionContent}
         groups={groups.data ?? undefined}
         unmatchedUploadCount={rpmUploads.unmatchedCount}
         packagesMissingRpm={missingRpm}

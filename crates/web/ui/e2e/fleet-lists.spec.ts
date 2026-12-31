@@ -33,6 +33,28 @@ const focusedIn = (row: Locator) => row.evaluate((el) => el.contains(document.ac
 test.describe("Fleet lists", () => {
   test.afterEach(async ({ page }) => clearMocks(page));
 
+  test("Escape in the filter returns focus to the row, or to the list's current one", async ({
+    page,
+  }) => {
+    await openFleet(page, VARIANT_KINDS, "units");
+    const rows = page.getByRole("list", { name: "Systemd units" }).getByTestId(ROW);
+    const filter = page.getByRole("textbox", { name: "Filter section items" });
+    await rows.nth(1).focus();
+    await page.keyboard.press("/");
+    await expect(filter).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(filter).toHaveCount(0);
+    await expect(rows.nth(1)).toBeFocused();
+    // With every row filtered away and drawn again.
+    await page.keyboard.press("/");
+    await filter.fill("no such unit");
+    await expect(rows).toHaveCount(0);
+    await page.keyboard.press("Escape");
+    await expect
+      .poll(() => page.evaluate(() => document.activeElement?.matches('[data-item-id][tabindex="0"]')))
+      .toBe(true);
+  });
+
   test("Tab stops at one row, goes through its open detail, then leaves the list", async ({
     page,
   }) => {

@@ -36,7 +36,8 @@ render.
 ## Focus after a section change
 
 Both apps move focus to the section's first reviewable row, else a
-focusable heading. Mount points (`storage`) and Scheduled Tasks
+focusable heading. Escape in the section filter (`/`) gives the focus back
+to what had it before, else does the same (`AppShell`). Mount points (`storage`) and Scheduled Tasks
 (`scheduled_tasks`) focus their `h2` first (`HEADING_FOCUS_SECTIONS` in
 `MainContent.tsx`, which gives that heading `tabIndex={-1}`), so a
 screen reader hears the name and the intro line before the rows. A number key leaves focus

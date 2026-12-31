@@ -1102,6 +1102,7 @@ export function AggregateApp({
           searchConfigItems={[]}
           searchContextSections={searchContextSections}
           onSearchNavigate={handleSearchNavigate}
+          focusSectionContent={focusFleetSectionContent}
           machineStateRows={aggregateView.machine_state}
           machineStateSteps={aggregateView.machine_state_steps}
           machineStateNotices={aggregateView.machine_state_notices}
