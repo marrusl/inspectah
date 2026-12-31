@@ -111,6 +111,52 @@ test.describe("Responsive layout", () => {
     await expect(overlaySidebar).toBeHidden({ timeout: 2000 });
   });
 
+  // The menu and the sidebar both close on Escape, so each press must
+  // reach only the innermost one that is open.
+  test("Escape closes an Actions menu in the overlay sidebar, then the sidebar", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 900, height: 768 });
+    await page.goto("/");
+    await page.getByRole("button", { name: "Open navigation" }).click();
+    const overlaySidebar = page.locator(".inspectah-sidebar--overlay");
+    const actions = overlaySidebar.getByRole("button", {
+      name: "Actions for Configuration Files",
+    });
+    const excludeAll = page.getByRole("menuitem", { name: "Exclude all" });
+
+    for (const focused of [actions, excludeAll]) {
+      await actions.click();
+      await expect(excludeAll).toBeVisible();
+      await focused.focus();
+      await page.keyboard.press("Escape");
+      await expect(excludeAll).toHaveCount(0);
+      await expect(actions).toBeFocused();
+      await expect(overlaySidebar).toBeVisible();
+    }
+
+    await page.keyboard.press("Escape");
+    await expect(overlaySidebar).toHaveCount(0);
+  });
+
+  test("Escape closes the Packages confirmation, not the overlay sidebar", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 900, height: 768 });
+    await page.goto("/");
+    await page.getByRole("button", { name: "Open navigation" }).click();
+    const overlaySidebar = page.locator(".inspectah-sidebar--overlay");
+    const actions = overlaySidebar.getByRole("button", { name: "Actions for Packages" });
+    await actions.click();
+    await page.getByRole("menuitem", { name: "Exclude all" }).click();
+    const dialog = page.getByRole("dialog", { name: "Confirm package exclusion" });
+    await expect(dialog.getByRole("button", { name: "Close" })).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(dialog).toHaveCount(0);
+    await expect(overlaySidebar).toBeVisible();
+    await expect(actions).toBeFocused();
+  });
+
   test("resize from desktop to mobile transitions layout", async ({
     page,
   }) => {

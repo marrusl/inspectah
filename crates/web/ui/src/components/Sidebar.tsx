@@ -32,6 +32,15 @@ const ALIAS_LINK = new Map([
   ["compose", "containers"],
 ]);
 
+/**
+ * What an Escape in the overlay belongs to before it closes the overlay: an
+ * open Actions menu, on its button or in the menu, and a dialog. Each closes
+ * itself. PatternFly puts the last two outside the sidebar's element, and
+ * closes the menu after the overlay's own listener has run.
+ */
+const ABOVE_OVERLAY =
+  '.inspectah-sidebar__kebab-toggle[aria-expanded="true"], .inspectah-sidebar__menu, [role="dialog"]';
+
 export interface SidebarProps {
   activeSection: string;
   onSelect: (sectionId: string) => void;
@@ -201,6 +210,7 @@ export function Sidebar({
 
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
+        if ((e.target as Element).closest(ABOVE_OVERLAY)) return;
         onClose?.();
         return;
       }

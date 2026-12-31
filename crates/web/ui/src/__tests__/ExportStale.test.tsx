@@ -195,4 +195,35 @@ describe("stale export through App", () => {
       { generation: stale + 2, status: 200 },
     ]);
   });
+
+  it("closed during its refresh, opens as new, and App still shows the new view", async () => {
+    serve();
+    render(<App />);
+    const stale = generation;
+    const open = async () => {
+      fireEvent.click(await screen.findByRole("button", { name: "Export" }));
+      return screen.findByRole("dialog", { name: "Export tarball" });
+    };
+    const first = await open();
+    await act(async () =>
+      fireEvent.click(within(first).getByRole("button", { name: "Export" })),
+    );
+    expect(heldViews).toHaveLength(1);
+    fireEvent.click(within(first).getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+
+    const second = await open();
+    const exportButton = within(second).getByRole("button", { name: "Export" });
+    expect(exportButton).toBeEnabled();
+    expect(second).toHaveTextContent(`Generation: ${stale}`);
+    await act(async () => heldViews.shift()!());
+    expect(second).toHaveTextContent(`Generation: ${stale + 1}`);
+    expect(within(second).queryByText("Stale state")).toBeNull();
+
+    await act(async () => fireEvent.click(exportButton));
+    expect(exportsPosted).toEqual([
+      { generation: stale, status: 409 },
+      { generation: stale + 1, status: 200 },
+    ]);
+  });
 });

@@ -2,9 +2,10 @@ import { recordedBaselineSummary } from "../../test-utils/recordedRows";
 /// <reference types="vite/client" />
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import type { Mock } from "vitest";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { useState } from "react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { ExportDialog } from "../ExportDialog";
+import { ExportDialog, type ExportDialogProps } from "../ExportDialog";
 import type { NotCarriedRow, ViewResponse } from "../../api/types";
 import { mockStats } from "../../test-utils/mockStats";
 import { catalogSentence } from "../../catalog/catalog";
@@ -24,6 +25,12 @@ function recordedView(name: string): ViewResponse {
     ];
   if (!entry) throw new Error(`no recorded fixture ${name}.view.json`);
   return entry.default;
+}
+
+/** A held promise's two ends. */
+interface Settle {
+  resolve: (refreshed: boolean) => void;
+  reject: (err: Error) => void;
 }
 
 // --- Mock fetch globally ---
@@ -891,6 +898,120 @@ describe("ExportDialog", () => {
     await waitFor(() => expect(settle).toBeDefined());
     settle(refreshed);
     expect(await screen.findByText(text)).toBeInTheDocument();
+  });
+
+  describe("a request that outlives the opening it was sent from", () => {
+    /** The dialog under an owner that closes it, with a button to open it again. */
+    function Owner({ onViewUpdate }: Pick<ExportDialogProps, "onViewUpdate">) {
+      const [isOpen, setIsOpen] = useState(true);
+      return (
+        <>
+          <button onClick={() => setIsOpen(true)}>Open again</button>
+          <ExportDialog
+            isOpen={isOpen}
+            onClose={() => setIsOpen(false)}
+            stats={MOCK_STATS}
+            generation={7}
+            sessionIsSensitive={false}
+            onViewUpdate={onViewUpdate}
+          />
+        </>
+      );
+    }
+    const exportButton = () => screen.getByRole("button", { name: "Export" });
+    /** The dialog is open and as it was before anything was sent. */
+    const expectFresh = () => {
+      expect(screen.getByRole("dialog", { name: "Export tarball" })).toBeInTheDocument();
+      expect(exportButton()).toBeEnabled();
+      expect(screen.queryByText("Stale state")).toBeNull();
+      expect(screen.queryByText("Export failed")).toBeNull();
+    };
+    async function reopen(close: string) {
+      if (close === "Escape") await userEvent.keyboard("{Escape}");
+      else await userEvent.click(screen.getByRole("button", { name: close }));
+      expect(screen.queryByRole("dialog")).toBeNull();
+      await userEvent.click(screen.getByText("Open again"));
+      expectFresh();
+    }
+
+    it.each([
+      ["Escape", "works", (settle: Settle) => settle.resolve(true)],
+      ["Cancel", "fails", (settle: Settle) => settle.resolve(false)],
+      ["Close", "is rejected", (settle: Settle) => settle.reject(new Error("late"))],
+    ])("closed by %s, ignores a page refresh that later %s", async (close, _how, answer) => {
+      let settle!: Settle;
+      const onViewUpdate = vi.fn(
+        () => new Promise<boolean>((resolve, reject) => (settle = { resolve, reject })),
+      );
+      mockFetch
+        .mockResolvedValueOnce({
+          ok: false,
+          status: 409,
+          json: () => Promise.resolve({ error: "generation mismatch" }),
+        })
+        .mockResolvedValueOnce({ ok: true, json: () => Promise.resolve(MOCK_VIEW) });
+      render(<Owner onViewUpdate={onViewUpdate} />);
+      await userEvent.click(exportButton());
+      await waitFor(() => expect(onViewUpdate).toHaveBeenCalledTimes(1));
+      await reopen(close);
+      await act(async () => answer(settle));
+      expectFresh();
+    });
+
+    it("still hands the page the view that answers after the close", async () => {
+      const onViewUpdate = vi.fn();
+      let answer!: (response: unknown) => void;
+      mockFetch
+        .mockResolvedValueOnce({
+          ok: false,
+          status: 409,
+          json: () => Promise.resolve({ error: "generation mismatch" }),
+        })
+        .mockReturnValueOnce(new Promise((resolve) => (answer = resolve)));
+      render(<Owner onViewUpdate={onViewUpdate} />);
+      await userEvent.click(exportButton());
+      expect(await screen.findByText(/Loading the current state/)).toBeInTheDocument();
+      await reopen("Escape");
+      await act(async () => answer({ ok: true, json: () => Promise.resolve(MOCK_VIEW) }));
+      expect(onViewUpdate).toHaveBeenCalledExactlyOnceWith(MOCK_VIEW);
+      expectFresh();
+    });
+
+    it.each([
+      [
+        "a tarball with warnings",
+        {
+          ok: true,
+          headers: new Headers({
+            "x-export-warnings": JSON.stringify([{ kind: "failure", text: "late" }]),
+          }),
+          blob: () => Promise.resolve(new Blob(["tarball"])),
+        },
+      ],
+      [
+        "a tarball",
+        {
+          ok: true,
+          headers: new Headers({ "x-export-warnings": "[]" }),
+          blob: () => Promise.resolve(new Blob(["tarball"])),
+        },
+      ],
+      [
+        "a failure",
+        { ok: false, status: 500, json: () => Promise.resolve({ error: "disk full" }) },
+      ],
+    ])("cancels the export: %s that answers later is dropped", async (_what, response) => {
+      const createObjectURL = vi.fn(() => "blob:http://localhost/fake-url");
+      URL.createObjectURL = createObjectURL;
+      let answer!: (response: unknown) => void;
+      mockFetch.mockReturnValueOnce(new Promise((resolve) => (answer = resolve)));
+      render(<Owner onViewUpdate={vi.fn()} />);
+      await userEvent.click(exportButton());
+      await reopen("Cancel");
+      await act(async () => answer(response));
+      expectFresh();
+      expect(createObjectURL).not.toHaveBeenCalled();
+    });
   });
 
   it("shows error alert on non-409 failure", async () => {

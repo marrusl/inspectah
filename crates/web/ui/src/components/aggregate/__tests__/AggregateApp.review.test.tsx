@@ -360,6 +360,43 @@ describe("AggregateApp reset", () => {
     expect(screen.queryByTestId("refetch-error")).toBeNull();
   });
 
+  it.each([
+    ["works", null],
+    ["fails", "connection lost"],
+  ])("opens Export as new while a stale one's refresh runs, which then %s", async (_how, why) => {
+    mockFetchAggregateView.mockResolvedValueOnce(structuredClone(aggregate3View));
+    renderFleet();
+    await count();
+    vi.mocked(exportTarball).mockRejectedValueOnce(new ApiError(409, { error: "stale" }));
+    let settle!: { resolve: (view: AggregateViewResponse) => void; reject: (err: Error) => void };
+    mockFetchAggregateView.mockReturnValueOnce(
+      new Promise((resolve, reject) => (settle = { resolve, reject })),
+    );
+    const open = async () => {
+      await userEvent.click(screen.getByRole("button", { name: "Export" }));
+      return screen.findByRole("dialog");
+    };
+    const first = await open();
+    await userEvent.click(within(first).getByRole("button", { name: "Export" }));
+    await waitFor(() => expect(mockFetchAggregateView).toHaveBeenCalledTimes(2));
+    await userEvent.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog")).toBeNull();
+
+    const second = await open();
+    expect(within(second).getByRole("button", { name: "Export" })).toBeEnabled();
+    const fresh = structuredClone(aggregate3View);
+    fresh.generation += 2;
+    await act(async () => (why === null ? settle.resolve(fresh) : settle.reject(new Error(why))));
+
+    // The page has its answer, and the new opening shows nothing of it.
+    const generation = why === null ? fresh.generation : aggregate3View.generation;
+    expect(second).toHaveTextContent(`Generation: ${generation}`);
+    if (why === null) expect(screen.queryByTestId("refetch-error")).toBeNull();
+    else expect(screen.getByTestId("refetch-error")).toHaveTextContent(why);
+    expect(within(second).queryByText("Stale state")).toBeNull();
+    expect(within(second).getByRole("button", { name: "Export" })).toBeEnabled();
+  });
+
   it("clears marks alone without a request", async () => {
     mockFetchAggregateView.mockResolvedValue(structuredClone(aggregate3View));
     renderFleet();

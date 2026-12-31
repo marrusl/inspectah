@@ -185,6 +185,16 @@ runGuarded(key, () =>
   blocks every close path while uploading (no `onClose` on the PatternFly
   `Modal`, which withdraws the close button and ignores Escape) and
   checks a ref before it sends, so a double click sends one upload.
+  An export changes nothing on the server, so the Export dialog can be
+  closed: each close starts a new opening (`openingRef`), and an answer to
+  an earlier one saves no file and writes no state. The page's own refresh
+  after a 409 still runs.
+- **Escape closes the innermost layer only.** The overlay sidebar listens
+  for Escape on the document and skips a press that belongs to an open
+  Actions menu or a dialog (`ABOVE_OVERLAY` in `Sidebar.tsx`), judged by the
+  event's target. PatternFly closes a menu from the window, later, and puts
+  the menu under `body`, so a search below the button misses it, and
+  stopping the event instead keeps PatternFly from seeing it.
 - **When the guard lives above the request, return the promise.** The pin,
   batch toggle and reset requests are App's handlers, called through a
   callback prop. Each handler returns its request so the guard is held

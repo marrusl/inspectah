@@ -102,6 +102,7 @@ function ExcludeAllMenu({
       onClick={(e) => e.stopPropagation()}
     >
       <Dropdown
+        className="inspectah-sidebar__menu"
         isOpen={isOpen}
         // The item leaves with the menu. The toggle has the focus before a
         // confirmation opens, so a cancelled one gives it back there.

@@ -1,6 +1,6 @@
 import { rowBucket, rowIncluded } from "./MachineStateGroup";
 import { MissingRpmNotice, type MissingRpmPackage } from "./MissingRpmNotice";
-import { useState, useCallback, useId } from "react";
+import { useState, useCallback, useId, useRef } from "react";
 import {
   Modal,
   ModalVariant,
@@ -126,6 +126,10 @@ export function ExportDialog({
   machineStateNotices = NO_NOTICES,
   onReviewMachineState,
 }: ExportDialogProps) {
+  // This component stays mounted while it is closed, so each close starts
+  // a new opening. A request belongs to the one it was sent from: closing
+  // cancels an export, and what answers later changes nothing here.
+  const openingRef = useRef(0);
   const [exporting, setExporting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // Set by a 409, then by how loading the current view after it went.
@@ -171,6 +175,8 @@ export function ExportDialog({
   });
 
   const handleExport = useCallback(async () => {
+    const opening = openingRef.current;
+    const isClosed = () => openingRef.current !== opening;
     setExporting(true);
     setError(null);
     setStale(null);
@@ -180,6 +186,8 @@ export function ExportDialog({
         generation,
         sensitiveAck,
       );
+      // Saving the file would lose its warnings with nowhere to show them.
+      if (isClosed()) return;
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
@@ -206,17 +214,21 @@ export function ExportDialog({
         // Stay open: the stale alert explains the failed export. The owner
         // shows the re-fetched view before `exporting` clears (both land in
         // one render), so Export comes back at the current generation.
-        setStale("refreshing");
+        // Closed or not, the page still needs the current view.
+        if (!isClosed()) setStale("refreshing");
+        let refreshed = false;
         try {
           const view = await fetchView();
-          const refreshed = onViewUpdate(view);
+          const update = onViewUpdate(view);
           // Awaited only for a page that loads its own view: a published
           // one must land in the same render as the end of `exporting`.
-          const failed = refreshed instanceof Promise && !(await refreshed);
-          setStale(failed ? "refresh-failed" : "refreshed");
+          refreshed = !(update instanceof Promise) || (await update);
         } catch {
-          setStale("refresh-failed");
+          // `refreshed` stays false, which the stale alert says.
         }
+        if (!isClosed()) setStale(refreshed ? "refreshed" : "refresh-failed");
+      } else if (isClosed()) {
+        return;
       } else if (err instanceof ApiError && err.status === 428) {
         // Server requires sensitive acknowledgment
         setError(
@@ -227,7 +239,7 @@ export function ExportDialog({
         setError(err instanceof Error ? err.message : String(err));
       }
     } finally {
-      setExporting(false);
+      if (!isClosed()) setExporting(false);
     }
   }, [
     generation,
@@ -239,6 +251,8 @@ export function ExportDialog({
   ]);
 
   const handleClose = useCallback(() => {
+    openingRef.current += 1;
+    setExporting(false);
     setError(null);
     setStale(null);
     setSensitiveAck(false);
@@ -614,7 +628,7 @@ export function ExportDialog({
         >
           Export
         </Button>
-        <Button variant="link" onClick={handleClose} isDisabled={exporting}>
+        <Button variant="link" onClick={handleClose}>
           Cancel
         </Button>
       </ModalFooter>
