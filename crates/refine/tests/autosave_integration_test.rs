@@ -389,6 +389,82 @@ fn resume_does_not_truncate_redo_on_autosave() {
     assert_eq!(state.cursor, 2, "sidecar cursor must remain at 2");
 }
 
+/// A fleet's reset is saved: the session resumes as the opened fleet, with
+/// nothing to undo or redo.
+#[test]
+fn a_reset_fleet_resumes_unchanged() {
+    use inspectah_core::types::aggregate::{
+        AggregatePrevalence, AggregateSnapshotMeta, VariantSelection,
+    };
+    use inspectah_core::types::config::{ConfigFileEntry, ConfigSection};
+    use inspectah_refine::types::ContentHash;
+
+    const PATH: &str = "/etc/app/app.conf";
+    const OTHER: &str = "workers = 8\n";
+    let version = |content: &str, host: &str, variant_selection| ConfigFileEntry {
+        path: PATH.into(),
+        content: content.into(),
+        disposition: Disposition::included(),
+        variant_selection,
+        aggregate: Some(AggregatePrevalence {
+            count: 1,
+            total: 2,
+            hosts: vec![host.into()],
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let mut snap = test_snapshot_redacted();
+    snap.aggregate_meta = Some(AggregateSnapshotMeta {
+        label: "web".into(),
+        host_count: 2,
+        hostnames: vec!["web-01".into(), "web-02".into()],
+        merged_at: "2026-12-01T00:00:00Z".into(),
+        baseline_provisional: false,
+        section_host_counts: Default::default(),
+        hosts: Vec::new(),
+    });
+    snap.config = Some(ConfigSection {
+        withheld: Vec::new(),
+        files: vec![
+            version("workers = 4\n", "web-01", VariantSelection::Selected),
+            version(OTHER, "web-02", VariantSelection::Alternative),
+        ],
+    });
+    let dir = tempfile::tempdir().unwrap();
+    let tarball = dir.path().join("fleet.tar.gz");
+    write_real_tarball(&tarball, &snap);
+    let loaded = inspectah_refine::tarball::from_tarball(&tarball).unwrap();
+    let mut session = RefineSession::new_with_tarball(loaded.snapshot().clone(), tarball.clone());
+    let opened = session.snapshot_projected();
+
+    let item_id = ItemId::Config { path: PATH.into() };
+    session
+        .apply(RefinementOp::SelectVariant {
+            item_id: item_id.clone(),
+            target: ContentHash::from_content(OTHER.as_bytes()),
+            acknowledged: false,
+        })
+        .unwrap();
+    session
+        .apply(RefinementOp::EditVariant {
+            item_id: item_id.clone(),
+            content: "workers = 16\n".into(),
+            based_on: None,
+            acknowledged: false,
+        })
+        .unwrap();
+    assert!(session.picked_versions().contains(&item_id));
+    assert!(session.snapshot_projected() != opened);
+
+    session.reset().unwrap();
+    drop(session);
+    let resumed = RefineSession::resume_from(&tarball).unwrap().unwrap();
+    assert!(resumed.snapshot_projected() == opened);
+    assert!(resumed.picked_versions().is_empty());
+    assert!(!resumed.can_undo() && !resumed.can_redo());
+}
+
 // ── Saved sessions naming the retired `Service` kind ─────────────────
 
 const STATE_ROW_UNIT: &str = "httpd.service";

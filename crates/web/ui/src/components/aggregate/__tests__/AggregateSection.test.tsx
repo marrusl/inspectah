@@ -3,7 +3,7 @@ import { render, screen, act, fireEvent, within } from "@testing-library/react";
 import { AggregateSectionContent, sectionRows } from "../AggregateSection";
 import { AggregateItemRow } from "../AggregateItemRow";
 import type { AggregateItem, AggregateSection, AggregateViewResponse } from "../../../api/types";
-import type { UseVariantAckResult } from "../../../hooks/useVariantAck";
+import { makeAck } from "./ackStub";
 import {
   aggregate3View,
   kernelArgumentsView,
@@ -13,16 +13,6 @@ import {
   twoHostView,
   variantKindsView,
 } from "./recordedRows";
-
-const defaultAck: UseVariantAckResult = {
-  isAcked: () => false,
-  getStatus: () => "unreviewed" as const,
-  confirm: vi.fn(),
-  unconfirm: vi.fn(),
-  markChanged: vi.fn(),
-  unackedCount: 0,
-  totalCount: 0,
-};
 
 /** A recorded section, deep-copied so a test may change it. */
 function recordedSection(view: AggregateViewResponse, id: string): AggregateSection {
@@ -37,7 +27,7 @@ function renderSection(section: AggregateSection | undefined, filterText = "") {
       section={section}
       filterText={filterText}
       onToggle={vi.fn()}
-      ack={defaultAck}
+      ack={makeAck()}
     />,
   );
 }
@@ -132,7 +122,7 @@ describe("AggregateSectionContent", () => {
     const section = recordedSection(variantKindsView, "config");
     const [file] = section.zones!.consensus.items;
     file.withheld = { text: "Not in the export." } as AggregateItem["withheld"];
-    render(<AggregateItemRow item={file} onToggle={vi.fn()} ack={defaultAck} />);
+    render(<AggregateItemRow item={file} onToggle={vi.fn()} />);
     expect(screen.getByRole("row")).toHaveAccessibleDescription(
       "Not in the export. Redacted values may differ between hosts.",
     );
@@ -147,7 +137,7 @@ describe("AggregateSectionContent", () => {
         section={section}
         filterText=""
         onToggle={vi.fn()}
-        ack={defaultAck}
+        ack={makeAck()}
       />
     );
     const first = () => screen.getByRole("button", { name: /^Versions differ/ });
@@ -221,7 +211,7 @@ describe("AggregateSectionContent", () => {
           section={section}
           filterText=""
           onToggle={vi.fn()}
-          ack={defaultAck}
+          ack={makeAck()}
           onForceExpandVariant={onForceExpandVariant}
           pendingNavTarget={{ sectionId, itemId: target.item_id }}
         />,
@@ -274,7 +264,7 @@ describe("AggregateSectionContent", () => {
           section={section}
           filterText=""
           onToggle={vi.fn()}
-          ack={defaultAck}
+          ack={makeAck()}
           pendingNavTarget={{ sectionId: section.id, itemId: target.item_id }}
           onNavTargetConsumed={onNavTargetConsumed}
         />,
@@ -332,7 +322,7 @@ describe("AggregateSectionContent", () => {
         section={section}
         filterText=""
         onToggle={onToggle}
-        ack={defaultAck}
+        ack={makeAck()}
       />,
     );
     fireEvent.click(screen.getByRole("button", { name: /^Same on every host/ }));
@@ -384,7 +374,7 @@ describe("a fleet kernel argument row opens its chooser (kernel argument rows sp
         section={section}
         filterText=""
         onToggle={vi.fn()}
-        ack={defaultAck}
+        ack={makeAck()}
         expandedItemId={expanded}
         onSelectVariant={vi.fn()}
         diffHook={diffHook}

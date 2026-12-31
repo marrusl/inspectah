@@ -21,7 +21,7 @@ use crate::types::advisory::{
     CarryAdvisory, IdHosts, ModeHosts, OwnerHosts, ReportAdvisoryType, SourceHosts,
 };
 use crate::types::aggregate::{
-    ComparisonNote, FleetCounts, VariantDetail, VariantsWithoutPicker, WithheldCause,
+    ComparisonNote, FleetCounts, VariantDetail, VariantsWithoutPicker, VersionReview, WithheldCause,
 };
 use crate::types::finding::InformationalRows;
 use crate::types::machine_state::CarriableMember;
@@ -905,6 +905,31 @@ fn variants_without_picker_examples() -> Vec<VariantsWithoutPicker> {
         .collect()
 }
 
+fn version_review_variant(r: &VersionReview) -> (&'static str, &'static [&'static str]) {
+    variant_names!(
+        r,
+        VersionReview {
+            VersionsReviewed,
+            AllVersionsReviewed,
+            ReviewedByPick
+        }
+    )
+}
+
+/// The review counter and the banner's done line, at 1 and above.
+fn version_review_examples() -> Vec<VersionReview> {
+    [1, 3]
+        .into_iter()
+        .flat_map(|total| {
+            [
+                VersionReview::VersionsReviewed { reviewed: 0, total },
+                VersionReview::AllVersionsReviewed { total },
+            ]
+        })
+        .chain([VersionReview::ReviewedByPick])
+        .collect()
+}
+
 fn variant_detail_variant(d: &VariantDetail) -> (&'static str, &'static [&'static str]) {
     variant_names!(
         d,
@@ -1203,6 +1228,7 @@ fn every_message() -> Vec<Value> {
     out.extend(comparison_note_examples().iter().map(json));
     out.extend(informational_rows_examples().iter().map(json));
     out.extend(variants_without_picker_examples().iter().map(json));
+    out.extend(version_review_examples().iter().map(json));
     out.extend(cron_file_outcome_examples().iter().map(json));
     out.extend(local_timer_outcome_examples().iter().map(json));
     out.extend(at_job_outcome_examples().iter().map(json));
@@ -1324,6 +1350,11 @@ fn every_wire_name() -> BTreeSet<String> {
     for r in informational_rows_examples() {
         let (variant, all) = informational_rows_variant(&r);
         seen.insert(("InformationalRows", variant, all));
+        names.push(wire_name(&r));
+    }
+    for r in version_review_examples() {
+        let (variant, all) = version_review_variant(&r);
+        seen.insert(("VersionReview", variant, all));
         names.push(wire_name(&r));
     }
     for v in variants_without_picker_examples() {
@@ -1599,6 +1630,7 @@ fn catalog_render_examples_match_fixture_messages() {
             || serde_json::from_value::<ComparisonNote>(message.clone()).is_ok()
             || serde_json::from_value::<InformationalRows>(message.clone()).is_ok()
             || serde_json::from_value::<VariantsWithoutPicker>(message.clone()).is_ok()
+            || serde_json::from_value::<VersionReview>(message.clone()).is_ok()
             || serde_json::from_value::<CronFileOutcome>(message.clone()).is_ok()
             || serde_json::from_value::<LocalTimerOutcome>(message.clone()).is_ok()
             || serde_json::from_value::<AtJobOutcome>(message.clone()).is_ok()

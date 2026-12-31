@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach } from "vitest";
 import { renderHook, act } from "@testing-library/react";
 import { useVariantAck } from "../useVariantAck";
-import type { ItemId } from "../../api/types";
+import type { ActionableVariantItem, ItemId } from "../../api/types";
 
 // Provide a localStorage stub when jsdom doesn't expose one
 function createStorageStub(): Storage {
@@ -31,163 +31,123 @@ if (typeof globalThis.localStorage === "undefined") {
   });
 }
 
-const AGGREGATE_LABEL = "test-aggregate";
+const LABEL = "test-aggregate";
 const MERGED_AT = "2026-05-21T12:00:00Z";
-const STORAGE_KEY = `aggregate-ack:${AGGREGATE_LABEL}:${MERGED_AT}`;
 
-const ITEM_A: ItemId = { kind: "Config", key: { path: "/etc/foo.conf" } };
-const ITEM_B: ItemId = { kind: "Config", key: { path: "/etc/bar.conf" } };
-const ITEM_C: ItemId = {
-  kind: "Package",
-  key: { name: "vim", arch: "x86_64" },
-};
+const FOO: ItemId = { kind: "Config", key: { path: "/etc/foo.conf" } };
+const BAR: ItemId = { kind: "RepoFile", key: { path: "/etc/yum.repos.d/bar.repo" } };
+
+function item(item_id: ItemId, extra: Partial<ActionableVariantItem> = {}): ActionableVariantItem {
+  return { item_id, section_id: "config", versions: ["aa", "bb"], picked: false, ...extra };
+}
+
+const ITEMS = [item(FOO), item(BAR)];
+
+function renderAck(
+  items: ActionableVariantItem[] | undefined = ITEMS,
+  label = LABEL,
+  mergedAt = MERGED_AT,
+) {
+  return renderHook(
+    (props: { items: ActionableVariantItem[] | undefined }) =>
+      useVariantAck(label, mergedAt, props.items),
+    { initialProps: { items } },
+  );
+}
 
 beforeEach(() => {
   localStorage.clear();
 });
 
 describe("useVariantAck", () => {
-  it("starts with all items unreviewed", () => {
-    const { result } = renderHook(() =>
-      useVariantAck(AGGREGATE_LABEL, MERGED_AT, [ITEM_A, ITEM_B]),
-    );
-
-    expect(result.current.getStatus(ITEM_A)).toBe("unreviewed");
-    expect(result.current.getStatus(ITEM_B)).toBe("unreviewed");
-    expect(result.current.isAcked(ITEM_A)).toBe(false);
-    expect(result.current.isAcked(ITEM_B)).toBe(false);
-    expect(result.current.unackedCount).toBe(2);
+  it("counts items, none reviewed at first", () => {
+    const { result } = renderAck();
     expect(result.current.totalCount).toBe(2);
+    expect(result.current.reviewedCount).toBe(0);
+    expect(result.current.hasMarks).toBe(false);
+    expect(result.current.canReview(FOO)).toBe(true);
+    expect(result.current.canReview({ kind: "TunedSelection" })).toBe(false);
   });
 
-  it("confirm() marks item as confirmed", () => {
-    const { result } = renderHook(() =>
-      useVariantAck(AGGREGATE_LABEL, MERGED_AT, [ITEM_A, ITEM_B]),
-    );
-
-    act(() => {
-      result.current.confirm(ITEM_A);
-    });
-
-    expect(result.current.getStatus(ITEM_A)).toBe("confirmed");
-    expect(result.current.getStatus(ITEM_B)).toBe("unreviewed");
+  it("counts a marked item until its mark is removed", () => {
+    const { result } = renderAck();
+    act(() => result.current.mark(FOO));
+    expect(result.current.isReviewed(FOO)).toBe(true);
+    expect(result.current.isReviewed(BAR)).toBe(false);
+    expect(result.current.reviewedCount).toBe(1);
+    act(() => result.current.unmark(FOO));
+    expect(result.current.reviewedCount).toBe(0);
   });
 
-  it("markChanged() marks item as changed", () => {
-    const { result } = renderHook(() =>
-      useVariantAck(AGGREGATE_LABEL, MERGED_AT, [ITEM_A]),
-    );
-
-    act(() => {
-      result.current.markChanged(ITEM_A);
-    });
-
-    expect(result.current.getStatus(ITEM_A)).toBe("changed");
+  it("counts a picked item while the server says it is picked", () => {
+    const { result, rerender } = renderAck([item(FOO, { picked: true }), item(BAR)]);
+    expect(result.current.isReviewed(FOO)).toBe(true);
+    expect(result.current.isMarked(FOO)).toBe(false);
+    expect(result.current.hasMarks).toBe(false);
+    rerender({ items: ITEMS });
+    expect(result.current.isReviewed(FOO)).toBe(false);
   });
 
-  it("isAcked returns true for confirmed and changed items", () => {
-    const { result } = renderHook(() =>
-      useVariantAck(AGGREGATE_LABEL, MERGED_AT, [ITEM_A, ITEM_B, ITEM_C]),
-    );
-
-    act(() => {
-      result.current.confirm(ITEM_A);
-      result.current.markChanged(ITEM_B);
-    });
-
-    expect(result.current.isAcked(ITEM_A)).toBe(true);
-    expect(result.current.isAcked(ITEM_B)).toBe(true);
-    expect(result.current.isAcked(ITEM_C)).toBe(false);
+  it("keeps a marked item reviewed after its pick is undone, and counts it once", () => {
+    const { result, rerender } = renderAck([item(FOO, { picked: true }), item(BAR)]);
+    act(() => result.current.mark(FOO));
+    expect(result.current.reviewedCount).toBe(1);
+    rerender({ items: ITEMS });
+    expect(result.current.isReviewed(FOO)).toBe(true);
   });
 
-  it("unackedCount decrements when item is acked", () => {
-    const { result } = renderHook(() =>
-      useVariantAck(AGGREGATE_LABEL, MERGED_AT, [ITEM_A, ITEM_B, ITEM_C]),
+  it("keeps saved marks on a page whose view has not loaded yet", () => {
+    const first = renderAck();
+    act(() => first.result.current.mark(FOO));
+    first.unmount();
+
+    const { result, rerender } = renderHook(
+      (props: { items?: ActionableVariantItem[] }) =>
+        useVariantAck(LABEL, MERGED_AT, props.items),
+      { initialProps: {} as { items?: ActionableVariantItem[] } },
     );
-
-    expect(result.current.unackedCount).toBe(3);
-
-    act(() => {
-      result.current.confirm(ITEM_A);
-    });
-    expect(result.current.unackedCount).toBe(2);
-
-    act(() => {
-      result.current.markChanged(ITEM_B);
-    });
-    expect(result.current.unackedCount).toBe(1);
+    expect(result.current.totalCount).toBe(0);
+    rerender({ items: ITEMS });
+    expect(result.current.isMarked(FOO)).toBe(true);
+    // A mark made after the reload does not lose the saved one.
+    act(() => result.current.mark(BAR));
+    expect(result.current.reviewedCount).toBe(2);
   });
 
-  it("persists state to localStorage", () => {
-    const { result } = renderHook(() =>
-      useVariantAck(AGGREGATE_LABEL, MERGED_AT, [ITEM_A, ITEM_B]),
-    );
+  it("ignores a mark whose item is gone or whose versions changed", () => {
+    const first = renderAck();
+    act(() => first.result.current.mark(FOO));
+    act(() => first.result.current.mark(BAR));
+    first.unmount();
 
-    act(() => {
-      result.current.confirm(ITEM_A);
-      result.current.markChanged(ITEM_B);
-    });
-
-    const stored = JSON.parse(localStorage.getItem(STORAGE_KEY)!);
-    expect(stored[JSON.stringify(ITEM_A)]).toBe("confirmed");
-    expect(stored[JSON.stringify(ITEM_B)]).toBe("changed");
+    const { result } = renderAck([item(FOO, { versions: ["aa", "cc"] })]);
+    expect(result.current.isMarked(FOO)).toBe(false);
+    expect(result.current.reviewedCount).toBe(0);
+    expect(result.current.hasMarks).toBe(false);
   });
 
-  it("restores state from localStorage on mount", () => {
-    const seed: Record<string, string> = {
-      [JSON.stringify(ITEM_A)]: "confirmed",
-      [JSON.stringify(ITEM_B)]: "changed",
-    };
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(seed));
-
-    const { result } = renderHook(() =>
-      useVariantAck(AGGREGATE_LABEL, MERGED_AT, [ITEM_A, ITEM_B]),
-    );
-
-    expect(result.current.getStatus(ITEM_A)).toBe("confirmed");
-    expect(result.current.getStatus(ITEM_B)).toBe("changed");
-    expect(result.current.unackedCount).toBe(0);
-  });
-
-  it("scopes storage key to aggregate label and mergedAt", () => {
-    const { result: r1 } = renderHook(() =>
-      useVariantAck("aggregate-a", "2026-01-01", [ITEM_A]),
-    );
-    const { result: r2 } = renderHook(() =>
-      useVariantAck("aggregate-b", "2026-01-01", [ITEM_A]),
-    );
-
-    act(() => {
-      r1.current.confirm(ITEM_A);
-    });
-
-    expect(r1.current.isAcked(ITEM_A)).toBe(true);
-    expect(r2.current.isAcked(ITEM_A)).toBe(false);
-
+  it("does not show one fleet's marks on another, or on a later merge", () => {
+    const { result } = renderAck();
+    act(() => result.current.mark(FOO));
+    expect(renderAck(ITEMS, "other").result.current.hasMarks).toBe(false);
     expect(
-      localStorage.getItem("aggregate-ack:aggregate-a:2026-01-01"),
-    ).toBeTruthy();
-    expect(
-      localStorage.getItem("aggregate-ack:aggregate-b:2026-01-01"),
-    ).toBeNull();
+      renderAck(ITEMS, LABEL, "2026-05-22T12:00:00Z").result.current.hasMarks,
+    ).toBe(false);
   });
 
-  it("ignores localStorage items not in actionableIds", () => {
-    const seed: Record<string, string> = {
-      [JSON.stringify(ITEM_A)]: "confirmed",
-      [JSON.stringify(ITEM_B)]: "changed",
-      [JSON.stringify(ITEM_C)]: "confirmed",
-    };
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(seed));
+  it("clears every mark, in storage too", () => {
+    const { result } = renderAck();
+    act(() => result.current.mark(FOO));
+    act(() => result.current.clearMarks());
+    expect(result.current.hasMarks).toBe(false);
+    expect(renderAck().result.current.hasMarks).toBe(false);
+  });
 
-    // Only ITEM_A and ITEM_B are actionable; ITEM_C should be ignored
-    const { result } = renderHook(() =>
-      useVariantAck(AGGREGATE_LABEL, MERGED_AT, [ITEM_A, ITEM_B]),
-    );
-
-    expect(result.current.getStatus(ITEM_A)).toBe("confirmed");
-    expect(result.current.getStatus(ITEM_B)).toBe("changed");
-    expect(result.current.totalCount).toBe(2);
-    expect(result.current.unackedCount).toBe(0);
+  it("starts with no marks when storage holds something else", () => {
+    const key = `aggregate-ack:${LABEL}:${MERGED_AT}`;
+    for (const stored of ["not json", "null", "3"]) {
+      localStorage.setItem(key, stored);
+      expect(renderAck().result.current.hasMarks).toBe(false);
+    }
   });
 });

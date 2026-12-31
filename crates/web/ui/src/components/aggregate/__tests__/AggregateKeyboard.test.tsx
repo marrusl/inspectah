@@ -3,7 +3,7 @@ import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { VariantView } from "../VariantView";
 import type { AggregateDiffResponse, AggregateItem } from "../../../api/types";
-import type { UseVariantAckResult } from "../../../hooks/useVariantAck";
+import { makeAck } from "./ackStub";
 import type { UseAggregateDiffResult } from "../../../hooks/useAggregateDiff";
 import { aggregate3View, recordedRow } from "./recordedRows";
 import chronyDiffJson from "../../../../e2e/fixtures/post-responses/aggregate-diff/success.json";
@@ -17,21 +17,6 @@ import chronyDiffJson from "../../../../e2e/fixtures/post-responses/aggregate-di
  */
 function recordedChrony(): AggregateItem {
   return recordedRow(aggregate3View, "config", "/etc/chrony.conf");
-}
-
-function makeAck(
-  overrides?: Partial<UseVariantAckResult>,
-): UseVariantAckResult {
-  return {
-    isAcked: () => false,
-    getStatus: () => "unreviewed" as const,
-    confirm: vi.fn(),
-    unconfirm: vi.fn(),
-    markChanged: vi.fn(),
-    unackedCount: 0,
-    totalCount: 0,
-    ...overrides,
-  };
 }
 
 function makeDiffHook(

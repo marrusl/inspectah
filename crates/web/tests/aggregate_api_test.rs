@@ -246,7 +246,7 @@ async fn aggregate_view_returns_zone_grouped_sections() {
         }
     }
 
-    // Assert: summary.actionable_variant_items lists config variants only
+    // Assert: this fleet has no item with versions to review
     let summary = json.get("summary").expect("summary should be present");
     let actionable = summary
         .get("actionable_variant_items")
@@ -254,18 +254,7 @@ async fn aggregate_view_returns_zone_grouped_sections() {
         .as_array()
         .expect("actionable_variant_items should be an array");
 
-    // All actionable items should have kind "config"
-    for item in actionable {
-        let kind = item
-            .get("kind")
-            .expect("actionable item should have kind")
-            .as_str()
-            .expect("kind should be a string");
-        assert_eq!(
-            kind, "config",
-            "actionable_variant_items should only contain config items"
-        );
-    }
+    assert!(actionable.is_empty(), "{actionable:?}");
 
     // Assert: summary.variants_without_picker is a map of section counts
     let informational = summary
@@ -711,6 +700,13 @@ async fn aggregate_view_informational_variants_from_quadlets_and_dropins() {
         serde_json::json!({}),
         "no section should count: quadlets and drop-ins offer a picker"
     );
+    let kinds: Vec<&serde_json::Value> = summary["actionable_variant_items"]
+        .as_array()
+        .expect("an array")
+        .iter()
+        .map(|item| &item["item_id"]["kind"])
+        .collect();
+    assert_eq!(kinds, ["DropIn", "Quadlet"], "{summary}");
 
     // Verify the containers section has a quadlet item with variants
     let sections = json["sections"].as_array().expect("sections array");

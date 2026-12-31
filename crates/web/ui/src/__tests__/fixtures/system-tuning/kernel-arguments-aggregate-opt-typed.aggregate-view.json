@@ -418,7 +418,50 @@
     }
   },
   "summary": {
-    "actionable_variant_items": [],
+    "actionable_variant_items": [
+      {
+        "item_id": {
+          "key": {
+            "name": "hugepages"
+          },
+          "kind": "KernelArgument"
+        },
+        "picked": false,
+        "section_id": "system_tuning",
+        "versions": [
+          "1e531c6b310466b935a1336c8ccfd40bd17af8b8b46df55e764be7158ae0bce1",
+          "498f6582893daf812bbfe95745ad4ddf5c7b0837a3d4a6521931be01b198a5ef"
+        ]
+      },
+      {
+        "item_id": {
+          "key": {
+            "name": "printk.time"
+          },
+          "kind": "KernelArgument"
+        },
+        "picked": false,
+        "section_id": "system_tuning",
+        "versions": [
+          "055539df4a0b804c58caf46c0cd2941af10d64c1395ddd8e50b5f55d945841e6",
+          "1d8fc6ceb1f94c6326d6d5483d258fcb2e179e9869325b245d105c2219bf69fd"
+        ]
+      },
+      {
+        "item_id": {
+          "key": {
+            "name": "opt"
+          },
+          "kind": "KernelArgument"
+        },
+        "picked": true,
+        "section_id": "system_tuning",
+        "versions": [
+          "14ca67106e8063cad91f941e5c3760dcb4c1ddb2d8c86a65fa93e75ca425004b",
+          "ed71c300dc1b1f158b4597c23e02f35664d9cab02a6a25f7c179e6a467bf5469"
+        ]
+      }
+    ],
     "host_count": 2,
     "leaf_authority_hosts": 0,
     "leaf_total_hosts": 2,

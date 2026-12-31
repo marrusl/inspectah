@@ -1,9 +1,10 @@
+import { useState } from "react";
 import { describe, it, expect, vi } from "vitest";
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { VariantView } from "../VariantView";
 import type { AggregateItem, ItemId } from "../../../api/types";
-import type { UseVariantAckResult } from "../../../hooks/useVariantAck";
+import { makeAck } from "./ackStub";
 import type { UseAggregateDiffResult } from "../../../hooks/useAggregateDiff";
 import {
   aggregate3View,
@@ -24,21 +25,6 @@ const [SELECTED, SECOND] = TIER.variants!.options.map((o) => o.hash);
 
 function makeItem(): AggregateItem {
   return structuredClone(TIER);
-}
-
-function makeAck(
-  overrides?: Partial<UseVariantAckResult>,
-): UseVariantAckResult {
-  return {
-    isAcked: () => false,
-    getStatus: () => "unreviewed" as const,
-    confirm: vi.fn(),
-    unconfirm: vi.fn(),
-    markChanged: vi.fn(),
-    unackedCount: 0,
-    totalCount: 0,
-    ...overrides,
-  };
 }
 
 function makeDiffHook(
@@ -120,28 +106,28 @@ describe("VariantView", () => {
     ).toBeInTheDocument();
   });
 
-  it("calls ack.confirm when 'Mark as reviewed' clicked", async () => {
+  it("marks the item when 'Mark as reviewed' clicked", async () => {
     const user = userEvent.setup();
-    const confirm = vi.fn();
+    const mark = vi.fn();
 
     render(
       <VariantView
         item={makeItem()}
-        ack={makeAck({ confirm })}
+        ack={makeAck({ mark })}
         onSelectVariant={vi.fn()}
         diffHook={makeDiffHook()}
       />,
     );
 
     await user.click(screen.getByRole("button", { name: /mark as reviewed/i }));
-    expect(confirm).toHaveBeenCalledWith(configItemId);
+    expect(mark).toHaveBeenCalledWith(configItemId);
   });
 
-  it("shows 'Reviewed' indicator when item is acked", () => {
+  it("shows 'Reviewed' indicator when the item is marked", () => {
     render(
       <VariantView
         item={makeItem()}
-        ack={makeAck({ isAcked: () => true })}
+        ack={makeAck({ isMarked: () => true, isReviewed: () => true })}
         onSelectVariant={vi.fn()}
         diffHook={makeDiffHook()}
       />,
@@ -155,42 +141,88 @@ describe("VariantView", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("calls ack.unconfirm when 'Reviewed' indicator clicked", async () => {
+  it("removes the mark when 'Reviewed' indicator clicked", async () => {
     const user = userEvent.setup();
-    const unconfirm = vi.fn();
+    const unmark = vi.fn();
 
     render(
       <VariantView
         item={makeItem()}
-        ack={makeAck({ isAcked: () => true, unconfirm })}
+        ack={makeAck({ isMarked: () => true, isReviewed: () => true, unmark })}
         onSelectVariant={vi.fn()}
         diffHook={makeDiffHook()}
       />,
     );
 
     await user.click(screen.getByTestId("variant-reviewed-indicator"));
-    expect(unconfirm).toHaveBeenCalledWith(configItemId);
+    expect(unmark).toHaveBeenCalledWith(configItemId);
   });
 
-  it("does NOT auto-confirm when variant changed — user must explicitly review", async () => {
+  it("never marks an item when its version is picked: the pick counts by itself", async () => {
     const user = userEvent.setup();
-    const markChanged = vi.fn();
-    const confirm = vi.fn();
-
+    const mark = vi.fn();
     render(
       <VariantView
         item={makeItem()}
-        ack={makeAck({ markChanged, confirm })}
+        ack={makeAck({ mark })}
         onSelectVariant={vi.fn()}
         diffHook={makeDiffHook()}
       />,
     );
+    await user.click(screen.getAllByRole("radio")[1]);
+    expect(mark).not.toHaveBeenCalled();
+  });
 
-    const radios = screen.getAllByRole("radio");
-    await user.click(radios[1]);
+  it("says a picked item with no mark counts as reviewed, and still offers the mark", () => {
+    render(
+      <VariantView
+        item={makeItem()}
+        ack={makeAck({ isReviewed: () => true })}
+        onSelectVariant={vi.fn()}
+        diffHook={makeDiffHook()}
+      />,
+    );
+    expect(screen.getByTestId("variant-picked")).toHaveTextContent(
+      "Counted as reviewed: you chose this version.",
+    );
+    expect(screen.getByRole("button", { name: "Mark as reviewed" })).toBeEnabled();
+  });
 
-    expect(markChanged).not.toHaveBeenCalled();
-    expect(confirm).not.toHaveBeenCalled();
+  it("offers no review on an item that is not one to review", () => {
+    render(
+      <VariantView
+        item={makeItem()}
+        ack={makeAck({ canReview: () => false })}
+        onSelectVariant={vi.fn()}
+        diffHook={makeDiffHook()}
+      />,
+    );
+    expect(screen.queryByRole("button", { name: "Mark as reviewed" })).toBeNull();
+  });
+
+  it("keeps focus on the review button as it changes state", async () => {
+    const user = userEvent.setup();
+    function Marking() {
+      const [marked, setMarked] = useState(false);
+      return (
+        <VariantView
+          item={makeItem()}
+          ack={makeAck({
+            isMarked: () => marked,
+            isReviewed: () => marked,
+            mark: () => setMarked(true),
+            unmark: () => setMarked(false),
+          })}
+          onSelectVariant={vi.fn()}
+          diffHook={makeDiffHook()}
+        />
+      );
+    }
+    render(<Marking />);
+    await user.click(screen.getByRole("button", { name: "Mark as reviewed" }));
+    expect(screen.getByTestId("variant-reviewed-indicator")).toHaveFocus();
+    await user.keyboard("{Enter}");
+    expect(screen.getByRole("button", { name: "Mark as reviewed" })).toHaveFocus();
   });
 
   it("diffs a recorded row's other version against its selected one", async () => {

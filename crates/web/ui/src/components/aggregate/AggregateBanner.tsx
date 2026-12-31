@@ -1,3 +1,5 @@
+import { useState } from "react";
+import { ExpandableSection } from "@patternfly/react-core";
 import type {
   AggregateSummary,
   ActionableVariantItem,
@@ -11,83 +13,54 @@ export interface AggregateBannerProps {
   summary: AggregateSummary;
   ackState: UseVariantAckResult;
   onNavigate: (sectionId: string, itemId: ItemId) => void;
-  /** When set, only show items for this section; summarize others. */
-  activeSection?: string;
-}
-
-/** Convert a snake_case section_id to a readable tag label. */
-function sectionTag(sectionId: string): string {
-  const labels: Record<string, string> = {
-    config: "Config",
-    packages: "Packages",
-    repos: "Repos",
-    users_groups: "Users",
-  };
-  return labels[sectionId] ?? sectionId;
+  activeSection: string;
+  /** Each section's name, by its id. */
+  sectionNames: ReadonlyMap<string, string>;
 }
 
 type Severity = "success" | "warning" | "danger";
 
-function getSeverity(unacked: number, total: number): Severity {
-  if (total === 0 || unacked === 0) return "success";
-  if (unacked < total) return "warning";
-  return "danger";
+/** The review counter's text, which the toolbar and the banner share. */
+export function reviewCountText(ack: UseVariantAckResult): string {
+  return catalogSentence({
+    kind: "versions_reviewed",
+    reviewed: ack.reviewedCount,
+    total: ack.totalCount,
+  });
 }
 
+/**
+ * The items with versions left to review, each a link to its row: the
+ * section on screen's in full, the other sections' behind a disclosure.
+ * Shown on every section while the fleet has such an item. Not a live
+ * region: the toolbar's counter announces a change.
+ */
 export function AggregateBanner({
   summary,
   ackState,
   onNavigate,
   activeSection,
+  sectionNames,
 }: AggregateBannerProps) {
-  const { actionable_variant_items, variants_without_picker } = summary;
+  const [othersOpen, setOthersOpen] = useState(false);
+  const { actionable_variant_items: items, variants_without_picker } = summary;
 
-  if (actionable_variant_items.length === 0) return null;
+  if (items.length === 0) return null;
 
-  // Filter items to the active section when specified
-  const sectionItems = activeSection
-    ? actionable_variant_items.filter(
-        (item) => item.section_id === activeSection,
-      )
-    : actionable_variant_items;
-
-  const otherSectionItems = activeSection
-    ? actionable_variant_items.filter(
-        (item) => item.section_id !== activeSection,
-      )
-    : [];
-
-  // On a section with no variant items there is nothing to review here, so
-  // the banner is hidden rather than saying every variant is reviewed
-  // (spec § 9.3 item 1).
-  if (activeSection && sectionItems.length === 0) return null;
-
-  // Count unacked items within the visible set
-  const unackedSectionItems = sectionItems.filter(
-    (item) => !ackState.isAcked(item.item_id),
-  );
-
-  // Severity is scoped to the active section so color matches what the user sees
-  const severity = activeSection
-    ? getSeverity(unackedSectionItems.length, sectionItems.length)
-    : getSeverity(ackState.unackedCount, ackState.totalCount);
-
-  // Build cross-section summary for other sections
-  const otherSectionSummary = otherSectionItems.reduce<Record<string, number>>(
-    (acc, item) => {
-      if (!ackState.isAcked(item.item_id)) {
-        const tag = sectionTag(item.section_id);
-        acc[tag] = (acc[tag] ?? 0) + 1;
-      }
-      return acc;
-    },
-    {},
-  );
+  const unreviewed = items.filter((item) => !ackState.isReviewed(item.item_id));
+  const here = unreviewed.filter((item) => item.section_id === activeSection);
+  const elsewhere = unreviewed.filter((item) => item.section_id !== activeSection);
+  const severity: Severity =
+    unreviewed.length === 0
+      ? "success"
+      : unreviewed.length < items.length
+        ? "warning"
+        : "danger";
 
   // Rows with versions and no picker, in the section on screen and in the
   // others (core `VariantsWithoutPicker`), each said only when there are
   // any.
-  const noPickerHere = activeSection ? (variants_without_picker[activeSection] ?? 0) : 0;
+  const noPickerHere = variants_without_picker[activeSection] ?? 0;
   const noPickerElsewhere =
     Object.values(variants_without_picker).reduce((sum, n) => sum + n, 0) - noPickerHere;
   const noPickerLines = [
@@ -97,52 +70,45 @@ export function AggregateBanner({
     .filter((message) => message.count > 0)
     .map((message) => catalogSentence(message));
 
-  const sectionLabel = activeSection
-    ? sectionTag(activeSection).toLowerCase()
-    : "items";
-  const unackedInSection = unackedSectionItems.length;
-
-  // The reviewed count is the section's when one is active, the fleet's
-  // otherwise, as the severity is.
-  const reviewedTotal = activeSection ? sectionItems.length : ackState.totalCount;
-  const headline =
-    severity === "success"
-      ? `All ${reviewedTotal} variants reviewed`
-      : activeSection
-        ? `${unackedInSection} ${sectionLabel} ${unackedInSection === 1 ? "item has" : "items have"} variants requiring review`
-        : `${ackState.unackedCount} items have variants requiring review`;
+  const links = (list: ActionableVariantItem[], named: boolean) => (
+    <ul className="aggregate-banner__items">
+      {list.map((item) => (
+        <BannerItem
+          key={JSON.stringify(item.item_id)}
+          item={item}
+          sectionName={
+            named ? (sectionNames.get(item.section_id) ?? item.section_id) : undefined
+          }
+          onNavigate={onNavigate}
+        />
+      ))}
+    </ul>
+  );
 
   return (
-    <div
+    <section
       className={`aggregate-banner aggregate-banner--${severity}`}
       data-testid="aggregate-banner"
       data-severity={severity}
-      role="status"
+      aria-label="Versions to review"
     >
-      <div className="aggregate-banner__headline">{headline}</div>
+      <div className="aggregate-banner__headline">
+        {unreviewed.length === 0
+          ? catalogSentence({ kind: "all_versions_reviewed", total: items.length })
+          : reviewCountText(ackState)}
+      </div>
 
-      {unackedSectionItems.length > 0 && (
-        <ul className="aggregate-banner__items">
-          {unackedSectionItems.map((item) => (
-            <BannerItem
-              key={JSON.stringify(item.item_id)}
-              item={item}
-              onNavigate={onNavigate}
-            />
-          ))}
-        </ul>
-      )}
+      {here.length > 0 && links(here, false)}
 
-      {Object.keys(otherSectionSummary).length > 0 && (
-        <div className="aggregate-banner__cross-section">
-          Also:{" "}
-          {Object.entries(otherSectionSummary)
-            .map(
-              ([tag, count]) =>
-                `${count} ${tag.toLowerCase()} variant${count !== 1 ? "s" : ""}`,
-            )
-            .join(", ")}
-        </div>
+      {elsewhere.length > 0 && (
+        <ExpandableSection
+          className="aggregate-banner__elsewhere"
+          isExpanded={othersOpen}
+          onToggle={(_event, open) => setOthersOpen(open)}
+          toggleText={`Not reviewed in other sections: ${elsewhere.length}`}
+        >
+          {links(elsewhere, true)}
+        </ExpandableSection>
       )}
 
       {noPickerLines.map((line) => (
@@ -150,23 +116,27 @@ export function AggregateBanner({
           {line}
         </div>
       ))}
-    </div>
+    </section>
   );
 }
 
 function BannerItem({
   item,
+  sectionName,
   onNavigate,
 }: {
   item: ActionableVariantItem;
+  /** Shown before an item of another section. */
+  sectionName?: string;
   onNavigate: (sectionId: string, itemId: ItemId) => void;
 }) {
   const name = itemDisplayName(item.item_id);
-  const tag = sectionTag(item.section_id);
 
   return (
     <li className="aggregate-banner__item">
-      <span className="aggregate-banner__item-tag">[{tag}]</span>
+      {sectionName !== undefined && (
+        <span className="aggregate-banner__item-tag">{sectionName}:</span>
+      )}
       <button
         type="button"
         className="aggregate-banner__item-link"
@@ -176,8 +146,7 @@ function BannerItem({
         {name}
       </button>
       <span className="aggregate-banner__item-count">
-        {": "}
-        {item.variant_count} variants
+        {item.versions.length} versions
       </span>
     </li>
   );

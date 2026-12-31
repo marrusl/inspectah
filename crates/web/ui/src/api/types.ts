@@ -2070,12 +2070,15 @@ export type ItemId =
 export interface ActionableVariantItem {
   item_id: ItemId;
   section_id: string;
-  variant_count: number;
-  max_host_spread: number;
+  /** The hashes of the versions the hosts hold, sorted. */
+  versions: string[];
+  /** The operator picked or edited this item's version; an undo takes it back. */
+  picked: boolean;
 }
 
 export interface AggregateSummary {
   host_count: number;
+  /** Every item with versions and a picker: the ones the operator reviews. */
   actionable_variant_items: ActionableVariantItem[];
   /** Rows with variants and no variant picker, by section id; a section
    *  with none is absent. */

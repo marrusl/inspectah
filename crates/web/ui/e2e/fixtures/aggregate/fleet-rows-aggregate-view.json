@@ -428,7 +428,22 @@
     }
   },
   "summary": {
-    "actionable_variant_items": [],
+    "actionable_variant_items": [
+      {
+        "item_id": {
+          "key": {
+            "path": "/srv/app/compose.yaml"
+          },
+          "kind": "Compose"
+        },
+        "picked": false,
+        "section_id": "containers",
+        "versions": [
+          "23ed22d92073ad546e124c9591555f43c1532d5bee7d39484ce4a6bfc8de2a81",
+          "27035dda6960d300320b879e7c977225c51041e11f4d8b985ffe9e525f890467"
+        ]
+      }
+    ],
     "host_count": 20,
     "leaf_authority_hosts": 20,
     "leaf_total_hosts": 20,

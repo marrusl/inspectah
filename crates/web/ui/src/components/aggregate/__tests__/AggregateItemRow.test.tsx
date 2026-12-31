@@ -8,7 +8,6 @@ import {
   itemDisplayName,
 } from "../AggregateItemRow";
 import type { AggregateItem } from "../../../api/types";
-import type { UseVariantAckResult } from "../../../hooks/useVariantAck";
 import {
   aggregate3View,
   fleetRowsView,
@@ -18,16 +17,6 @@ import {
   rowsOf,
   softwareView,
 } from "./recordedRows";
-
-const defaultAck: UseVariantAckResult = {
-  isAcked: () => false,
-  getStatus: () => "unreviewed" as const,
-  confirm: vi.fn(),
-  unconfirm: vi.fn(),
-  markChanged: vi.fn(),
-  unackedCount: 0,
-  totalCount: 0,
-};
 
 /** The recorded `aggregate-3` row for `/etc/sysconfig/network`: included, on every host. */
 const network = () => recordedRow(aggregate3View, "config", "/etc/sysconfig/network");
@@ -43,7 +32,6 @@ function renderRow(item: AggregateItem, extra: Partial<Parameters<typeof Aggrega
     <AggregateItemRow
       item={item}
       onToggle={onToggle}
-      ack={defaultAck}
       onExpandVariant={onExpandVariant}
       {...extra}
     />,
@@ -190,7 +178,7 @@ describe("AggregateItemRow", () => {
     );
     for (const item of rows) {
       const { unmount } = render(
-        <AggregateItemRow item={item} onToggle={vi.fn()} ack={defaultAck} />,
+        <AggregateItemRow item={item} onToggle={vi.fn()} />,
       );
       expect(screen.queryByTestId("attention-badge")).not.toBeInTheDocument();
       unmount();
@@ -208,7 +196,6 @@ describe("AggregateItemRow", () => {
         <AggregateItemRow
           item={langItem}
           onToggle={vi.fn()}
-          ack={defaultAck}
           sectionId="language_packages"
         />,
       );
@@ -223,7 +210,6 @@ describe("AggregateItemRow", () => {
         <AggregateItemRow
           item={langItem}
           onToggle={vi.fn()}
-          ack={defaultAck}
           sectionId="language_packages"
         />,
       );
@@ -241,7 +227,6 @@ describe("AggregateItemRow", () => {
         <AggregateItemRow
           item={medItem}
           onToggle={vi.fn()}
-          ack={defaultAck}
           sectionId="language_packages"
         />,
       );
@@ -256,7 +241,6 @@ describe("AggregateItemRow", () => {
         <AggregateItemRow
           item={langItem}
           onToggle={vi.fn()}
-          ack={defaultAck}
           sectionId="language_packages"
         />,
       );
@@ -271,7 +255,6 @@ describe("AggregateItemRow", () => {
         <AggregateItemRow
           item={langItem}
           onToggle={vi.fn()}
-          ack={defaultAck}
           sectionId="language_packages"
         />,
       );
@@ -289,7 +272,6 @@ describe("AggregateItemRow", () => {
         <AggregateItemRow
           item={noManifest}
           onToggle={vi.fn()}
-          ack={defaultAck}
           sectionId="language_packages"
         />,
       );
@@ -304,7 +286,6 @@ describe("AggregateItemRow", () => {
         <AggregateItemRow
           item={langItem}
           onToggle={vi.fn()}
-          ack={defaultAck}
           sectionId="packages"
         />,
       );
@@ -326,7 +307,6 @@ describe("AggregateItemRow", () => {
         <AggregateItemRow
           item={fileItem}
           onToggle={vi.fn()}
-          ack={defaultAck}
           sectionId="unmanaged_files"
         />,
       );
@@ -341,7 +321,6 @@ describe("AggregateItemRow", () => {
         <AggregateItemRow
           item={fileItem}
           onToggle={vi.fn()}
-          ack={defaultAck}
           sectionId="unmanaged_files"
         />,
       );
@@ -356,7 +335,6 @@ describe("AggregateItemRow", () => {
         <AggregateItemRow
           item={varItem}
           onToggle={vi.fn()}
-          ack={defaultAck}
           sectionId="unmanaged_files"
         />,
       );
@@ -371,7 +349,6 @@ describe("AggregateItemRow", () => {
         <AggregateItemRow
           item={fileItem}
           onToggle={vi.fn()}
-          ack={defaultAck}
           sectionId="unmanaged_files"
         />,
       );
@@ -386,7 +363,6 @@ describe("AggregateItemRow", () => {
         <AggregateItemRow
           item={fileItem}
           onToggle={vi.fn()}
-          ack={defaultAck}
           sectionId="packages"
         />,
       );

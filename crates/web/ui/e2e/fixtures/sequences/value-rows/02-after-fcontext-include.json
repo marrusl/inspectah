@@ -1559,9 +1559,134 @@
           },
           "kind": "Config"
         },
-        "max_host_spread": 2,
+        "picked": false,
         "section_id": "config",
-        "variant_count": 3
+        "versions": [
+          "5459aaa5609122e1a0603e5fd5ae1ff5173dfd7d10b65f544735ea0484db9265",
+          "cd84adfc93ccb445d849d122521dd69637cd4dcd9db759b95177784fff41a038",
+          "e4f7ef43ba207d2eedd9e4c041aceb4bb2fbb8de46c7ae1db0fd66ba599897c3"
+        ]
+      },
+      {
+        "item_id": {
+          "kind": "DefaultTarget"
+        },
+        "picked": false,
+        "section_id": "units",
+        "versions": [
+          "1e935d031cd955519fea696b73e7304c4be8a999a042346cdd0f6371cd09c6c5",
+          "b56f3a84b944f46f73e8c4854129c664250a427638dcb5d431cbadb8d70bb076"
+        ]
+      },
+      {
+        "item_id": {
+          "kind": "TunedSelection"
+        },
+        "picked": true,
+        "section_id": "system_tuning",
+        "versions": [
+          "bbd6503e9818716d999eba7631b20c27069c73eb72abd3edb9c4b31ff5d1a17e",
+          "ea6fa651f35bae060a27723ff7a4ec1eb27325c446e9522137b62eff7ac6bbb3"
+        ]
+      },
+      {
+        "item_id": {
+          "key": {
+            "name": "hugepages"
+          },
+          "kind": "KernelArgument"
+        },
+        "picked": false,
+        "section_id": "system_tuning",
+        "versions": [
+          "3fae20c1a607e1af5b25e0d5910b5a7e2bca9cfdff8191ec8a44606cd6f6c222",
+          "8b53c16362e992fb315cedb8319cce38ffd1ee44f85a92ff59e9674627c7f518"
+        ]
+      },
+      {
+        "item_id": {
+          "key": {
+            "ecosystem": "pip",
+            "path": "/opt/app/venv"
+          },
+          "kind": "LanguageEnv"
+        },
+        "picked": false,
+        "section_id": "language_packages",
+        "versions": [
+          "56486debc3314785a394544c88ab1029d01cb8cd0d43dc4c6bfe534a10ac693a",
+          "8dfbe4c869fcf403057a253b7e636f5dc2f81ce666c241723057389e03d6d527"
+        ]
+      },
+      {
+        "item_id": {
+          "key": {
+            "path": "/opt/tool/bin"
+          },
+          "kind": "UnmanagedFile"
+        },
+        "picked": false,
+        "section_id": "unmanaged_files",
+        "versions": [
+          "1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d6e7f809",
+          "9f8e7d6c5b4a39281706f5e4d3c2b1a09f8e7d6c5b4a39281706f5e4d3c2b1a0"
+        ]
+      },
+      {
+        "item_id": {
+          "key": {
+            "path": "/etc/yum.repos.d/archive.repo"
+          },
+          "kind": "RepoFile"
+        },
+        "picked": false,
+        "section_id": "packages",
+        "versions": [
+          "1f53a23e914080e649c01304b0fd9e80e55bb7a5713f1c3e494f4c8e81edfdd3",
+          "540a75fbb1e2a08dba53e7ce8b70eaab5c08563fd0f88fbb2e727c9f9de7477c"
+        ]
+      },
+      {
+        "item_id": {
+          "key": {
+            "path": "/etc/yum.repos.d/extra.repo"
+          },
+          "kind": "RepoFile"
+        },
+        "picked": false,
+        "section_id": "packages",
+        "versions": [
+          "8d41bb44e6a539c3b129e1ca35a32ebb98efc3bff9df1a712463fb3d7d540bd8",
+          "fac7e653898630d0ce156995cc8b45bc7c195f04a2ca16b9d537150e28c7074a"
+        ]
+      },
+      {
+        "item_id": {
+          "key": {
+            "path": "/etc/yum.repos.d/redhat.repo"
+          },
+          "kind": "RepoFile"
+        },
+        "picked": false,
+        "section_id": "packages",
+        "versions": [
+          "4297ed0538646dd887d60b376d8482a0bac21f142831111d77fc90ac593ef31b",
+          "77ab76a38b589d54d4904fec5723f5b8c7671d05df9e378268e0b471fb3b0219"
+        ]
+      },
+      {
+        "item_id": {
+          "key": {
+            "path": "/etc/yum.repos.d/vendor.repo"
+          },
+          "kind": "RepoFile"
+        },
+        "picked": false,
+        "section_id": "packages",
+        "versions": [
+          "5a1731ebe2a4c07a01bb051bccb18f996c512d979830850e66426ed7eff26984",
+          "d5aeb7a99a7d5b4b129e26055460e7a42c18270dfbd88d4b35e17aa45c3ab140"
+        ]
       },
       {
         "item_id": {
@@ -1570,9 +1695,12 @@
           },
           "kind": "Config"
         },
-        "max_host_spread": 3,
+        "picked": false,
         "section_id": "config",
-        "variant_count": 2
+        "versions": [
+          "37afda5c1dd4fdb9650f8977affb362598a9822ca2ccbf8ab8ba3fd98c242c83",
+          "aec8be8ba2728a29932bc94536c733d4040ab30114a3b3dacb7de260246af7d6"
+        ]
       }
     ],
     "host_count": 4,

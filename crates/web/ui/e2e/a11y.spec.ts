@@ -467,10 +467,6 @@ test.describe("Accessibility: the fleet flows", () => {
     await openFleet(page, "variant-kinds-aggregate-view.json");
     const groups = page.locator(".aggregate-zone-group");
     const rows = page.getByTestId("aggregate-item-row");
-    await expect(page.getByTestId("divergent-progress")).toContainText(
-      "Versions differ, or on few hosts:",
-    );
-
     // Every unit row differs, so the section is one open list: the target
     // whose version is chosen, then the unit whose hosts disagree.
     await section(page, /^Systemd units /);

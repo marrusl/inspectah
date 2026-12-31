@@ -55,6 +55,21 @@ pub enum VariantsWithoutPicker {
     VariantsWithoutPickerElsewhere { count: u32 },
 }
 
+/// How many of a fleet's items with versions the operator has reviewed, by
+/// a mark or by picking a version: the toolbar's counter and the banner's
+/// headline. A catalog message, tagged `kind`, built by the UI from the
+/// items the aggregate summary lists.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum VersionReview {
+    /// Some may be left to review.
+    VersionsReviewed { reviewed: u32, total: u32 },
+    /// None is left.
+    AllVersionsReviewed { total: u32 },
+    /// Beside one item with no mark: the operator picked its version.
+    ReviewedByPick,
+}
+
 /// What refine says of a fleet row's versions and values where they have
 /// no picker, or beside it (spec § 9.2, "Each kind that has variants or
 /// payloads"): a catalog message, tagged `kind`, built by the server for

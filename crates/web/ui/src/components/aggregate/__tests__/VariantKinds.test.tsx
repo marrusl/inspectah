@@ -21,7 +21,7 @@ import { VersionsDisclosure } from "../VersionsDisclosure";
 import { FcontextRuleList } from "../FleetLists";
 import { fetchAggregateDiff } from "../../../api/aggregate-client";
 import type { AggregateDiffResponse, AggregateItem } from "../../../api/types";
-import type { UseVariantAckResult } from "../../../hooks/useVariantAck";
+import { makeAck } from "./ackStub";
 import type { UseAggregateDiffResult } from "../../../hooks/useAggregateDiff";
 import aggregateDiffJson from "../../../../e2e/fixtures/post-responses/aggregate-diff/success.json";
 import {
@@ -49,18 +49,6 @@ const THREE = ["var-a.example.com", "var-b.example.com", "var-c.example.com"];
 beforeEach(() => {
   vi.mocked(fetchAggregateDiff).mockReset();
 });
-
-function makeAck(): UseVariantAckResult {
-  return {
-    isAcked: () => false,
-    getStatus: () => "unreviewed" as const,
-    confirm: vi.fn(),
-    unconfirm: vi.fn(),
-    markChanged: vi.fn(),
-    unackedCount: 0,
-    totalCount: 0,
-  };
-}
 
 function makeDiffHook(overrides: Partial<UseAggregateDiffResult> = {}): UseAggregateDiffResult {
   return {

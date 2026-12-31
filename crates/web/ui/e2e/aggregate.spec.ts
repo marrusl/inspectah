@@ -76,38 +76,19 @@ test.describe("Aggregate mode", () => {
   });
 
   // -----------------------------------------------------------------------
-  // 3. Aggregate banner
+  // 3. The review counter and the banner
   // -----------------------------------------------------------------------
-  test("aggregate banner shows variant review status", async ({ page }) => {
-    // The fixture has 1 actionable variant item (/etc/chrony.conf), in
-    // Configuration Files. Packages has none, so the banner is hidden there
-    // (spec § 9.3 item 1).
-    const banner = page.getByTestId("aggregate-banner");
-    await expect(banner).toHaveCount(0);
-    await page.getByTestId("aggregate-sidebar").getByRole("link", { name: /^Configuration Files / }).click();
-    // useVariantAck may auto-ack from localStorage, so the banner can show
-    // either "1 config item has variants requiring review" (danger) or
-    // "All 1 variants reviewed" (success). Both are valid banner states.
-    await expect(banner).toBeVisible();
+  test("the toolbar and the banner count the items with versions to review", async ({ page }) => {
+    // The fixture has one: /etc/chrony.conf, in Configuration Files.
+    const counter = page.getByTestId("review-count");
+    await expect(counter).toHaveText("0 of 1 item with versions reviewed");
+    await expect(counter).toHaveAttribute("role", "status");
 
-    // Banner has role="status" for accessibility
-    await expect(banner).toHaveAttribute("role", "status");
-
-    // Banner headline references variants (reviewed or needing review)
-    const headline = banner.locator(".aggregate-banner__headline");
-    await expect(headline).toBeVisible();
-    await expect(headline).toContainText(/variant/i);
-  });
-
-  // -----------------------------------------------------------------------
-  // 4. Variant ack progress
-  // -----------------------------------------------------------------------
-  test("variant ack progress indicator renders", async ({ page }) => {
-    // AckProgress shows "N of M variants need review" in the toolbar
-    const ackProgress = page.getByTestId("ack-progress");
-    await expect(ackProgress).toBeVisible();
-    await expect(ackProgress).toContainText(/variant/i);
-    await expect(ackProgress).toContainText(/review/i);
+    const banner = page.getByRole("region", { name: "Versions to review" });
+    await expect(banner).toContainText("0 of 1 item with versions reviewed");
+    await expect(
+      banner.getByRole("button", { name: "Not reviewed in other sections: 1" }),
+    ).toBeVisible();
   });
 
   // -----------------------------------------------------------------------
@@ -302,33 +283,6 @@ test.describe("Aggregate mode", () => {
   }) => {
     // Disable color-contrast (false positives with PatternFly theme variables).
     await expectNoAxeViolations(page, undefined, ["color-contrast"]);
-  });
-
-  // -----------------------------------------------------------------------
-  // 9. Aggregate banner ARIA
-  // -----------------------------------------------------------------------
-  test("aggregate banner has appropriate ARIA attributes", async ({ page }) => {
-    await page.getByTestId("aggregate-sidebar").getByRole("link", { name: /^Configuration Files / }).click();
-    const banner = page.getByTestId("aggregate-banner");
-    await expect(banner).toBeVisible();
-
-    // Banner uses role="status" for live region semantics
-    await expect(banner).toHaveAttribute("role", "status");
-
-    // Banner has a data-severity attribute for visual styling
-    const severity = await banner.getAttribute("data-severity");
-    expect(["success", "warning", "danger"]).toContain(severity);
-
-    // Banner items list may be empty if all variants are acked.
-    // When unacked items exist, navigation buttons have aria-label.
-    const navButtons = banner.locator(".aggregate-banner__item-link");
-    const navCount = await navButtons.count();
-    if (navCount > 0) {
-      const firstBtn = navButtons.first();
-      const ariaLabel = await firstBtn.getAttribute("aria-label");
-      expect(ariaLabel).toBeTruthy();
-      expect(ariaLabel).toMatch(/Navigate to/);
-    }
   });
 
   // -----------------------------------------------------------------------

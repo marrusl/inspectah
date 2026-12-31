@@ -905,6 +905,21 @@ For items with multiple variants, you can:
 - **Edit a variant**: Modify the content directly
 - **Discard a variant**: Remove a variant from consideration
 
+The count at the top of the page, such as "3 of 11 items with versions
+reviewed", covers every item whose hosts hold more than one version to choose
+from: configuration files, drop-ins, quadlets, compose files, repository files,
+machine-state files, language environments, unmanaged files, kernel arguments,
+the default boot target and the tuned profile. It counts items, not versions.
+
+An item is reviewed when you choose or edit its version, or when you select
+**Mark as reviewed** below its versions to accept the one selected. Undoing the
+choice takes it back, unless the item is also marked. A mark changes no
+decision and is not in the export. Marks are kept in your browser, for this
+aggregate only.
+
+The banner above each section links to every item not yet reviewed. A link
+opens the item's group and moves to its row.
+
 Repository source conflicts are also surfaced when a package is sourced
 from different repositories on different hosts.
 

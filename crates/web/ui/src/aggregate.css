@@ -286,10 +286,8 @@
   color: var(--pf-t--global--text--color--subtle);
 }
 
-.aggregate-banner__cross-section {
+.aggregate-banner__elsewhere {
   margin-top: var(--pf-t--global--spacer--xs);
-  font-size: var(--pf-t--global--font--size--body--sm);
-  color: var(--pf-t--global--text--color--subtle);
 }
 
 .aggregate-banner__info {
@@ -311,9 +309,9 @@
   border-left: 3px solid var(--pf-t--global--color--brand--default);
 }
 
-/* ─── Aggregate ack progress (toolbar indicator) ─────────────────────────── */
+/* ─── Review counter (toolbar) ───────────────────────────────────────── */
 
-.aggregate-ack-progress {
+.aggregate-review-count {
   font-size: var(--pf-t--global--font--size--body--sm);
   color: var(--pf-t--global--text--color--subtle);
 }

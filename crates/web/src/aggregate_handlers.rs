@@ -130,6 +130,9 @@ pub struct FleetAccountDto {
 #[serde(deny_unknown_fields)]
 pub struct AggregateSummary {
     pub host_count: usize,
+    /// Every item whose hosts hold more than one version and that offers a
+    /// picker: the items the operator reviews. A value typed or edited
+    /// here adds no item.
     pub actionable_variant_items: Vec<ActionableVariantItem>,
     /// How many rows have variants and offer no variant picker, by section
     /// id; a section with none is absent (spec § 3.3: "informational" has
@@ -144,8 +147,12 @@ pub struct AggregateSummary {
 pub struct ActionableVariantItem {
     pub item_id: ItemId,
     pub section_id: String,
-    pub variant_count: usize,
-    pub max_host_spread: usize,
+    /// The hashes of the versions the hosts hold, sorted. A review mark is
+    /// good for exactly these versions.
+    pub versions: Vec<String>,
+    /// Whether the operator picked or edited this item's version, by the
+    /// steps in effect: an undo takes it back.
+    pub picked: bool,
 }
 
 /// One section's rows by bucket (spec § 3.3): `included + excluded +
@@ -1126,7 +1133,15 @@ fn build_aggregate_view_response(
             items: Some(Vec::new()),
         });
     }
-    let summary = build_aggregate_summary(&snap, ctx, &sections);
+    let repo_files = build_repo_files(&snap);
+    let machine_state = fleet_machine_state_rows(&snap, ctx, &advisories);
+    let to_review = reviewable_items(
+        &sections,
+        &repo_files,
+        &machine_state,
+        &session.picked_versions(),
+    );
+    let summary = build_aggregate_summary(&snap, ctx, &sections, to_review);
     let fcontext_rules = build_fcontext_rows(&snap, ctx);
     let stats = build_stats(&sections, &fcontext_rules);
     let repo_groups = crate::handlers::build_repo_groups(session);
@@ -1144,10 +1159,10 @@ fn build_aggregate_view_response(
         stats,
         fcontext_rules,
         repo_groups,
-        repo_files: build_repo_files(&snap),
+        repo_files,
         repo_conflict_count,
         sysctl: project_sysctl(&snap),
-        machine_state: fleet_machine_state_rows(&snap, ctx, &advisories),
+        machine_state,
         users_groups,
         machine_state_steps: crate::adapter::machine_state_steps(&snap),
         machine_state_notices: inspectah_pipeline::render::machine_state::export_notices(&snap),
@@ -1246,6 +1261,13 @@ fn fleet_machine_state_rows(
     }
     rows
 }
+
+/// The registry id of Packages, where the page shows the repo files.
+const PACKAGES_SECTION: &str = "packages";
+
+/// The registry id of Configuration Files, where the page shows the
+/// machine-state files.
+const CONFIG_SECTION: &str = "config";
 
 /// The registry id of Users and Groups.
 const USERS_GROUPS_SECTION: &str = "users_groups";
@@ -1351,38 +1373,8 @@ fn build_aggregate_summary(
     snap: &InspectionSnapshot,
     ctx: &AggregateContext,
     sections: &[AggregateSection],
+    actionable_variant_items: Vec<ActionableVariantItem>,
 ) -> AggregateSummary {
-    let variant_summary = inspectah_refine::aggregate::variant_summary(snap, Some(ctx));
-
-    let mut actionable_variant_items = Vec::new();
-
-    // A locked path offers no choice of variant, and neither does one
-    // another section decides (`shadowed_by`), whose variant ops the server
-    // refuses, so neither is actionable.
-    let locked_paths: std::collections::HashSet<&str> = snap
-        .config
-        .iter()
-        .flat_map(|c| &c.files)
-        .filter(|e| e.disposition.is_locked() || e.shadowed_by.is_some())
-        .map(|e| e.path.as_str())
-        .collect();
-
-    if let Some(ref vs) = variant_summary {
-        for (path, info) in &vs.variant_distribution {
-            if locked_paths.contains(path.as_str()) {
-                continue;
-            }
-            // Config variants are actionable (decision section)
-            let max_host_spread = info.host_split.iter().copied().max().unwrap_or(0);
-            actionable_variant_items.push(ActionableVariantItem {
-                item_id: ItemId::Config { path: path.clone() },
-                section_id: "config".to_string(),
-                variant_count: info.variant_count,
-                max_host_spread,
-            });
-        }
-    }
-
     // Count the rows that have variants and offer no picker, by section: a
     // kind no variant op names, or a row another section decides, whose
     // variant ops the server refuses. This is an item count (how many
@@ -1414,13 +1406,58 @@ fn build_aggregate_summary(
     }
 }
 
+/// The items the operator reviews ([`AggregateSummary::actionable_variant_items`]):
+/// the section rows that offer a picker, the repo files, and the
+/// machine-state files, which the page shows in Configuration Files.
+fn reviewable_items(
+    sections: &[AggregateSection],
+    repo_files: &[AggregateRepoFile],
+    machine_state: &[crate::web_types::MachineStateRowDto],
+    picked: &std::collections::HashSet<ItemId>,
+) -> Vec<ActionableVariantItem> {
+    let rows = sections.iter().flat_map(|section| {
+        section_items(section)
+            .filter(|item| offers_variant_picker(item))
+            .filter_map(|item| Some((section.id.as_str(), &item.item_id, item.variants.as_ref()?)))
+    });
+    let repo_files = repo_files
+        .iter()
+        .map(|file| (PACKAGES_SECTION, &file.item_id, &file.variants));
+    let machine_state = machine_state.iter().filter_map(|row| {
+        Some((
+            CONFIG_SECTION,
+            row.item_id.as_ref()?,
+            row.variants.as_ref()?,
+        ))
+    });
+    rows.chain(repo_files)
+        .chain(machine_state)
+        .filter_map(|(section_id, item_id, variants)| {
+            let mut versions: Vec<String> = variants
+                .options
+                .iter()
+                .filter(|o| o.typed.is_none() && o.host_count > 0)
+                .map(|o| o.hash.clone())
+                .collect();
+            versions.sort();
+            (versions.len() > 1).then(|| ActionableVariantItem {
+                item_id: item_id.clone(),
+                section_id: section_id.to_string(),
+                versions,
+                picked: picked.contains(item_id),
+            })
+        })
+        .collect()
+}
+
 /// Whether a row with variants offers the variant picker: its kind is one
 /// the variant ops name (a content kind by its path, or one of the value
-/// rows, spec § 9.2, kernel argument rows spec § 6.2), and no other
-/// section decides it. The section a row is listed in does not decide it
+/// rows, spec § 9.2, kernel argument rows spec § 6.2), it is not locked,
+/// and no other section decides it. The section a row is listed in does not decide it
 /// (spec § 9.3 item 2).
 fn offers_variant_picker(item: &AggregateItem) -> bool {
     item.shadowed_by.is_none()
+        && !item.disposition.is_locked()
         && (matches!(
             item.item_id,
             ItemId::DefaultTarget | ItemId::TunedSelection | ItemId::KernelArgument { .. }

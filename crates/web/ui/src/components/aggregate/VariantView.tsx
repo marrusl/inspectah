@@ -1,6 +1,6 @@
 import { useId, useState, useRef } from "react";
 import { Button, Label } from "@patternfly/react-core";
-import { catalogLabel } from "../../catalog/catalog";
+import { catalogLabel, catalogSentence } from "../../catalog/catalog";
 import type {
   AggregateItem,
   ItemId,
@@ -353,15 +353,7 @@ export function VariantView({
     !item.disposition.include;
   const payload = item.variant_payload;
 
-  const isReviewed = ack.isAcked(item.item_id);
-
-  const handleConfirm = () => {
-    if (isReviewed) {
-      ack.unconfirm(item.item_id);
-    } else {
-      ack.confirm(item.item_id);
-    }
-  };
+  const isMarked = ack.isMarked(item.item_id);
 
   const handleDiffVsSelected = (targetHash: string) => {
     if (!selectedOption) return;
@@ -596,23 +588,36 @@ export function VariantView({
         </>
       )}
 
-      <div className="variant-view__actions">
-        {isReviewed ? (
-          <button
-            type="button"
-            className="variant-view__reviewed-indicator"
-            onClick={handleConfirm}
-            data-testid="variant-reviewed-indicator"
-            aria-label="Undo review"
-          >
-            Reviewed
-          </button>
-        ) : (
-          <Button variant="primary" onClick={handleConfirm}>
-            Mark as reviewed
-          </Button>
-        )}
-      </div>
+      {ack.canReview(item.item_id) && (
+        <div className="variant-view__actions">
+          {/* One button for both states, so it keeps focus when pressed. */}
+          {isMarked ? (
+            <Button
+              key="mark"
+              variant="plain"
+              className="variant-view__reviewed-indicator"
+              onClick={() => ack.unmark(item.item_id)}
+              data-testid="variant-reviewed-indicator"
+              aria-label="Undo review"
+            >
+              Reviewed
+            </Button>
+          ) : (
+            <Button
+              key="mark"
+              variant="primary"
+              onClick={() => ack.mark(item.item_id)}
+            >
+              Mark as reviewed
+            </Button>
+          )}
+          {!isMarked && ack.isReviewed(item.item_id) && (
+            <span className="variant-view__picked" data-testid="variant-picked">
+              {catalogSentence({ kind: "reviewed_by_pick" })}
+            </span>
+          )}
+        </div>
+      )}
 
       {showDiff && (
         <DiffDrawer

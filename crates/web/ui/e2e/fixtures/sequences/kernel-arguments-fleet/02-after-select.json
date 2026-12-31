@@ -231,7 +231,22 @@
     }
   },
   "summary": {
-    "actionable_variant_items": [],
+    "actionable_variant_items": [
+      {
+        "item_id": {
+          "key": {
+            "name": "memmap"
+          },
+          "kind": "KernelArgument"
+        },
+        "picked": true,
+        "section_id": "system_tuning",
+        "versions": [
+          "1e0aab3e518133988c8a88cdc4f1b18a4897c5fddc4fcdb78be2039fdc5bfc8d",
+          "606e20df577b586ca8af998bc5a33f66d9d12d55475bde619f969dba98ac69a3"
+        ]
+      }
+    ],
     "host_count": 41,
     "leaf_authority_hosts": null,
     "leaf_total_hosts": null,

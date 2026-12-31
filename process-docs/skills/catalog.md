@@ -36,7 +36,8 @@ values), `ComparisonNote` (the same file, why a fleet row's hosts may
 still differ) or `InformationalRows` (`crates/core/src/types/finding.rs`, the
 Export dialog's informational line, by the scope its stats cover),
 `VariantsWithoutPicker` (`crates/core/src/types/aggregate.rs`, the fleet
-banner's rows with versions and no picker, here or elsewhere), or a
+banner's rows with versions and no picker, here or elsewhere),
+`VersionReview` (the same file, the fleet's review counter), or a
 new value of an enum one of
 them holds, needs:
 

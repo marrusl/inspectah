@@ -115,7 +115,6 @@ export interface AggregateSummary {
   hostCount: number;
   hostnames: string[];
   totalItems: number;
-  needsReviewCount: number;
 }
 
 export interface StatsBarProps {

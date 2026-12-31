@@ -141,7 +141,6 @@ describe("StatsBar", () => {
           hostCount: 5,
           hostnames: ["host-a", "host-b", "host-c", "host-d", "host-e"],
           totalItems: 2480,
-          needsReviewCount: 27,
         }}
       />,
     );
@@ -170,7 +169,6 @@ describe("StatsBar", () => {
           hostCount: 3,
           hostnames: ["zulu-host", "alpha-host", "mid-host"],
           totalItems: 100,
-          needsReviewCount: 0,
         }}
       />,
     );
@@ -208,7 +206,6 @@ describe("StatsBar", () => {
           hostCount: 2,
           hostnames: ["beta", "alpha"],
           totalItems: 50,
-          needsReviewCount: 0,
         }}
       />,
     );

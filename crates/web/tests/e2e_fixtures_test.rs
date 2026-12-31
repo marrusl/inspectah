@@ -1808,6 +1808,169 @@ async fn aggregate_value_rows_sequence() {
     );
 }
 
+/// The items a fleet view lists for review, as `(kind, section, picked)`.
+fn reviewable(view: &Value) -> Vec<(&str, &str, bool)> {
+    view["summary"]["actionable_variant_items"]
+        .as_array()
+        .expect("actionable items")
+        .iter()
+        .map(|item| {
+            assert!(
+                item["versions"].as_array().expect("versions").len() > 1,
+                "{item}"
+            );
+            (
+                item["item_id"]["kind"].as_str().expect("a kind"),
+                item["section_id"].as_str().expect("a section"),
+                item["picked"].as_bool().expect("a flag"),
+            )
+        })
+        .collect()
+}
+
+/// The item of `kind` in the review list, with its versions.
+fn reviewed_item(view: &Value, kind: &str) -> Value {
+    view["summary"]["actionable_variant_items"]
+        .as_array()
+        .expect("actionable items")
+        .iter()
+        .find(|item| item["item_id"]["kind"] == kind)
+        .unwrap_or_else(|| panic!("no {kind} to review"))
+        .clone()
+}
+
+/// Every item with a version picker is listed for review once, whatever
+/// its kind. A kernel argument with one value has nothing to compare.
+#[tokio::test]
+async fn every_kind_with_a_version_picker_is_listed_for_review() {
+    let kinds = aggregate_view(&app(fleet(e2e_presets::variant_kinds_hosts()))).await;
+    let mut listed = reviewable(&kinds);
+    listed.sort();
+    assert_eq!(
+        listed,
+        [
+            ("Config", "config", false),
+            ("Config", "config", false),
+            ("DefaultTarget", "units", false),
+            ("KernelArgument", "system_tuning", false),
+            ("LanguageEnv", "language_packages", false),
+            ("RepoFile", "packages", false),
+            ("RepoFile", "packages", false),
+            ("RepoFile", "packages", false),
+            ("RepoFile", "packages", false),
+            ("TunedSelection", "system_tuning", false),
+            ("UnmanagedFile", "unmanaged_files", false),
+        ]
+    );
+    let compose = aggregate_view(&app(fleet(e2e_presets::fleet_rows_hosts()))).await;
+    assert_eq!(reviewable(&compose), [("Compose", "containers", false)]);
+    let arguments = aggregate_view(&app(fleet(e2e_presets::kernel_arguments_fleet_hosts()))).await;
+    assert_eq!(
+        reviewable(&arguments),
+        [("KernelArgument", "system_tuning", false)]
+    );
+}
+
+/// A picked or edited version is `picked` while its step is in effect, and
+/// an edit adds no version to the ones the hosts hold.
+#[tokio::test]
+async fn a_picked_version_is_reported_until_it_is_undone() {
+    let app = app(fleet(e2e_presets::aggregate_hosts()));
+    let view = aggregate_view(&app).await;
+    let before = reviewed_item(&view, "Config");
+    assert_eq!(before["picked"], false);
+    let id: ItemId = serde_json::from_value(before["item_id"].clone()).expect("an id");
+
+    let edited = "# edited\n";
+    let edit = |content: &str| {
+        TimelineEntry::Op(RefinementOp::EditVariant {
+            item_id: id.clone(),
+            content: content.into(),
+            based_on: None,
+            acknowledged: false,
+        })
+    };
+    op(&app, edit(edited)).await;
+    let after = reviewed_item(&aggregate_view(&app).await, "Config");
+    assert_eq!(after["picked"], true);
+    assert_eq!(after["versions"], before["versions"]);
+
+    step(&app, "/api/undo").await;
+    assert_eq!(reviewed_item(&aggregate_view(&app).await, "Config"), before);
+    step(&app, "/api/redo").await;
+    assert_eq!(reviewed_item(&aggregate_view(&app).await, "Config"), after);
+
+    let discard = TimelineEntry::Op(RefinementOp::DiscardVariant {
+        item_id: id.clone(),
+        variant: inspectah_refine::types::ContentHash::from_content(edited.as_bytes()),
+        acknowledged: false,
+    });
+    op(&app, discard).await;
+    assert_eq!(reviewed_item(&aggregate_view(&app).await, "Config"), before);
+
+    op(&app, select_variant(id.clone(), &before["versions"][0])).await;
+    assert_eq!(
+        reviewed_item(&aggregate_view(&app).await, "Config")["picked"],
+        true
+    );
+}
+
+/// Reset on a fleet returns every kind of choice to what the merge chose,
+/// from a state with redo steps only too, and is refused when there is
+/// nothing left to undo.
+#[tokio::test]
+async fn a_reset_clears_every_fleet_choice() {
+    /// The view without what counts the session's steps.
+    fn settled(mut view: Value) -> Value {
+        view["generation"] = Value::Null;
+        view
+    }
+    for (hosts, kinds) in [
+        (
+            e2e_presets::variant_kinds_hosts(),
+            &["Config", "RepoFile", "TunedSelection", "DefaultTarget"][..],
+        ),
+        (e2e_presets::fleet_rows_hosts(), &["Compose"][..]),
+    ] {
+        let app = app(fleet(hosts));
+        let opened = aggregate_view(&app).await;
+        let choose = async || {
+            for kind in kinds {
+                let item = reviewed_item(&opened, kind);
+                let id: ItemId = serde_json::from_value(item["item_id"].clone()).expect("an id");
+                for version in item["versions"].as_array().expect("versions") {
+                    op(&app, select_variant(id.clone(), version)).await;
+                }
+                if let ItemId::Config { .. } = id {
+                    let edit = TimelineEntry::Op(RefinementOp::EditVariant {
+                        item_id: id,
+                        content: "edited = true\n".into(),
+                        based_on: None,
+                        acknowledged: true,
+                    });
+                    op(&app, edit).await;
+                }
+            }
+        };
+        choose().await;
+        assert_ne!(
+            settled(aggregate_view(&app).await),
+            settled(opened.clone()),
+            "{kinds:?}"
+        );
+        step(&app, "/api/reset").await;
+        assert_eq!(settled(aggregate_view(&app).await), settled(opened.clone()));
+
+        choose().await;
+        while aggregate_view(&app).await["can_undo"] == true {
+            step(&app, "/api/undo").await;
+        }
+        assert_eq!(aggregate_view(&app).await["can_redo"], true);
+        step(&app, "/api/reset").await;
+        assert_eq!(settled(aggregate_view(&app).await), settled(opened.clone()));
+    }
+}
+
 /// The compose file's other version, as the picker offers it, is one the
 /// server accepts: the option's hash is the key `SelectVariant` checks.
 #[tokio::test]

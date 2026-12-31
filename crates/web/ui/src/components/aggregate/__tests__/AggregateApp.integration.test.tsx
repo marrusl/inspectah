@@ -220,12 +220,13 @@ describe("AggregateApp integration", () => {
       // Packages render via unified RepoBar + PackageList
       expect(screen.getByTestId("repo-bar")).toBeInTheDocument();
       expect(screen.getByTestId("package-list")).toBeInTheDocument();
-      // The variant item is a Configuration File, so the banner shows there
-      // and not on Packages.
-      expect(screen.queryByTestId("aggregate-banner")).toBeNull();
+      // The banner shows on every section while an item has versions.
+      expect(screen.getByTestId("aggregate-banner")).toHaveTextContent(
+        "Not reviewed in other sections: 1",
+      );
       await userEvent.click(sidebarLink("Configuration Files"));
       expect(screen.getByTestId("aggregate-banner")).toHaveTextContent(
-        "1 config item has variants requiring review",
+        "0 of 1 item with versions reviewed",
       );
     });
 

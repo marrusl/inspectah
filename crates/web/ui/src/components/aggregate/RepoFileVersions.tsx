@@ -16,6 +16,9 @@ export interface RepoFileVersionsProps {
   pending: boolean;
 }
 
+/** The test id of the versions of the repo file at `path`. */
+export const repoFileVersionsTestId = (path: string) => `repo-file-versions-${path}`;
+
 export function RepoFileVersions({ file, ack, onSelectVariant, pending }: RepoFileVersionsProps) {
   const path = file.item_id.key.path;
   return (
@@ -26,7 +29,7 @@ export function RepoFileVersions({ file, ack, onSelectVariant, pending }: RepoFi
       ack={ack}
       onSelectVariant={onSelectVariant}
       pending={pending}
-      testId={`repo-file-versions-${path}`}
+      testId={repoFileVersionsTestId(path)}
     />
   );
 }

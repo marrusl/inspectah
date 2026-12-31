@@ -12,7 +12,6 @@ import {
   variantKindsView,
 } from "./recordedRows";
 
-const ack = {} as never;
 
 function renderSidebar(
   view: AggregateViewResponse,
@@ -25,7 +24,6 @@ function renderSidebar(
       groups={options.groups === undefined ? recordedGroups : options.groups}
       activeSection={options.activeSection ?? "packages"}
       onSelect={options.onSelect ?? vi.fn()}
-      ackState={ack}
     />,
   );
 }
@@ -223,7 +221,6 @@ describe("AggregateSidebar", () => {
       stats: aggregate3View.stats,
       activeSection: "packages",
       onSelect: vi.fn(),
-      ackState: ack,
     };
     const { rerender } = render(<AggregateSidebar {...props} groups={null} />);
     const nav = screen.getByRole("navigation", { name: "Aggregate sections" });
@@ -244,7 +241,6 @@ describe("AggregateSidebar", () => {
       stats: aggregate3View.stats,
       activeSection: "packages",
       onSelect: vi.fn(),
-      ackState: ack,
     };
     const { rerender } = render(
       <>

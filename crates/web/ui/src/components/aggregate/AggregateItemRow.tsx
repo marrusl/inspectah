@@ -7,7 +7,6 @@ import type {
   LanguagePackageMetadata,
   UnmanagedFileMetadata,
 } from "../../api/types";
-import type { UseVariantAckResult } from "../../hooks/useVariantAck";
 import { isLocked } from "../../api/disposition";
 import { catalogLabel, catalogSentence } from "../../catalog/catalog";
 import { DispositionControl } from "../DispositionControl";
@@ -26,7 +25,6 @@ export interface AggregateItemRowProps {
   onToggle: (itemId: ItemId, include: boolean, acknowledged: boolean) => void;
   /** A request for this row is in flight: its switch is disabled. */
   pending?: boolean;
-  ack: UseVariantAckResult;
   onExpandVariant?: (itemId: ItemId) => void;
   /** Whether this row's inline variant view is expanded. */
   isExpanded?: boolean;
@@ -176,7 +174,6 @@ export function AggregateItemRow({
   item,
   onToggle,
   pending = false,
-  ack: _ack,
   onExpandVariant,
   isExpanded = false,
   sectionId,

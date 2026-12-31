@@ -208,7 +208,6 @@ export function AggregateSectionContent({
 
   const rowProps = {
     onToggle,
-    ack,
     onExpandVariant,
     sectionId: section.id,
     repoOwners,

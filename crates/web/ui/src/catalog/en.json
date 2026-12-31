@@ -659,6 +659,26 @@
     },
     "plural_on": "count"
   },
+  "versions_reviewed": {
+    "label": "Versions reviewed",
+    "sentence": {
+      "one": "{reviewed} of {total} item with versions reviewed",
+      "other": "{reviewed} of {total} items with versions reviewed"
+    },
+    "plural_on": "total"
+  },
+  "all_versions_reviewed": {
+    "label": "All versions reviewed",
+    "sentence": {
+      "one": "The {total} item with versions is reviewed.",
+      "other": "All {total} items with versions are reviewed."
+    },
+    "plural_on": "total"
+  },
+  "reviewed_by_pick": {
+    "label": "Reviewed by your choice",
+    "sentence": "Counted as reviewed: you chose this version."
+  },
   "account_declared": {
     "label": "Account declared",
     "sentence": "The image creates the {namespace} {name} at id {id} from sysusers/, since the host has it and nothing in the image creates it.",

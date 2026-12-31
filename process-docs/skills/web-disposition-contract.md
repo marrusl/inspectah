@@ -546,7 +546,7 @@ an operator sees them.
   section decides (`shadowed_by`), whose ops the server refuses. The
   summary's `variants_without_picker` counts the rows with variants
   that offer no picker by the same two facts (`offers_variant_picker`:
-  a kind `variant_ops::item_path` names, and no shadow), per section id,
+  a kind `variant_ops::item_path` names, not locked, and no shadow), per section id,
   leaving out a section with none.
 
 - **Aggregate section ids are registry ids** (spec § 9.3 item 3). Every
@@ -942,19 +942,33 @@ Who counts what:
   `informational_rows_in_all_sections` (a fleet's). It does not say their
   files are not copied: an informational row can be carried through
   another row.
-- **The fleet banner is the active section's.** `AggregateBanner` counts
-  the active section's `actionable_variant_items` in its headline and
-  severity, says "All N variants reviewed" with that section's N, and is
-  hidden on a section with none. Today only Configuration Files sends
-  actionable items, so the banner shows there alone. A configuration row
-  that is locked or that another section decides (`shadowed_by`) is not
-  actionable: it offers no picker, and counts in
-  `variants_without_picker` instead. The banner says those counts
-  through core's `VariantsWithoutPicker` catalog message: one line for
-  the section on screen (`variants_without_picker_here`) and one for the
-  rest (`variants_without_picker_elsewhere`), each only when not zero.
-  Today such rows are all in Configuration Files, so the second line has
-  no recording.
+- **One list says what a fleet has to review.** The server's
+  `summary.actionable_variant_items` (`reviewable_items`) holds every item
+  that offers a picker and whose hosts hold two or more versions: section
+  rows (`offers_variant_picker`), then `repo_files` under `packages`, then
+  the `machine_state` rows with `variants` under `config`. A typed or
+  edited version adds no item, and a kernel argument with one value is not
+  listed though its editor opens. A new kind of picker must reach this
+  list, or the counter misses it.
+- **Reviewed means marked or picked, and one hook says so.** `picked` is
+  the server's, from the ops in effect (`RefineSession::picked_versions`),
+  so undo, redo and reset need no client rule. Marks are the client's:
+  `useVariantAck` keeps them in `localStorage` by the aggregate's label and
+  merge time, each with the item's `versions`, and never sends them. A mark
+  counts only while its item is listed with those versions. That is tested
+  as the list is read, never by pruning at load: the list is empty until
+  the view arrives. The toolbar's counter (the one live region), the banner
+  and `VariantView` all read this hook.
+- `AggregateBanner` shows on every section while the list is not empty,
+  the active section's links first and the rest behind a disclosure. A
+  repo file and a machine-state file have no `AggregateItemRow`, so
+  `handleBannerNavigate` focuses their own controls. A configuration row
+  that is locked or that another section decides (`shadowed_by`) offers no
+  picker, and counts in `variants_without_picker` instead. The banner says
+  those counts through core's `VariantsWithoutPicker` catalog message: one
+  line for the section on screen (`variants_without_picker_here`) and one
+  for the rest (`variants_without_picker_elsewhere`), each only when not
+  zero. Today such rows are all in Configuration Files.
 - The in-list rollups count the rows of their own list with `bucketOf`:
   `UnmanagedFileList`'s group header and totals, `MachineStateGroup`'s
   toggle text and the Export dialog's machine-state "left out" count

@@ -1488,6 +1488,42 @@
     },
     {
       "message": {
+        "kind": "versions_reviewed",
+        "reviewed": 0,
+        "total": 1
+      },
+      "sentence": "0 of 1 item with versions reviewed"
+    },
+    {
+      "message": {
+        "kind": "all_versions_reviewed",
+        "total": 1
+      },
+      "sentence": "The 1 item with versions is reviewed."
+    },
+    {
+      "message": {
+        "kind": "versions_reviewed",
+        "reviewed": 0,
+        "total": 3
+      },
+      "sentence": "0 of 3 items with versions reviewed"
+    },
+    {
+      "message": {
+        "kind": "all_versions_reviewed",
+        "total": 3
+      },
+      "sentence": "All 3 items with versions are reviewed."
+    },
+    {
+      "message": {
+        "kind": "reviewed_by_pick"
+      },
+      "sentence": "Counted as reviewed: you chose this version."
+    },
+    {
+      "message": {
         "kind": "account_declared",
         "namespace": "user",
         "name": "appsvc",

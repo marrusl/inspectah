@@ -418,9 +418,12 @@ expression: value
           },
           "kind": "Config"
         },
-        "max_host_spread": 2,
+        "picked": false,
         "section_id": "config",
-        "variant_count": 2
+        "versions": [
+          "4d7d87e8df5c952a6b475e4aba91fb5854447b53ae7d27c187c549900832e2ca",
+          "f2d2f909585a7c819963b9afe5e4774cf16dec2c0ca5a171c494c56b3bb553c2"
+        ]
       }
     ],
     "host_count": 3,

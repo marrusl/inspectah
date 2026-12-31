@@ -7,7 +7,6 @@ import type {
   AggregateSectionStats,
   SectionGroupMeta,
 } from "../../api/types";
-import type { UseVariantAckResult } from "../../hooks/useVariantAck";
 
 export interface AggregateSidebarProps {
   sections: AggregateSection[];
@@ -17,7 +16,6 @@ export interface AggregateSidebarProps {
   groups: SectionGroupMeta[] | null;
   activeSection: string;
   onSelect: (sectionId: string) => void;
-  ackState: UseVariantAckResult;
   searchSlot?: React.ReactNode;
 }
 
@@ -110,7 +108,6 @@ export function AggregateSidebar({
   groups,
   activeSection,
   onSelect,
-  ackState: _ackState,
   searchSlot,
 }: AggregateSidebarProps) {
   // The flat list shown until the groups answer is replaced by the grouped

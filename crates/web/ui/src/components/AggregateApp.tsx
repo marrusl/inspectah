@@ -37,7 +37,7 @@ import {
 } from "../hooks/usePrevalenceDisplay";
 import { fleetPackages, fleetRpmRowStates } from "./aggregate/fleetPackages";
 import { packagesMissingRpm } from "./MissingRpmNotice";
-import { useVariantAck } from "../hooks/useVariantAck";
+import { useVariantAck, type UseVariantAckResult } from "../hooks/useVariantAck";
 import { useAggregateDiff } from "../hooks/useAggregateDiff";
 import { useAggregateFocusRecovery } from "../hooks/useAggregateFocusRecovery";
 import { useGroups } from "../hooks/useGroups";
@@ -62,9 +62,8 @@ import {
   AggregateSidebar,
   sidebarSectionIds,
 } from "./aggregate/AggregateSidebar";
-import { AggregateBanner } from "./aggregate/AggregateBanner";
+import { AggregateBanner, reviewCountText } from "./aggregate/AggregateBanner";
 import { AggregateSectionContent, sectionRows } from "./aggregate/AggregateSection";
-import { ZONE_LABELS } from "./aggregate/ZoneGroup";
 import type { KernelArgumentEdits } from "./aggregate/VariantView";
 import { itemDisplayName } from "./aggregate/AggregateItemRow";
 import { RepoBar } from "./RepoBar";
@@ -80,7 +79,7 @@ import { NotCarriedGroup } from "./NotCarriedGroup";
 import { packageWarnConfirmation } from "./packageConfirmation";
 import { SysctlPanel } from "./SysctlPanel";
 import { TmpfilesOwnerNotice } from "./TmpfilesOwnerNotice";
-import { RepoFileVersions } from "./aggregate/RepoFileVersions";
+import { RepoFileVersions, repoFileVersionsTestId } from "./aggregate/RepoFileVersions";
 import { UnownedRepoFiles } from "./aggregate/UnownedRepoFiles";
 import { VersionsDisclosure } from "./aggregate/VersionsDisclosure";
 import { FcontextRuleList } from "./aggregate/FleetLists";
@@ -110,52 +109,21 @@ export interface AggregateAppProps {
   health: HealthResponse;
 }
 
-/** Toolbar indicator showing unacked variant count. */
-function AckProgress({
-  unackedCount,
-  totalCount,
-}: {
-  unackedCount: number;
-  totalCount: number;
-}) {
-  if (totalCount === 0) return null;
+/**
+ * The toolbar's review counter. A live region, so a change in the count is
+ * announced; a refresh that leaves the text as it was says nothing.
+ */
+function ReviewCount({ ack }: { ack: UseVariantAckResult }) {
+  if (ack.totalCount === 0) return null;
   return (
-    <span className="aggregate-ack-progress" data-testid="ack-progress">
-      {unackedCount} of {totalCount} variants need review
+    <span
+      className="aggregate-review-count"
+      data-testid="review-count"
+      role="status"
+    >
+      {reviewCountText(ack)}
     </span>
   );
-}
-
-/** Toolbar indicator showing how many first-group rows are unconfirmed. */
-function DivergentProgress({
-  unconfirmedCount,
-  totalCount,
-}: {
-  unconfirmedCount: number;
-  totalCount: number;
-}) {
-  if (totalCount === 0) return null;
-  return (
-    <span className="aggregate-ack-progress" data-testid="divergent-progress">
-      {ZONE_LABELS.divergent}: {totalCount} ({unconfirmedCount} unconfirmed)
-    </span>
-  );
-}
-
-/** Collect all divergent-zone AggregateItems across all sections. */
-function allDivergentItems(sections: AggregateSection[]): AggregateItem[] {
-  const result: AggregateItem[] = [];
-  for (const section of sections) {
-    if (section.zones) {
-      result.push(...section.zones.divergent.items);
-    }
-  }
-  return result;
-}
-
-/** Serialize an ItemId to a stable string key for Set membership. */
-function itemIdKey(id: ItemId): string {
-  return JSON.stringify(id);
 }
 
 /**
@@ -462,17 +430,10 @@ export function AggregateApp({
     );
   }, [view, retainKernelEditFailures, endKernelEditFailures]);
 
-  // --- Divergent review tracking (session-layer state) ---
-  const [confirmedDivergentIds, setConfirmedDivergentIds] = useState<
-    Set<string>
-  >(() => new Set());
-
-  const actionableIds =
-    view?.summary.actionable_variant_items.map((v) => v.item_id) ?? [];
   const ack = useVariantAck(
     aggregate.label,
     aggregate.merged_at,
-    actionableIds,
+    view?.summary.actionable_variant_items,
   );
   const diffHook = useAggregateDiff();
   // The sidebar's registry (spec § 9.3 item 3). Until it loads, or if it
@@ -509,6 +470,10 @@ export function AggregateApp({
     () => (view ? view.sections.map((s) => s.id) : null),
     [view?.sections],
   );
+  const sectionNames = useMemo(
+    () => new Map((view?.sections ?? []).map((s) => [s.id, s.display_name] as const)),
+    [view?.sections],
+  );
   useSectionHistory(activeSection, handleSelectSection, knownSections);
 
   const notCarriedReveal = useNotCarriedReveal(handleSelectSection);
@@ -535,7 +500,10 @@ export function AggregateApp({
   // focus if it has nowhere to return to.
   useEffect(() => {
     setFilterText("");
-    setExpandedItemId(null);
+    // A link that brought the page here has just opened its row's versions,
+    // which stay open; any other row's close.
+    const linkedTo = JSON.stringify(pendingNavTarget?.itemId ?? null);
+    setExpandedItemId((prev) => (JSON.stringify(prev) === linkedTo ? prev : null));
     // Defer focus to next frame so the section content has rendered.
     const timer = setTimeout(() => {
       if (machineStateRevealRef.current !== undefined) return;
@@ -546,42 +514,17 @@ export function AggregateApp({
   }, [activeSection]);
   useModalFocusFallback(focusFleetSectionContent);
 
-  // Build a set of divergent item keys for fast membership checks
-  const divergentKeySet = useMemo(() => {
-    if (!view) return new Set<string>();
-    return new Set(
-      allDivergentItems(view.sections).map((i) => itemIdKey(i.item_id)),
-    );
-  }, [view]);
-
-  /** Mark a divergent item as confirmed in session state. */
-  const confirmDivergent = useCallback(
-    (itemId: ItemId) => {
-      const key = itemIdKey(itemId);
-      if (!divergentKeySet.has(key)) return;
-      setConfirmedDivergentIds((prev) => {
-        if (prev.has(key)) return prev;
-        const next = new Set(prev);
-        next.add(key);
-        return next;
-      });
-    },
-    [divergentKeySet],
-  );
-
   // A row's toggle is held from its request until the view after it
   // arrives (or the request fails): a second activation against the same
   // stale disposition sends nothing (spec § 9.3 item 2).
   const { pendingKeys, runGuarded } = usePendingGuard();
   const handleToggle = useCallback(
     (itemId: ItemId, include: boolean, acknowledged: boolean) => {
-      runGuarded(JSON.stringify(itemId), () => {
-        const settled = mutate(buildToggleOp(itemId, include, acknowledged));
-        confirmDivergent(itemId);
-        return settled;
-      });
+      runGuarded(JSON.stringify(itemId), () =>
+        mutate(buildToggleOp(itemId, include, acknowledged)),
+      );
     },
-    [mutate, confirmDivergent, runGuarded],
+    [mutate, runGuarded],
   );
 
   const handleExpandVariant = useCallback((itemId: ItemId) => {
@@ -600,16 +543,14 @@ export function AggregateApp({
   // `acknowledged` is true only from a confirmation (spec § 9.1).
   const handleSelectVariant = useCallback(
     (itemId: ItemId, hash: string, acknowledged = false) => {
-      runGuarded(JSON.stringify(itemId), () => {
-        const settled = mutate({
+      runGuarded(JSON.stringify(itemId), () =>
+        mutate({
           op: "SelectVariant",
           target: { item_id: itemId, target: hash, acknowledged },
-        });
-        confirmDivergent(itemId);
-        return settled;
-      });
+        }),
+      );
     },
-    [mutate, confirmDivergent, runGuarded],
+    [mutate, runGuarded],
   );
 
   // A kernel argument's edit or discard is held under the row's key, as
@@ -626,7 +567,6 @@ export function AggregateApp({
           const record = beginKernelEdit(name);
           kernelEditRecorders.current.set(op, (message) => record({ message, draft }));
           setKernelSentDraft(name, draft);
-          confirmDivergent(itemId);
           return mutate(op)
             .then((outcome) => {
               if (outcome === "dropped") record({ draft });
@@ -640,7 +580,7 @@ export function AggregateApp({
         if (!sent) resolve(false);
       });
     },
-    [runGuarded, beginKernelEdit, setKernelSentDraft, confirmDivergent, mutate],
+    [runGuarded, beginKernelEdit, setKernelSentDraft, mutate],
   );
   const kernelArgumentEdits = useMemo<KernelArgumentEdits>(
     () => ({
@@ -709,12 +649,41 @@ export function AggregateApp({
     [view, pendingKeys],
   );
 
+  // The machine-state and repo files have no fleet row: the banner's link
+  // opens the one's block and focuses its row, and focuses the other's
+  // versions under its repo.
+  const [repoFileReveal, setRepoFileReveal] = useState<string | undefined>(undefined);
   const handleBannerNavigate = useCallback(
     (sectionId: string, itemId: ItemId) => {
+      setFilterText("");
+      if (itemId.kind === "RepoFile") {
+        setRepoFileReveal(itemId.key.path);
+        handleSelectSection(sectionId);
+        return;
+      }
+      if (itemId.kind === "Config") {
+        const path = itemId.key.path;
+        if (view?.machine_state.some((row) => row.path === path)) {
+          setMachineStateReveal(machineStateItemId(path));
+          handleSelectSection(sectionId);
+          return;
+        }
+      }
       setPendingNavTarget({ sectionId, itemId });
     },
-    [],
+    [handleSelectSection, view],
   );
+  // Declared after the section-change focus, so its focus stands.
+  useEffect(() => {
+    if (repoFileReveal === undefined || activeSection !== "packages") return;
+    const timer = setTimeout(() => {
+      setRepoFileReveal(undefined);
+      const versions = elementByTestId(repoFileVersionsTestId(repoFileReveal));
+      versions?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      versions?.querySelector("button")?.focus();
+    }, 0);
+    return () => clearTimeout(timer);
+  }, [repoFileReveal, activeSection]);
 
   // Scroll to and focus the revealed machine-state row, then consume the
   // reveal. Declared after the section-change focus above, so on a section
@@ -889,7 +858,6 @@ export function AggregateApp({
           i.item_id.key.arch === identity.arch,
       );
       if (!item) return;
-      // handleToggle already calls confirmDivergent
       handleToggle(item.item_id, include, acknowledged);
     },
     [view, handleToggle],
@@ -1011,7 +979,7 @@ export function AggregateApp({
       kind: STATS_KIND_OF_SECTION[id] ?? id,
       ...counts,
     })),
-    needs_review_count: ack.unackedCount,
+    needs_review_count: ack.totalCount - ack.reviewedCount,
     ops_applied: 0,
     can_undo: aggregateView.can_undo,
     can_redo: aggregateView.can_redo,
@@ -1022,12 +990,6 @@ export function AggregateApp({
     (sum, counts) => sum + counts.total,
     0,
   );
-
-  // Compute divergent review progress
-  const totalDivergent = divergentKeySet.size;
-  const unconfirmedDivergent =
-    totalDivergent -
-    [...divergentKeySet].filter((key) => confirmedDivergentIds.has(key)).length;
 
   const loaded = (
     <PrevalenceDisplayContext.Provider value={prevalenceDisplay}>
@@ -1058,24 +1020,12 @@ export function AggregateApp({
           onReviewNotCarried={notCarriedReveal.review}
           packagesMissingRpm={missingRpm}
           onReviewPackage={handleReviewPackage}
-          toolbarExtra={
-            <>
-              <AckProgress
-                unackedCount={ack.unackedCount}
-                totalCount={ack.totalCount}
-              />
-              <DivergentProgress
-                unconfirmedCount={unconfirmedDivergent}
-                totalCount={totalDivergent}
-              />
-            </>
-          }
+          toolbarExtra={<ReviewCount ack={ack} />}
           extraShortcuts={[{ key: "c", description: "Compare variants" }]}
           aggregateSummary={{
             hostCount: aggregate.host_count,
             hostnames: aggregate.hostnames,
             totalItems,
-            needsReviewCount: ack.unackedCount,
           }}
           isAggregateMode
           sectionIds={sidebarSectionIds(groups.data, aggregateView.sections)}
@@ -1102,7 +1052,6 @@ export function AggregateApp({
                     groups={groups.data}
                     activeSection={activeSection}
                     onSelect={handleSelectSection}
-                    ackState={ack}
                     searchSlot={searchSlot}
                   />
                 </div>
@@ -1131,6 +1080,7 @@ export function AggregateApp({
                     ackState={ack}
                     onNavigate={handleBannerNavigate}
                     activeSection={activeSection}
+                    sectionNames={sectionNames}
                   />
                   {sectionSearchOpen && (
                     <div

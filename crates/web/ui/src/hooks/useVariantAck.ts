@@ -1,148 +1,114 @@
 import { useState, useCallback, useMemo } from "react";
-import type { ItemId } from "../api/types";
+import type { ActionableVariantItem, ItemId } from "../api/types";
 
-type AckStatus = "unreviewed" | "confirmed" | "changed";
-
+/**
+ * Which of a fleet's items with versions the operator has reviewed. An
+ * item is reviewed when it carries the operator's mark or when they picked
+ * its version. The server says which versions are picked, so an undo takes
+ * a pick back; a mark is kept in this browser and never sent, so it cannot
+ * change a decision or the export.
+ */
 export interface UseVariantAckResult {
-  /** Check if a specific item is acked (confirmed or changed). */
-  isAcked: (itemId: ItemId) => boolean;
-  /** Get the ack status for a specific item. */
-  getStatus: (itemId: ItemId) => AckStatus;
-  /** Confirm an item (operator explicitly acknowledges current selection). */
-  confirm: (itemId: ItemId) => void;
-  /** Remove confirmation (toggle back to unreviewed). */
-  unconfirm: (itemId: ItemId) => void;
-  /** Mark as changed (auto-called when variant selection changes). */
-  markChanged: (itemId: ItemId) => void;
-  /** Count of unacked items (for banner/toolbar display). */
-  unackedCount: number;
-  /** Total actionable items. */
+  /** The item is one to review: its hosts hold more than one version. */
+  canReview: (itemId: ItemId) => boolean;
+  /** The operator marked the item as reviewed. */
+  isMarked: (itemId: ItemId) => boolean;
+  /** The item is marked, or its version was picked. */
+  isReviewed: (itemId: ItemId) => boolean;
+  mark: (itemId: ItemId) => void;
+  unmark: (itemId: ItemId) => void;
+  /** Remove every mark of this fleet. */
+  clearMarks: () => void;
+  hasMarks: boolean;
+  reviewedCount: number;
   totalCount: number;
 }
+
+/** Each marked item's key, with the versions it had when it was marked. */
+type Marks = Readonly<Record<string, string>>;
+
+const NO_ITEMS: readonly ActionableVariantItem[] = [];
+const NO_MARKS: Marks = {};
 
 function itemKey(id: ItemId): string {
   return JSON.stringify(id);
 }
 
-function loadFromStorage(
-  storageKey: string,
-  actionableKeys: Set<string>,
-): Map<string, AckStatus> {
-  const map = new Map<string, AckStatus>();
-  try {
-    const raw = localStorage.getItem(storageKey);
-    if (raw) {
-      const parsed = JSON.parse(raw) as Record<string, string>;
-      for (const [k, v] of Object.entries(parsed)) {
-        if (actionableKeys.has(k) && (v === "confirmed" || v === "changed")) {
-          map.set(k, v);
-        }
-      }
-    }
-  } catch {
-    // Corrupt localStorage — start fresh
-  }
-  return map;
+function versionsKey(item: ActionableVariantItem): string {
+  return item.versions.join(" ");
 }
 
-function persistToStorage(
-  storageKey: string,
-  ackMap: Map<string, AckStatus>,
-): void {
-  const obj: Record<string, string> = {};
-  for (const [k, v] of ackMap) {
-    obj[k] = v;
-  }
+function loadMarks(storageKey: string): Marks {
   try {
-    localStorage.setItem(storageKey, JSON.stringify(obj));
+    const parsed: unknown = JSON.parse(localStorage.getItem(storageKey) ?? "{}");
+    return typeof parsed === "object" && parsed !== null ? (parsed as Marks) : NO_MARKS;
   } catch {
-    // Storage full or unavailable — non-critical
+    // Storage is unavailable or holds something else: start with no marks.
+    return NO_MARKS;
   }
 }
 
+function saveMarks(storageKey: string, marks: Marks): void {
+  try {
+    localStorage.setItem(storageKey, JSON.stringify(marks));
+  } catch {
+    // Storage is full or unavailable: the marks last until the page closes.
+  }
+}
+
+/**
+ * The review state of the fleet `aggregateLabel`, merged at `mergedAt`.
+ * `items` is the view's list, undefined until it has loaded. A stored mark
+ * counts only for an item in the list with the versions it was made for,
+ * which is decided as the list is read: a mark is never dropped because
+ * the view has not arrived.
+ */
 export function useVariantAck(
   aggregateLabel: string,
   mergedAt: string,
-  actionableIds: ItemId[],
+  items: readonly ActionableVariantItem[] = NO_ITEMS,
 ): UseVariantAckResult {
   const storageKey = `aggregate-ack:${aggregateLabel}:${mergedAt}`;
+  const [marks, setMarks] = useState<Marks>(() => loadMarks(storageKey));
 
-  const actionableKeys = useMemo(
-    () => new Set(actionableIds.map(itemKey)),
-    [actionableIds],
+  const byKey = useMemo(
+    () => new Map(items.map((item) => [itemKey(item.item_id), item] as const)),
+    [items],
   );
 
-  const [ackMap, setAckMap] = useState<Map<string, AckStatus>>(() =>
-    loadFromStorage(storageKey, actionableKeys),
-  );
-
-  const getStatus = useCallback(
-    (id: ItemId): AckStatus => ackMap.get(itemKey(id)) ?? "unreviewed",
-    [ackMap],
-  );
-
-  const isAcked = useCallback(
-    (id: ItemId): boolean => {
-      const status = ackMap.get(itemKey(id));
-      return status === "confirmed" || status === "changed";
-    },
-    [ackMap],
-  );
-
-  const updateItem = useCallback(
-    (id: ItemId, status: AckStatus) => {
-      setAckMap((prev) => {
-        const next = new Map(prev);
-        next.set(itemKey(id), status);
-        persistToStorage(storageKey, next);
-        return next;
-      });
+  const update = useCallback(
+    (next: Marks) => {
+      setMarks(next);
+      saveMarks(storageKey, next);
     },
     [storageKey],
   );
 
-  const confirm = useCallback(
-    (id: ItemId) => updateItem(id, "confirmed"),
-    [updateItem],
-  );
-
-  const unconfirm = useCallback(
-    (id: ItemId) => {
-      setAckMap((prev) => {
-        const next = new Map(prev);
-        next.delete(itemKey(id));
-        persistToStorage(storageKey, next);
-        return next;
-      });
-    },
-    [storageKey],
-  );
-
-  const markChanged = useCallback(
-    (id: ItemId) => updateItem(id, "changed"),
-    [updateItem],
-  );
-
-  const unackedCount = useMemo(() => {
-    let count = 0;
-    for (const key of actionableKeys) {
-      const status = ackMap.get(key);
-      if (status !== "confirmed" && status !== "changed") {
-        count++;
-      }
-    }
-    return count;
-  }, [ackMap, actionableKeys]);
-
-  const totalCount = actionableIds.length;
-
-  return {
-    isAcked,
-    getStatus,
-    confirm,
-    unconfirm,
-    markChanged,
-    unackedCount,
-    totalCount,
-  };
+  return useMemo(() => {
+    const marked = (item: ActionableVariantItem) =>
+      marks[itemKey(item.item_id)] === versionsKey(item);
+    const reviewed = (item: ActionableVariantItem) => item.picked || marked(item);
+    const find = (id: ItemId) => byKey.get(itemKey(id));
+    const holds = (id: ItemId, test: (item: ActionableVariantItem) => boolean) => {
+      const item = find(id);
+      return item !== undefined && test(item);
+    };
+    return {
+      canReview: (id) => find(id) !== undefined,
+      isMarked: (id) => holds(id, marked),
+      isReviewed: (id) => holds(id, reviewed),
+      mark: (id) => {
+        const item = find(id);
+        if (item) update({ ...marks, [itemKey(id)]: versionsKey(item) });
+      },
+      unmark: (id) => {
+        const { [itemKey(id)]: _removed, ...rest } = marks;
+        update(rest);
+      },
+      clearMarks: () => update(NO_MARKS),
+      hasMarks: items.some(marked),
+      reviewedCount: items.filter(reviewed).length,
+      totalCount: items.length,
+    };
+  }, [byKey, items, marks, update]);
 }

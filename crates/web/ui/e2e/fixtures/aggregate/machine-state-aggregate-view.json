@@ -314,9 +314,12 @@
           },
           "kind": "Config"
         },
-        "max_host_spread": 2,
+        "picked": false,
         "section_id": "config",
-        "variant_count": 2
+        "versions": [
+          "37afda5c1dd4fdb9650f8977affb362598a9822ca2ccbf8ab8ba3fd98c242c83",
+          "aec8be8ba2728a29932bc94536c733d4040ab30114a3b3dacb7de260246af7d6"
+        ]
       }
     ],
     "host_count": 3,

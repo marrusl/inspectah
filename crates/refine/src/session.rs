@@ -3568,6 +3568,48 @@ impl RefineSession {
         state
     }
 
+    /// The items whose version the operator picked or edited, by the ops in
+    /// effect. Discarding the edit an item ships takes its pick back, as
+    /// the item then ships what the merge chose.
+    pub fn picked_versions(&self) -> HashSet<ItemId> {
+        // Each item's picked version; `None` for a typed kernel argument
+        // value, which only its own discard can name.
+        let mut picked: HashMap<&ItemId, Option<ContentHash>> = HashMap::new();
+        for entry in &self.timeline[..self.cursor] {
+            let ops: &[RefinementOp] = match entry {
+                TimelineEntry::Op(op) => std::slice::from_ref(op),
+                TimelineEntry::Batch { ops } => ops.as_slice(),
+                TimelineEntry::View(_) => continue,
+            };
+            for op in ops {
+                match op {
+                    RefinementOp::SelectVariant {
+                        item_id, target, ..
+                    } => {
+                        picked.insert(item_id, Some(target.clone()));
+                    }
+                    RefinementOp::EditVariant {
+                        item_id, content, ..
+                    } => {
+                        let typed = matches!(item_id, ItemId::KernelArgument { .. });
+                        let hash = (!typed).then(|| ContentHash::from_content(content.as_bytes()));
+                        picked.insert(item_id, hash);
+                    }
+                    RefinementOp::DiscardVariant {
+                        item_id, variant, ..
+                    } if picked
+                        .get(item_id)
+                        .is_some_and(|hash| hash.as_ref().is_none_or(|h| h == variant)) =>
+                    {
+                        picked.remove(item_id);
+                    }
+                    _ => {}
+                }
+            }
+        }
+        picked.into_keys().cloned().collect()
+    }
+
     /// `NoopTarget` when `path` is a carriable machine-state entry whose
     /// `include` already equals `include`; nothing to say otherwise.
     fn check_machine_state_noop(&self, path: &str, include: bool) -> Result<(), RefineError> {
