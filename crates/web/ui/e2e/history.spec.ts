@@ -261,7 +261,7 @@ test.describe("Section history: fleet", () => {
     ).toBe("none");
   });
 
-  test("a collapsed first zone: focus goes to the first row that shows, else the heading", async ({
+  test("a group closed in one section is open in the next, and its first row takes focus", async ({
     page,
   }) => {
     // Systemd units with a divergent row as well as its near-consensus one,
@@ -296,20 +296,18 @@ test.describe("Section history: fleet", () => {
     await divergentToggle.click();
     await expect(divergentToggle).toHaveAttribute("aria-expanded", "false");
 
-    // The zone stays collapsed in the next section with zones: its first
-    // row is in the page but hidden, so the first row that shows takes focus.
+    // The next section starts with its own first group open, and so does
+    // this one on the way back: the first row shows and takes focus.
+    const focusedItem = () =>
+      page.evaluate(() => document.activeElement?.getAttribute("data-item-id") ?? "");
     await link("Systemd units").click();
     await expect(page).toHaveURL(/#units$/);
-    await expect(divergentToggle).toHaveAttribute("aria-expanded", "false");
-    await expect
-      .poll(() => page.evaluate(() => document.activeElement?.getAttribute("data-item-id") ?? ""))
-      .toContain("httpd.service");
-
-    // Back to Configuration Files, whose rows are all in collapsed zones.
+    await expect(divergentToggle).toHaveAttribute("aria-expanded", "true");
+    await expect.poll(focusedItem).toContain("sshd.service");
     await page.goBack();
     await expect(page).toHaveURL(/#config$/);
-    await expect(divergentToggle).toHaveAttribute("aria-expanded", "false");
-    await expectFocusedSectionHeading(page, "Configuration Files");
+    await expect(divergentToggle).toHaveAttribute("aria-expanded", "true");
+    await expect.poll(focusedItem).toContain("/etc/chrony.conf");
   });
 
   test("a pasted #<section> URL opens that section", async ({ page }) => {

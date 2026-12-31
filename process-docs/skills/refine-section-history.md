@@ -62,10 +62,12 @@ frame, so the retry's own cases are unit tests with held frames
 `focusSectionContent` in `App.tsx`,
 `focusFleetSectionContent` in `AggregateApp.tsx`. On a fleet the row
 must show and take focus: a collapsed zone keeps its rows in the page
-under a `hidden` region, and a zone's collapsed state carries over to
-the next section with zones, so the first row in the page can be one a
-`.focus()` cannot reach. The fleet skips rows under `[hidden]`, checks
-that each focus landed, and otherwise focuses the section heading: an
+under a `hidden` region. A section change starts every zone as it opens
+by default (`ZoneGroup` is keyed by section), but the same function runs
+when a dialog closes, over zones the operator may have closed, so the
+first row in the page can be one a `.focus()` cannot reach. The fleet
+skips rows under `[hidden]`, checks that each focus landed, and
+otherwise focuses the section heading: an
 `h2` naming the current section, first in `aggregate-content`. It stays
 visually hidden; while it has focus the content area takes the focus
 outline (`:has()` in `aggregate.css`), so a sighted keyboard user sees
@@ -110,6 +112,6 @@ A test that wants a section on load sets the hash before rendering. The
 hook's own cases are in `hooks/__tests__/useSectionHistory.test.ts`; the
 browser flows (Back, Forward, reload, pasted URL, the `configs` and
 `compose` aliases, focus on Packages, both views, and on a fleet a
-collapsed first zone and a section with no rows) are in
+zone closed in the section before and a section with no rows) are in
 `e2e/history.spec.ts`; Back during an outage, in both views, and a
 dialog stacked over Export are in `e2e/server-connection.spec.ts`.
