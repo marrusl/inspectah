@@ -337,10 +337,9 @@ describe("RepoBar's Switch in AggregateApp reads the decision and the files it c
     expect(screen.getByTestId("refetch-error-region")).toBe(region);
   });
 
-  // A refused repo op's recovery fetch runs outside the mutation queue, so
-  // a later op's fetch can answer first. Whichever order they answer in,
-  // the newer generation stays on screen.
-  it("keeps the newer view when a refused op's recovery fetch answers last", async () => {
+  // A refused repo op's recovery fetch runs in the mutation queue, so a
+  // later op waits for it and the newer view is the last to arrive.
+  it("sends the next op only after a refused op's recovery fetch answers", async () => {
     // The repo kept with both members included, then excluded in refine: a
     // later generation.
     const kept = step("11-after-include");
@@ -373,16 +372,18 @@ describe("RepoBar's Switch in AggregateApp reads the decision and the files it c
       expect(mockFetchAggregateView.mock.calls.length).toBe(fetchesBefore + 1),
     );
 
-    // The next op is accepted, and its fetch stays out too.
+    // The next op waits for it, then is accepted.
+    const opsBefore = mockApplyOp.mock.calls.length;
     fireEvent.click(screen.getByRole("switch"));
+    await act(async () => {});
+    expect(mockApplyOp.mock.calls.length).toBe(opsBefore);
+    await act(async () => answerRecovery(kept));
     await waitFor(() =>
       expect(mockFetchAggregateView.mock.calls.length).toBe(fetchesBefore + 2),
     );
-
+    expect(mockApplyOp.mock.calls.length).toBe(opsBefore + 1);
     await act(async () => answerQueue(excluded));
     await waitFor(() => expect(screen.getByRole("switch")).not.toBeChecked());
-    // The recovery fetch answers last with the older generation.
-    await act(async () => answerRecovery(kept));
 
     expect(screen.getByRole("switch")).not.toBeChecked();
     expect(

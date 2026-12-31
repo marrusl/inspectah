@@ -255,10 +255,9 @@ export function AggregateApp({
 }: AggregateAppProps) {
   const prevalenceDisplay = usePrevalenceDisplayState();
   const [view, setView] = useState<AggregateViewResponse | null>(null);
-  // Every fetched view is shown through this. Fetches can answer out of
-  // order (a refused repo op's recovery fetch runs outside the mutation
-  // queue), and the server's generation only grows, undo and redo
-  // included, so an older view never replaces a newer one.
+  // Every fetched view is shown through this. The server's generation only
+  // grows, undo and redo included, so an older view never replaces a newer
+  // one, in whatever order fetches answer.
   const publishView = useCallback((next: AggregateViewResponse) => {
     setView((prev) =>
       prev !== null && next.generation < prev.generation ? prev : next,
@@ -364,6 +363,7 @@ export function AggregateApp({
     reset: resetOp,
     isPending,
     refetchError,
+    viewIsStale,
     retry,
   } = useAggregateMutation(
     publishView,
@@ -447,7 +447,7 @@ export function AggregateApp({
   const [resetAnnouncement, announceReset] = useLiveAnnouncement();
   const { clearMarks } = ack;
   const hasSteps =
-    view !== null && (view.can_undo || view.can_redo || refetchError !== null);
+    view !== null && (view.can_undo || view.can_redo || viewIsStale);
   const handleReset = useCallback(async () => {
     if (hasSteps && (await resetOp()) !== "applied") return;
     clearRowFailures();
@@ -1022,9 +1022,7 @@ export function AggregateApp({
           onUndo={undo}
           onRedo={redo}
           onReset={handleReset}
-          onExportComplete={() => {
-            fetchAggregateView().then(publishView);
-          }}
+          onExportComplete={() => void retry()}
           isPending={isPending}
           activeSection={activeSection}
           onNavigateSection={handleSelectSection}

@@ -963,6 +963,11 @@ Who counts what:
   `useAggregateMutation`), after a request in flight, and an earlier
   entry's failure does not drop it. The server refuses a reset with no
   steps, so with marks alone the page clears them and sends nothing.
+  "Marks alone" needs a current view: `viewIsStale` holds from a failed
+  refresh until one works. So every refresh after the first load goes
+  through the queue too (`retry`), never through `fetchAggregateView`
+  directly: one outside it can overlap a change, and its failure goes
+  unrecorded.
 - `AggregateBanner` shows on every section while the list is not empty,
   the active section's links first and the rest behind a disclosure. A
   repo file and a machine-state file have no `AggregateItemRow`, so

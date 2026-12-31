@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { AggregateApp } from "../../AggregateApp";
 import type {
@@ -9,7 +9,7 @@ import type {
   ItemId,
 } from "../../../api/types";
 import { aggregate3View, tmpfilesOwnerView, variantKindsView } from "./recordedRows";
-import { applyOp, resetDefaults } from "../../../api/client";
+import { applyOp, exportTarball, resetDefaults } from "../../../api/client";
 import { ApiError } from "../../../api/types";
 
 const mockFetchAggregateView = vi.fn<() => Promise<AggregateViewResponse>>();
@@ -23,6 +23,8 @@ vi.mock("../../../api/client", () => ({
   undo: vi.fn().mockResolvedValue({}),
   redo: vi.fn().mockResolvedValue({}),
   resetDefaults: vi.fn().mockResolvedValue({}),
+  exportTarball: vi.fn(),
+  fetchView: vi.fn().mockResolvedValue({}),
   fetchGroups: async () => (await import("./recordedRows")).recordedGroups,
 }));
 
@@ -300,6 +302,61 @@ describe("AggregateApp reset", () => {
     expect(screen.queryByTestId("refetch-error")).toBeNull();
     expect(await chrony()).toBeChecked();
     expect(resetButton()).toBeDisabled();
+  });
+
+  it("reaches the server when confirmed while a Retry is out", async () => {
+    mockFetchAggregateView.mockResolvedValueOnce(structuredClone(aggregate3View));
+    renderFleet();
+    await count();
+    await markChrony();
+    mockFetchAggregateView.mockRejectedValueOnce(new Error("connection lost"));
+    const chrony = () => screen.findByRole("checkbox", { name: /\/etc\/chrony\.conf/ });
+    await userEvent.click(await chrony());
+    const failure = await screen.findByTestId("refetch-error");
+
+    let failRetry!: (err: Error) => void;
+    const fresh = structuredClone(aggregate3View);
+    fresh.generation += 2;
+    mockFetchAggregateView
+      .mockReturnValueOnce(new Promise((_, reject) => (failRetry = reject)))
+      .mockResolvedValueOnce(fresh);
+    // The dialog is open before the Retry starts. `fireEvent` reaches the
+    // Retry button behind it.
+    await userEvent.click(resetButton());
+    fireEvent.click(within(failure).getByText("Retry"));
+    expect(resetButton()).toBeDisabled();
+    await userEvent.click(screen.getByTestId("reset-confirm-yes"));
+    expect(announced()).toHaveTextContent("");
+    expect(await count()).toHaveTextContent("1 of 1 item with versions reviewed");
+
+    await act(async () => failRetry(new Error("connection lost")));
+    await waitFor(() => expect(announced()).toHaveTextContent(/back to its defaults/));
+    expect(resetDefaults).toHaveBeenCalledTimes(1);
+    expect(screen.queryByTestId("refetch-error")).toBeNull();
+    expect(await count()).toHaveTextContent("0 of 1 item with versions reviewed");
+    expect(await chrony()).toBeChecked();
+    expect(resetButton()).toBeDisabled();
+  });
+
+  it("reaches the server when the refresh after a refused export failed", async () => {
+    mockFetchAggregateView.mockResolvedValueOnce(structuredClone(aggregate3View));
+    renderFleet();
+    await count();
+    await markChrony();
+    // Another tab changed the session, so the export is refused as stale.
+    vi.mocked(exportTarball).mockRejectedValueOnce(new ApiError(409, { error: "stale" }));
+    mockFetchAggregateView.mockRejectedValueOnce(new Error("connection lost"));
+    await userEvent.click(screen.getByRole("button", { name: "Export" }));
+    const dialog = await screen.findByRole("dialog");
+    await userEvent.click(within(dialog).getByRole("button", { name: /^(Export|Download)/ }));
+    expect(await screen.findByTestId("refetch-error")).toHaveTextContent("connection lost");
+    await userEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+
+    mockFetchAggregateView.mockResolvedValueOnce(structuredClone(aggregate3View));
+    await confirmReset();
+    await waitFor(() => expect(announced()).toHaveTextContent(/back to its defaults/));
+    expect(resetDefaults).toHaveBeenCalledTimes(1);
+    expect(screen.queryByTestId("refetch-error")).toBeNull();
   });
 
   it("clears marks alone without a request", async () => {

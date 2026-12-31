@@ -442,6 +442,122 @@ describe("useAggregateMutation", () => {
     expect(result.current.refetchError).toBeNull();
   });
 
+  describe("Retry", () => {
+    const json = (body: unknown) =>
+      ({ ok: true, json: () => Promise.resolve(body) }) as Response;
+
+    /**
+     * A hook whose first change was applied and its refresh failed with
+     * "down". Every later view request is held in `held` until answered,
+     * and `sent` lists the requests other than those for the view.
+     */
+    async function afterFailedRefresh(answers: Parameters<typeof serve>[1] = {}) {
+      const sent: string[] = [];
+      const held: ((response: Response) => void)[] = [];
+      let hold = false;
+      serve(sent, {
+        "/api/op": () => (hold && answers["/api/op"]?.()) || json({}),
+        "/api/aggregate/view": () =>
+          hold
+            ? new Promise<Response>((resolve) => held.push(resolve))
+            : refusal(500, "down"),
+      });
+      const onViewUpdate = vi.fn();
+      const { result } = renderHook(() => useAggregateMutation(onViewUpdate, vi.fn()));
+      await act(async () => void (await result.current.mutate(EXCLUDE)));
+      expect(result.current.refetchError).toBe("down");
+      expect(result.current.viewIsStale).toBe(true);
+      hold = true;
+      sent.length = 0;
+      return { result, sent, held, onViewUpdate };
+    }
+
+    it("hides the message while it runs, and a refresh that works ends the stale view", async () => {
+      const { result, held, onViewUpdate } = await afterFailedRefresh();
+      act(() => void result.current.retry());
+      expect(result.current.isPending).toBe(true);
+      expect(result.current.refetchError).toBeNull();
+      expect(result.current.viewIsStale).toBe(true);
+
+      await act(async () => held[0](json(MOCK_AGGREGATE_VIEW_2)));
+      expect(result.current.isPending).toBe(false);
+      expect(result.current.refetchError).toBeNull();
+      expect(result.current.viewIsStale).toBe(false);
+      expect(onViewUpdate).toHaveBeenLastCalledWith(MOCK_AGGREGATE_VIEW_2);
+    });
+
+    it.each([
+      ["works", () => json(MOCK_AGGREGATE_VIEW_2), null],
+      ["fails", () => refusal(500, "down again"), "down again"],
+    ])(
+      "that fails still sends a change queued behind it, whose refresh %s",
+      async (_, answer, message) => {
+        const { result, sent, held } = await afterFailedRefresh();
+        let change: Promise<string> | undefined;
+        act(() => {
+          void result.current.retry();
+          change = result.current.mutate(EXCLUDE);
+        });
+        expect(sent).toEqual([]);
+        await act(async () => held[0](refusal(500, "still down")));
+        expect(sent).toEqual(["/api/op"]);
+        expect(held).toHaveLength(2);
+
+        await act(async () => held[1](answer()));
+        await expect(change!).resolves.toBe("applied");
+        expect(result.current.refetchError).toBe(message);
+        expect(result.current.viewIsStale).toBe(message !== null);
+      },
+    );
+
+    it.each([
+      ["works", () => json(MOCK_AGGREGATE_VIEW_2), null],
+      ["fails", () => refusal(500, "still down"), "still down"],
+    ])("that %s sets the message a refused change leaves", async (_, answer, message) => {
+      const { result, sent, held } = await afterFailedRefresh({
+        "/api/op": () => refusal(409, "no"),
+      });
+      let change: Promise<string> | undefined;
+      act(() => {
+        void result.current.retry();
+        change = result.current.mutate(EXCLUDE);
+      });
+      expect(sent).toEqual([]);
+      await act(async () => held[0](answer()));
+      await expect(change!).resolves.toBe("refused");
+      expect(result.current.refetchError).toBe(message);
+      expect(result.current.viewIsStale).toBe(message !== null);
+    });
+
+    it("clicked twice sends one request at a time, and the last one counts", async () => {
+      const { result, held } = await afterFailedRefresh();
+      act(() => {
+        void result.current.retry();
+        void result.current.retry();
+      });
+      expect(held).toHaveLength(1);
+      await act(async () => held[0](refusal(500, "still down")));
+      expect(held).toHaveLength(2);
+      await act(async () => held[1](json(MOCK_AGGREGATE_VIEW_2)));
+      expect(result.current.isPending).toBe(false);
+      expect(result.current.refetchError).toBeNull();
+      expect(result.current.viewIsStale).toBe(false);
+    });
+
+    it("is still sent when a change ahead of it is refused", async () => {
+      const { result, held } = await afterFailedRefresh({
+        "/api/op": () => refusal(409, "no"),
+      });
+      act(() => {
+        void result.current.mutate(EXCLUDE);
+        void result.current.retry();
+      });
+      await waitFor(() => expect(held).toHaveLength(1));
+      await act(async () => held[0](json(MOCK_AGGREGATE_VIEW_2)));
+      expect(result.current.viewIsStale).toBe(false);
+    });
+  });
+
   it("takes a reset with nothing to undo as done, and refuses any other failure", async () => {
     const sent: string[] = [];
     let answer = refusal(409, "nothing to undo");
