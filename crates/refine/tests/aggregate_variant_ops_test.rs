@@ -11,7 +11,9 @@ use inspectah_core::types::containers::{
 };
 use inspectah_core::types::units::{SystemdDropIn, UnitSection};
 use inspectah_refine::session::RefineSession;
-use inspectah_refine::types::{ContentHash, ItemId, RefinementOp};
+use inspectah_refine::types::{ContentHash, ItemId, RefineError, RefinementOp, TimelineEntry};
+
+use crate::helpers::{write_session, write_session_at, write_tarball};
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -1991,4 +1993,194 @@ fn repo_controls_read_each_op_with_the_index_it_was_made_under() {
     assert!(carried(KEY), "SITE keeps the key");
     assert!(session.repo_state("SITE").kept, "no op excluded SITE");
     assert!(!session.repo_state("other").kept);
+}
+
+// ===========================================================================
+// A selection that names a version the file does not hold
+// ===========================================================================
+
+const VENV_PATH: &str = "/opt/venv";
+const TOOL_PATH: &str = "/opt/tool";
+
+/// Every kind with versions at a path, in one fleet of five: two versions
+/// of each, the first selected.
+fn every_version_kind() -> (InspectionSnapshot, Vec<ItemId>) {
+    use inspectah_core::types::nonrpm::{
+        LanguagePackage, NonRpmItem, NonRpmSoftwareSection, UnmanagedFile, UnmanagedFileSection,
+    };
+    let compose = "/opt/app/docker-compose.yml";
+    let (a, b) = ("a = 1\n", "b = 2\n");
+    let mut snap = make_compose_variant_snapshot(compose);
+    snap.schema_version = inspectah_core::snapshot::SCHEMA_VERSION;
+    for file in &mut snap.containers.as_mut().unwrap().compose_files {
+        file.raw_content = Some(format!("image: {}\n", file.images[0].image));
+    }
+    snap.config = ShippedKind::Config.snapshot(a, b).config;
+    snap.units = ShippedKind::DropIn.snapshot(a, b).units;
+    snap.containers.as_mut().unwrap().quadlet_units = ShippedKind::Quadlet
+        .snapshot(a, b)
+        .containers
+        .unwrap()
+        .quadlet_units;
+    snap.rpm = repo_variant_snapshot("[app]\nname=a\n", "[app]\nname=b\n").rpm;
+    let selections = [VariantSelection::Selected, VariantSelection::Alternative];
+    snap.unmanaged_files = Some(UnmanagedFileSection {
+        items: [a, b]
+            .into_iter()
+            .zip(selections)
+            .map(|(content, variant_selection)| UnmanagedFile {
+                path: TOOL_PATH.into(),
+                content_hash: ContentHash::from_content(content.as_bytes())
+                    .as_str()
+                    .into(),
+                disposition: Disposition::from_bool(content == a),
+                variant_selection,
+                ..Default::default()
+            })
+            .collect(),
+        ..Default::default()
+    });
+    snap.non_rpm_software = Some(NonRpmSoftwareSection {
+        items: ["3.0.0", "3.1.0"]
+            .into_iter()
+            .map(|version| NonRpmItem {
+                path: VENV_PATH.into(),
+                name: "venv".into(),
+                method: "python venv".into(),
+                disposition: Disposition::from_bool(version == "3.0.0"),
+                packages: vec![LanguagePackage {
+                    name: "flask".into(),
+                    version: version.into(),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            })
+            .collect(),
+        ..Default::default()
+    });
+    let ids = vec![
+        ShippedKind::Config.item_id(),
+        ShippedKind::DropIn.item_id(),
+        ShippedKind::Quadlet.item_id(),
+        ItemId::Compose {
+            path: compose.into(),
+        },
+        ItemId::RepoFile {
+            path: REPO_PATH.into(),
+        },
+        ItemId::UnmanagedFile {
+            path: TOOL_PATH.into(),
+        },
+        ItemId::LanguageEnv {
+            ecosystem: "pip".into(),
+            path: VENV_PATH.into(),
+        },
+    ];
+    (snap, ids)
+}
+
+fn select_version(item_id: ItemId, target: ContentHash) -> RefinementOp {
+    RefinementOp::SelectVariant {
+        item_id,
+        target,
+        acknowledged: false,
+    }
+}
+
+/// A session can name a compose version by its images, as the builds that
+/// compared images alone saved it. No version has that name now, so the
+/// session is refused and says why, rather than resuming with no version
+/// selected and nothing to ship.
+#[test]
+fn a_saved_compose_choice_by_images_is_refused_on_resume() {
+    let path = "/opt/app/docker-compose.yml";
+    let (snap, _) = every_version_kind();
+    let second = compose_for_path(&snap, path).pop().unwrap();
+    let by_images =
+        ContentHash::from_content(&serde_json::to_vec(&second.images).expect("images serialize"));
+    let by_text = ContentHash::from_content(second.raw_content.as_ref().unwrap().as_bytes());
+
+    let dir = tempfile::tempdir().unwrap();
+    let tarball = dir.path().join("fleet.tar.gz");
+    write_tarball(&tarball, &snap);
+    let resume = |target: ContentHash| {
+        let op = select_version(ItemId::Compose { path: path.into() }, target);
+        write_session(&tarball, vec![TimelineEntry::Op(op)]);
+        RefineSession::resume_from(&tarball)
+    };
+
+    let Err(refused) = resume(by_images) else {
+        panic!("a choice of a version the file does not hold must not resume");
+    };
+    assert_eq!(
+        refused.to_string(),
+        "saved timeline entry 1 is refused: it names a version of \
+         /opt/app/docker-compose.yml that this tarball does not have; another release of \
+         inspectah may have saved the session"
+    );
+
+    let resumed = resume(by_text).unwrap().expect("a session file");
+    let shipped: Vec<_> = compose_for_path(&resumed.snapshot_projected(), path)
+        .into_iter()
+        .filter(|f| f.disposition.is_included())
+        .map(|f| f.raw_content)
+        .collect();
+    assert_eq!(shipped, [second.raw_content]);
+}
+
+/// Every kind with versions refuses a saved choice, or a saved discard,
+/// of one the file does not hold, in the redo tail too.
+#[test]
+fn a_saved_op_on_a_version_that_is_not_there_is_refused_on_resume() {
+    let (snap, ids) = every_version_kind();
+    let dir = tempfile::tempdir().unwrap();
+    let tarball = dir.path().join("fleet.tar.gz");
+    write_tarball(&tarball, &snap);
+    let nowhere = ContentHash::from_content(b"no version holds this");
+    let mut ops: Vec<RefinementOp> = ids
+        .into_iter()
+        .map(|id| select_version(id, nowhere.clone()))
+        .collect();
+    ops.push(RefinementOp::DiscardVariant {
+        item_id: ShippedKind::Config.item_id(),
+        variant: nowhere.clone(),
+        acknowledged: false,
+    });
+    let mut wrong = Vec::new();
+    for op in ops {
+        for cursor in [0, 1] {
+            write_session_at(&tarball, vec![TimelineEntry::Op(op.clone())], cursor);
+            match RefineSession::resume_from(&tarball) {
+                Err(RefineError::ReplayRefused { entry: 1, cause })
+                    if matches!(*cause, RefineError::SavedVersionMissing(_)) => {}
+                Err(other) => wrong.push(format!("{op:?} at {cursor}: {other}")),
+                Ok(_) => wrong.push(format!("{op:?} at {cursor}: resumed")),
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// A choice that matches no version leaves the path as it was, on every
+/// kind: it never leaves the path with nothing selected.
+#[test]
+fn a_choice_that_matches_no_version_changes_nothing() {
+    use inspectah_refine::aggregate::variant_ops;
+    let (snap, ids) = every_version_kind();
+    let nowhere = ContentHash::from_content(b"no version holds this");
+    let mut wrong = Vec::new();
+    for id in ids {
+        let mut after = snap.clone();
+        if let ItemId::RepoFile { path } = &id {
+            variant_ops::select_repo_file(after.rpm.as_mut().unwrap(), path, &nowhere);
+        } else {
+            let mut state = variant_ops::seeded_state(&after);
+            variant_ops::apply_select(&mut state, &id, &nowhere);
+            variant_ops::materialize_variants(&mut after, &state);
+        }
+        if serde_json::to_value(&after).unwrap() != serde_json::to_value(&snap).unwrap() {
+            wrong.push(id);
+        }
+    }
+    assert!(wrong.is_empty(), "changed: {wrong:?}");
 }

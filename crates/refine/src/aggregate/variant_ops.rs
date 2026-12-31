@@ -33,7 +33,7 @@ use inspectah_core::types::kernelboot::{
     ArgumentSelection, ArgumentTally, ArgumentValue, argument_text, value_writable,
 };
 use inspectah_core::types::nonrpm::{LanguagePackage, NonRpmItem};
-use inspectah_core::types::rpm::RpmSection;
+use inspectah_core::types::rpm::{RepoFile, RpmSection};
 use inspectah_core::types::units::SystemdDropIn;
 use inspectah_pipeline::render::language_packages::language_ecosystem;
 
@@ -1341,8 +1341,9 @@ fn mark_changed_selections_edited(
 /// of the path (spec § 6.2), as on every other variant kind: every
 /// decided entry there is marked `edited`, keeping its include and reason,
 /// and `carry_path_include` later hands the path's include to the
-/// selected entry. Selecting the version already selected changes
-/// nothing. A locked or informational entry is left as it is.
+/// selected entry. Selecting the version already selected, or one the
+/// path does not have, changes nothing. A locked or informational entry
+/// is left as it is.
 ///
 /// The projection calls this as it replays the op, not after replay, so a
 /// later repo op reads the sections and keys of the version selected at
@@ -1350,13 +1351,12 @@ fn mark_changed_selections_edited(
 /// first version.
 pub fn select_repo_file(rpm: &mut RpmSection, path: &str, target: &ContentHash) {
     let at_path = || rpm.repo_files.iter().filter(|e| e.path == path);
-    if at_path().count() < 2 {
+    let is_target = |e: &RepoFile| ContentHash::from_content(e.content.as_bytes()) == *target;
+    if at_path().count() < 2 || !at_path().any(is_target) {
         return;
     }
-    let changed = !at_path().any(|e| {
-        e.variant_selection == VariantSelection::Selected
-            && ContentHash::from_content(e.content.as_bytes()) == *target
-    });
+    let changed =
+        !at_path().any(|e| e.variant_selection == VariantSelection::Selected && is_target(e));
     for entry in rpm.repo_files.iter_mut().filter(|e| e.path == path) {
         entry.variant_selection = if ContentHash::from_content(entry.content.as_bytes()) == *target
         {
@@ -1367,6 +1367,29 @@ pub fn select_repo_file(rpm: &mut RpmSection, path: &str, target: &ContentHash) 
         if changed && let Disposition::Decided { edited, .. } = &mut entry.disposition {
             *edited = true;
         }
+    }
+}
+
+/// Of the rows at `variants`, one path's versions, the one `is_target`
+/// finds is `Selected` and every other `Alternative`. When it finds none
+/// the selection stays as it is, so a path never ends with no version to
+/// ship; an op that names no version is refused before it gets here
+/// ([`validate_select`]).
+fn select_version<T>(
+    rows: &mut [T],
+    variants: &[usize],
+    is_target: impl Fn(&T) -> bool,
+    selection: impl Fn(&mut T) -> &mut VariantSelection,
+) {
+    let Some(chosen) = variants.iter().copied().find(|&i| is_target(&rows[i])) else {
+        return;
+    };
+    for &i in variants {
+        *selection(&mut rows[i]) = if i == chosen {
+            VariantSelection::Selected
+        } else {
+            VariantSelection::Alternative
+        };
     }
 }
 
@@ -1444,15 +1467,13 @@ fn materialize_config_variants(
             continue;
         }
 
-        if let Some(selected_hash) = state.selected.get(path) {
-            for &idx in &variants {
-                let entry_hash = ContentHash::from_content(config.files[idx].content.as_bytes());
-                if entry_hash == *selected_hash {
-                    config.files[idx].variant_selection = VariantSelection::Selected;
-                } else {
-                    config.files[idx].variant_selection = VariantSelection::Alternative;
-                }
-            }
+        if let Some(target) = state.selected.get(path) {
+            select_version(
+                &mut config.files,
+                &variants,
+                |e| ContentHash::from_content(e.content.as_bytes()) == *target,
+                |e| &mut e.variant_selection,
+            );
         }
     }
 }
@@ -1530,16 +1551,13 @@ fn materialize_dropin_variants(
             continue;
         }
 
-        if let Some(selected_hash) = state.selected.get(path) {
-            for &idx in &variants {
-                let entry_hash =
-                    ContentHash::from_content(services.drop_ins[idx].content.as_bytes());
-                if entry_hash == *selected_hash {
-                    services.drop_ins[idx].variant_selection = VariantSelection::Selected;
-                } else {
-                    services.drop_ins[idx].variant_selection = VariantSelection::Alternative;
-                }
-            }
+        if let Some(target) = state.selected.get(path) {
+            select_version(
+                &mut services.drop_ins,
+                &variants,
+                |e| ContentHash::from_content(e.content.as_bytes()) == *target,
+                |e| &mut e.variant_selection,
+            );
         }
     }
 }
@@ -1621,16 +1639,13 @@ fn materialize_quadlet_variants(
             continue;
         }
 
-        if let Some(selected_hash) = state.selected.get(path) {
-            for &idx in &variants {
-                let entry_hash =
-                    ContentHash::from_content(containers.quadlet_units[idx].content.as_bytes());
-                if entry_hash == *selected_hash {
-                    containers.quadlet_units[idx].variant_selection = VariantSelection::Selected;
-                } else {
-                    containers.quadlet_units[idx].variant_selection = VariantSelection::Alternative;
-                }
-            }
+        if let Some(target) = state.selected.get(path) {
+            select_version(
+                &mut containers.quadlet_units,
+                &variants,
+                |e| ContentHash::from_content(e.content.as_bytes()) == *target,
+                |e| &mut e.variant_selection,
+            );
         }
     }
 }
@@ -1666,14 +1681,13 @@ fn materialize_compose_variants(
             continue;
         }
 
-        if let Some(selected_hash) = state.selected.get(path) {
-            for &idx in &variants {
-                if containers.compose_files[idx].version_key() == *selected_hash {
-                    containers.compose_files[idx].variant_selection = VariantSelection::Selected;
-                } else {
-                    containers.compose_files[idx].variant_selection = VariantSelection::Alternative;
-                }
-            }
+        if let Some(target) = state.selected.get(path) {
+            select_version(
+                &mut containers.compose_files,
+                &variants,
+                |e| e.version_key() == *target,
+                |e| &mut e.variant_selection,
+            );
         }
     }
 }
@@ -1753,7 +1767,8 @@ fn materialize_language_env_variants(
                     .is_some_and(|hash| hash == *selected_hash)
             }),
             None => variants.first().copied(),
-        };
+        }
+        .or(default_carrier);
         let mut dispositions: Vec<&mut Disposition> = nrs
             .items
             .iter_mut()
@@ -1853,16 +1868,13 @@ fn materialize_unmanaged_file_variants(
             continue;
         }
 
-        if let Some(selected_hash) = state.selected.get(path) {
-            for &idx in &variants {
-                if let Ok(entry_hash) = ContentHash::new(ufs.items[idx].content_hash.clone()) {
-                    ufs.items[idx].variant_selection = if entry_hash == *selected_hash {
-                        VariantSelection::Selected
-                    } else {
-                        VariantSelection::Alternative
-                    };
-                }
-            }
+        if let Some(target) = state.selected.get(path) {
+            select_version(
+                &mut ufs.items,
+                &variants,
+                |e| ContentHash::new(e.content_hash.clone()).is_ok_and(|h| h == *target),
+                |e| &mut e.variant_selection,
+            );
         }
     }
 }

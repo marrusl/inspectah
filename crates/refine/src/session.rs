@@ -1037,6 +1037,16 @@ impl<'a> ReplayRepoIndex<'a> {
     }
 }
 
+/// A row with versions or values to choose, as a message names it.
+fn versioned_row(item_id: &ItemId) -> String {
+    match item_id {
+        ItemId::DefaultTarget => "the default target".into(),
+        ItemId::TunedSelection => "the tuned profile".into(),
+        ItemId::KernelArgument { name } => format!("the kernel argument {name}"),
+        _ => variant_ops::item_path(item_id).map_or_else(|| format!("{item_id:?}"), Into::into),
+    }
+}
+
 /// What an op the session applied reports besides the new view.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct OpOutcome {
@@ -1332,8 +1342,10 @@ impl RefineSession {
 
     /// Replays the restored timeline, the redo tail's included, and stops
     /// at the first entry the session now refuses (spec § 9.1), counted
-    /// from one: an op on a locked row, an op that needed the `warn`
-    /// acknowledgement it does not carry, or a batch whose op
+    /// from one: an op on a locked row, a choice or discard of a version
+    /// the snapshot does not have ([`Self::check_saved_version`]), an op
+    /// that needed the `warn` acknowledgement it does not carry, or a batch
+    /// whose op
     /// [`Self::check_batch_op`] refuses. Each entry is judged against the
     /// projection of the entries before it.
     fn refuse_replay(&mut self) -> Result<(), RefineError> {
@@ -1345,7 +1357,9 @@ impl RefineSession {
             let checked = match &self.timeline[i] {
                 TimelineEntry::Op(op) => match locked_target(&self.original, op) {
                     Some(item_id) => Err(RefineError::RowLocked(item_id.clone())),
-                    None => self.check_acknowledgement(op),
+                    None => self
+                        .check_saved_version(op)
+                        .and_then(|()| self.check_acknowledgement(op)),
                 },
                 TimelineEntry::Batch { ops } => {
                     ops.iter().try_for_each(|op| self.check_batch_op(op))
@@ -1363,6 +1377,24 @@ impl RefineSession {
         self.cursor = cursor;
         self.refresh_repo_index();
         refused
+    }
+
+    /// Refuses a saved choice or discard that names a version the row does
+    /// not have. The snapshot is the one the session was saved over, but a
+    /// release can change what names a version, and a choice that matches
+    /// none would be dropped without a word.
+    fn check_saved_version(&self, op: &RefinementOp) -> Result<(), RefineError> {
+        let (RefinementOp::SelectVariant { item_id, .. }
+        | RefinementOp::DiscardVariant { item_id, .. }) = op
+        else {
+            return Ok(());
+        };
+        self.validate_target(op).map_err(|e| match e {
+            RefineError::UnknownTarget(_) => {
+                RefineError::SavedVersionMissing(versioned_row(item_id))
+            }
+            other => other,
+        })
     }
 
     /// Enable auto-save for an existing session by setting the tarball path.

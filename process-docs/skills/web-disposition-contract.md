@@ -616,7 +616,9 @@ an operator sees them.
   hash of its text, or of its images when the record has none. The merge,
   `validate_select`, `materialize_compose_variants`, the change count, the
   picker's options and `aggregate_diff` all call it; a hash of their own in
-  any of them offers a version that a selection cannot find. The diff sends
+  any of them offers a version that a selection cannot find. When what a
+  key hashes changes, a saved session can name a key no version has now:
+  `check_saved_version` refuses it on resume, for every kind. The diff sends
   `compose_content`, the text the export ships, never `raw_content`.
 - `section_metadata` and `variant_payload` are tagged on `kind`
   (`language_env`, `unmanaged_file`, and `values` for the default target

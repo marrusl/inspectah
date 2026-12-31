@@ -806,6 +806,14 @@ pub enum RefineError {
         entry: usize,
         cause: Box<RefineError>,
     },
+    /// A saved choice or discard of a version of `0` that the loaded
+    /// snapshot does not have. The tarball is the one the session was
+    /// saved for, so what changed is how a version is named.
+    #[error(
+        "it names a version of {0} that this tarball does not have; another release of \
+         inspectah may have saved the session"
+    )]
+    SavedVersionMissing(String),
     /// An op on a kernel argument row that the row cannot take (kernel
     /// argument rows spec § 6.4). Nothing is recorded. The refusal is
     /// boxed to keep `RefineError` small.
