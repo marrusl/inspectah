@@ -7,7 +7,9 @@ use crate::sysctl_hosts::{
     SysctlHost, export_session, reload, render_export, scan, scan_exec_raw, scan_with, session,
 };
 use inspectah_collect::inspectors::{
-    config::ConfigInspector, nonrpm::NonRpmInspector, rpm::RpmInspector,
+    config::ConfigInspector, containers::ContainersInspector, network::NetworkInspector,
+    nonrpm::NonRpmInspector, rpm::RpmInspector, scheduled::ScheduledTasksInspector,
+    units::UnitsInspector, users::UsersGroupsInspector,
 };
 use inspectah_core::aggregate::merge_snapshots;
 use inspectah_core::traits::inspector::Inspector;
@@ -322,23 +324,18 @@ fn a_plain_systemd_credential_is_one_secret() {
                 "REDACTED_SYSTEMD_CREDENTIAL_1"
             );
             let section = file_section(&md, &path);
-            assert!(!rows(section).is_empty(), "{section}");
-            for row in rows(section) {
-                assert_eq!(
-                    row,
-                    "| 1 | `systemd_credential` | redacted inline | \
-                     `REDACTED_SYSTEMD_CREDENTIAL_<N>` | path-based |"
-                );
-            }
+            assert_eq!(
+                rows(section),
+                ["| 1 | `systemd_credential` | redacted inline | \
+                  `REDACTED_SYSTEMD_CREDENTIAL_<N>` | path-based |"]
+            );
         }
         for (path, content) in OTHER {
             assert_eq!(read(&tree, &format!("config{path}")), *content, "{path}");
             assert!(!md.contains(path), "{path}: {md}");
         }
     }
-    // The `.env` file is a finding in each of its two sections.
-    let found = PLAIN.len() + 1;
-    assert_eq!(one.redactions.len(), found, "{:?}", one.redactions);
+    assert_eq!(one.redactions.len(), PLAIN.len(), "{:?}", one.redactions);
 
     let exec = host("host-a").build();
     let mut raw = scan_exec_raw(&exec, inspectors());
@@ -354,5 +351,192 @@ fn a_plain_systemd_credential_is_one_secret() {
             rows(file_section(&md, &path)),
             ["| 1 | `systemd_credential` | known pattern |"]
         );
+    }
+}
+
+/// Every inspector that keeps a second copy of a configuration file, or
+/// hints at a line of one.
+fn all_readers() -> Vec<Box<dyn Inspector>> {
+    vec![
+        Box::new(RpmInspector::new()),
+        Box::new(ConfigInspector::new()),
+        Box::new(UnitsInspector::new()),
+        Box::new(ContainersInspector::new()),
+        Box::new(NetworkInspector::new()),
+        Box::new(ScheduledTasksInspector::new()),
+        Box::new(UsersGroupsInspector::new()),
+        Box::new(NonRpmInspector::with_roots(vec!["/opt".into()])),
+    ]
+}
+
+/// Files whose rows the test below counts: the path, the text, the line of
+/// each row, and how many rows with no line are left.
+const COUNTED: &[(&str, &str, &[u32], usize)] = &[
+    // The snapshot holds each of these twice.
+    (
+        "/etc/yum.repos.d/app.repo",
+        "[app]\nname=app\nbaseurl=https://repo.example.com/el\npassword=canary-n-repo\nproxy_password=canary-n-proxy\n",
+        &[4, 5],
+        0,
+    ),
+    (
+        "/etc/systemd/system/app.service.d/10-key.conf",
+        "[Service]\nEnvironment=MODE=batch\nEnvironment=APP_API_KEY=canary-n-dropin\n",
+        &[3],
+        0,
+    ),
+    (
+        "/etc/containers/systemd/app.container",
+        "[Container]\nImage=registry.example.com/app:1\nEnvironment=DB_PASSWORD=canary-n-quadlet\n",
+        &[3],
+        0,
+    ),
+    (
+        "/etc/app/compose.yml",
+        "services:\n  app:\n    image: registry.example.com/app:1\n    environment:\n      DB_PASSWORD: canary-n-compose\n",
+        &[5],
+        0,
+    ),
+    // A collector hints at a line of each of these.
+    (
+        "/etc/sudoers.d/app",
+        "# two rules\nalice ALL=(root) NOPASSWD: /usr/bin/agent --token canary-n-sudo1\nalice ALL=(root) NOPASSWD: /usr/bin/agent --token canary-n-sudo2\n",
+        &[2, 3],
+        0,
+    ),
+    // The same value as in the file above is a value of this file too.
+    (
+        "/etc/sudoers.d/copy",
+        "alice ALL=(root) NOPASSWD: /usr/bin/agent --token canary-n-sudo1\n",
+        &[1],
+        0,
+    ),
+    (
+        "/etc/systemd/system/report.service",
+        "[Service]\nType=oneshot\nExecStart=/usr/bin/report --password canary-n-timer --queue mail\n",
+        &[3],
+        0,
+    ),
+    (
+        "/etc/cron.d/app",
+        "PASSWORD=canary-n-cronvar\n0 2 * * * root /usr/bin/agent --token canary-n-cron\n",
+        &[1, 2],
+        0,
+    ),
+    // The name is in a comment too.
+    (
+        "/opt/app/.env",
+        "# DB_PASSWORD is for the database\nMODE=batch\nDB_PASSWORD=canary-n-env1\nAPI_KEY=canary-n-env2\n",
+        &[3, 4],
+        0,
+    ),
+    (
+        "/etc/environment",
+        "LANG=C\nHTTPS_PROXY=http://canary-n-user:canary-n-proxypw@proxy.example.com:3128\n",
+        &[2, 2],
+        0,
+    ),
+    (
+        "/etc/dnf/dnf.conf",
+        "[main]\nproxy=http://proxy.example.com:3128\nproxy_password=canary-n-dnfpw\n",
+        &[3],
+        0,
+    ),
+    // Two values on one line are two rows. Those above, a user name and a
+    // password, differ in kind, and these do not.
+    (
+        "/etc/systemd/system/app.service.d/20-two.conf",
+        "[Service]\nEnvironment=\"A_PASSWORD=canary-n-two1\" \"B_PASSWORD=canary-n-two2\"\n",
+        &[2, 2],
+        1,
+    ),
+    // The hint is about a line on which nothing, or not all, was replaced.
+    (
+        "/etc/sudoers.d/partly",
+        "alice ALL=(root) NOPASSWD: /usr/bin/agent --token canary-n-sudo3\nalice ALL=(root) NOPASSWD: /usr/bin/token-tool rotate\nalice ALL=(root) NOPASSWD: /usr/bin/agent --token canary-n-sudo4 /etc/keyring\n",
+        &[1, 3],
+        2,
+    ),
+];
+
+/// The line cell of each row of `section`, `--` as `None`, in order.
+fn row_lines(section: &str) -> Vec<Option<u32>> {
+    let cell = |row: &&str| row.split('|').nth(1).unwrap().trim().parse().ok();
+    rows(section).iter().map(cell).collect()
+}
+
+/// A value at one line of one file is one row and counts once, though the
+/// snapshot holds the file twice or a collector hinted at the line. Two
+/// values are two rows, and a hint whose line redaction did not clear stays.
+/// The raw list has the same rows, but one for two values on one line.
+#[test]
+fn a_value_is_listed_and_counted_once() {
+    let host = || {
+        let host = SysctlHost::new()
+            .file(
+                "/etc/systemd/system/report.timer",
+                "[Timer]\nOnCalendar=daily\n",
+            )
+            // A packaged file is carried only when it was edited.
+            .rpm_owned("/etc/dnf/dnf.conf", "dnf-data")
+            .rpm_va("S.5....T.", "/etc/dnf/dnf.conf")
+            // What the users and units inspectors need to run at all.
+            .file("/etc/passwd", "root:x:0:0:root:/root:/bin/bash\n")
+            .file("/etc/group", "root:x:0:\n")
+            .file(
+                "/usr/lib/systemd/system-preset/90-default.preset",
+                "disable *\n",
+            )
+            .command(
+                "systemctl list-unit-files --no-pager",
+                0,
+                "UNIT FILE STATE PRESET\nreport.timer static -\n\n1 unit files listed.\n",
+                "",
+            )
+            .command("test -d /etc/systemd/system/app.service.d", 0, "", "");
+        COUNTED
+            .iter()
+            .fold(host, |host, (path, text, ..)| host.file(path, text))
+    };
+    let snap = reload(&scan_with(host(), all_readers()));
+    let tree = render_export(&snap);
+    assert!(!everything(tree.path()).contains("canary-n"));
+    let md = read(&tree, "secrets-review.md");
+    let (mut replaced, mut to_check) = (0, 0);
+    let mut wrong = Vec::new();
+    for (path, _, lines, unplaced) in COUNTED {
+        let mut want: Vec<_> = lines.iter().copied().map(Some).collect();
+        replaced += want.len();
+        to_check += unplaced;
+        want.resize(want.len() + unplaced, None);
+        let section = file_section(&md, path);
+        if row_lines(section) != want {
+            wrong.push(format!("{path}, want {want:?}:\n{section}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    let summary = format!("{replaced} replaced with a placeholder, {to_check} for you to check");
+    assert!(
+        md.contains(&format!("> {summary}, in {} files\n", COUNTED.len())),
+        "{md}"
+    );
+    let audit = read(&tree, "audit-report.md");
+    assert!(
+        audit.contains(&format!("\n{summary}. See `secrets-review.md`")),
+        "{audit}"
+    );
+
+    let mut raw = scan_exec_raw(&host().build(), all_readers());
+    raw.secrets_in_place = inspectah_pipeline::redaction::in_place::secrets_in_place(&raw);
+    let md = read(&render_export(&reload(&raw)), "secrets-review.md");
+    assert!(!md.contains("canary-n"), "{md}");
+    for (path, _, lines, unplaced) in COUNTED {
+        let mut want: Vec<_> = lines.iter().copied().map(Some).collect();
+        if path.ends_with("20-two.conf") {
+            want.dedup();
+        }
+        want.resize(want.len() + usize::from(*unplaced > 0), None);
+        let section = file_section(&md, path);
+        assert_eq!(row_lines(section), want, "{path}\n{section}");
     }
 }

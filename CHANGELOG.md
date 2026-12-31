@@ -64,6 +64,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Holding Space or `x` on a row toggles it once**: in refine, on a single host and an aggregate, a held key changed the item again each time a change was saved, and Space could scroll the page meanwhile. `Ctrl+X` on a tuned profile no longer toggles it.
 - **Focus is kept when an aggregate's last row goes**: in refine, a refresh that left the section with no rows, or only closed groups, lost the keyboard focus. The section's heading now takes it.
 - **Some labels on an aggregate are readable**: in refine, the confidence label of a language environment, the "changed" mark in a comparison and the names of locked rows had too little contrast.
+- **`secrets-review.md` lists a value once**: a value in a repo file, drop-in, quadlet or compose file was listed and counted twice in a redacted scan, and one in a sudo rule, a scheduled command, a `.env` file or a proxy setting could show again as a possible credential with no line. Each is now one row with its line, with `--no-redaction` too. Both rows stay when inspectah cannot tell that they are the same value.
 
 ## [0.9.1-beta.5] - 2026-12-30
 

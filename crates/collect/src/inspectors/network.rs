@@ -703,6 +703,13 @@ fn has_embedded_credentials(line: &str) -> bool {
     false
 }
 
+/// Why `line` of an environment file holds a credential, as its redaction
+/// hint says it: a proxy variable whose URL has a password.
+pub fn proxy_line_hint(line: &str) -> Option<String> {
+    (is_proxy_line(line) && has_embedded_credentials(line))
+        .then(|| "proxy URL contains embedded credentials".to_string())
+}
+
 /// Scans environment files and profile.d for proxy configuration.
 fn collect_proxy(
     exec: &dyn Executor,
@@ -720,13 +727,11 @@ fn collect_proxy(
             for line in content.lines() {
                 if is_proxy_line(line) {
                     let trimmed = line.trim().to_string();
-                    if has_embedded_credentials(&trimmed) {
-                        hints.push(RedactionHint {
-                            path: rel_path.clone(),
-                            reason: "proxy URL contains embedded credentials".to_string(),
-                            confidence: None,
-                        });
-                    }
+                    hints.extend(proxy_line_hint(line).map(|reason| RedactionHint {
+                        path: rel_path.clone(),
+                        reason,
+                        confidence: None,
+                    }));
                     section.proxy.push(ProxyEntry {
                         source: rel_path.clone(),
                         line: trimmed,
@@ -755,13 +760,11 @@ fn collect_proxy(
             for line in file_content.lines() {
                 if is_proxy_line(line) {
                     let trimmed = line.trim().to_string();
-                    if has_embedded_credentials(&trimmed) {
-                        hints.push(RedactionHint {
-                            path: rel_path.clone(),
-                            reason: "proxy URL contains embedded credentials".to_string(),
-                            confidence: None,
-                        });
-                    }
+                    hints.extend(proxy_line_hint(line).map(|reason| RedactionHint {
+                        path: rel_path.clone(),
+                        reason,
+                        confidence: None,
+                    }));
                     section.proxy.push(ProxyEntry {
                         source: rel_path.clone(),
                         line: trimmed,
@@ -784,6 +787,15 @@ const DNF_PROXY_KEYS: &[&str] = &[
     "proxy_auth_method",
 ];
 
+/// Why `line` of `dnf.conf` holds a credential, as its redaction hint says
+/// it: it sets the proxy's password.
+pub fn dnf_proxy_line_hint(line: &str) -> Option<String> {
+    let (key, _) = line.split_once('=')?;
+    key.trim()
+        .eq_ignore_ascii_case("proxy_password")
+        .then(|| "DNF proxy password in plaintext".to_string())
+}
+
 /// Scans dnf.conf and yum.conf for proxy settings.
 fn collect_dnf_proxy(
     exec: &dyn Executor,
@@ -804,13 +816,11 @@ fn collect_dnf_proxy(
             if let Some((key, _)) = stripped.split_once('=') {
                 let key_lower = key.trim().to_lowercase();
                 if DNF_PROXY_KEYS.contains(&key_lower.as_str()) {
-                    if key_lower == "proxy_password" {
-                        hints.push(RedactionHint {
-                            path: rel_path.clone(),
-                            reason: "DNF proxy password in plaintext".to_string(),
-                            confidence: None,
-                        });
-                    }
+                    hints.extend(dnf_proxy_line_hint(line).map(|reason| RedactionHint {
+                        path: rel_path.clone(),
+                        reason,
+                        confidence: None,
+                    }));
                     section.proxy.push(ProxyEntry {
                         source: rel_path.clone(),
                         line: stripped.to_string(),

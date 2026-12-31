@@ -21,6 +21,7 @@ use std::ops::Range;
 use std::sync::LazyLock;
 
 use crate::redaction::in_place::row_path;
+use crate::redaction::one_row::{Copies, HintedLine};
 use crate::redaction::patterns::{
     GENERIC_CREDENTIAL_PATTERN, PATTERNS, Reach, SCHEME_SEPARATOR, SCHEME_SEPARATOR_RE,
     SECRET_GROUP, SUDOERS_PATH, SecretPattern, account_hash_finding, account_row_hash,
@@ -30,6 +31,7 @@ use crate::redaction::patterns::{
 use crate::redaction::references::credential_part;
 use crate::render::language_packages::scrub_manifest_auth;
 use crate::render::safety::{KernelArg, kernel_args, kernel_name_eq};
+use crate::render::secrets::group_key;
 use inspectah_core::types::destination::Destination;
 use inspectah_core::types::repo::{SectionId, is_repo_id, parse_repo_sections};
 
@@ -2203,6 +2205,29 @@ fn sudo_rule_origins(snapshot: &InspectionSnapshot) -> Vec<Origin> {
         .collect()
 }
 
+/// Where each of the network section's proxy lines is from, in their order.
+/// Each is one line of its file, trimmed; as for a sudo rule, a line of the
+/// file answers for one of them.
+fn proxy_origins(snapshot: &InspectionSnapshot) -> Vec<Origin> {
+    let mut taken = HashSet::new();
+    let entries = snapshot.network.iter().flat_map(|n| &n.proxy);
+    entries
+        .map(|entry| {
+            let source = group_key(&entry.source);
+            config_lines(
+                snapshot,
+                |file| file == source,
+                |line| line.trim() == entry.line,
+            )
+            .find(|at| taken.insert((at.path.clone(), at.line)))
+            .unwrap_or(Origin {
+                path: entry.source.clone(),
+                line: None,
+            })
+        })
+        .collect()
+}
+
 /// The path findings in the timer's own file carry.
 fn timer_file(timer: &SystemdTimer) -> String {
     if timer.path.is_empty() {
@@ -3333,14 +3358,8 @@ const SELINUX_MODULE_DIR: &str = "selinux/modules";
 /// - A read file's `content` is scanned and replaced under the file's own
 ///   path; `redacted` records whether anything in it changed, which is
 ///   what makes `SysctlSection::effective()` report the file as unknown.
-///   When a config entry at the same path held byte-identical text before
-///   either pass scrubbed it (`config_originals`), the config pass has
-///   already recorded these very matches, so a content finding equal to
-///   one in `recorded` at that path is not returned again, one for one.
-///   A finding carries no matched text, so equal findings alone do not
-///   prove the same match: when the two reads differ (the file changed
-///   between the collectors' reads), every finding is kept. The content
-///   is scrubbed either way; only the second record of a match goes.
+///   A match the config pass recorded for the same text at that path is
+///   not returned again ([`Copies`]). The content is scrubbed either way.
 /// - `link_target` and `OutsideLink.target` are scanned as one line under
 ///   the entry's path. A path is not a line systemd-sysctl parses, so a
 ///   change there does not set `redacted`.
@@ -3354,8 +3373,7 @@ const SELINUX_MODULE_DIR: &str = "selinux/modules";
 fn redact_sysctl_section(
     section: &mut SysctlSection,
     registry: &mut CounterRegistry,
-    recorded: &[RedactionFinding],
-    config_originals: &HashMap<String, Vec<String>>,
+    copies: &mut Copies,
 ) -> Vec<RedactionFinding> {
     let mut findings = Vec::new();
     for file in &mut section.files {
@@ -3387,26 +3405,7 @@ fn redact_sysctl_section(
                 // Sticky: a later pass that changes nothing does not
                 // make the file as read again.
                 *redacted |= *content != before;
-                let same_text_as_config = config_originals
-                    .get(&path)
-                    .is_some_and(|originals| originals.contains(&before));
-                if !same_text_as_config {
-                    findings.extend(content_findings);
-                    continue;
-                }
-                // One finding per match per path: each recorded finding
-                // at this path stands for one of ours, at most once.
-                let mut unmatched: Vec<&RedactionFinding> =
-                    recorded.iter().filter(|f| f.path == path).collect();
-                findings.extend(content_findings.into_iter().filter(|finding| {
-                    match unmatched.iter().position(|r| *r == finding) {
-                        Some(i) => {
-                            unmatched.swap_remove(i);
-                            false
-                        }
-                        None => true,
-                    }
-                }));
+                findings.extend(copies.not_yet_found(&path, &before, content_findings));
             }
         }
     }
@@ -3436,37 +3435,6 @@ fn redact_sysctl_section(
     findings
 }
 
-/// The unscrubbed text of each config entry whose path is also a read
-/// sysctl file, by path. Only those paths are kept, so the clone stays
-/// small.
-fn config_originals_at_sysctl_paths(snapshot: &InspectionSnapshot) -> HashMap<String, Vec<String>> {
-    let mut originals: HashMap<String, Vec<String>> = HashMap::new();
-    let (Some(config), Some(sysctl)) = (
-        snapshot.config.as_ref(),
-        snapshot
-            .kernel_boot
-            .as_ref()
-            .and_then(|kb| kb.sysctl.as_ref()),
-    ) else {
-        return originals;
-    };
-    let sysctl_paths: HashSet<String> = sysctl
-        .files
-        .iter()
-        .filter(|f| matches!(f.body, SysctlFileBody::Read { .. }))
-        .map(|f| f.path())
-        .collect();
-    for entry in &config.files {
-        if sysctl_paths.contains(&entry.path) {
-            originals
-                .entry(entry.path.clone())
-                .or_default()
-                .push(entry.content.clone());
-        }
-    }
-    originals
-}
-
 /// Redact a snapshot in place, setting its `redaction_state` and populating `redactions`.
 ///
 /// - Scans config file contents and shadow entries for secrets.
@@ -3476,20 +3444,37 @@ fn config_originals_at_sysctl_paths(snapshot: &InspectionSnapshot) -> HashMap<St
 pub fn redact(snapshot: &mut InspectionSnapshot, _opts: &RedactOptions) {
     let mut all_findings: Vec<RedactionFinding> = Vec::new();
     let mut registry = CounterRegistry::default();
-    // Taken before the config pass scrubs anything: the sysctl pass needs
-    // the text as read to know whether a config entry is the same copy.
-    let config_originals = config_originals_at_sysctl_paths(snapshot);
-    // Also from the text as read: the files these extracts are lines of.
+    let mut copies = Copies::default();
+    // From the text as read: the files these extracts are lines of.
     let sudo_rule_origins = sudo_rule_origins(snapshot);
+    let proxy_origins = proxy_origins(snapshot);
     let timer_origins: Vec<(Origin, Origin)> = snapshot
         .scheduled_tasks
         .iter()
         .flat_map(|sched| &sched.systemd_timers)
         .map(|timer| timer_origins(snapshot, timer))
         .collect();
+    let hinted_lines = {
+        let rules = snapshot.users_groups.iter().flat_map(|u| &u.sudoers_rules);
+        let timers = snapshot.scheduled_tasks.iter();
+        let commands = timers
+            .flat_map(|sched| &sched.systemd_timers)
+            .map(|timer| &timer.exec_start);
+        HintedLine::of(
+            snapshot,
+            rules
+                .zip(&sudo_rule_origins)
+                .filter_map(|(rule, at)| Some((rule.as_str(), at.path.as_str(), at.line?))),
+            commands
+                .zip(&timer_origins)
+                .filter_map(|(text, (_, at))| Some((text.as_str(), at.path.as_str(), at.line?))),
+        )
+    };
     // Scan config file contents
     if let Some(ref mut config) = snapshot.config {
         for file in &mut config.files {
+            let read = file.content.clone();
+            let mut found = Vec::new();
             let mut written = Vec::new();
             let mut source = Source::File(&file.path);
             // A `.repo` file's Configuration row holds the same URLs as
@@ -3503,14 +3488,15 @@ pub fn redact(snapshot: &mut InspectionSnapshot, _opts: &RedactOptions) {
                 source = Source::rewritten(&file.path, &file.content, &scrubbed);
                 file.content = scrubbed;
                 written = at;
-                all_findings.push(finding);
+                found.push(finding);
             }
-            all_findings.extend(scan_and_redact_scrubbed_field(
+            found.extend(scan_and_redact_scrubbed_field(
                 &mut file.content,
                 source,
                 &mut registry,
                 &written,
             ));
+            all_findings.extend(copies.not_yet_found(&file.path, &read, found));
         }
     }
 
@@ -3533,6 +3519,7 @@ pub fn redact(snapshot: &mut InspectionSnapshot, _opts: &RedactOptions) {
     if let Some(ref mut rpm) = snapshot.rpm {
         for repo_file in &mut rpm.repo_files {
             let before = repo_file.content.clone();
+            let mut found = Vec::new();
             let mut written = Vec::new();
             let mut source = Source::File(&repo_file.path);
             if let Some((scrubbed, at, finding)) =
@@ -3541,14 +3528,15 @@ pub fn redact(snapshot: &mut InspectionSnapshot, _opts: &RedactOptions) {
                 source = Source::rewritten(&repo_file.path, &before, &scrubbed);
                 repo_file.content = scrubbed;
                 written = at;
-                all_findings.push(finding);
+                found.push(finding);
             }
-            all_findings.extend(scan_and_redact_scrubbed_field(
+            found.extend(scan_and_redact_scrubbed_field(
                 &mut repo_file.content,
                 source,
                 &mut registry,
                 &written,
             ));
+            all_findings.extend(copies.not_yet_found(&repo_file.path, &before, found));
             repo_file
                 .redaction_changed
                 .extend(sections_redaction_changed(&before, &repo_file.content));
@@ -3556,11 +3544,13 @@ pub fn redact(snapshot: &mut InspectionSnapshot, _opts: &RedactOptions) {
 
         // Scan GPG key contents
         for gpg_key in &mut rpm.gpg_keys {
-            all_findings.extend(scan_and_redact_field(
+            let read = gpg_key.content.clone();
+            let found = scan_and_redact_field(
                 &mut gpg_key.content,
                 Source::File(&gpg_key.path),
                 &mut registry,
-            ));
+            );
+            all_findings.extend(copies.not_yet_found(&gpg_key.path, &read, found));
         }
 
         // Command output no collector writes today; it would hold repo
@@ -3581,11 +3571,13 @@ pub fn redact(snapshot: &mut InspectionSnapshot, _opts: &RedactOptions) {
     // `mount_point` is a path, classified as an identifier.
     if let Some(ref mut services) = snapshot.units {
         for drop_in in &mut services.drop_ins {
-            all_findings.extend(scan_and_redact_field(
+            let read = drop_in.content.clone();
+            let found = scan_and_redact_field(
                 &mut drop_in.content,
                 Source::File(&drop_in.path),
                 &mut registry,
-            ));
+            );
+            all_findings.extend(copies.not_yet_found(&drop_in.path, &read, found));
         }
     }
 
@@ -3667,8 +3659,7 @@ pub fn redact(snapshot: &mut InspectionSnapshot, _opts: &RedactOptions) {
         // The sysctl section: vendor, runtime and link-read files and
         // kernel values that no other pass sees.
         if let Some(ref mut sysctl) = kernelboot.sysctl {
-            let sysctl_findings =
-                redact_sysctl_section(sysctl, &mut registry, &all_findings, &config_originals);
+            let sysctl_findings = redact_sysctl_section(sysctl, &mut registry, &mut copies);
             all_findings.extend(sysctl_findings);
         }
 
@@ -3681,23 +3672,32 @@ pub fn redact(snapshot: &mut InspectionSnapshot, _opts: &RedactOptions) {
     // generic one, so a password and a user name are both masked
     // and the line keeps its form.
     if let Some(ref mut network) = snapshot.network {
-        for entry in &mut network.proxy {
-            all_findings.extend(redact_urls_and_tokens(
-                &mut entry.line,
-                &entry.source,
-                &mut registry,
-            ));
+        for (entry, origin) in network.proxy.iter_mut().zip(&proxy_origins) {
+            let source = origin.source();
+            let found = redact_urls_and(&mut entry.line, source, &mut registry, &[], |pat| {
+                pat.reads_any_host_text()
+            });
+            // The configuration pass reads the same line with these patterns
+            // and more, so a value can have a row there under another
+            // pattern's name.
+            let line = origin.source().line(1);
+            let recorded = all_findings
+                .iter()
+                .filter(|f| line.is_some() && f.line == line && f.path == origin.path)
+                .count();
+            if recorded < found.len() {
+                all_findings.extend(not_yet_recorded(found, origin, &all_findings));
+            }
         }
 
         // A zone file's whole XML, a second copy of what the config pass
         // scrubs at the same path, so the two copies agree. A
         // `<description>` or a rich rule's `log prefix` is free text.
         for zone in &mut network.firewall_zones {
-            all_findings.extend(scan_and_redact_field(
-                &mut zone.content,
-                Source::File(&zone.path),
-                &mut registry,
-            ));
+            let read = zone.content.clone();
+            let found =
+                scan_and_redact_field(&mut zone.content, Source::File(&zone.path), &mut registry);
+            all_findings.extend(copies.not_yet_found(&zone.path, &read, found));
             for rule in &mut zone.rich_rules {
                 all_findings.extend(redact_urls_and_tokens(rule, &zone.path, &mut registry));
             }
@@ -3745,11 +3745,10 @@ pub fn redact(snapshot: &mut InspectionSnapshot, _opts: &RedactOptions) {
             } else {
                 unit.path.clone()
             };
-            all_findings.extend(scan_and_redact_field(
-                &mut unit.content,
-                Source::File(&source_path),
-                &mut registry,
-            ));
+            let read = unit.content.clone();
+            let found =
+                scan_and_redact_field(&mut unit.content, Source::File(&source_path), &mut registry);
+            all_findings.extend(copies.not_yet_found(&source_path, &read, found));
         }
 
         // Compose file content: see `redact_snapshot_text`.
@@ -3757,12 +3756,10 @@ pub fn redact(snapshot: &mut InspectionSnapshot, _opts: &RedactOptions) {
             let Some(raw) = compose.raw_content.as_mut() else {
                 continue;
             };
-            all_findings.extend(redact_snapshot_text(
-                SnapshotText::ComposeFile,
-                raw,
-                &compose.path,
-                &mut registry,
-            ));
+            let read = raw.clone();
+            let found =
+                redact_snapshot_text(SnapshotText::ComposeFile, raw, &compose.path, &mut registry);
+            all_findings.extend(copies.not_yet_found(&compose.path, &read, found));
         }
 
         // A Flatpak remote's URL, which the generated provisioning
@@ -3823,12 +3820,14 @@ pub fn redact(snapshot: &mut InspectionSnapshot, _opts: &RedactOptions) {
     if let Some(ref mut nrs) = snapshot.non_rpm_software {
         // .env file content (reuses ConfigFileEntry with .content field)
         for env_file in &mut nrs.env_files {
-            all_findings.extend(redact_snapshot_text(
+            let read = env_file.content.clone();
+            let found = redact_snapshot_text(
                 SnapshotText::EnvFile,
                 &mut env_file.content,
                 &env_file.path,
                 &mut registry,
-            ));
+            );
+            all_findings.extend(copies.not_yet_found(&env_file.path, &read, found));
         }
 
         // Git remote URLs: scan for embedded credentials (user:pass@host
@@ -4215,6 +4214,26 @@ pub fn redact(snapshot: &mut InspectionSnapshot, _opts: &RedactOptions) {
         }
     }
 
+    if let Some(ref containers) = snapshot.containers {
+        for compose in &containers.compose_files {
+            if let Some(text) = &compose.raw_content {
+                post_redaction_content.insert(compose.path.clone(), text.clone());
+            }
+        }
+    }
+
+    // The hints about a value that has a row with its line: each stands for
+    // one hint of that file with that reason.
+    let mut already_listed: Vec<(String, &str)> = hinted_lines
+        .iter()
+        .filter(|hinted| {
+            post_redaction_content
+                .get(&hinted.path)
+                .is_some_and(|text| hinted.is_listed(text, &all_findings, &registry.issued))
+        })
+        .map(|hinted| (group_key(&hinted.path), hinted.reason.as_str()))
+        .collect();
+
     // Convert inspector-emitted redaction hints into findings.
     // Hints represent inspector-detected content that may need redaction
     // but wasn't caught by pattern scanning (e.g., Environment=DB_KEY=value).
@@ -4234,10 +4253,19 @@ pub fn redact(snapshot: &mut InspectionSnapshot, _opts: &RedactOptions) {
         if is_allowlisted_path(&hint.path) {
             continue;
         }
+        let hint_key = group_key(&hint.path);
+        if let Some(i) = already_listed
+            .iter()
+            .position(|(path, reason)| *path == hint_key && *reason == hint.reason)
+        {
+            already_listed.swap_remove(i);
+            continue;
+        }
 
         let effective_confidence = if hint.confidence == Some(Confidence::High) {
             // Per-hint resolution: check if the hint's specific flagged
             // content still survives in the post-redaction content.
+            let mut names_a_value = false;
             let hint_resolved = if let Some(content) = post_redaction_content.get(&hint.path) {
                 // Re-scan the redacted content. If it produces ANY regex
                 // findings, the content still has secrets the regex covers.
@@ -4249,6 +4277,7 @@ pub fn redact(snapshot: &mut InspectionSnapshot, _opts: &RedactOptions) {
                 // If the keyword survives → hint unresolved.
                 let keyword = extract_hint_keyword(&hint.reason);
                 if let Some(ref kw) = keyword {
+                    names_a_value = content.contains(kw.as_str());
                     // Every place the hint's keyword appears now carries,
                     // as its whole value, a token this run issued → the
                     // regex pass handled it.
@@ -4272,6 +4301,13 @@ pub fn redact(snapshot: &mut InspectionSnapshot, _opts: &RedactOptions) {
             };
 
             if hint_resolved {
+                // The value the hint names has a row of its own.
+                let has_a_row = |f: &RedactionFinding| {
+                    f.kind == RedactionKind::Inline && group_key(&f.path) == hint_key
+                };
+                if names_a_value && all_findings.iter().any(has_a_row) {
+                    continue;
+                }
                 Some(Confidence::High)
             } else {
                 // The hint's secret was NOT regex-redacted → unresolved.
@@ -5817,7 +5853,8 @@ baseurl = https://cdn.redhat.com
             .iter()
             .filter(|f| f.pattern == "url_credential")
             .count();
-        assert_eq!(repo_findings, 2, "{:?}", snapshot.redactions);
+        // Both copies read the same, so the file has one finding.
+        assert_eq!(repo_findings, 1, "{:?}", snapshot.redactions);
         assert!(
             matches!(
                 snapshot.redaction_state,

@@ -555,25 +555,28 @@ fn extract_compose_images(content: &str) -> ComposeParseResult {
 /// Scans compose file content for environment blocks with secret-like
 /// variable names and emits redaction hints. Does NOT persist env content.
 fn scan_compose_env_secrets(content: &str, path: &str, hints: &mut Vec<RedactionHint>) {
-    for line in content.lines() {
-        let trimmed = line.trim();
-        if trimmed.is_empty() || trimmed.starts_with('#') {
-            continue;
-        }
-        // Look for KEY=VALUE or KEY: value patterns under environment blocks.
-        let upper = trimmed.to_uppercase();
-        for pattern in SECRET_PATTERNS {
-            if upper.contains(pattern) && (trimmed.contains('=') || trimmed.contains(':')) {
-                let rel_path = path.strip_prefix('/').unwrap_or(path);
-                hints.push(RedactionHint {
-                    path: rel_path.to_string(),
-                    reason: format!("compose env var matches secret pattern '{pattern}'"),
-                    confidence: None,
-                });
-                break;
-            }
-        }
+    let rel_path = path.strip_prefix('/').unwrap_or(path);
+    let reasons = content.lines().filter_map(compose_line_hint);
+    hints.extend(reasons.map(|reason| RedactionHint {
+        path: rel_path.to_string(),
+        reason,
+        confidence: None,
+    }));
+}
+
+/// Why `line` of a compose file may hold a credential, as its redaction
+/// hint says it: a `KEY=VALUE` or `KEY: value` line that matches a secret
+/// pattern.
+pub fn compose_line_hint(line: &str) -> Option<String> {
+    let line = line.trim();
+    if line.starts_with('#') || !line.contains(['=', ':']) {
+        return None;
     }
+    let upper = line.to_uppercase();
+    SECRET_PATTERNS
+        .iter()
+        .find(|pattern| upper.contains(**pattern))
+        .map(|pattern| format!("compose env var matches secret pattern '{pattern}'"))
 }
 
 // ---------------------------------------------------------------------------

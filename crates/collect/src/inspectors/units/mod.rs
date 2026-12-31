@@ -2465,28 +2465,12 @@ fn collect_drop_ins(exec: &dyn Executor) -> (Vec<SystemdDropIn>, Vec<RedactionHi
             let path_str = file_path.to_string_lossy().to_string();
 
             // Check for secret-like environment variables
-            for line in content.lines() {
-                let trimmed = line.trim();
-                if let Some(env_val) = trimmed.strip_prefix("Environment=") {
-                    // Check if the variable name contains secret patterns
-                    // Format: NAME=VALUE or just NAME
-                    let var_name = env_val.split('=').next().unwrap_or("");
-                    let upper = var_name.to_uppercase();
-                    if SECRET_PATTERNS.iter().any(|p| upper.contains(p)) {
-                        hints.push(RedactionHint {
-                            path: path_str.clone(),
-                            reason: match super::assigned_name(env_val) {
-                                Some(name) => {
-                                    format!("environment variable '{name}' may contain a secret")
-                                }
-                                // With no name, the text can be the secret.
-                                None => "an Environment= line may contain a secret".into(),
-                            },
-                            confidence: Some(Confidence::Medium),
-                        });
-                    }
-                }
-            }
+            let reasons = content.lines().filter_map(environment_line_hint);
+            hints.extend(reasons.map(|reason| RedactionHint {
+                path: path_str.clone(),
+                reason,
+                confidence: Some(Confidence::Medium),
+            }));
 
             // Detect shadow type
             let shadow_type = match detect_shadow_type(exec, unit) {
@@ -2516,6 +2500,22 @@ fn collect_drop_ins(exec: &dyn Executor) -> (Vec<SystemdDropIn>, Vec<RedactionHi
     }
 
     (drop_ins, hints, read_failures)
+}
+
+/// Why `line` of a drop-in may hold a credential, as its redaction hint
+/// says it: an `Environment=` line whose first variable has a name that
+/// matches a secret pattern.
+pub fn environment_line_hint(line: &str) -> Option<String> {
+    let value = line.trim().strip_prefix("Environment=")?;
+    let name = value.split('=').next().unwrap_or("").to_uppercase();
+    if !SECRET_PATTERNS.iter().any(|p| name.contains(p)) {
+        return None;
+    }
+    Some(match super::assigned_name(value) {
+        Some(name) => format!("environment variable '{name}' may contain a secret"),
+        // With no name, the text can be the secret.
+        None => "an Environment= line may contain a secret".into(),
+    })
 }
 
 /// The full shadow row for `entry`, a name directly under

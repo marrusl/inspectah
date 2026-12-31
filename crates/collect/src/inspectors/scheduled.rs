@@ -995,20 +995,21 @@ fn strip_leading_slash(path: &str) -> String {
 
 /// Checks a command string for secret-like patterns and emits redaction hints.
 fn check_command_redaction(command: &str, path: &str, hints: &mut Vec<RedactionHint>) {
-    if command.is_empty() {
-        return;
-    }
+    hints.extend(command_hint(command).map(|reason| RedactionHint {
+        path: path.to_string(),
+        reason,
+        confidence: Some(Confidence::Medium),
+    }));
+}
+
+/// Why `command` may hold a credential, as its redaction hint says it: the
+/// first secret pattern it matches. One hint per command is enough.
+pub fn command_hint(command: &str) -> Option<String> {
     let lower = command.to_lowercase();
-    for pattern in SECRET_PATTERNS {
-        if lower.contains(pattern) {
-            hints.push(RedactionHint {
-                path: path.to_string(),
-                reason: format!("command may contain credentials (matched '{pattern}')"),
-                confidence: Some(Confidence::Medium),
-            });
-            return; // One hint per command is enough
-        }
-    }
+    SECRET_PATTERNS
+        .iter()
+        .find(|pattern| lower.contains(**pattern))
+        .map(|pattern| format!("command may contain credentials (matched '{pattern}')"))
 }
 
 // ---------------------------------------------------------------------------

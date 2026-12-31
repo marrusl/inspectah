@@ -1,5 +1,6 @@
 pub mod engine;
 pub mod in_place;
+mod one_row;
 pub(crate) mod patterns;
 pub(crate) mod references;
 
