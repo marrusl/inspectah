@@ -154,12 +154,18 @@ test.describe("Fleet RPM upload", () => {
     await expect(confirm).toBeFocused();
     await page.keyboard.press("Escape");
     await page.keyboard.press("Control+z");
-    await page.keyboard.press("Control+e");
+    await page.keyboard.press("Control+Shift+E");
     await expect(dialog(page)).toHaveCount(1);
     await expect(dialog(page)).toHaveAccessibleName(`Upload RPM for ${NAME}`);
     release();
     await expect(dialog(page).getByRole("status")).toContainText(`Matched to ${NAME}`);
     expect(sent.filter((p) => p !== "/api/viewed")).toEqual(["/api/upload-rpm"]);
+
+    // The same keys open Export once the upload dialog is closed.
+    await dialog(page).getByRole("button", { name: "Done" }).click();
+    await expect(dialog(page)).toHaveCount(0);
+    await page.keyboard.press("Control+Shift+E");
+    await expect(dialog(page)).toHaveAccessibleName("Export tarball");
   });
 
   test("the batch upload names what it did, then leaves focus in the list", async ({ page }) => {
