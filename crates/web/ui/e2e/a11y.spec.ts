@@ -498,6 +498,50 @@ test.describe("Accessibility: the fleet flows", () => {
     await expectStrict(page, ['[data-testid="excluded-zone"]', ".inspectah-sort-header--grouped"]);
   });
 
+  test("an excluded repository's package a search opens", async ({ page }) => {
+    const recording = "../sequences/repo-disagree/01-after-exclude.json";
+    await openFleet(page, recording);
+    // Enough packages for the excluded area to start collapsed.
+    const view = JSON.parse(
+      fs.readFileSync(path.join(FIXTURES, "aggregate", recording), "utf-8"),
+    );
+    const rows = view.sections.find((s: { id: string }) => s.id === "packages").zones
+      .near_consensus.items;
+    const tools = rows.find(
+      (r: { item_id: { key: { name: string } } }) => r.item_id.key.name === "vendor-tools",
+    );
+    for (let i = 0; i < 60; i++) {
+      const copy = structuredClone(tools);
+      copy.item_id.key.name = `filler-${i}`;
+      rows.unshift(copy);
+    }
+    await page.route("**/api/aggregate/view", (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify(view),
+      }),
+    );
+    await page.reload();
+    const zone = page.getByTestId("excluded-zone");
+    await expect(zone.getByRole("button", { name: "Show 62 excluded" })).toBeVisible();
+    await section(page, /^System Tuning/);
+
+    await page.getByLabel("Search all sections").fill("vendor-tools");
+    await page.getByLabel("Search all sections").press("Enter");
+    const checkbox = zone.getByRole("checkbox", { name: "vendor-tools.x86_64" });
+    await expect(checkbox).toBeFocused();
+    await expect(checkbox).toBeInViewport();
+    await expect(zone.getByRole("button", { name: "Hide 62 excluded" })).toHaveAttribute(
+      "aria-expanded",
+      "true",
+    );
+    // Nothing that runs later takes the focus away.
+    await page.waitForTimeout(300);
+    await expect(checkbox).toBeFocused();
+    await expectStrict(page, ['[data-testid="excluded-zone"]']);
+  });
+
   test("the not-carried notice before the download", async ({ page }) => {
     await openFleet(page, "not-carried-aggregate-view.json");
     await page.getByRole("button", { name: /^export$/i }).click();

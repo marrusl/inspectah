@@ -992,6 +992,11 @@ export function MainContent({
           mode="single"
           repoFilter={repoFilter}
           onClearRepoFilter={() => setRepoFilter(null)}
+          revealPackage={
+            revealItemId?.startsWith(PACKAGE_ITEM_PREFIX)
+              ? revealItemId.slice(PACKAGE_ITEM_PREFIX.length)
+              : undefined
+          }
           packages={packageListPackages}
           repoGroups={viewData?.repo_groups ?? []}
           packageGroups={viewData?.package_groups}

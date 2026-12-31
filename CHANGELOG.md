@@ -14,6 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 - **Breaking: `tmpfiles_owner_remedy` is gone from the refine API**: the view response still sends the lines, in `tmpfiles_missing_owners`, and the page holds the advice itself. Scripts that read the old field must take the advice from the audit report.
 
+### Fixed
+- **Search opens a package from an excluded repository**: in refine, picking such a package in the sidebar search opened Packages and stopped there, and a later change could move focus to the package. Its row under "From excluded repos" is now shown and takes focus.
+
 ## [0.9.1-beta.5] - 2026-12-30
 
 ### Added

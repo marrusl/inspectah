@@ -1,7 +1,8 @@
-import { decidedRow } from "../../test-utils/recordedRows";
+import { decidedRow, lockedRow } from "../../test-utils/recordedRows";
 import { render, screen, fireEvent } from "@testing-library/react";
 import { describe, it, expect, vi } from "vitest";
 import { ExcludedZone } from "../ExcludedZone";
+import { findPackageRow } from "../packageRow";
 import { rpmUploadKey } from "../../hooks/useRpmUpload";
 
 const NGINX = { name: "nginx", arch: "x86_64" };
@@ -254,6 +255,37 @@ describe("ExcludedZone", () => {
       <ExcludedZone mode="single" packages={[]} hasEverToggled={true} onToggle={vi.fn()} />,
     );
     expect(screen.getByTestId("excluded-zone")).toBeInTheDocument();
+  });
+
+  // What a search hit focuses in a row with no checkbox (`findPackageRow`).
+  it("offers a revealed row's Upload button, or the row itself when it is locked", () => {
+    const prevalence = {
+      count: 1,
+      total: 2,
+      included_on: 0,
+      edited_on: 0,
+      explicit_on: 0,
+      no_decision: 0,
+      reasons: [],
+    };
+    render(
+      <ExcludedZone
+        mode="aggregate"
+        packages={[
+          { name: "nginx.x86_64", identity: NGINX, repo: "epel", prevalence, ...decidedRow(false) },
+          { name: "jq.x86_64", repo: "epel", prevalence, ...lockedRow() },
+        ]}
+        hasEverToggled={true}
+        onToggle={vi.fn()}
+        rpmRowStates={{ [rpmUploadKey(NGINX)]: "needs_upload" }}
+      />,
+    );
+    findPackageRow("nginx.x86_64")!.focusTarget.focus();
+    expect(screen.getByRole("button", { name: "Upload RPM for nginx.x86_64" })).toHaveFocus();
+    // Not its host counts, which are a button too.
+    findPackageRow("jq.x86_64")!.focusTarget.focus();
+    expect(screen.getByTestId("excluded-package-row-jq.x86_64")).toHaveFocus();
+    expect(findPackageRow("htop.x86_64")).toBeNull();
   });
 
   describe("two packages whose name and arch join to one string", () => {

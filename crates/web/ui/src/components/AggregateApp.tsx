@@ -82,11 +82,8 @@ import { RepoFileVersions } from "./aggregate/RepoFileVersions";
 import { UnownedRepoFiles } from "./aggregate/UnownedRepoFiles";
 import { VersionsDisclosure } from "./aggregate/VersionsDisclosure";
 import { FcontextRuleList } from "./aggregate/FleetLists";
-import {
-  PACKAGE_ROW_SELECTOR,
-  PACKAGE_ROW_TESTID_PREFIX,
-  PackageList,
-} from "./PackageList";
+import { PACKAGE_ROW_SELECTOR, PackageList } from "./PackageList";
+import { elementByTestId, findPackageRow } from "./packageRow";
 import type { PackageListPackage } from "./PackageList";
 import { rpmUploadKey, type PackageIdentity } from "../hooks/useRpmUpload";
 
@@ -237,15 +234,6 @@ function buildRepoOwners(repos: RepoGroupInfo[]): Map<string, string> {
     }
   }
   return owners;
-}
-
-/** The element whose `data-testid` is `testId`, compared as a string: a
- *  repo id or package name is host data, never built into a selector. */
-function elementByTestId(testId: string): HTMLElement | null {
-  for (const el of document.querySelectorAll<HTMLElement>("[data-testid]")) {
-    if (el.getAttribute("data-testid") === testId) return el;
-  }
-  return null;
 }
 
 /** The fleet section's heading: what takes focus when no row can. */
@@ -752,19 +740,22 @@ export function AggregateApp({
     return () => clearTimeout(timer);
   }, [machineStateReveal, activeSection, view]);
 
-  // A GlobalSearch pick of a package: its row in the package list, never
-  // its row under Not carried when it has both, as on a single host.
+  // A GlobalSearch pick of a package: its row in the package list or under
+  // its excluded repo, never its row under Not carried when it has both, as
+  // on a single host. Consumed whether or not the row is there, so a later
+  // view cannot take focus for it.
   const [packageReveal, setPackageReveal] = useState<string | undefined>(undefined);
   // Declared after the section-change focus, as the reveal above is.
   useEffect(() => {
     if (packageReveal === undefined || activeSection !== "packages") return;
     const timer = setTimeout(() => {
       setPackageReveal(undefined);
-      const row = elementByTestId(`${PACKAGE_ROW_TESTID_PREFIX}${packageReveal}`);
-      if (!row) return;
+      const found = findPackageRow(packageReveal);
+      if (!found) return;
+      const { row, focusTarget } = found;
       row.scrollIntoView({ behavior: "smooth", block: "nearest" });
       row.classList.add("inspectah-highlight");
-      row.focus();
+      focusTarget.focus();
       setTimeout(() => row.classList.remove("inspectah-highlight"), 1500);
     }, 0);
     return () => clearTimeout(timer);
@@ -1228,6 +1219,7 @@ export function AggregateApp({
                         mode="aggregate"
                         repoFilter={repoFilter}
                         onClearRepoFilter={() => setRepoFilter(null)}
+                        revealPackage={packageReveal}
                         searchQuery={filterText}
                         packages={aggregatePackages}
                         repoGroups={aggregateView.repo_groups}

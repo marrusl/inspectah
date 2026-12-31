@@ -118,6 +118,12 @@ export interface PackageListProps {
   repoFilter?: string | null;
   /** Clears the repo filter, from the control the summary shows with it. */
   onClearRepoFilter?: () => void;
+  /**
+   * The package (`name.arch`) a navigation reveals: when its repository is
+   * excluded, the collapsed area that lists it opens. The page finds and
+   * focuses the row (`findPackageRow`).
+   */
+  revealPackage?: string;
 }
 
 // --- Tier ordering for sort ---
@@ -186,6 +192,7 @@ export function PackageList({
   onRemoveRpmUpload,
   repoFilter = null,
   onClearRepoFilter,
+  revealPackage,
 }: PackageListProps) {
   // Sort state: defaults differ by mode
   const [activeColumn, setActiveColumn] = useState<"left" | "right">(
@@ -204,13 +211,15 @@ export function PackageList({
   );
 
   // Latched: once any non-distro repo's packages are excluded with it,
-  // stays true for the session
+  // stays true for the session. Set during render, so the area is on the
+  // page when a navigation that opened this section looks for a row in it.
   const [hasEverToggled, setHasEverToggled] = useState(false);
-  useEffect(() => {
-    if (repoGroups.some((r) => !r.is_distro && excludesItsPackages(r))) {
-      setHasEverToggled(true);
-    }
-  }, [repoGroups]);
+  if (
+    !hasEverToggled &&
+    repoGroups.some((r) => !r.is_distro && excludesItsPackages(r))
+  ) {
+    setHasEverToggled(true);
+  }
 
   // Report dismissed count to parent
   useEffect(() => {
@@ -642,6 +651,7 @@ export function PackageList({
         pendingKeys={pendingKeys}
         rpmRowStates={rpmRowStates}
         onUploadClick={onUploadClick}
+        revealPackage={revealPackage}
       />
     </div>
   );

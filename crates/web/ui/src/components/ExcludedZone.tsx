@@ -18,6 +18,9 @@ import {
   type PackageIdentity,
 } from "../hooks/useRpmUpload";
 
+/** Prefix of an excluded repository's package row's test id; `name.arch` follows. */
+export const EXCLUDED_PACKAGE_ROW_TESTID_PREFIX = "excluded-package-row-";
+
 export interface ExcludedPackage {
   /** `name.arch`. */
   name: string;
@@ -58,6 +61,8 @@ export interface ExcludedZoneProps {
    * button clicked, which gets focus back when the upload dialog closes.
    */
   onUploadClick?: (pkg: PackageIdentity, trigger: HTMLElement) => void;
+  /** The package (`name.arch`) a navigation reveals; opens the area when it is here. */
+  revealPackage?: string;
 }
 
 const COLLAPSE_THRESHOLD = 50;
@@ -70,8 +75,19 @@ export function ExcludedZone({
   pendingKeys,
   rpmRowStates,
   onUploadClick,
+  revealPackage,
 }: ExcludedZoneProps) {
   const [expanded, setExpanded] = useState(false);
+  // Opened in the render that sets the reveal, so the row is visible when
+  // the page looks it up to focus it.
+  const revealed = packages.some((pkg) => pkg.name === revealPackage)
+    ? revealPackage
+    : undefined;
+  const [lastRevealed, setLastRevealed] = useState<string>();
+  if (revealed !== lastRevealed) {
+    setLastRevealed(revealed);
+    if (revealed !== undefined) setExpanded(true);
+  }
 
   if (!hasEverToggled) {
     return null;
@@ -164,6 +180,9 @@ export function ExcludedZone({
                   ? rpmUploadKey(pkg.identity)
                   : `${pkg.repo}/${pkg.name}`
               }
+              data-testid={`${EXCLUDED_PACKAGE_ROW_TESTID_PREFIX}${pkg.name}`}
+              // Focusable only with no control to take a reveal's focus.
+              tabIndex={!isBlocked && pkg.disposition.kind !== "decided" ? -1 : undefined}
               style={{
                 display: "inline-flex",
                 // The shared control's notes take a line of their own.

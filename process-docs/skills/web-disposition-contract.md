@@ -318,20 +318,25 @@ never through a CSS attribute selector.
 
 **Reveal matches test ids exactly.** After a navigation, App finds the
 target row by comparing each `data-testid` as a string
-(`elementByTestId` in `App.tsx`). Do not build a CSS selector from an
-item id: ids are host data, and a unit name can hold a literal backslash
-(`backup\x2djob.timer`), which a selector reads as an escape, so the link
-opens the section and focuses nothing.
+(`elementByTestId` in `components/packageRow.ts`). Do not build a CSS
+selector from an item id: ids are host data, and a unit name can hold a
+literal backslash (`backup\x2djob.timer`), which a selector reads as an
+escape, so the link opens the section and focuses nothing.
 
 A package or a user has its own branch: `packages:<name.arch>` finds the
 package's row, else its row under Not carried, and `users:<name>` the
 user's card. The row must be on the page in the render that sets the
 reveal: a collapsed group opens itself (`MachineStateGroup`,
-`NotCarriedGroup`, "From packages"), and `MainContent` drops a repository
-filter that could hide a package.
+`NotCarriedGroup`, `ExcludedZone`, "From packages"), and `MainContent`
+drops a repository filter that could hide a package.
 
-A fleet's package hit has its own reveal in `AggregateApp`: it clears the
-repository filter and focuses `package-row-<name.arch>` in the list.
+A fleet's package hit has its own reveal in `AggregateApp`, which clears
+the repository filter. Both pages find the row with `findPackageRow`
+(`components/packageRow.ts`): `package-row-<name.arch>` in the list, else
+`excluded-package-row-<name.arch>` under "From excluded repos", whose
+checkbox or Upload button takes focus. Both hand `PackageList` the name as
+`revealPackage`, which opens that area when it is collapsed. A package with
+no row ends the reveal, so a later view that has one does not take focus.
 
 The `units` section is the exception: it finds its row by `data-unit-key`
 (section 1c), and `REVEAL_TESTID_PREFIXES` does not apply to it. The

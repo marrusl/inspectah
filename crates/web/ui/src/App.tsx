@@ -41,11 +41,8 @@ import { isTextInput } from "./hooks/useKeyboard";
 import { Sidebar } from "./components/Sidebar";
 import { NAV_FOCUS_FRAMES, focusActiveNavItem } from "./components/navFocus";
 import { HEADING_FOCUS_SECTIONS, MainContent } from "./components/MainContent";
-import {
-  PACKAGE_ITEM_PREFIX,
-  PACKAGE_ROW_SELECTOR,
-  PACKAGE_ROW_TESTID_PREFIX,
-} from "./components/PackageList";
+import { PACKAGE_ITEM_PREFIX, PACKAGE_ROW_SELECTOR } from "./components/PackageList";
+import { elementByTestId, findPackageRow } from "./components/packageRow";
 import { NOT_CARRIED_ROW_TESTID_PREFIX } from "./components/NotCarriedGroup";
 import { USER_CARD_TESTID_PREFIX, USER_ITEM_PREFIX } from "./components/UserCard";
 import { changedUsers } from "./components/userHistory";
@@ -121,19 +118,6 @@ const REVEAL_TESTID_PREFIXES = [
   "service-item-",
   "unmanaged-item-",
 ];
-
-/**
- * The element whose `data-testid` is exactly `testId`. Compared as a
- * string rather than built into a CSS selector: an item id is host data,
- * and a unit name can hold a backslash (`backup\x2djob.timer`), which a
- * selector reads as an escape.
- */
-function elementByTestId(testId: string): HTMLElement | null {
-  for (const el of document.querySelectorAll<HTMLElement>("[data-testid]")) {
-    if (el.getAttribute("data-testid") === testId) return el;
-  }
-  return null;
-}
 
 /**
  * The first element, in document order, whose `data-unit-key` is exactly
@@ -812,13 +796,21 @@ function SingleHostApp({
         focusTarget =
           el?.querySelector<HTMLElement>("input[role='switch']") ?? null;
       } else if (itemId.startsWith(PACKAGE_ITEM_PREFIX)) {
-        // A package's row in the list, else its row under Not carried,
-        // whose Include button takes focus.
+        // A package's row in the list or under its excluded repo, else its
+        // row under Not carried, whose Include button takes focus.
         const nameArch = itemId.slice(PACKAGE_ITEM_PREFIX.length);
-        el = elementByTestId(`${PACKAGE_ROW_TESTID_PREFIX}${nameArch}`);
+        const found = findPackageRow(nameArch);
+        el = found?.row ?? null;
+        focusTarget = found?.focusTarget ?? null;
         if (!el) {
           el = elementByTestId(`${NOT_CARRIED_ROW_TESTID_PREFIX}${nameArch}`);
           focusTarget = el?.querySelector("button") ?? null;
+        }
+        // The view on screen has no row for it: the reveal ends here, or a
+        // later view that has one would take focus from the operator.
+        if (!el && activeSection === "packages" && view.data) {
+          pendingFocusItemRef.current = null;
+          setRevealItemId(undefined);
         }
       } else if (itemId.startsWith(USER_ITEM_PREFIX)) {
         // A user's card: the button that opens it takes focus.
