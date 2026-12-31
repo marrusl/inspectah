@@ -95,6 +95,9 @@ pub struct FileMetadata {
     pub uid: u32,
     /// `st_gid`: the owner's numeric group id.
     pub gid: u32,
+    /// `st_mtime`: when the content last changed, in whole seconds since
+    /// the epoch.
+    pub mtime: i64,
 }
 
 /// The file type bits of `st_mode`.

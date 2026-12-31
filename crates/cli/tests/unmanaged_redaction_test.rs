@@ -364,8 +364,7 @@ fn no_redaction_lists_what_the_bundled_files_hold() {
     payloads.retain(|(path, _)| ![KEYED_ENV, TEMPLATE].contains(path));
     let host = SysctlHost::new()
         .file(EDITED, AS_SCANNED)
-        .link(CRED_LINK, CRED_LINK_TARGET)
-        .command(&format!("test -L {CRED_LINK}"), 0, "", "");
+        .link(CRED_LINK, CRED_LINK_TARGET);
     let (exec, root) = host_with(host, &payloads);
     let on_disk = root.path().join(&CRED_LINK[1..]);
     std::fs::create_dir_all(on_disk.parent().unwrap()).unwrap();
@@ -1432,9 +1431,7 @@ fn lone_unmanaged_symlink_gets_its_directory_and_own_target() {
     let host = SysctlHost::new()
         .file(PLAIN_PATH, PLAIN)
         .link(LONE_LINK, LONE_LINK_TARGET)
-        .command(&format!("test -L {LONE_LINK}"), 0, "", "")
-        .link(DASH_LINK, DASH_LINK_TARGET)
-        .command(&format!("test -L {DASH_LINK}"), 0, "", "");
+        .link(DASH_LINK, DASH_LINK_TARGET);
     let on_disk = root.path().join(&PLAIN_PATH[1..]);
     std::fs::create_dir_all(on_disk.parent().unwrap()).unwrap();
     std::fs::write(on_disk, PLAIN).unwrap();
@@ -1542,9 +1539,7 @@ const CRED_LINK_SECRET: &str = "linkpw8812";
 fn credentialed_unmanaged_link_does_not_ship() {
     let host = SysctlHost::new()
         .link(CRED_LINK, CRED_LINK_TARGET)
-        .command(&format!("test -L {CRED_LINK}"), 0, "", "")
-        .link(LONE_LINK, LONE_LINK_TARGET)
-        .command(&format!("test -L {LONE_LINK}"), 0, "", "");
+        .link(LONE_LINK, LONE_LINK_TARGET);
     let (exec, root) = host_with(host, &[(PLAIN_PATH, PLAIN.as_bytes().to_vec())]);
     for (link, target) in [(CRED_LINK, CRED_LINK_TARGET), (LONE_LINK, LONE_LINK_TARGET)] {
         let on_disk = root.path().join(&link[1..]);

@@ -78,6 +78,7 @@ pub struct MockExecutor {
     /// Owner ids (uid, gid) a test set for a path: a file, a directory or
     /// a link itself.
     owners: HashMap<String, (u32, u32)>,
+    mtimes: HashMap<String, i64>,
     /// Every `read_file`, `read_head` and `open_read` call, and every read
     /// through an `open_regular` handle, in order.
     read_log: Mutex<Vec<ReadRecord>>,
@@ -175,6 +176,7 @@ impl MockExecutor {
             file_bind_mounts: HashSet::new(),
             modes: HashMap::new(),
             owners: HashMap::new(),
+            mtimes: HashMap::new(),
             read_log: Mutex::new(Vec::new()),
             dirs: HashMap::new(),
             raw_dir_entries: HashMap::new(),
@@ -260,6 +262,18 @@ impl MockExecutor {
     pub fn with_owner(mut self, path: &str, uid: u32, gid: u32) -> Self {
         self.owners.insert(path.to_string(), (uid, gid));
         self
+    }
+
+    /// Set the modification time `file_metadata` and `symlink_metadata`
+    /// report for a registered path, `0` without it. On a link it is the
+    /// link's own, as with [`with_owner`](Self::with_owner).
+    pub fn with_mtime(mut self, path: &str, seconds: i64) -> Self {
+        self.mtimes.insert(path.to_string(), seconds);
+        self
+    }
+
+    fn mtime_of(&self, path: &str) -> i64 {
+        self.mtimes.get(path).copied().unwrap_or(0)
     }
 
     /// The owner ids registered for `path`, or [`DEFAULT_OWNER`].
@@ -379,6 +393,7 @@ impl MockExecutor {
             nlink: 1,
             uid,
             gid,
+            mtime: 0,
         })
     }
 
@@ -907,6 +922,7 @@ impl Executor for MockExecutor {
             nlink,
             uid,
             gid,
+            mtime: self.mtime_of(&canonical),
         })
     }
 
@@ -935,6 +951,7 @@ impl Executor for MockExecutor {
             nlink: 1,
             uid,
             gid,
+            mtime: self.mtime_of(key),
         })
     }
 }

@@ -66,7 +66,7 @@ const RPM_FILE_FLAGS: &str =
     "rpm -qa --queryformat [%{=NAME} %{FILEFLAGS:fflags} %{FILENAMES:shescape}\\n]";
 /// Mtime of every unmanaged file: after the install date, so the walk
 /// keeps it.
-const MTIME: u64 = 1_700_000_000;
+const MTIME: i64 = 1_700_000_000;
 /// The owner read bit an unprivileged test needs to copy a payload.
 const OWNER_READ: u32 = 0o400;
 /// The type bits `stat` reports for a regular file.
@@ -418,11 +418,7 @@ impl Host {
                 .with_file_mode(path, S_IFREG | file.mode)
                 .with_owner(path, file.uid, file.gid);
             if self.unmanaged.contains(path) {
-                let size = file.content.len();
-                mock = mock.with_command(
-                    &format!("stat -c %s %Y {path}"),
-                    ok(&format!("{size} {MTIME}\n")),
-                );
+                mock = mock.with_mtime(path, MTIME);
             }
         }
         for (path, (target, uid, gid)) in &self.links {
@@ -433,14 +429,8 @@ impl Host {
                 .with_dangling_link(path, target)
                 .with_owner(path, *uid, *gid);
         }
-        // The unmanaged walk asks `test -L` before it follows an entry.
-        for (path, (target, _, _)) in self.links.iter().chain(&self.dangling_links) {
-            mock = mock
-                .with_command(&format!("test -L {path}"), ok(""))
-                .with_command(
-                    &format!("stat -c %s %Y {path}"),
-                    ok(&format!("{} {MTIME}\n", target.len())),
-                );
+        for path in self.links.keys().chain(self.dangling_links.keys()) {
+            mock = mock.with_mtime(path, MTIME);
         }
         // What a real read through a link returns: the target's content,
         // or for a link to a directory, its listing and files.

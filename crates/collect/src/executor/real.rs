@@ -469,6 +469,7 @@ fn file_metadata_of(meta: &std::fs::Metadata) -> FileMetadata {
         nlink: meta.nlink(),
         uid: meta.uid(),
         gid: meta.gid(),
+        mtime: meta.mtime(),
     }
 }
 

@@ -909,11 +909,6 @@ fn an_sqlite_rollback_journal_is_withheld_as_its_database() {
 /// an item.
 #[test]
 fn the_unmanaged_walk_withholds_a_hard_link_to_a_key() {
-    let stat = ExecResult {
-        stdout: "12 1700000000\n".into(),
-        exit_code: 0,
-        ..Default::default()
-    };
     let exec = host_with_key()
         .with_dir("/opt", vec!["app"])
         .with_dir("/opt/app", vec!["k", "app.conf"])
@@ -921,13 +916,10 @@ fn the_unmanaged_walk_withholds_a_hard_link_to_a_key() {
         .with_file("/opt/app/app.conf", "a = 1\n")
         .with_dir("/srv", vec![])
         .with_dir("/usr/local", vec![])
-        .with_command("stat -c %s %Y /opt/app/app.conf", stat.clone())
-        .with_command("stat -c %s %Y /opt/app/k", stat)
         .with_command(
             "rpm --query --all --qf [%{FILESTATES} %{FILENAMES}\\n]",
             ok("0 /usr/bin/bash\n"),
-        )
-        .with_command("file -b /opt/app/app.conf", ok("ASCII text\n"));
+        );
     let gate = ScreenedExecutor::new(&exec);
     let section = scan_unmanaged_files(
         &gate,
@@ -951,8 +943,7 @@ fn the_unmanaged_walk_withholds_a_hard_link_to_a_key() {
         !exec
             .command_log()
             .iter()
-            .any(|c| c.contains("/opt/app/k")
-                && (c.starts_with("sha256sum") || c.starts_with("stat"))),
+            .any(|c| c.contains("/opt/app/k") && c.starts_with("sha256sum")),
         "{:?}",
         exec.command_log()
     );
@@ -1362,6 +1353,7 @@ impl Executor for RootedHost {
             nlink: meta.nlink(),
             uid: meta.uid(),
             gid: meta.gid(),
+            mtime: meta.mtime(),
         })
     }
 

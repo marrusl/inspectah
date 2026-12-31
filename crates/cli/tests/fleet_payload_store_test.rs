@@ -471,8 +471,7 @@ fn link_host(hostname: &str) -> Exported {
     std::os::unix::fs::symlink(LINK_TARGET, &on_disk).unwrap();
     let host = SysctlHost::new()
         .file("/etc/hostname", &format!("{hostname}\n"))
-        .link(LINK, LINK_TARGET)
-        .command(&format!("test -L {LINK}"), 0, "", "");
+        .link(LINK, LINK_TARGET);
     let (exec, files_root) = host_with(host, &[]);
     drop(files_root);
     export(&exec, root.path(), false)
@@ -522,8 +521,7 @@ pub(crate) fn carrying_host(hostname: &str) -> Exported {
     let files = [(TOOL, binary(b'T')), (COPY_OF_TOOL, binary(b'C'))];
     let mut host = SysctlHost::new()
         .file("/etc/hostname", &format!("{hostname}\n"))
-        .link(LINK, LINK_TARGET)
-        .command(&format!("test -L {LINK}"), 0, "", "");
+        .link(LINK, LINK_TARGET);
     for (path, bytes) in &files {
         host = host.command(
             &format!("sha256sum {path}"),

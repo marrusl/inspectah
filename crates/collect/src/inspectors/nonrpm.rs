@@ -2412,51 +2412,44 @@ fn is_under_service_workdir(path: &str, workdirs: &[String]) -> bool {
     workdirs.iter().any(|wd| path_is_within(path, wd))
 }
 
-/// Classify a file's type by reading its magic bytes / shebang.
+/// The names a Java archive goes by. It is a zip archive, which its first
+/// bytes do not tell from any other.
+const JAVA_ARCHIVE_EXTENSIONS: &[&str] = &["jar", "war", "ear"];
+
+/// The names of files listed as configuration.
+const CONFIG_EXTENSIONS: &[&str] = &["conf", "cfg", "ini", "yaml", "yml", "toml", "json"];
+
+/// Type a file of the unmanaged walk: by its content as the /usr walk does
+/// ([`classify_usr_file_type`]), then by its name where the content does
+/// not settle it. A Java archive can open with a script that starts it. A
+/// FIFO, socket or device is a data file, and is never opened.
+///
+/// The type decides how the file is listed and nothing else: the walk has
+/// read every file for a private key before this.
 fn classify_unmanaged_file_type(exec: &dyn Executor, path: &str) -> FileType {
-    let result = exec.run("file", &["-b", path]);
-    if result.exit_code == 0 {
-        let output = result.stdout.to_lowercase();
-        if output.contains("elf") {
-            FileType::ElfBinary
-        } else if output.contains("java archive") || path.ends_with(".jar") {
-            FileType::Jar
-        } else if output.contains("script") || output.contains("text executable") {
-            FileType::Script
-        } else if output.contains("symbolic link") {
-            FileType::Symlink
-        } else if path.ends_with(".conf")
-            || path.ends_with(".cfg")
-            || path.ends_with(".ini")
-            || path.ends_with(".yaml")
-            || path.ends_with(".yml")
-            || path.ends_with(".toml")
-            || path.ends_with(".json")
-        {
-            FileType::Config
-        } else {
-            FileType::DataFile
-        }
-    } else {
-        FileType::Other
+    let file = Path::new(path);
+    let special = exec
+        .symlink_metadata(file)
+        .is_ok_and(|meta| !meta.is_regular() && !meta.is_symlink());
+    if special {
+        return FileType::DataFile;
+    }
+    let extension = file.extension().and_then(|ext| ext.to_str());
+    let named = |extensions: &[&str]| extension.is_some_and(|ext| extensions.contains(&ext));
+    match classify_usr_file_type(exec, path) {
+        FileType::Script | FileType::DataFile if named(JAVA_ARCHIVE_EXTENSIONS) => FileType::Jar,
+        FileType::DataFile if named(CONFIG_EXTENSIONS) => FileType::Config,
+        other => other,
     }
 }
 
-/// Get metadata for a file via stat command.
-/// Returns (size, last_modified). Owner, group and mode are recorded in
+/// The size and modification time of a file, or of a link itself, and
+/// zeros when they cannot be read. Owner, group and mode are recorded in
 /// the ownership section, not here.
-fn get_file_metadata(exec: &dyn Executor, path: &str) -> (u64, u64) {
-    // stat -c '%s %Y' <path>
-    let result = exec.run("stat", &["-c", "%s %Y", path]);
-    if result.exit_code == 0 {
-        let parts: Vec<&str> = result.stdout.split_whitespace().collect();
-        if parts.len() >= 2 {
-            let size = parts[0].parse().unwrap_or(0);
-            let mtime = parts[1].parse().unwrap_or(0);
-            return (size, mtime);
-        }
-    }
-    (0, 0)
+fn size_and_mtime(exec: &dyn Executor, path: &str) -> (u64, u64) {
+    exec.symlink_metadata(Path::new(path))
+        .map(|meta| (meta.size, u64::try_from(meta.mtime).unwrap_or(0)))
+        .unwrap_or_default()
 }
 
 /// Whether RPM owns the entry `name` the unmanaged walk reached at
@@ -2629,7 +2622,9 @@ fn walk_for_unmanaged(
         // Security: check for symlinks BEFORE following. Directory symlinks
         // could escape scan roots (e.g., /opt/app/leak -> /etc/shadow).
         // File symlinks are recorded as Symlink type but not followed.
-        let is_symlink = exec.run("test", &["-L", &child]).exit_code == 0;
+        let is_symlink = exec
+            .symlink_metadata(Path::new(&child))
+            .is_ok_and(|meta| meta.is_symlink());
 
         if is_symlink {
             // Layer 1: User-specified exclusions (path containment).
@@ -2657,7 +2652,7 @@ fn walk_for_unmanaged(
             let link_target = exec.read_link(Path::new(&child)).unwrap_or_default();
 
             // Use lstat metadata (symlink itself, not target).
-            let (size, last_modified) = get_file_metadata(exec, &child);
+            let (size, last_modified) = size_and_mtime(exec, &child);
 
             let mutable = install_date > 0 && last_modified > install_date;
             let writable_mount = is_on_writable_mount(&child, mounts);
@@ -2752,8 +2747,7 @@ fn walk_for_unmanaged(
             continue;
         }
 
-        // Get file metadata via stat.
-        let (size, last_modified) = get_file_metadata(exec, &child);
+        let (size, last_modified) = size_and_mtime(exec, &child);
 
         let file_type = classify_unmanaged_file_type(exec, &child);
 

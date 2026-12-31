@@ -503,8 +503,7 @@ an `ownership` section there. A new case adds files to `main_host()` and
 a row; refine's T12 parity (`crates/refine/tests/ownership_parity_test.rs`)
 picks it up through the same module.
 
-- The mock host needs what the collectors ask for: `test -L` answered for
-  every unmanaged link (the walk asks the command, not `lstat`), a
+- The mock host needs what the collectors ask for: a
   `systemctl list-unit-files` with a unit and a preset file for drop-ins,
   and a source repository for packages.
 - Refine re-applies its config and package defaults on import, so a

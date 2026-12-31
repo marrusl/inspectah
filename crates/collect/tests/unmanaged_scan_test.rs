@@ -91,41 +91,12 @@ fn base_mock() -> MockExecutor {
         .with_dir("/usr/local", vec![])
 }
 
-/// Mock stat output for a file with given size and mtime.
-fn stat_result(size: u64, mtime: u64) -> ExecResult {
-    ExecResult {
-        stdout: format!("{size} {mtime}\n"),
-        exit_code: 0,
-        ..Default::default()
-    }
-}
-
-/// Mock `file -b` output for an ELF binary.
-fn file_elf_result() -> ExecResult {
-    ExecResult {
-        stdout: "ELF 64-bit LSB executable, x86-64\n".into(),
-        exit_code: 0,
-        ..Default::default()
-    }
-}
-
-/// Mock `file -b` output for a config file.
-fn file_config_result() -> ExecResult {
-    ExecResult {
-        stdout: "ASCII text\n".into(),
-        exit_code: 0,
-        ..Default::default()
-    }
-}
-
-/// Mock `file -b` output for a script.
-fn file_script_result() -> ExecResult {
-    ExecResult {
-        stdout: "Bourne-Again shell script, ASCII text executable\n".into(),
-        exit_code: 0,
-        ..Default::default()
-    }
-}
+/// The modification time of the planted files, after `base_mock`'s
+/// install date.
+const MTIME: i64 = 1700000000;
+const ELF: &[u8] = b"\x7fELF\x02\x01\x01\x00";
+const TEXT: &[u8] = b"text\n";
+const SCRIPT: &[u8] = b"#!/bin/bash\n";
 
 // ── Test 1: ELF binaries are cataloged with correct file_type ────
 
@@ -136,18 +107,10 @@ fn scan_unmanaged_catalogs_elf_binaries() {
         .with_dir("/opt/splunk", vec!["bin", "etc"])
         .with_dir("/opt/splunk/bin", vec!["splunkd"])
         .with_dir("/opt/splunk/etc", vec!["config.ini"])
-        // splunkd: ELF binary, 50 MB
-        .with_command(
-            "stat -c %s %Y /opt/splunk/bin/splunkd",
-            stat_result(52428800, 1700000000),
-        )
-        .with_command("file -b /opt/splunk/bin/splunkd", file_elf_result())
-        // config.ini: text file, 2 KB
-        .with_command(
-            "stat -c %s %Y /opt/splunk/etc/config.ini",
-            stat_result(2048, 1700000000),
-        )
-        .with_command("file -b /opt/splunk/etc/config.ini", file_config_result());
+        .with_mtime("/opt/splunk/bin/splunkd", MTIME)
+        .with_file_bytes("/opt/splunk/bin/splunkd", ELF)
+        .with_mtime("/opt/splunk/etc/config.ini", MTIME)
+        .with_file_bytes("/opt/splunk/etc/config.ini", TEXT);
 
     let result = scan_unmanaged_files(
         &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
@@ -160,7 +123,7 @@ fn scan_unmanaged_catalogs_elf_binaries() {
     assert_eq!(result.total_count, 2, "should catalog 2 files");
     assert_eq!(
         result.total_size,
-        52428800 + 2048,
+        (ELF.len() + TEXT.len()) as u64,
         "total_size should be sum of file sizes"
     );
 
@@ -197,11 +160,8 @@ fn scan_unmanaged_excludes_rpm_owned_paths() {
         )
         // Not RPM-owned: /opt/myapp/server
         .with_dir("/opt/myapp", vec!["server"])
-        .with_command(
-            "stat -c %s %Y /opt/myapp/server",
-            stat_result(1024, 1700000000),
-        )
-        .with_command("file -b /opt/myapp/server", file_elf_result());
+        .with_mtime("/opt/myapp/server", MTIME)
+        .with_file_bytes("/opt/myapp/server", ELF);
 
     let result = scan_unmanaged_files(
         &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
@@ -233,17 +193,11 @@ fn scan_unmanaged_excludes_tier1_language_paths() {
         // venv dir contains a python binary -- claimed by Tier 1
         .with_dir("/opt/myapp/venv", vec!["bin"])
         .with_dir("/opt/myapp/venv/bin", vec!["python"])
-        .with_command(
-            "stat -c %s %Y /opt/myapp/venv/bin/python",
-            stat_result(4096, 1700000000),
-        )
-        .with_command("file -b /opt/myapp/venv/bin/python", file_elf_result())
+        .with_mtime("/opt/myapp/venv/bin/python", MTIME)
+        .with_file_bytes("/opt/myapp/venv/bin/python", ELF)
         // server: ELF binary -- unclaimed
-        .with_command(
-            "stat -c %s %Y /opt/myapp/server",
-            stat_result(1024, 1700000000),
-        )
-        .with_command("file -b /opt/myapp/server", file_elf_result());
+        .with_mtime("/opt/myapp/server", MTIME)
+        .with_file_bytes("/opt/myapp/server", ELF);
 
     // Tier 1 claims /opt/myapp/venv
     let language_env_paths = vec!["/opt/myapp/venv".to_string()];
@@ -271,18 +225,12 @@ fn scan_unmanaged_applies_exclude_paths() {
         .with_dir("/opt", vec!["splunk", "datadog"])
         .with_dir("/opt/splunk", vec!["bin"])
         .with_dir("/opt/splunk/bin", vec!["splunkd"])
-        .with_command(
-            "stat -c %s %Y /opt/splunk/bin/splunkd",
-            stat_result(1024, 1700000000),
-        )
-        .with_command("file -b /opt/splunk/bin/splunkd", file_elf_result())
+        .with_mtime("/opt/splunk/bin/splunkd", MTIME)
+        .with_file_bytes("/opt/splunk/bin/splunkd", ELF)
         .with_dir("/opt/datadog", vec!["agent"])
         .with_dir("/opt/datadog/agent", vec!["dd-agent"])
-        .with_command(
-            "stat -c %s %Y /opt/datadog/agent/dd-agent",
-            stat_result(2048, 1700000000),
-        )
-        .with_command("file -b /opt/datadog/agent/dd-agent", file_elf_result());
+        .with_mtime("/opt/datadog/agent/dd-agent", MTIME)
+        .with_file_bytes("/opt/datadog/agent/dd-agent", ELF);
 
     let exclude = vec!["/opt/datadog".to_string()];
     let result = scan_unmanaged_files(
@@ -314,28 +262,10 @@ fn scan_unmanaged_path_lists_match_on_path_boundary() {
         .with_dir("/opt/app", vec!["bin"])
         .with_dir("/opt/app/bin", vec!["x"])
         .with_dir("/opt/app-data", vec!["y"])
-        .with_command(
-            "test -L /opt/app-link",
-            ExecResult {
-                exit_code: 0,
-                ..Default::default()
-            },
-        )
         .with_link("/opt/app-link", "/opt/app/bin/x");
-    let exec = [
-        "/opt/app/bin/x",
-        "/opt/app-data/y",
-        "/opt/app.conf",
-        "/opt/app-link",
-    ]
-    .iter()
-    .fold(exec, |exec, path| {
-        exec.with_command(
-            &format!("stat -c %s %Y {path}"),
-            stat_result(1024, 1700000000),
-        )
-        .with_command(&format!("file -b {path}"), file_config_result())
-    });
+    let exec = ["/opt/app/bin/x", "/opt/app-data/y", "/opt/app.conf"]
+        .iter()
+        .fold(exec, |exec, path| exec.with_file_bytes(path, TEXT));
 
     // The no-filter case proves the fixture reports `/opt/app/bin/x` at
     // all, so the filtered cases are not passing vacuously.
@@ -418,33 +348,119 @@ fn scan_unmanaged_does_not_scan_var() {
     assert_eq!(result.total_size, 0);
 }
 
-// ── Test 6: Script classification ────────────────────────────────
+// ── Test 6: What each kind of entry is recorded as ───────────────
 
-#[test]
-fn scan_unmanaged_classifies_scripts() {
-    let exec = base_mock()
-        .with_dir("/opt", vec!["app"])
-        .with_dir("/opt/app", vec!["run.sh"])
-        .with_command(
-            "stat -c %s %Y /opt/app/run.sh",
-            stat_result(512, 1700000000),
-        )
-        .with_command("file -b /opt/app/run.sh", file_script_result());
-
-    let result = scan_unmanaged_files(
-        &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
+/// The unmanaged walk of `exec`, with nothing excluded.
+fn scan(exec: &MockExecutor) -> inspectah_core::types::nonrpm::UnmanagedFileSection {
+    scan_unmanaged_files(
+        &inspectah_core::machine_state::ScreenedExecutor::new(exec),
         &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
         &[],
         &[],
         &mut Vec::new(),
-    );
+    )
+}
 
-    assert_eq!(result.items.len(), 1);
-    assert_eq!(
-        result.items[0].file_type,
-        FileType::Script,
-        "should classify as Script"
-    );
+/// The kind of a file comes from its first bytes, and from its name for
+/// what they do not tell: a Java archive, which may open with a script
+/// that starts it, and a configuration file. A script needs its `#!`. A
+/// link is a link, whatever it leads to, and a FIFO is not opened. The
+/// size and time are the entry's own.
+#[test]
+fn scan_unmanaged_records_kind_size_and_time_without_a_command() {
+    const ZIP: &[u8] = b"PK\x03\x04\x14\x00\x08\x08";
+    let files: [(&str, &[u8], FileType); 14] = [
+        ("server", ELF, FileType::ElfBinary),
+        ("elf.conf", ELF, FileType::ElfBinary),
+        ("run", SCRIPT, FileType::Script),
+        ("script.conf", SCRIPT, FileType::Script),
+        ("no-interpreter.sh", b"echo hi\n", FileType::DataFile),
+        ("app.jar", ZIP, FileType::Jar),
+        ("runs-itself.jar", SCRIPT, FileType::Jar),
+        ("app.war", ZIP, FileType::Jar),
+        ("app.ear", ZIP, FileType::Jar),
+        ("bundle.zip", ZIP, FileType::DataFile),
+        ("app.yaml", b"a: 1\n", FileType::Config),
+        ("lib.a", b"!<arch>\n/ ", FileType::DataFile),
+        ("notes.txt", TEXT, FileType::DataFile),
+        ("empty", b"", FileType::DataFile),
+    ];
+    let names = files.iter().map(|(name, ..)| *name);
+    let mut exec = base_mock()
+        .with_dir("/opt", vec!["app"])
+        .with_dir("/opt/app", names.chain(["fifo", "link"]).collect())
+        .with_special_file("/opt/app/fifo")
+        .with_link("/opt/app/link", "/opt/app/server")
+        .with_mtime("/opt/app/link", MTIME);
+    let mut expected = vec![
+        ("/opt/app/fifo".to_string(), FileType::DataFile, 0, 0),
+        (
+            "/opt/app/link".to_string(),
+            FileType::Symlink,
+            "/opt/app/server".len() as u64,
+            MTIME as u64,
+        ),
+    ];
+    for (mtime, (name, content, kind)) in (MTIME..).zip(files) {
+        let path = format!("/opt/app/{name}");
+        exec = exec
+            .with_file_bytes(&path, content)
+            .with_mtime(&path, mtime);
+        expected.push((path, kind, content.len() as u64, mtime as u64));
+    }
+    expected.sort_by(|a, b| a.0.cmp(&b.0));
+
+    let section = scan(&exec);
+
+    let mut found: Vec<_> = section
+        .items
+        .iter()
+        .map(|i| {
+            assert_eq!(i.file_type, i.provenance.file_type, "{}", i.path);
+            let modified = i.provenance.last_modified;
+            (i.path.clone(), i.file_type.clone(), i.size, modified)
+        })
+        .collect();
+    found.sort_by(|a, b| a.0.cmp(&b.0));
+    assert_eq!(found, expected);
+    let named: Vec<_> = exec
+        .command_log()
+        .into_iter()
+        .filter(|c| c.contains("/opt/app"))
+        .collect();
+    assert!(named.is_empty(), "{named:?}");
+}
+
+/// Every file is read for a private key before its kind is asked for,
+/// whatever its first bytes or its name say: the key is far past the bytes
+/// that tell the kind, and no such file is an item.
+#[test]
+fn scan_unmanaged_checks_every_kind_of_file_for_a_private_key() {
+    const PADDING: usize = 100_000;
+    const KEY: &[u8] = b"\n-----BEGIN PRIVATE KEY-----\nMIIEvQmarker\n-----END PRIVATE KEY-----\n";
+    let files: [(&str, &[u8]); 7] = [
+        ("server", ELF),
+        ("run.sh", SCRIPT),
+        ("app.jar", b"PK\x03\x04"),
+        ("app.war", b"PK\x03\x04"),
+        ("app.yaml", b"a: 1\n"),
+        ("lib.a", b"!<arch>\n"),
+        ("data", TEXT),
+    ];
+    let mut exec = base_mock()
+        .with_dir("/opt", vec!["app"])
+        .with_dir("/opt/app", files.iter().map(|(name, _)| *name).collect());
+    for (name, head) in files {
+        let content = [head, &vec![b'x'; PADDING], KEY].concat();
+        exec = exec.with_file_bytes(&format!("/opt/app/{name}"), &content);
+    }
+
+    let section = scan(&exec);
+
+    assert!(section.items.is_empty(), "{:?}", section.items);
+    let withheld: Vec<_> = section.withheld.iter().map(|w| w.path.as_str()).collect();
+    let all: Vec<_> = files.map(|(name, _)| format!("/opt/app/{name}")).into();
+    assert_eq!(withheld, all);
 }
 
 // ── Test 7: Mutability signal ────────────────────────────────────
@@ -456,11 +472,8 @@ fn scan_unmanaged_computes_mutability_signal() {
     let exec = base_mock()
         .with_dir("/opt", vec!["app"])
         .with_dir("/opt/app", vec!["data.log"])
-        .with_command(
-            "stat -c %s %Y /opt/app/data.log",
-            stat_result(256, 1700000000), // mtime > install date (1600000000)
-        )
-        .with_command("file -b /opt/app/data.log", file_config_result());
+        .with_mtime("/opt/app/data.log", MTIME)
+        .with_file_bytes("/opt/app/data.log", TEXT);
 
     let result = scan_unmanaged_files(
         &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
@@ -485,11 +498,8 @@ fn scan_unmanaged_computes_writable_mount_signal() {
     let exec = base_mock()
         .with_dir("/opt", vec!["app"])
         .with_dir("/opt/app", vec!["server"])
-        .with_command(
-            "stat -c %s %Y /opt/app/server",
-            stat_result(1024, 1700000000),
-        )
-        .with_command("file -b /opt/app/server", file_elf_result());
+        .with_mtime("/opt/app/server", MTIME)
+        .with_file_bytes("/opt/app/server", ELF);
 
     let result = scan_unmanaged_files(
         &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
@@ -522,11 +532,8 @@ fn scan_unmanaged_computes_service_working_dir_signal() {
         )
         .with_dir("/opt", vec!["myapp"])
         .with_dir("/opt/myapp", vec!["data.log"])
-        .with_command(
-            "stat -c %s %Y /opt/myapp/data.log",
-            stat_result(128, 1700000000),
-        )
-        .with_command("file -b /opt/myapp/data.log", file_config_result());
+        .with_mtime("/opt/myapp/data.log", MTIME)
+        .with_file_bytes("/opt/myapp/data.log", TEXT);
 
     let result = scan_unmanaged_files(
         &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
@@ -654,20 +661,12 @@ fn acme_host() -> MockExecutor {
         exec = exec
             .with_dir(root, vec!["acme"])
             .with_dir(&dir, vec!["agent", "agent-link"])
-            .with_file(&file, "agent\n")
             .with_link(&link, &file)
-            .with_command(&format!("test -L {link}"), ExecResult::default())
             .with_command(&format!("rpm -qf {file}"), rpm_qf_on_unreadable_rpmdb())
             .with_command(&format!("rpm -qf {link}"), rpm_qf_on_unreadable_rpmdb())
-            .with_command(
-                &format!("stat -c %s %Y {file}"),
-                stat_result(1024, 1700000000),
-            )
-            .with_command(
-                &format!("stat -c %s %Y {link}"),
-                stat_result(30, 1700000000),
-            )
-            .with_command(&format!("file -b {file}"), file_elf_result());
+            .with_mtime(&file, MTIME)
+            .with_mtime(&link, MTIME)
+            .with_file_bytes(&file, ELF);
     }
     exec
 }
@@ -715,18 +714,10 @@ fn tier2_walk_skips_owned_entries_and_reports_unowned_ones_when_ownership_is_rea
         let tool_link = format!("{dir}/tool-link");
         exec = exec
             .with_dir(&dir, vec!["agent", "agent-link", "tool", "tool-link"])
-            .with_file(&tool, "tool\n")
             .with_link(&tool_link, &format!("{dir}/agent"))
-            .with_command(&format!("test -L {tool_link}"), ExecResult::default())
-            .with_command(
-                &format!("stat -c %s %Y {tool}"),
-                stat_result(512, 1700000000),
-            )
-            .with_command(
-                &format!("stat -c %s %Y {tool_link}"),
-                stat_result(30, 1700000000),
-            )
-            .with_command(&format!("file -b {tool}"), file_script_result());
+            .with_mtime(&tool, MTIME)
+            .with_mtime(&tool_link, MTIME)
+            .with_file_bytes(&tool, SCRIPT);
     }
     let owned: Vec<&str> = owned.iter().map(String::as_str).collect();
     let exec = exec.with_command(OWNED_SET_QUERY, owned_set(&owned));
@@ -784,7 +775,6 @@ fn tier2_ownership_matches_through_a_symlinked_directory_either_way() {
         .with_file("/opt/data/mine", "y\n")
         .with_dir("/srv", vec!["data"])
         .with_link("/srv/data", "/opt/data")
-        .with_command("test -L /srv/data", ExecResult::default())
         .with_command(OWNED_SET_QUERY, owned_set(&["/srv/data/owned"]));
     // `/usr/local` is a link to `/var/usrlocal`; RPM recorded the real
     // directory's spelling.

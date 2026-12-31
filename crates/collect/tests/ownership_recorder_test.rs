@@ -265,9 +265,7 @@ fn t20_unmanaged_symlinks() {
         .with_dir("/etc", vec!["crontab"])
         .with_file("/etc/crontab", "# crontab\n");
     for link in links {
-        exec = exec
-            .with_command(&format!("test -L {link}"), ok(""))
-            .with_owner(link, APPSVC_ID, APPSVC_ID);
+        exec = exec.with_owner(link, APPSVC_ID, APPSVC_ID);
     }
 
     let paths = record(&exec, &[], &RpmState::default(), true);

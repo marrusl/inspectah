@@ -1,6 +1,6 @@
-//! What a default scan runs, on a host with programs and every kind of
-//! non-RPM software the scan looks for: no command names a file under the
-//! scan roots.
+//! What a scan runs, on a host with programs and every kind of non-RPM
+//! software the scan looks for: no command names a file under the scan
+//! roots.
 
 use crate::sysctl_hosts::{SysctlHost, scan_exec};
 use inspectah_collect::executor::mock::MockExecutor;
@@ -8,13 +8,17 @@ use inspectah_collect::inspectors::config::ConfigInspector;
 use inspectah_collect::inspectors::containers::ContainersInspector;
 use inspectah_collect::inspectors::kernelboot::KernelbootInspector;
 use inspectah_collect::inspectors::network::NetworkInspector;
-use inspectah_collect::inspectors::nonrpm::{NonRpmInspector, default_scan_roots};
+use inspectah_collect::inspectors::nonrpm::{
+    NonRpmInspector, default_scan_roots, scan_unmanaged_files,
+};
 use inspectah_collect::inspectors::rpm::RpmInspector;
 use inspectah_collect::inspectors::scheduled::ScheduledTasksInspector;
 use inspectah_collect::inspectors::selinux::SelinuxInspector;
 use inspectah_collect::inspectors::storage::StorageInspector;
 use inspectah_collect::inspectors::units::UnitsInspector;
 use inspectah_collect::inspectors::users::UsersGroupsInspector;
+use inspectah_core::machine_state::ScreenedExecutor;
+use inspectah_core::ownership_recorder::OwnershipRecorder;
 use inspectah_core::traits::executor::Executor;
 use inspectah_core::traits::inspector::Inspector;
 use inspectah_core::util::{
@@ -102,6 +106,36 @@ fn host() -> MockExecutor {
     host.build()
 }
 
+/// Whether an argument of `command` is a scan root or a path below one.
+fn names_a_root(command: &str) -> bool {
+    command.split(' ').any(|argument| {
+        default_scan_roots()
+            .iter()
+            .any(|root| argument.ends_with(root) || argument.contains(&format!("{root}/")))
+    })
+}
+
+/// `--include-unmanaged` reads the files no package owns itself: the walk
+/// names no path under the scan roots to any command.
+#[test]
+fn the_unmanaged_walk_gives_no_command_a_path_under_the_scan_roots() {
+    let exec = host();
+
+    let section = scan_unmanaged_files(
+        &ScreenedExecutor::new(&exec),
+        &OwnershipRecorder::new(),
+        &[],
+        &[],
+        &mut Vec::new(),
+    );
+
+    assert!(section.items.iter().any(|i| i.path == LISTED_PROGRAMS[0]));
+    let mut commands = exec.command_log();
+    commands.retain(|command| names_a_root(command));
+    assert_eq!(commands, [""; 0]);
+    assert!(!exec.was_read(VENDOR_PROGRAM));
+}
+
 /// Every inspector a default scan runs, over the default scan roots, and
 /// the ownership pass after them. The test sees each command line
 /// inspectah starts, not what a tool such as `rpm -Va` or `getfacl -R`
@@ -134,13 +168,6 @@ fn a_default_scan_gives_no_command_a_file_under_the_scan_roots() {
     let others: BTreeSet<_> = others.iter().map(|i| i.method.as_str()).collect();
     assert_eq!(others, OTHER_METHODS.into());
 
-    let names_a_root = |command: &String| {
-        command.split(' ').any(|argument| {
-            default_scan_roots()
-                .iter()
-                .any(|root| argument.ends_with(root) || argument.contains(&format!("{root}/")))
-        })
-    };
     let commands = exec.command_log();
     assert!(
         commands

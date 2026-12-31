@@ -1943,7 +1943,6 @@ mod tests {
             .with_dir("/opt/app", vec!["run"])
             .with_file("/opt/app/run", "#!/bin/sh\n")
             .with_owner("/opt/app/run", 1001, 1001)
-            .with_command("test -L /opt/keys", ExecResult::default())
             .with_command(
                 OWNED_SET_QUERY,
                 ExecResult {
