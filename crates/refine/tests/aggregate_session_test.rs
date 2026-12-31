@@ -53,7 +53,8 @@ fn aggregate_of_three_has_zones_active() {
 }
 
 // ---------------------------------------------------------------------------
-// R1 fixup tests: multi-variant zone, aggregate_attention
+// The prevalence zone of a path with several versions, of a package with a
+// newer version on some hosts, and of a file on few hosts
 // ---------------------------------------------------------------------------
 
 fn aggregate_prevalence(count: i32, total: i32) -> Option<AggregatePrevalence> {

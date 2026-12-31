@@ -112,6 +112,7 @@ test.describe("Accessibility", () => {
     // Nav items should be focusable (PF NavItem renders as <a> or <button>)
     const navLinks = nav.locator("a");
     const navButtons = nav.locator("button");
+    await expect(navLinks.or(navButtons).first()).toBeVisible();
     const linkCount = await navLinks.count();
     const buttonCount = await navButtons.count();
     expect(linkCount + buttonCount).toBeGreaterThan(0);
