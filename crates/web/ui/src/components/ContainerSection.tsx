@@ -191,6 +191,7 @@ export function ContainerSection({
               if (e.target !== e.currentTarget) return;
               if (isRowToggleKey(e)) {
                 e.preventDefault();
+                if (e.repeat) return;
                 handleToggleQuadlet(q.path, isIncluded(q.disposition));
               }
               if (e.key === "Enter" && q.content) {
@@ -351,6 +352,7 @@ export function ContainerSection({
               if (e.target !== e.currentTarget) return;
               if (isRowToggleKey(e)) {
                 e.preventDefault();
+                if (e.repeat) return;
                 handleToggleFlatpak(f.app_id, f.remote, f.branch, isIncluded(f.disposition));
               }
             }}

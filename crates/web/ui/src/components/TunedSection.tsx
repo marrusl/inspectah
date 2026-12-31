@@ -9,6 +9,7 @@ import type {
 } from "../api/types";
 import { applyOp } from "../api/client";
 import type { PendingGuard } from "../hooks/usePendingGuard";
+import { isRowToggleKey } from "../hooks/useRowNavigation";
 import {
   attentionLabelColor,
   formatTriageReason,
@@ -114,8 +115,9 @@ export function TunedSection({
             style={{ borderLeft }}
             onKeyDown={(e) => {
               if (e.target !== e.currentTarget) return;
-              if (e.key === " " || e.key === "x") {
+              if (isRowToggleKey(e)) {
                 e.preventDefault();
+                if (e.repeat) return;
                 handleToggle(t.active_profile, isIncluded(t.disposition));
               }
             }}

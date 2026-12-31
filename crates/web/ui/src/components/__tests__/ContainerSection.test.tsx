@@ -390,4 +390,24 @@ describe("ContainerSection", () => {
       expect(notPrevented).toBe(true);
     },
   );
+
+  it.each(["myapp.container", "org.mozilla.firefox"])(
+    "a held Space on %s toggles it once, and never scrolls",
+    async (name) => {
+      mockApplyOp.mockResolvedValue(emptyView());
+      render(
+        <ContainerSection
+          quadlets={[makeQuadlet()]}
+          flatpaks={[makeFlatpak()]}
+          onViewUpdate={onViewUpdate}
+          onMutationError={onMutationError}
+        />,
+      );
+      const row = screen.getByRole("row", { name });
+      expect(fireEvent.keyDown(row, { key: " " })).toBe(false);
+      await vi.waitFor(() => expect(onViewUpdate).toHaveBeenCalled());
+      expect(fireEvent.keyDown(row, { key: " ", repeat: true })).toBe(false);
+      expect(mockApplyOp).toHaveBeenCalledTimes(1);
+    },
+  );
 });

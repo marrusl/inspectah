@@ -192,6 +192,7 @@ export function DecisionItem({
       if (e.target !== e.currentTarget) return;
       if (isRowToggleKey(e)) {
         e.preventDefault();
+        if (e.repeat) return;
         controlRef.current?.requestChange();
       } else if (e.key === "Enter") {
         e.preventDefault();

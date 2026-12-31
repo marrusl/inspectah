@@ -1,6 +1,6 @@
 import { decidedRow, recordedTuned, recordedBaselineSummary } from "../../test-utils/recordedRows";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 // Rendered with a real pending guard, as its owner supplies one in the app.
 import { TunedSectionWithGuard as TunedSection } from "../../test-utils/withPendingGuard";
@@ -118,6 +118,20 @@ describe("TunedSection", () => {
       screen.getByTestId("tuned-item-throughput-performance"),
     ).toBeInTheDocument();
     expect(screen.getByText("throughput-performance")).toBeInTheDocument();
+  });
+
+  it("toggles once for a held key, never scrolls, and leaves Ctrl+X alone", async () => {
+    mockFetch.mockResolvedValue({ ok: true, status: 200, json: async () => MOCK_VIEW });
+    const onViewUpdate = vi.fn();
+    render(<TunedSection {...defaultProps} tuned={[makeTuned()]} onViewUpdate={onViewUpdate} />);
+    const row = screen.getByTestId("tuned-item-throughput-performance");
+    // fireEvent returns false when a handler called preventDefault.
+    expect(fireEvent.keyDown(row, { key: "x", ctrlKey: true })).toBe(true);
+    expect(mockFetch).not.toHaveBeenCalled();
+    expect(fireEvent.keyDown(row, { key: " " })).toBe(false);
+    await vi.waitFor(() => expect(onViewUpdate).toHaveBeenCalled());
+    expect(fireEvent.keyDown(row, { key: " ", repeat: true })).toBe(false);
+    expect(mockFetch).toHaveBeenCalledTimes(1);
   });
 
   it("shows custom profiles list when present", () => {

@@ -300,9 +300,9 @@ function DropInRow({
       }}
       onKeyDown={(e) => {
         if (e.target !== e.currentTarget || rowKeyIgnored(e)) return;
-        if (disabled) return;
         if (e.key === " " || e.key === "x") {
           e.preventDefault();
+          if (disabled || e.repeat) return;
           onToggle(di.path, isIncluded(di.disposition));
         }
       }}
@@ -770,9 +770,9 @@ function DefaultTargetRow({ target: t, unitKey, isPending, onToggle, rowRef, tab
       className={`inspectah-decision-row${p.locked ? " inspectah-decision-row--locked" : ""}`}
       onKeyDown={(e) => {
         if (e.target !== e.currentTarget || rowKeyIgnored(e)) return;
-        if (!p.toggleable || isPending) return;
         if (e.key === " " || e.key === "x") {
           e.preventDefault();
+          if (!p.toggleable || isPending || e.repeat) return;
           onToggle(isIncluded(t.disposition));
         }
       }}
@@ -888,9 +888,9 @@ function UnitBranchView({
         style={{ borderLeft }}
         onKeyDown={(e) => {
           if (e.target !== e.currentTarget || rowKeyIgnored(e)) return;
-          if (!p.toggleable) return;
           if (e.key === " " || e.key === "x") {
             e.preventDefault();
+            if (!p.toggleable || e.repeat) return;
             controlRef.current?.requestChange();
           }
         }}

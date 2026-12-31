@@ -1,6 +1,6 @@
 import { recordedConfig, recordedPackage } from "../../test-utils/recordedRows";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { DecisionItem } from "../DecisionItem";
 import type { DecisionItemKind } from "../DecisionItem";
@@ -136,6 +136,14 @@ describe("DecisionItem renders the disposition it was given", () => {
     await user.keyboard(" ");
     await user.keyboard("x");
     expect(onToggle).not.toHaveBeenCalled();
+  });
+
+  it("toggles once for a held key, and never scrolls", () => {
+    const onToggle = renderItem({ type: "package", data: pkg(INCLUDED) });
+    const row = screen.getByTestId("decision-item-packages:httpd.x86_64");
+    expect(fireEvent.keyDown(row, { key: " " })).toBe(false);
+    expect(fireEvent.keyDown(row, { key: " ", repeat: true })).toBe(false);
+    expect(onToggle).toHaveBeenCalledTimes(1);
   });
 
   it("still toggles an actionable finding from the keyboard", async () => {

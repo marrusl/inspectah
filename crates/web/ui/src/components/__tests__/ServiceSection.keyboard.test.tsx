@@ -234,6 +234,23 @@ describe("U32: Space and x (§ 6.13 Toggle)", () => {
     expect(JSON.stringify(sentOp(0))).toContain(sent);
   });
 
+  it.each<[string, () => HTMLElement]>([
+    ["a unit row", () => screen.getByTestId("service-item-bluetooth.service")],
+    ["a drop-in row", () => screen.getByTestId(`dropin-item-${HTTPD_OVERRIDE}`)],
+    ["the target row", () => screen.getByTestId("default-target")],
+  ])("toggles %s once for a held key, and never scrolls", async (_name, row) => {
+    const planted = loadUnitFields("planted");
+    renderUnits(planted);
+    respondWith(planted);
+    // fireEvent returns false when a handler called preventDefault.
+    expect(fireEvent.keyDown(row(), { key: " " })).toBe(false);
+    expect(fireEvent.keyDown(row(), { key: " ", repeat: true })).toBe(false);
+    await waitFor(() => expect(viewUpdates).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(within(row()).getByRole("checkbox")).toBeEnabled());
+    expect(fireEvent.keyDown(row(), { key: " ", repeat: true })).toBe(false);
+    expect(mockFetch).toHaveBeenCalledTimes(1);
+  });
+
   it("does nothing on a reported row", async () => {
     renderUnits(loadUnitFields("planted"));
     for (const testId of [
