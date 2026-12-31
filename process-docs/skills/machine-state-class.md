@@ -505,10 +505,15 @@ serialize an empty `content`, which `validate` reads as file text. Test:
 
 `bundle_unmanaged_files` runs before `render_all` and mutates the
 snapshot, so the snapshot JSON, the audit report and `secrets-review.md`
-describe the copies in `unmanaged/`. Each regular file is opened once
-(`payload_copy`) and every byte written is screened by
+describe the copies in `unmanaged/`. Each regular file is opened once,
+through the gate (`open_payload`), and every byte written is screened by
 `payload_credential` as written, a streamed file through `TeeReader`, so
 nothing ships that the key check did not read; there is no `fs::copy`.
+A FIFO, socket or device never becomes an item: the walk leaves it out
+and one warning names it. A file that is gone, or became one of these or
+a link, by the time it is copied is withheld (`ChangedSinceScan`) and the
+scan goes on. A raw snapshot gets a warning for it instead of a finding,
+because `record_late_findings` would set its state to redacted.
 Under `--no-redaction` (`redaction_state` `Raw`) the file streams
 through as read. Otherwise:
 

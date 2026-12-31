@@ -310,8 +310,9 @@ pub enum UncheckedPayload {
     NotUtf8,
     /// Text larger than the bundler reads whole to redact.
     TooLarge,
-    /// A file the snapshot also holds whose text changed after the scan
-    /// read it, so the snapshot's redacted copy is not its text.
+    /// A file that changed after the scan read it: one the snapshot also
+    /// holds whose text is no longer that of the snapshot's redacted copy,
+    /// or one that is gone or no longer a regular file.
     ChangedSinceScan,
 }
 

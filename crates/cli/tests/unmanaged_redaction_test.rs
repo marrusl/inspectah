@@ -1677,6 +1677,8 @@ fn disk_mode(path: &std::path::Path) -> Option<u32> {
         .map(|m| m.permissions().mode() & 0o7777)
 }
 
+/// The type bits a regular file's `st_mode` holds.
+const REGULAR_FILE: u32 = 0o100_000;
 /// A file whose group is an id the host has no name for: the group falls
 /// back to `root`, so the plan clears its group bits.
 const ORPHAN_GROUP_PATH: &str = "/opt/myapp/shared.conf";
@@ -1724,7 +1726,7 @@ fn unmanaged_files_stage_the_planned_mode_on_both_export_paths() {
     let exec = planted
         .iter()
         .fold(exec, |exec, (path, _, mode, _)| {
-            exec.with_file_mode(path, *mode)
+            exec.with_file_mode(path, REGULAR_FILE | *mode)
         })
         .with_owner(ORPHAN_GROUP_PATH, 0, ORPHAN_GID);
     for (path, _, mode, _) in &planted {
@@ -1868,7 +1870,7 @@ fn refine_narrows_a_payload_the_scan_tarball_carries_wider() {
     let exec = planted
         .iter()
         .fold(exec, |exec, (path, mode, _)| {
-            exec.with_file_mode(path, *mode)
+            exec.with_file_mode(path, REGULAR_FILE | *mode)
         })
         .with_owner(ORPHAN_GROUP_PATH, 0, ORPHAN_GID);
     let mut snap = scan(&exec, false, Vec::new());

@@ -1,3 +1,4 @@
+use inspectah_core::catalog::format_list;
 use inspectah_core::machine_state::{Screened, ScreenedExecutor};
 use inspectah_core::ownership_recorder::OwnershipRecorder;
 use inspectah_core::traits::executor::{Executor, FileMagic, FinalLink};
@@ -2421,25 +2422,33 @@ const CONFIG_EXTENSIONS: &[&str] = &["conf", "cfg", "ini", "yaml", "yml", "toml"
 
 /// Type a file of the unmanaged walk: by its content as the /usr walk does
 /// ([`classify_usr_file_type`]), then by its name where the content does
-/// not settle it. A Java archive can open with a script that starts it. A
-/// FIFO, socket or device is a data file, and is never opened.
+/// not settle it. A Java archive can open with a script that starts it.
 ///
 /// The type decides how the file is listed and nothing else: the walk has
 /// read every file for a private key before this.
 fn classify_unmanaged_file_type(exec: &dyn Executor, path: &str) -> FileType {
     let file = Path::new(path);
-    let special = exec
-        .symlink_metadata(file)
-        .is_ok_and(|meta| !meta.is_regular() && !meta.is_symlink());
-    if special {
-        return FileType::DataFile;
-    }
     let extension = file.extension().and_then(|ext| ext.to_str());
     let named = |extensions: &[&str]| extension.is_some_and(|ext| extensions.contains(&ext));
     match classify_usr_file_type(exec, path) {
         FileType::Script | FileType::DataFile if named(JAVA_ARCHIVE_EXTENSIONS) => FileType::Jar,
         FileType::DataFile if named(CONFIG_EXTENSIONS) => FileType::Config,
         other => other,
+    }
+}
+
+/// The warning that names the FIFOs, sockets and devices at `paths`, which
+/// the unmanaged walk leaves out: an image cannot carry one as a file.
+fn special_files_warning(paths: &[String]) -> Warning {
+    Warning {
+        inspector: "unmanaged_files".to_string(),
+        message: format!(
+            "Special files left out of /opt, /srv and /usr/local: {}. An image cannot carry a \
+             FIFO, socket or device. If nothing on the new host creates one when it starts, \
+             recreate it there.",
+            format_list(paths)
+        ),
+        ..Default::default()
     }
 }
 
@@ -2490,6 +2499,9 @@ fn rpm_owns_unmanaged_entry(
 /// Every item, and every directory the walk enters, is recorded in
 /// `ownership` with `lstat`; a withheld entry is not, since it never ships.
 ///
+/// A FIFO, socket or device is never opened and is not an item: one warning
+/// names those left out ([`special_files_warning`]).
+///
 /// When the RPM file list cannot be read, both walks are skipped and a
 /// warning for each is pushed to `warnings`, rather than reporting every
 /// RPM-installed file under the scan roots and `/usr` as unmanaged.
@@ -2502,6 +2514,7 @@ pub fn scan_unmanaged_files(
 ) -> UnmanagedFileSection {
     let mut items = Vec::new();
     let mut withheld = Vec::new();
+    let mut special = Vec::new();
     let mut total_size: u64 = 0;
 
     // Pre-compute derived signal inputs once.
@@ -2537,8 +2550,12 @@ pub fn scan_unmanaged_files(
                 &service_workdirs,
                 &mut items,
                 &mut withheld,
+                &mut special,
                 &mut total_size,
             );
+        }
+        if !special.is_empty() {
+            warnings.push(special_files_warning(&special));
         }
     } else {
         warnings.push(Warning {
@@ -2606,6 +2623,7 @@ fn walk_for_unmanaged(
     service_workdirs: &[String],
     items: &mut Vec<UnmanagedFile>,
     withheld: &mut Vec<WithheldUnmanagedEntry>,
+    special: &mut Vec<String>,
     total_size: &mut u64,
 ) {
     let entries = match exec.read_dir(Path::new(dir)) {
@@ -2631,11 +2649,9 @@ fn walk_for_unmanaged(
         // Security: check for symlinks BEFORE following. Directory symlinks
         // could escape scan roots (e.g., /opt/app/leak -> /etc/shadow).
         // File symlinks are recorded as Symlink type but not followed.
-        let is_symlink = exec
-            .symlink_metadata(Path::new(&child))
-            .is_ok_and(|meta| meta.is_symlink());
+        let meta = exec.symlink_metadata(Path::new(&child)).ok();
 
-        if is_symlink {
+        if meta.is_some_and(|m| m.is_symlink()) {
             // Layer 2: RPM-owned path exclusion.
             if rpm_owns_unmanaged_entry(owned, dir_id, &child, entry) {
                 continue;
@@ -2707,6 +2723,7 @@ fn walk_for_unmanaged(
                 service_workdirs,
                 items,
                 withheld,
+                special,
                 total_size,
             );
             continue;
@@ -2722,6 +2739,13 @@ fn walk_for_unmanaged(
             .iter()
             .any(|lp| path_is_within(&child, lp))
         {
+            continue;
+        }
+
+        // A FIFO, socket or device cannot be carried as a file, and
+        // opening one can block or act on it.
+        if meta.is_some_and(|m| !m.is_regular() && !m.is_directory()) {
+            special.push(child);
             continue;
         }
 

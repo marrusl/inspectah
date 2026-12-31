@@ -395,7 +395,10 @@ pub trait HostRead: Executor {
     fn read_dir_raw(&self, path: &Path) -> io::Result<Vec<std::ffi::OsString>>;
 
     /// The file, open for reading from its start. The caller reads it a
-    /// buffer at a time, so a file of any length costs bounded memory.
+    /// buffer at a time, so a file of any length costs bounded memory. The
+    /// open never waits, and anything but a regular file is refused with
+    /// [`not_a_regular_file`]: one can take the path after the caller's
+    /// `stat`.
     fn open_read(&self, path: &Path) -> io::Result<Box<dyn io::Read + '_>>;
 
     /// The id of the mount `path` resolves into, when the host can say.

@@ -441,7 +441,8 @@ impl MockExecutor {
     }
 
     /// Make every read of `path` after the first, by
-    /// [`Executor::read_file_bytes`] or through [`HostRead::open_regular`],
+    /// [`Executor::read_file_bytes`], or through [`HostRead::open_read`] or
+    /// [`HostRead::open_regular`],
     /// return `after` in place of the registered content: another writer
     /// replacing the file between two reads of it.
     pub fn with_file_rewritten_after_read(mut self, path: &str, after: &str) -> Self {
@@ -1059,6 +1060,7 @@ impl HostRead for MockExecutor {
                 path.display().to_string(),
             ));
         };
+        let bytes = self.rewritten(key).unwrap_or(bytes);
         self.log_read(path, ReadKind::Stream, bytes.len());
         Ok(Box::new(io::Cursor::new(bytes.clone())))
     }

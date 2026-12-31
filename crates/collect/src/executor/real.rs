@@ -500,7 +500,11 @@ impl HostRead for RealExecutor {
     }
 
     fn open_read(&self, path: &Path) -> io::Result<Box<dyn io::Read + '_>> {
-        Ok(Box::new(std::fs::File::open(path)?))
+        let file = open_for_read(path)?;
+        if !file.metadata()?.is_file() {
+            return Err(inspectah_core::traits::executor::not_a_regular_file(path));
+        }
+        Ok(Box::new(file))
     }
 
     fn mount_id(&self, path: &Path) -> Option<u64> {
@@ -697,6 +701,28 @@ mod tests {
                 special.display()
             );
         }
+    }
+
+    /// The payload check's open waits on no FIFO and refuses it, also when
+    /// it took the path after the check's `stat`.
+    #[test]
+    fn open_read_opens_only_a_regular_file_and_never_waits() {
+        let tmp = tempfile::tempdir().expect("a temp directory");
+        let file = tmp.path().join("tool");
+        std::fs::write(&file, b"content").unwrap();
+        let fifo = tmp.path().join("fifo");
+        let c_path = std::ffi::CString::new(fifo.as_os_str().as_encoded_bytes()).unwrap();
+        // SAFETY: `c_path` is a NUL-terminated path that outlives the call.
+        assert_eq!(unsafe { libc::mkfifo(c_path.as_ptr(), 0o600) }, 0);
+        let exec = RealExecutor::new();
+        for special in [fifo.as_path(), Path::new("/dev/null"), tmp.path()] {
+            let err = exec.open_read(special).err().expect("not a regular file");
+            assert_eq!(err.kind(), io::ErrorKind::InvalidInput, "{err}");
+        }
+        let mut content = String::new();
+        let mut opened = exec.open_read(&file).expect("a regular file");
+        opened.read_to_string(&mut content).unwrap();
+        assert_eq!(content, "content");
     }
 
     /// What is at the path is pinned with `O_PATH` and only a regular

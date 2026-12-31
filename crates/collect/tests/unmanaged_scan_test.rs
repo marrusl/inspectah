@@ -395,8 +395,8 @@ fn scan(exec: &MockExecutor) -> inspectah_core::types::nonrpm::UnmanagedFileSect
 /// The kind of a file comes from its first bytes, and from its name for
 /// what they do not tell: a Java archive, which may open with a script
 /// that starts it, and a configuration file. A script needs its `#!`. A
-/// link is a link, whatever it leads to, and a FIFO is not opened. The
-/// size and time are the entry's own.
+/// link is a link, whatever it leads to. The size and time are the entry's
+/// own.
 #[test]
 fn scan_unmanaged_records_kind_size_and_time_without_a_command() {
     const ZIP: &[u8] = b"PK\x03\x04\x14\x00\x08\x08";
@@ -419,19 +419,15 @@ fn scan_unmanaged_records_kind_size_and_time_without_a_command() {
     let names = files.iter().map(|(name, ..)| *name);
     let mut exec = base_mock()
         .with_dir("/opt", vec!["app"])
-        .with_dir("/opt/app", names.chain(["fifo", "link"]).collect())
-        .with_special_file("/opt/app/fifo")
+        .with_dir("/opt/app", names.chain(["link"]).collect())
         .with_link("/opt/app/link", "/opt/app/server")
         .with_mtime("/opt/app/link", MTIME);
-    let mut expected = vec![
-        ("/opt/app/fifo".to_string(), FileType::DataFile, 0, 0),
-        (
-            "/opt/app/link".to_string(),
-            FileType::Symlink,
-            "/opt/app/server".len() as u64,
-            MTIME as u64,
-        ),
-    ];
+    let mut expected = vec![(
+        "/opt/app/link".to_string(),
+        FileType::Symlink,
+        "/opt/app/server".len() as u64,
+        MTIME as u64,
+    )];
     for (mtime, (name, content, kind)) in (MTIME..).zip(files) {
         let path = format!("/opt/app/{name}");
         exec = exec
@@ -460,6 +456,56 @@ fn scan_unmanaged_records_kind_size_and_time_without_a_command() {
         .filter(|c| c.contains("/opt/app"))
         .collect();
     assert!(named.is_empty(), "{named:?}");
+}
+
+/// A FIFO, socket or device is not an item, is not recorded in the
+/// ownership section and is never opened (the mock panics if it is). One
+/// warning names those left out, three at most, and the files beside them
+/// are listed. One that a package owns is not named.
+#[test]
+fn scan_unmanaged_leaves_special_files_out_and_names_them() {
+    let exec = base_mock()
+        .with_command(OWNED_SET_QUERY, owned_set(&["/opt/app/packaged"]))
+        .with_dir("/opt", vec!["app"])
+        .with_dir(
+            "/opt/app",
+            vec!["fifo", "packaged", "server", "sock", "tty", "zero"],
+        )
+        .with_special_file("/opt/app/fifo")
+        .with_special_file("/opt/app/packaged")
+        .with_special_file("/opt/app/sock")
+        .with_special_file("/opt/app/tty")
+        .with_special_file("/opt/app/zero")
+        .with_file_bytes("/opt/app/server", ELF);
+    let mut warnings = Vec::new();
+    let ownership = inspectah_core::ownership_recorder::OwnershipRecorder::new();
+
+    let section = scan_unmanaged_files(
+        &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
+        &ownership,
+        &[],
+        &[],
+        &mut warnings,
+    );
+
+    let paths: Vec<_> = section.items.iter().map(|i| i.path.as_str()).collect();
+    assert_eq!(paths, ["/opt/app/server"]);
+    assert!(section.withheld.is_empty());
+    let named: Vec<_> = warnings
+        .iter()
+        .filter(|w| w.message.contains("FIFO"))
+        .collect();
+    let [warning] = named.as_slice() else {
+        panic!("one warning: {warnings:?}");
+    };
+    assert_eq!(warning.inspector, "unmanaged_files");
+    assert!(
+        warning
+            .message
+            .contains("/opt/app/fifo, /opt/app/sock, /opt/app/tty and 1 more"),
+        "{}",
+        warning.message
+    );
 }
 
 /// Every file is read for a private key before its kind is asked for,

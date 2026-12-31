@@ -2583,6 +2583,16 @@ impl<'a> ScreenedExecutor<'a> {
         })
     }
 
+    /// An unmanaged payload open for the bundler's copy, with its metadata, screened and
+    /// opened by [`open_screened`](Self::open_screened): never waited on,
+    /// refused with [`io::ErrorKind::InvalidInput`] when it is no longer a
+    /// regular file, and no final link followed. The content is not
+    /// screened here: the bundler screens the bytes as it copies them.
+    pub fn open_payload(&self, path: &Path) -> io::Result<(FileMetadata, Box<dyn io::Read + '_>)> {
+        let seen = FinalLink::seen(&self.inner.symlink_metadata(path)?);
+        self.open_screened(path, seen)
+    }
+
     /// `path` open for reading, after the screen: the path is refused as
     /// a withheld member or another name for a carriable member, then the
     /// file is opened once ([`HostRead::open_regular`]) and the open file
@@ -2592,8 +2602,13 @@ impl<'a> ScreenedExecutor<'a> {
     /// that member, a carriable member's under another name as its alias,
     /// and a FIFO or device is an error, all unread. `links` goes to the
     /// open, which under [`FinalLink::Seen`] follows no final link and
-    /// opens only the file the caller's `lstat` saw.
-    fn open_screened(&self, path: &Path, links: FinalLink) -> io::Result<Box<dyn io::Read + '_>> {
+    /// opens only the file the caller's `lstat` saw. The metadata is the
+    /// open file's.
+    fn open_screened(
+        &self,
+        path: &Path,
+        links: FinalLink,
+    ) -> io::Result<(FileMetadata, Box<dyn io::Read + '_>)> {
         let screened = self.screen(&path.to_string_lossy());
         match screened {
             Screened::Withheld(member) => return Err(refused(member)),
@@ -2611,7 +2626,7 @@ impl<'a> ScreenedExecutor<'a> {
         {
             return Err(refused(MachineStateMember::Carriable(member)));
         }
-        Ok(file)
+        Ok((opened, file))
     }
 
     /// The unscreened executor, for one of the reasons [`ScreenBypass`]
@@ -2713,7 +2728,7 @@ impl Executor for ScreenedExecutor<'_> {
     /// ([`ScreenedExecutor::open_screened`]). Returns what the first
     /// bytes are, never the bytes.
     fn file_magic(&self, path: &Path, links: FinalLink) -> io::Result<FileMagic> {
-        FileMagic::read(&mut self.open_screened(path, links)?)
+        FileMagic::read(&mut self.open_screened(path, links)?.1)
     }
 
     /// Screen the path and open the file once, screening the open file by
@@ -2724,7 +2739,7 @@ impl Executor for ScreenedExecutor<'_> {
     /// [`DER_HEAD_MAX`] bytes, or a keystore or whole-file credential
     /// ([`credential_content`]).
     fn read_file_bytes(&self, path: &Path, max: usize) -> io::Result<Vec<u8>> {
-        let bytes = read_capped(self.open_screened(path, FinalLink::Follow)?, max)?;
+        let bytes = read_capped(self.open_screened(path, FinalLink::Follow)?.1, max)?;
         let head = &bytes[..bytes.len().min(DER_HEAD_MAX)];
         if let Some(member) = der_credential(head).or_else(|| credential_content(&bytes)) {
             drop(bytes);

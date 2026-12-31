@@ -9,7 +9,8 @@ use inspectah_core::types::redaction::{
     Confidence, DetectionMethod, RedactionFinding, RedactionKind, RedactionState, SecretInPlace,
 };
 use inspectah_core::types::verified_upload::VerifiedUploads;
-use std::collections::BTreeMap;
+use inspectah_core::types::warnings::Warning;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
 use std::io::{self, Read, Write};
 use std::os::unix::fs::PermissionsExt;
@@ -753,8 +754,8 @@ struct Twin {
     text: String,
 }
 
-/// Write the regular payload at `source`, host path `path`, to `dest`,
-/// from one open of the file, and say what was written. Every byte
+/// Write the regular payload `file`, host path `path`, to `dest`, from
+/// one open of the file, and say what was written. Every byte
 /// written is screened for keys as written, so nothing the screening did
 /// not read ships, even if the file changes meanwhile.
 ///
@@ -768,13 +769,12 @@ struct Twin {
 /// ([`is_redacted_copy_of`]), and is not written otherwise; such a file
 /// is never binary. Other text is redacted ([`redact_payload`]).
 fn payload_copy(
-    source: &Path,
+    mut file: impl Read,
     dest: &Path,
     path: &str,
     redacting: bool,
     twins: &[Twin],
 ) -> io::Result<PayloadCopy> {
-    let mut file = std::fs::File::open(source)?;
     if !redacting {
         let streamed = copy_screened(file, dest)?;
         return Ok(match streamed.member {
@@ -899,6 +899,26 @@ fn twins_by_key(snap: &InspectionSnapshot) -> BTreeMap<String, Vec<Twin>> {
     twins
 }
 
+/// Whether `err`, from checking or opening a payload, says that the file
+/// is gone or is no longer a regular file.
+fn is_no_longer_a_file(err: &io::Error) -> bool {
+    matches!(
+        err.kind(),
+        io::ErrorKind::NotFound | io::ErrorKind::InvalidInput
+    )
+}
+
+/// The warning that records a payload a `--no-redaction` bundle left out.
+/// A redacted one records [`unchecked_finding`]; a raw snapshot holds no
+/// finding, since recording one would say that it was redacted.
+fn left_out_warning(path: &str, reason: UncheckedPayload) -> Warning {
+    Warning {
+        inspector: "unmanaged_files".into(),
+        message: format!("{path} was left out of the export: {}", reason.describe()),
+        ..Default::default()
+    }
+}
+
 /// The finding that records a payload the bundle left out unchecked.
 fn unchecked_finding(path: &str, reason: UncheckedPayload) -> RedactionFinding {
     RedactionFinding {
@@ -942,9 +962,12 @@ fn unchecked_finding(path: &str, reason: UncheckedPayload) -> RedactionFinding {
 /// withheld file out of `items`, so a withheld answer here means the file
 /// changed after the walk, and a read error means it can no longer be
 /// checked: either fails the bundle with an error naming the path, before
-/// anything is copied.
+/// anything is copied. A file that is gone, or that is no longer a regular
+/// file by then or when it is opened, is left out as one that changed
+/// ([`UncheckedPayload::ChangedSinceScan`]) and the bundle goes on.
 ///
-/// Then each file is opened once and written from that read
+/// Then each file is opened once, through the gate
+/// ([`ScreenedExecutor::open_payload`]), and written from that read
 /// ([`payload_copy`]), and the key screening runs over the bytes written,
 /// so a key that appeared after the first check fails the bundle too.
 /// Unless the snapshot is raw (`--no-redaction`), UTF-8 text is redacted
@@ -1002,7 +1025,9 @@ pub fn bundle_unmanaged_files(
         })
         .map(|(i, _)| i)
         .collect();
-    for item in payloads.iter().map(|&i| &section.items[i]) {
+    let mut no_longer_files = BTreeSet::new();
+    for &i in &payloads {
+        let item = &section.items[i];
         if item.file_type == FileType::Symlink {
             continue;
         }
@@ -1013,6 +1038,9 @@ pub fn bundle_unmanaged_files(
                 member.as_str()
             ),
             Ok(_) => {}
+            Err(e) if is_no_longer_a_file(&e) => {
+                no_longer_files.insert(i);
+            }
             Err(e) => anyhow::bail!(
                 "{} could not be checked for credentials before copying it ({}); \
                  re-run the scan",
@@ -1023,6 +1051,7 @@ pub fn bundle_unmanaged_files(
     }
     let mut findings = Vec::new();
     let mut in_place = Vec::new();
+    let mut warnings = Vec::new();
     for i in payloads {
         let item = &mut section.items[i];
         let rel_path = item.path.trim_start_matches('/');
@@ -1074,8 +1103,29 @@ pub fn bundle_unmanaged_files(
             .ok()
             .and_then(|d| twins.get(d.as_str()))
             .map_or(&[][..], Vec::as_slice);
-        let copy = payload_copy(&source, &dest, &item.path, redacting, item_twins)
-            .with_context(|| format!("failed to copy {} to tarball", item.path))?;
+        let opened = if no_longer_files.contains(&i) {
+            None
+        } else {
+            match gate.open_payload(Path::new(&item.path)) {
+                Ok(opened) => Some(opened),
+                Err(e) if is_no_longer_a_file(&e) => None,
+                Err(e) => {
+                    return Err(e)
+                        .with_context(|| format!("failed to copy {} to tarball", item.path));
+                }
+            }
+        };
+        let (host_mode, copy) = match opened {
+            Some((meta, file)) => (
+                meta.permissions(),
+                payload_copy(file, &dest, &item.path, redacting, item_twins)
+                    .with_context(|| format!("failed to copy {} to tarball", item.path))?,
+            ),
+            None => (
+                0,
+                PayloadCopy::Unchecked(UncheckedPayload::ChangedSinceScan),
+            ),
+        };
         match copy {
             PayloadCopy::Written => {}
             PayloadCopy::Raw(found) => in_place.extend(found),
@@ -1085,7 +1135,11 @@ pub fn bundle_unmanaged_files(
             }
             PayloadCopy::Unchecked(reason) => {
                 item.payload_redaction = PayloadRedaction::Withheld(reason);
-                findings.push(unchecked_finding(&item.path, reason));
+                if redacting {
+                    findings.push(unchecked_finding(&item.path, reason));
+                } else {
+                    warnings.push(left_out_warning(&item.path, reason));
+                }
                 continue;
             }
             PayloadCopy::KeyFound(member) => anyhow::bail!(
@@ -1096,10 +1150,6 @@ pub fn bundle_unmanaged_files(
         }
         // The mode `COPY` gives the image file: the plan's, an executable
         // bit included and § 5.4's narrowing applied.
-        let host_mode = std::fs::metadata(&source)
-            .with_context(|| format!("failed to read the mode of {}", item.path))?
-            .permissions()
-            .mode();
         std::fs::set_permissions(
             &dest,
             std::fs::Permissions::from_mode(modes.mode(&item.path, host_mode)),
@@ -1113,6 +1163,7 @@ pub fn bundle_unmanaged_files(
     for tree in [UNMANAGED_DIR, BASE_LINKS_DIR] {
         directory_modes.apply(&render_dir.join(tree))?;
     }
+    snap.warnings.extend(warnings);
     record_late_findings(snap, findings);
     add_in_place(&mut snap.secrets_in_place, in_place);
     Ok(())
@@ -1954,14 +2005,16 @@ mod tests {
             .with_file("/etc/pki/tls/private/server.key", KEY)
             .with_hard_link("/opt/app/k", "/etc/pki/tls/private/server.key")
             .with_file_bytes("/opt/app/client.kt", &[0x05, 0x02, 0xff, 0x00])
-            .with_file("/opt/app/client.pem", KEY);
+            .with_file("/opt/app/client.pem", KEY)
+            .with_file("/opt/app/locked", "a = 1\n")
+            .with_file_error("/opt/app/locked", std::io::ErrorKind::PermissionDenied);
         let gate = ScreenedExecutor::new(&host);
         let host_root = tempfile::tempdir().expect("a host root");
         for path in [
             "/opt/app/k",
             "/opt/app/client.kt",
             "/opt/app/client.pem",
-            "/opt/app/gone",
+            "/opt/app/locked",
         ] {
             let render = tempfile::tempdir().expect("a render directory");
             let mut snap = test_snapshot_with_unmanaged(vec![payload(path, FileType::DataFile)]);
@@ -2245,7 +2298,7 @@ mod tests {
         \x86\xa6\x10\x36\x05\x00\x00\x00";
 
     /// A host root on disk and a mock host holding the same files, for the
-    /// bundler: the gate screens the mock, the copy reads the disk.
+    /// bundler: files are read from the mock and links from the disk.
     fn bundle_host(
         files: &[(&str, &[u8])],
     ) -> (
@@ -2770,7 +2823,8 @@ mod tests {
             -----END PRIVATE KEY-----\n";
         let mut keyed = big.clone();
         keyed.extend_from_slice(KEY.as_bytes());
-        std::fs::write(root.path().join("opt/app/huge.log"), &keyed).unwrap();
+        let host = host.with_file_rewritten_after_read(PATH, str::from_utf8(&keyed).unwrap());
+        let gate = ScreenedExecutor::new(&host);
         let render = tempfile::tempdir().unwrap();
         let err = bundle_unmanaged_files(&mut snap, render.path(), root.path(), &gate)
             .expect_err("the bundle fails");
@@ -2788,7 +2842,7 @@ mod tests {
             MC4CAQAwBQYDK2VwBCIEIBQh0WfR6aXEBHdgfX4ix5qDYmYRBZGZEmNFdzJ1Owlp\n\
             -----END PRIVATE KEY-----\n";
         let (root, host) = bundle_host(&[(PATH, b"a = 1\n")]);
-        std::fs::write(root.path().join("opt/app/app.conf"), KEY).unwrap();
+        let host = host.with_file_rewritten_after_read(PATH, KEY);
         let gate = ScreenedExecutor::new(&host);
         let mut snap = test_snapshot_with_unmanaged(vec![payload(PATH, FileType::Config)]);
         let render = tempfile::tempdir().unwrap();
@@ -2796,6 +2850,72 @@ mod tests {
             .expect_err("the bundle fails");
         assert!(err.to_string().contains(PATH), "{err}");
         assert!(!render.path().join("unmanaged/opt/app/app.conf").exists());
+    }
+
+    /// A file that is gone, or that a FIFO, socket, device or link replaced,
+    /// before the bundler's check or between it and the open, is left out as
+    /// changed, and the files beside it ship. The mock panics if a special
+    /// file is read. A redacted scan records a finding; a raw one a warning,
+    /// and stays raw.
+    #[test]
+    fn bundling_leaves_out_what_is_no_longer_a_file() {
+        use inspectah_core::machine_state::ScreenedExecutor;
+        const KEPT: &str = "/opt/app/app.conf";
+        const GONE: &str = "/opt/app/gone";
+        const PIPE: &str = "/opt/app/pipe";
+        const SWAPPED: &str = "/opt/app/swapped";
+        const RELINKED: &str = "/opt/app/relinked";
+        let left_out = [GONE, PIPE, SWAPPED, RELINKED];
+        let (root, host) = bundle_host(&[
+            (KEPT, b"a = 1\n"),
+            (SWAPPED, b"b = 2\n"),
+            (RELINKED, b"c = 3\n"),
+        ]);
+        let host = host
+            .with_special_file(PIPE)
+            .with_special_file("/run/pipe")
+            .with_swap_at_open(SWAPPED, "/run/pipe")
+            .with_link("/run/link", KEPT)
+            .with_swap_at_open(RELINKED, "/run/link");
+        let gate = ScreenedExecutor::new(&host);
+        for raw in [false, true] {
+            let mut snap = test_snapshot_with_unmanaged(
+                left_out
+                    .iter()
+                    .chain([&KEPT])
+                    .map(|path| payload(path, FileType::Config))
+                    .collect(),
+            );
+            if raw {
+                snap.redaction_state = Some(RedactionState::Raw);
+            }
+            let render = tempfile::tempdir().unwrap();
+            bundle_unmanaged_files(&mut snap, render.path(), root.path(), &gate).expect("bundles");
+
+            assert_eq!(shipped(render.path(), KEPT), b"a = 1\n");
+            for path in left_out {
+                assert_eq!(
+                    redaction_of(&snap, path),
+                    PayloadRedaction::Withheld(UncheckedPayload::ChangedSinceScan),
+                    "{path}"
+                );
+                assert_eq!(digest_at(&snap, path), "", "{path}");
+                let copy = render.path().join("unmanaged").join(&path[1..]);
+                assert!(!copy.exists(), "{path}");
+                let found = snap.redactions.iter().any(|f| f.path == path);
+                let warned = snap.warnings.iter().any(|w| w.message.contains(path));
+                assert_eq!((found, warned), (!raw, raw), "{path}");
+            }
+            let containerfile = unmanaged_file_lines(&snap).join("\n");
+            assert!(containerfile.contains(KEPT), "{containerfile}");
+            assert!(
+                left_out.iter().all(|path| !containerfile.contains(path)),
+                "{containerfile}"
+            );
+            if raw {
+                assert_eq!(snap.redaction_state, Some(RedactionState::Raw));
+            }
+        }
     }
 
     /// A digest a row came in holding, as a snapshot from before the
@@ -2878,13 +2998,14 @@ mod tests {
     fn a_bundle_that_fails_before_copying_leaves_no_digest() {
         use inspectah_core::machine_state::ScreenedExecutor;
         const PRESENT: &str = "/opt/app/app.conf";
-        const GONE: &str = "/opt/app/gone";
-        let (root, host) = bundle_host(&[(PRESENT, b"a = 1\n")]);
+        const LOCKED: &str = "/opt/app/locked";
+        let (root, host) = bundle_host(&[(PRESENT, b"a = 1\n"), (LOCKED, b"b = 2\n")]);
+        let host = host.with_file_error(LOCKED, std::io::ErrorKind::PermissionDenied);
         let gate = ScreenedExecutor::new(&host);
         let mut snap = test_snapshot_with_unmanaged(
             [
                 payload(PRESENT, FileType::Config),
-                payload(GONE, FileType::Config),
+                payload(LOCKED, FileType::Config),
                 link("/opt/app/current", "release-1"),
             ]
             .into_iter()
@@ -2897,7 +3018,7 @@ mod tests {
         let render = tempfile::tempdir().unwrap();
         let err = bundle_unmanaged_files(&mut snap, render.path(), root.path(), &gate)
             .expect_err("the bundle fails");
-        assert!(err.to_string().contains(GONE), "{err}");
+        assert!(err.to_string().contains(LOCKED), "{err}");
         assert!(!render.path().join("unmanaged").exists(), "nothing written");
         for item in &snap.unmanaged_files.as_ref().unwrap().items {
             assert_eq!(item.content_hash, "", "{}", item.path);
