@@ -18,6 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 - **Search opens a package from an excluded repository**: in refine, picking such a package in the sidebar search opened Packages and stopped there, and a later change could move focus to the package. Its row under "From excluded repos" is now shown and takes focus.
 - **Search opens a package shown only in a package group**: in refine, picking such a package in the sidebar search opened Packages and stopped there. Its group now opens, and the package takes focus.
+- **A package installed from a disabled repository no longer asks for an RPM**: on a single host, refine showed "RPM needed" and an Upload button for a package the export installs with `--enablerepo` from a repository the host keeps disabled. The package now has its switch.
 
 ## [0.9.1-beta.5] - 2026-12-30
 

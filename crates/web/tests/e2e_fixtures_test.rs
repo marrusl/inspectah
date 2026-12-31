@@ -1213,6 +1213,55 @@ async fn aggregate_rpm_needed_preset() {
     );
 }
 
+/// The RPM fields the single-host view's row for the package `name` carries.
+fn host_rpm_fields(view: &Value, name: &str) -> Value {
+    let row = view["packages"]
+        .as_array()
+        .expect("packages")
+        .iter()
+        .find(|row| row["entry"]["name"] == name)
+        .unwrap_or_else(|| panic!("no row for {name}"));
+    present_rpm_fields(&row["entry"])
+}
+
+/// One host with the packages of [`e2e_presets::rpm_needed_hosts`]: its
+/// rows follow the export's route as a fleet's do. A package the export
+/// installs from the repo the host keeps disabled needs no RPM until that
+/// repo is excluded, which then leaves it out of the image while it is
+/// still included.
+#[tokio::test]
+async fn single_host_rpm_needed() {
+    const DIR: &str = "sequences/rpm-needed-single-host";
+    let mut hosts = e2e_presets::rpm_needed_hosts();
+    let app = app(crate::scanned(hosts.swap_remove(1)));
+    let scanned = view(&app).await;
+    let preview = scanned["containerfile_preview"].as_str().expect("preview");
+    assert!(
+        preview.contains("--enablerepo=epel-cisco-openh264"),
+        "{preview}"
+    );
+    assert_eq!(host_rpm_fields(&scanned, "openh264"), json!({}));
+    assert_eq!(
+        host_rpm_fields(&scanned, "vendor-tool"),
+        json!({ "repoless_annotation": NEEDED_ANNOTATION })
+    );
+    assert_eq!(
+        host_rpm_fields(&scanned, "vendor-agent")["repoless_cached"],
+        json!(true)
+    );
+    record(&format!("{DIR}/00-scanned.json"), scanned, None);
+
+    op(&app, set_include(repo(e2e_presets::DISABLED_REPO), false)).await;
+    let excluded = view(&app).await;
+    let preview = excluded["containerfile_preview"].as_str().expect("preview");
+    assert!(preview.contains("# MANUAL: openh264"), "{preview}");
+    assert_eq!(
+        host_rpm_fields(&excluded, "openh264"),
+        json!({ "repoless_annotation": DISABLED_REPO_ANNOTATION })
+    );
+    record(&format!("{DIR}/01-after-repo-exclude.json"), excluded, None);
+}
+
 /// A fleet's packages from a repo excluded in refine: each says it needs
 /// an RPM, included or not, in the words the export's own demotion uses.
 #[tokio::test]

@@ -320,6 +320,14 @@ expression: value
       "category": "body",
       "schema": "AggregateViewResponse"
     },
+    "sequences/rpm-needed-single-host/00-scanned.json": {
+      "category": "body",
+      "schema": "ViewResponse"
+    },
+    "sequences/rpm-needed-single-host/01-after-repo-exclude.json": {
+      "category": "body",
+      "schema": "ViewResponse"
+    },
     "sequences/units-exclude-tmp-mount/01-after-exclude.json": {
       "category": "body",
       "schema": "ViewResponse"

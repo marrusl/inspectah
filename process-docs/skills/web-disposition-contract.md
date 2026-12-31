@@ -527,7 +527,11 @@ an operator sees them.
   `demote_lost_routes` annotates only included ones; its row sends the one
   it would get (`lost_route_annotation`), so the label shows before the
   operator includes it. The page's "RPM needed" and "RPM from host cache"
-  labels (`fleetRpmRowStates`, `FleetRpmState`) read nothing else. The
+  labels (`fleetRpmRowStates`, `FleetRpmState`) read nothing else. A
+  single-host row with an annotation goes through the same function in
+  `adapter.rs`, so its Upload button and labels follow the route too. One
+  without an annotation sends none, whatever its route, and keeps its
+  switch. The
   sentence beside "RPM needed" names the repo when its switch reads off
   (`repoToTurnOn`), since turning it on installs the package with no RPM;
   "From excluded repos" says that once for all its rows. A fleet has no

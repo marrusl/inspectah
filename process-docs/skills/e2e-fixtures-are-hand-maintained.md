@@ -95,7 +95,9 @@ the chrony diff (`post-responses/aggregate-diff/success.json`), the
 through the real ops, `sequences/not-carried-fleet/` (the not-carried
 fleet after `rhc` is included), `sequences/rpm-needed-fleet/` (the
 rpm-needed fleet after its two local installs are included, then after the
-disabled repo's file is excluded), and `sequences/value-rows/` on the variant-kinds
+disabled repo's file is excluded), `sequences/rpm-needed-single-host/` (one
+of that fleet's hosts scanned alone, then after the same exclusion), and
+`sequences/value-rows/` on the variant-kinds
 fleet: its tuned profile's other value selected while the row is off,
 then its `/srv/www` file-context rule included with the acknowledgement,
 each with its op answer (`post-responses/op/value-row-select.json`,

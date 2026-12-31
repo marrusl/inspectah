@@ -38,6 +38,7 @@ use inspectah_refine::projection::{
 use inspectah_refine::session::RefineSession;
 use inspectah_refine::types::{ItemId, RefinedView};
 
+use crate::package_rpm::PackageRpm;
 use crate::sysctl_view::project_sysctl;
 
 /// Every DTO this module builds is a single host's view, whose levels are
@@ -629,9 +630,23 @@ pub fn build_web_view(session: &RefineSession) -> ViewResponse {
             }
         })
         .collect();
+    let projected = session.snapshot_projected();
+    let repos = session.install_repos(&projected);
     let packages = packages
         .into_iter()
         .map(|mut row| {
+            // The projection's annotation is the scan's; the row says what
+            // the export does. A row with none keeps its switch: here
+            // "needs an RPM" is an Upload button in the switch's place.
+            if let Some(rpm) = projected.rpm.as_ref()
+                && !row.entry.repoless_annotation.is_empty()
+            {
+                let fields = PackageRpm::of(rpm, &repos, &row.entry);
+                row.entry.repoless_annotation = fields.repoless_annotation;
+                row.entry.repoless_cached = fields.repoless_cached;
+                row.entry.uploaded = fields.uploaded;
+                row.entry.uploaded_version = fields.uploaded_version;
+            }
             // A matched upload settles `unknown_provenance`
             // (`RefineSession::upload_settles`), so the row drops the
             // reason and with it the `warn` level and its confirmation.
@@ -655,7 +670,6 @@ pub fn build_web_view(session: &RefineSession) -> ViewResponse {
         })
         .collect();
 
-    let projected = session.snapshot_projected();
     ViewResponse {
         packages,
         config_files,
