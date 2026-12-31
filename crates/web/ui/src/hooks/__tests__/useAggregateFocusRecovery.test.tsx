@@ -27,17 +27,21 @@ function TestHarness({ initialGeneration }: { initialGeneration: number }) {
 }
 
 describe("useAggregateFocusRecovery", () => {
-  let rafCallbacks: FrameRequestCallback[];
+  let rafCallbacks: Map<number, FrameRequestCallback>;
 
   beforeEach(() => {
-    rafCallbacks = [];
+    rafCallbacks = new Map();
+    let lastFrame = 0;
     focusSection.mockClear();
     vi.spyOn(window, "requestAnimationFrame").mockImplementation(
       (cb: FrameRequestCallback) => {
-        rafCallbacks.push(cb);
-        return rafCallbacks.length;
+        rafCallbacks.set(++lastFrame, cb);
+        return lastFrame;
       },
     );
+    vi.spyOn(window, "cancelAnimationFrame").mockImplementation((frame) => {
+      rafCallbacks.delete(frame);
+    });
   });
 
   afterEach(() => {
@@ -45,8 +49,8 @@ describe("useAggregateFocusRecovery", () => {
   });
 
   function flushRaf() {
-    const cbs = [...rafCallbacks];
-    rafCallbacks = [];
+    const cbs = [...rafCallbacks.values()];
+    rafCallbacks.clear();
     cbs.forEach((cb) => cb(0));
   }
 
@@ -191,7 +195,7 @@ describe("useAggregateFocusRecovery", () => {
     }
 
     /** A refresh, with or without the row, that comes before the request settles. */
-    function refreshWhileWaiting(row: boolean) {
+    function refresh(row: boolean) {
       const view = render(<WaitingHarness gen={1} pending={false} />);
       const button = view.getByRole("button");
       act(() => {
@@ -202,10 +206,16 @@ describe("useAggregateFocusRecovery", () => {
       view.rerender(<WaitingHarness gen={1} pending />);
       act(() => button.blur());
       view.rerender(<WaitingHarness gen={2} pending row={row} />);
+      return { ...view, button };
+    }
+
+    /** `refresh`, and a frame in which recovery finds the control waiting. */
+    function refreshWhileWaiting(row: boolean) {
+      const view = refresh(row);
       act(flushRaf);
       expect(document.body).toHaveFocus();
       expect(focusSection).not.toHaveBeenCalled();
-      return { ...view, button };
+      return view;
     }
 
     it.each([
@@ -230,6 +240,30 @@ describe("useAggregateFocusRecovery", () => {
         expect(getByTestId("a")).toHaveFocus();
       },
     );
+
+    describe.each([
+      ["before the first frame", refresh],
+      ["in a later frame", refreshWhileWaiting],
+    ])("and another control takes the focus %s", (_when, start) => {
+      it.each([
+        ["let go", true, (el: HTMLElement) => el.blur()],
+        ["let go with no row left", false, (el: HTMLElement) => el.blur()],
+        ["removed", true, (el: HTMLElement) => el.remove()],
+      ])("leaves the focus on the body once that control is %s", (_name, row, end) => {
+        const { rerender } = start(row);
+        const other = document.body.appendChild(document.createElement("button"));
+        act(() => {
+          other.focus();
+          end(other);
+        });
+        other.remove();
+        act(flushRaf);
+        rerender(<WaitingHarness gen={2} pending={false} row={row} />);
+        act(flushRaf);
+        expect(document.body).toHaveFocus();
+        expect(focusSection).not.toHaveBeenCalled();
+      });
+    });
 
     it("focuses the section when the control is removed and no row is left", () => {
       const { rerender } = refreshWhileWaiting(false);
@@ -286,6 +320,6 @@ describe("useAggregateFocusRecovery", () => {
     });
 
     // No rAF should have been queued for null generation
-    expect(rafCallbacks).toHaveLength(0);
+    expect(rafCallbacks.size).toBe(0);
   });
 });
