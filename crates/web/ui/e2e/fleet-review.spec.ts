@@ -89,6 +89,30 @@ test.describe("Fleet review of versions", () => {
   });
 });
 
+test.describe("Fleet review in a narrow window", () => {
+  // The page opens at this size, which leaves the Containerfile panel open.
+  test.use({ viewport: { width: 720, height: 800 } });
+  test.beforeEach(async ({ page }) => openFleet(page));
+  test.afterEach(async ({ page }) => clearMocks(page));
+
+  test("a long path stays inside the banner with large text", async ({ page }) => {
+    await page.addStyleTag({ content: "html { font-size: 200% !important; }" });
+    await others(page).click();
+    await expect(link(page, SYSPURPOSE)).toBeVisible();
+    // The panels take their new widths over a transition.
+    await page.evaluate(() =>
+      Promise.all(document.getAnimations().map((a) => a.finished.catch(() => undefined))),
+    );
+    const outside = await banner(page).evaluate((region) => {
+      const edge = region.getBoundingClientRect().right;
+      return [...region.querySelectorAll("button")]
+        .filter((button) => button.getBoundingClientRect().right > edge)
+        .map((button) => button.textContent);
+    });
+    expect(outside).toEqual([]);
+  });
+});
+
 test.describe("Fleet reset", () => {
   const CHRONY = "/etc/chrony.conf";
   const EXCEPT_CONTRAST = ["color-contrast"];

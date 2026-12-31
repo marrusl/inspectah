@@ -274,6 +274,9 @@
   text-decoration: underline;
   color: inherit;
   font-size: inherit;
+  text-align: start;
+  /* A path has no spaces to break at. */
+  overflow-wrap: anywhere;
 }
 
 .aggregate-banner__item-link:hover {
@@ -288,6 +291,11 @@
 
 .aggregate-banner__elsewhere {
   margin-top: var(--pf-t--global--spacer--xs);
+}
+
+.aggregate-banner__elsewhere .pf-v6-c-button {
+  text-align: start;
+  white-space: normal;
 }
 
 .aggregate-banner__info {
