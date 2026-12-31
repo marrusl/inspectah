@@ -1046,7 +1046,7 @@ export function AggregateApp({
             hostCount: aggregate.host_count,
             hostnames: aggregate.hostnames,
             totalItems,
-            canReset: aggregateView.can_undo || aggregateView.can_redo || ack.hasMarks,
+            canReset: hasSteps || ack.hasMarks,
           }}
           isAggregateMode
           sectionIds={sidebarSectionIds(groups.data, aggregateView.sections)}

@@ -342,7 +342,7 @@ describe("useAggregateMutation", () => {
   });
 
   /** Routes the queue's requests, recording each POST in `sent`. */
-  function serve(sent: string[], answers: Record<string, () => Response>) {
+  function serve(sent: string[], answers: Record<string, () => Response | Promise<Response>>) {
     const ok = (body: unknown) => ({ ok: true, json: () => Promise.resolve(body) }) as Response;
     const route = (path: string) => () => {
       sent.push(path);
@@ -379,34 +379,45 @@ describe("useAggregateMutation", () => {
     expect(onViewUpdate).toHaveBeenLastCalledWith(MOCK_AGGREGATE_VIEW_2);
   });
 
-  it("still sends a reset when the op before it is refused or its refresh fails", async () => {
-    for (const failing of ["/api/op", "/api/aggregate/view"]) {
-      const sent: string[] = [];
-      let failed = false;
-      serve(sent, {
-        [failing]: () => {
-          if (failed) {
-            return { ok: true, json: () => Promise.resolve(MOCK_AGGREGATE_VIEW_2) } as Response;
-          }
-          failed = true;
-          return refusal(500, "down");
-        },
-      });
-      const onViewUpdate = vi.fn();
-      const { result } = renderHook(() => useAggregateMutation(onViewUpdate, vi.fn()));
-      let outcomes: string[] = [];
-      await act(async () => {
-        const first = result.current.mutate(EXCLUDE);
-        const dropped = result.current.mutate(EXCLUDE);
-        outcomes = [await first, await dropped, await result.current.reset()];
-      });
-      expect(sent, failing).toEqual(["/api/op", "/api/reset"]);
-      expect(outcomes[1]).toBe("dropped");
-      expect(outcomes[2]).toBe("applied");
-      expect(onViewUpdate).toHaveBeenLastCalledWith(MOCK_AGGREGATE_VIEW_2);
-      expect(result.current.refetchError).toBeNull();
-      vi.restoreAllMocks();
-    }
+  it.each([
+    ["is refused", "/api/op", "refused"],
+    ["is applied but its refresh fails", "/api/aggregate/view", "applied"],
+  ])("still sends a queued reset when the op in flight %s", async (_, failing, firstOutcome) => {
+    // The first op's `failing` request is held until another op and the
+    // reset are queued behind it, then fails.
+    const sent: string[] = [];
+    let fail: (() => void) | undefined;
+    serve(sent, {
+      [failing]: () => {
+        if (fail !== undefined) {
+          return { ok: true, json: () => Promise.resolve(MOCK_AGGREGATE_VIEW_2) } as Response;
+        }
+        return new Promise<Response>((resolve) => {
+          fail = () => resolve(refusal(500, "down"));
+        });
+      },
+    });
+    const onViewUpdate = vi.fn();
+    const { result } = renderHook(() => useAggregateMutation(onViewUpdate, vi.fn()));
+    let queued: Promise<string>[] = [];
+    act(() => {
+      queued = [
+        result.current.mutate(EXCLUDE),
+        result.current.mutate(EXCLUDE),
+        result.current.reset(),
+      ];
+    });
+    await waitFor(() => expect(fail).toBeDefined());
+    expect(sent).toEqual(["/api/op"]);
+
+    await act(async () => {
+      fail!();
+      await Promise.all(queued);
+    });
+    expect(await Promise.all(queued)).toEqual([firstOutcome, "dropped", "applied"]);
+    expect(sent).toEqual(["/api/op", "/api/reset"]);
+    expect(onViewUpdate).toHaveBeenLastCalledWith(MOCK_AGGREGATE_VIEW_2);
+    expect(result.current.refetchError).toBeNull();
   });
 
   it("takes a reset with nothing to undo as done, and refuses any other failure", async () => {

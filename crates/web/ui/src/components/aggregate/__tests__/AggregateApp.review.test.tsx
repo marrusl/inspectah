@@ -278,6 +278,30 @@ describe("AggregateApp reset", () => {
     expect(resetButton()).toBeDisabled();
   });
 
+  it("runs after a first change whose refresh failed, and shows the defaults", async () => {
+    mockFetchAggregateView.mockResolvedValueOnce(structuredClone(aggregate3View));
+    renderFleet();
+    await count();
+    expect(resetButton()).toBeDisabled();
+    await userEvent.click(await bannerLink("/etc/chrony.conf"));
+    mockFetchAggregateView.mockRejectedValueOnce(new Error("connection lost"));
+    const chrony = () => screen.findByRole("checkbox", { name: /\/etc\/chrony\.conf/ });
+    await userEvent.click(await chrony());
+    expect(await screen.findByTestId("refetch-error")).toHaveTextContent("connection lost");
+    expect(applyOp).toHaveBeenCalledTimes(1);
+    expect(resetButton()).toBeEnabled();
+
+    const fresh = structuredClone(aggregate3View);
+    fresh.generation += 2;
+    mockFetchAggregateView.mockResolvedValueOnce(fresh);
+    await confirmReset();
+    await waitFor(() => expect(announced()).toHaveTextContent(/back to its defaults/));
+    expect(resetDefaults).toHaveBeenCalledTimes(1);
+    expect(screen.queryByTestId("refetch-error")).toBeNull();
+    expect(await chrony()).toBeChecked();
+    expect(resetButton()).toBeDisabled();
+  });
+
   it("clears marks alone without a request", async () => {
     mockFetchAggregateView.mockResolvedValue(structuredClone(aggregate3View));
     renderFleet();
