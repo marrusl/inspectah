@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
 import { render, screen, act, fireEvent, within } from "@testing-library/react";
-import { AggregateSectionContent } from "../AggregateSection";
+import { AggregateSectionContent, sectionRows } from "../AggregateSection";
 import type { AggregateSection, AggregateViewResponse } from "../../../api/types";
 import type { UseVariantAckResult } from "../../../hooks/useVariantAck";
 import {
@@ -80,6 +80,15 @@ describe("AggregateSectionContent", () => {
   it("renders AggregateItemRow for each item", () => {
     renderSection(recordedSection(reposView, "config"));
     expect(screen.getAllByTestId("aggregate-item-row")).toHaveLength(2);
+  });
+
+  it("lists a section's rows in the order the groups draw them", () => {
+    // Search and reveal read this list. The packages are in all three groups.
+    const section = recordedSection(aggregate3View, "packages");
+    renderSection(section);
+    expect(sectionRows(section).map((r) => JSON.stringify(r.item_id))).toEqual(
+      screen.getAllByTestId("aggregate-item-row").map((r) => r.getAttribute("data-item-id")),
+    );
   });
 
   it("renders nothing when section is undefined", () => {

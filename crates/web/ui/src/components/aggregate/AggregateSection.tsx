@@ -88,13 +88,13 @@ function itemIdKey(id: ItemId): string {
   return JSON.stringify(id);
 }
 
-/** Every row of `section`, flat or by zone. */
+/** Every row of `section`, in the order the page draws them. */
 export function sectionRows(section: AggregateSection): AggregateItem[] {
   if (!section.zones) return section.items ?? [];
   return [
-    ...section.zones.consensus.items,
-    ...section.zones.near_consensus.items,
     ...section.zones.divergent.items,
+    ...section.zones.near_consensus.items,
+    ...section.zones.consensus.items,
   ];
 }
 

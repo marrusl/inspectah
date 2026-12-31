@@ -141,17 +141,6 @@ function DivergentProgress({
   );
 }
 
-/** Collect all AggregateItems from a section (flat items or zone items). */
-function sectionItems(section: AggregateSection): AggregateItem[] {
-  if (section.items) return section.items;
-  if (!section.zones) return [];
-  return [
-    ...section.zones.consensus.items,
-    ...section.zones.near_consensus.items,
-    ...section.zones.divergent.items,
-  ];
-}
-
 /** Collect all divergent-zone AggregateItems across all sections. */
 function allDivergentItems(sections: AggregateSection[]): AggregateItem[] {
   const result: AggregateItem[] = [];
@@ -204,7 +193,7 @@ export function buildAggregateSearchSections(
   return sections.map((s) => ({
     id: s.id,
     display_name: s.display_name,
-    items: sectionItems(s).map((item) => {
+    items: sectionRows(s).map((item) => {
       const name = itemDisplayName(item.item_id);
       return {
         id: JSON.stringify(item.item_id),
@@ -869,7 +858,7 @@ export function AggregateApp({
     const pkgSection = view?.sections.find((s) => s.id === "packages");
     const keys = new Set<string>();
     for (const item of [
-      ...(pkgSection ? sectionItems(pkgSection) : []),
+      ...(pkgSection ? sectionRows(pkgSection) : []),
       ...(view?.not_carried_packages ?? []),
     ]) {
       if (item.item_id.kind !== "Package") continue;
@@ -892,7 +881,7 @@ export function AggregateApp({
       if (!view || !identity) return;
       const pkgSection = view.sections.find((s) => s.id === "packages");
       if (!pkgSection) return;
-      const item = sectionItems(pkgSection).find(
+      const item = sectionRows(pkgSection).find(
         (i) =>
           i.item_id.kind === "Package" &&
           i.item_id.key.name === identity.name &&
