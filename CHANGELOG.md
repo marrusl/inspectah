@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.9.1-beta.5] - 2026-12-30
+
 ### Added
 - **A `--no-redaction` scan lists the secrets it leaves in place**: `secrets-review.md` gives the file, line and kind of what its patterns find, and says how to move it out, so one raw scan can be refined, built and cleaned up later. The README, the audit reports and the scan's summary count the findings; one can stand for several secrets of a kind on one line. A secret in another form is not listed. Re-scan to get the list.
 
@@ -994,7 +996,8 @@ Final release of the Go implementation before the Rust rewrite.
 
 ---
 
-[Unreleased]: https://github.com/marrusl/inspectah/compare/v0.9.1-beta.4...HEAD
+[Unreleased]: https://github.com/marrusl/inspectah/compare/v0.9.1-beta.5...HEAD
+[0.9.1-beta.5]: https://github.com/marrusl/inspectah/compare/v0.9.1-beta.4...v0.9.1-beta.5
 [0.9.1-beta.4]: https://github.com/marrusl/inspectah/compare/v0.9.1-beta.3...v0.9.1-beta.4
 [0.9.1-beta.3]: https://github.com/marrusl/inspectah/compare/v0.9.1-beta.2...v0.9.1-beta.3
 [0.9.1-beta.2]: https://github.com/marrusl/inspectah/compare/v0.9.1-beta.1...v0.9.1-beta.2
