@@ -24,12 +24,13 @@ interface LastFocus {
  * what a section change focuses when it has no row to show: the heading.
  * Focus still on a control in the page is left there: an editor that closes
  * after its edit applied returns focus to its own button (kernel argument
- * rows spec § 7).
+ * rows spec § 7). A control waiting to take its focus back
+ * (`useFocusReturn`) goes first: nothing moves until its wait ends.
  *
  * @param generation - The view generation counter; focus recovery runs
  *   whenever this changes (indicating a refetch).
  * @param focusSection - The section-change focus, called when no item can
- *   take the focus and no control waits to take it back.
+ *   take the focus.
  */
 export function useAggregateFocusRecovery(
   generation: number | null,
@@ -69,7 +70,14 @@ export function useAggregateFocusRecovery(
     if (!last) return;
 
     // Use requestAnimationFrame to let the DOM settle after the state update
-    requestAnimationFrame(() => {
+    let frame = requestAnimationFrame(function recover() {
+      // A control waiting to take its focus back goes first. Look again until
+      // its wait ends: it may be gone or disabled by then, with no other
+      // refresh to come, as when its change is refused.
+      if (isFocusReturnAwaited()) {
+        frame = requestAnimationFrame(recover);
+        return;
+      }
       const active = document.activeElement;
       if (active instanceof HTMLElement && active !== document.body && active.isConnected) {
         return;
@@ -84,7 +92,8 @@ export function useAggregateFocusRecovery(
         ...all(CURRENT_FLEET_ROW_SELECTOR),
         ...all("[data-item-id]"),
       ]);
-      if (!recovered && !isFocusReturnAwaited()) focusSectionRef.current();
+      if (!recovered) focusSectionRef.current();
     });
+    return () => cancelAnimationFrame(frame);
   }, [generation]);
 }

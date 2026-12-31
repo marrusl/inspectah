@@ -162,34 +162,81 @@ describe("useAggregateFocusRecovery", () => {
     expect(focusSection).not.toHaveBeenCalled();
   });
 
-  it("leaves a lost focus alone while a control waits to take it back", () => {
-    function WaitingHarness({ gen, pending }: { gen: number; pending: boolean }) {
-      useAggregateFocusRecovery(gen, focusSection);
+  describe("while a control waits to take its focus back", () => {
+    function Waiter({ pending, disabled }: { pending: boolean; disabled: boolean }) {
       const button = useRef<HTMLButtonElement>(null);
       const sent = useFocusReturn(pending, () => button.current?.focus());
       return (
+        <button ref={button} disabled={disabled} onClick={sent}>
+          Exclude all
+        </button>
+      );
+    }
+    interface WaitingProps {
+      gen: number;
+      pending: boolean;
+      row?: boolean;
+      control?: "enabled" | "disabled" | "removed";
+    }
+    function WaitingHarness({ gen, pending, row = true, control = "enabled" }: WaitingProps) {
+      useAggregateFocusRecovery(gen, focusSection);
+      return (
         <>
-          {gen === 1 && <div data-item-id="a" data-testid="a" tabIndex={0} />}
-          <button ref={button} onClick={sent}>
-            Exclude all
-          </button>
+          {row && <div data-item-id="a" data-testid="a" tabIndex={0} />}
+          {control !== "removed" && (
+            <Waiter pending={pending} disabled={control === "disabled"} />
+          )}
         </>
       );
     }
-    const { getByTestId, getByRole, rerender } = render(<WaitingHarness gen={1} pending={false} />);
-    const button = getByRole("button");
-    act(() => {
-      getByTestId("a").focus();
-      button.focus();
-      button.click();
+
+    /** A refresh, with or without the row, that comes before the request settles. */
+    function refreshWhileWaiting(row: boolean) {
+      const view = render(<WaitingHarness gen={1} pending={false} />);
+      const button = view.getByRole("button");
+      act(() => {
+        view.getByTestId("a").focus();
+        button.focus();
+        button.click();
+      });
+      view.rerender(<WaitingHarness gen={1} pending />);
+      act(() => button.blur());
+      view.rerender(<WaitingHarness gen={2} pending row={row} />);
+      act(flushRaf);
+      expect(document.body).toHaveFocus();
+      expect(focusSection).not.toHaveBeenCalled();
+      return { ...view, button };
+    }
+
+    it.each([
+      ["a row still shows", true],
+      ["no row is left", false],
+    ])("leaves the lost focus to it when %s", (_name, row) => {
+      const { button, rerender } = refreshWhileWaiting(row);
+      rerender(<WaitingHarness gen={2} pending={false} row={row} />);
+      expect(button).toHaveFocus();
+      act(flushRaf);
+      expect(button).toHaveFocus();
+      expect(focusSection).not.toHaveBeenCalled();
     });
-    rerender(<WaitingHarness gen={1} pending />);
-    act(() => button.blur());
-    rerender(<WaitingHarness gen={2} pending />);
-    act(flushRaf);
-    expect(focusSection).not.toHaveBeenCalled();
-    rerender(<WaitingHarness gen={2} pending={false} />);
-    expect(button).toHaveFocus();
+
+    it.each(["removed", "disabled"] as const)(
+      "recovers without another refresh when the control ends up %s",
+      (control) => {
+        const { getByTestId, rerender } = refreshWhileWaiting(true);
+        rerender(<WaitingHarness gen={2} pending={false} control={control} />);
+        expect(document.body).toHaveFocus();
+        act(flushRaf);
+        expect(getByTestId("a")).toHaveFocus();
+      },
+    );
+
+    it("focuses the section when the control is removed and no row is left", () => {
+      const { rerender } = refreshWhileWaiting(false);
+      rerender(<WaitingHarness gen={2} pending={false} row={false} control="removed" />);
+      act(flushRaf);
+      expect(focusSection).toHaveBeenCalledOnce();
+    });
   });
 
   it("leaves focus on a control still in the page, such as an editor's button", () => {

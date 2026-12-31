@@ -57,7 +57,8 @@ With none, an empty section or closed groups only, it calls the section-change
 focus, which takes the section heading. An item that moved into a closed group
 is no exception: its group's button does not take the focus, so that there is
 one landing, the one a section change has. A control that waits to take its
-focus back (`useFocusReturn`) goes first.
+focus back (`useFocusReturn`) goes first: recovery holds until the wait ends,
+then runs only if the focus is still on the body.
 
 ## Keys
 
