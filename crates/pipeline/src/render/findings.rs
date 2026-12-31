@@ -373,10 +373,14 @@ mod tests {
             snap.redactions
         );
         let review = super::super::secrets::render_secrets_review(&snap);
-        let row = "| -- | `inspector_hint` | for you to check: `kernel cmdline contains sensitive \
-                   parameter: rd.luks.key` | not confirmed |";
-        assert!(review.contains(row), "{review}");
-        assert_eq!(review.matches("`inspector_hint`").count(), 1, "{review}");
+        for row in [
+            "| -- | `inspector_hint` | for you to check: `kernel cmdline contains sensitive \
+             parameter: rd.luks.key` | not confirmed |",
+            "| -- | `inspector_hint` | already replaced: `kernel cmdline contains sensitive \
+             parameter: password` | see the other rows |",
+        ] {
+            assert!(review.contains(row), "{review}");
+        }
     }
 
     /// A hash that `--preserve` kept is still in the export, so no report

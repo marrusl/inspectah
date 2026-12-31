@@ -904,8 +904,13 @@ Compose files get two passes. The compose scrubber rewrites credentials by its o
   content they know is sensitive (e.g., sudoers env vars matching secret
   patterns, SSH key material). The redaction engine uses these hints to
   supplement pattern-based scanning. A hint whose flagged content survives
-  the pattern pass is reported as unresolved. A hint about a line on which the
-  whole value was replaced has no row of its own.
+  the pattern pass is reported as unresolved. Known limit:
+  `secrets-review.md` can show a value an inspector hinted at, such as one in a
+  sudo rule, a scheduled command or a `.env` file, a second time, as a possible
+  credential with `--` for the line, and `proxy_password` in `dnf.conf` has two
+  rows.
+  A hint whose content was replaced is listed as "already replaced" and not
+  counted.
 - **Where a finding is**: a line number in `secrets-review.md` is the line of
   the file on the host. `--` in its place means the scan kept that text apart
   from its file, as it does for `/etc/fstab` fields and the mount table. A

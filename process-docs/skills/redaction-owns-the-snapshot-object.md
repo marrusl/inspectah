@@ -1021,8 +1021,8 @@ values under `/proc/sys`), the same secret-span replacement and overlap
 arbitration, the snapshot's one counter registry, and findings into `all_findings` like
 any other, one per match per path. An `/etc` sysctl file that is also a
 config entry is scrubbed in both copies, but the config pass has already
-recorded its matches, so they are not recorded again (see "One value is
-one row" below). A new consumer that parses content after redaction follows
+recorded its matches, so they are not recorded again (see "A file held
+twice" below). A new consumer that parses content after redaction follows
 the same rule: give the pass a flag to set, and read the flag.
 
 ## A hint's reason repeats no file text
@@ -1094,9 +1094,10 @@ sysctl value), and `Kept` when `--preserve` left it (a password hash). A
 pass that scans more than it replaces reports only what it replaces: the
 shadow pass takes hashes, so it does not run the patterns over a row. A
 `Flagged` entry at High confidence is a hint redaction resolved: its
-replacement usually has an entry of its own, and then the hint gets none;
-where none is found in that file, it is listed and not counted. One
-below High is "for you to check", never "left in place". A flagged row prints the finding's
+replacement has an entry of its own, so it is listed and not counted. One
+below High is "for you to check", never "left in place": a hint recorded
+with no confidence, such as a compose variable's, stays below High also
+when a pattern replaced the value. A flagged row prints the finding's
 `remediation`, which is why a hint's reason must repeat no file text.
 
 The scan, the fleet aggregate and the refine export all write the file
@@ -1109,23 +1110,19 @@ the directories) whose content was not captured is listed from its
 advice, there and in the audit report, comes from `CredentialStore::supply`:
 advice to add such a file to the image puts a credential in the image.
 
-**One value is one row** (`crates/pipeline/src/redaction/one_row.rs`). A
-finding carries no matched text, so two equal findings can be two values on
-one line. Drop a second row only when the texts prove that it is the same
-value, and keep both in doubt:
+**A file held twice is listed once** (`crates/pipeline/src/redaction/copies.rs`).
+A finding carries no matched text, so two equal findings can be two values on
+one line. A field that holds a whole file goes through `Copies::not_yet_found`
+with its text as read. Findings go, one for one, only when an earlier copy of
+the file held byte-identical text; copies that differ keep both. Wire a new
+field that holds a file the same way. A field that is one line of a
+configuration file (a sudo rule, a timer's command, a proxy setting) finds its
+`Origin` first, and drops a finding equal to one recorded at that line.
 
-- A field that holds a whole file goes through `Copies::not_yet_found` with
-  its text as read. Findings go, one for one, only when an earlier copy of the
-  file held byte-identical text. Wire a new field that holds a file the same
-  way.
-- A hint has no line. `HintedLine` finds the line again with the collector's
-  own check (`sudo_rule_hint`, `command_hint`, `env_line_hint` and the like),
-  so keep the hint and its check in that one function. The hint goes only when
-  a finding is recorded at that line and nothing the check would hint at is
-  left on it. Each cleared line takes away one hint.
-- A field that is one line of a configuration file (a sudo rule, a timer's
-  command, a proxy setting) finds its `Origin` first, and its findings take
-  that line.
+A hint has no line, so it is never matched to a finding: a sudo rule, a
+scheduled command or a `.env` value can show a second row, "for you to check",
+with `--` for the line. That is a documented limit. Do not hide the row by
+parsing the line again, since a mistake there hides a real secret.
 
 **A placeholder never goes into executable configuration.** A redacted
 value in a file the image reads at runtime is the operator's to replace,

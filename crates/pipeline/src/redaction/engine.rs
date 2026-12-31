@@ -20,8 +20,8 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::ops::Range;
 use std::sync::LazyLock;
 
+use crate::redaction::copies::Copies;
 use crate::redaction::in_place::row_path;
-use crate::redaction::one_row::{Copies, HintedLine};
 use crate::redaction::patterns::{
     GENERIC_CREDENTIAL_PATTERN, PATTERNS, Reach, SCHEME_SEPARATOR, SCHEME_SEPARATOR_RE,
     SECRET_GROUP, SUDOERS_PATH, SecretPattern, account_hash_finding, account_row_hash,
@@ -3454,22 +3454,6 @@ pub fn redact(snapshot: &mut InspectionSnapshot, _opts: &RedactOptions) {
         .flat_map(|sched| &sched.systemd_timers)
         .map(|timer| timer_origins(snapshot, timer))
         .collect();
-    let hinted_lines = {
-        let rules = snapshot.users_groups.iter().flat_map(|u| &u.sudoers_rules);
-        let timers = snapshot.scheduled_tasks.iter();
-        let commands = timers
-            .flat_map(|sched| &sched.systemd_timers)
-            .map(|timer| &timer.exec_start);
-        HintedLine::of(
-            snapshot,
-            rules
-                .zip(&sudo_rule_origins)
-                .filter_map(|(rule, at)| Some((rule.as_str(), at.path.as_str(), at.line?))),
-            commands
-                .zip(&timer_origins)
-                .filter_map(|(text, (_, at))| Some((text.as_str(), at.path.as_str(), at.line?))),
-        )
-    };
     // Scan config file contents
     if let Some(ref mut config) = snapshot.config {
         for file in &mut config.files {
@@ -3677,17 +3661,7 @@ pub fn redact(snapshot: &mut InspectionSnapshot, _opts: &RedactOptions) {
             let found = redact_urls_and(&mut entry.line, source, &mut registry, &[], |pat| {
                 pat.reads_any_host_text()
             });
-            // The configuration pass reads the same line with these patterns
-            // and more, so a value can have a row there under another
-            // pattern's name.
-            let line = origin.source().line(1);
-            let recorded = all_findings
-                .iter()
-                .filter(|f| line.is_some() && f.line == line && f.path == origin.path)
-                .count();
-            if recorded < found.len() {
-                all_findings.extend(not_yet_recorded(found, origin, &all_findings));
-            }
+            all_findings.extend(not_yet_recorded(found, origin, &all_findings));
         }
 
         // A zone file's whole XML, a second copy of what the config pass
@@ -4214,26 +4188,6 @@ pub fn redact(snapshot: &mut InspectionSnapshot, _opts: &RedactOptions) {
         }
     }
 
-    if let Some(ref containers) = snapshot.containers {
-        for compose in &containers.compose_files {
-            if let Some(text) = &compose.raw_content {
-                post_redaction_content.insert(compose.path.clone(), text.clone());
-            }
-        }
-    }
-
-    // The hints about a value that has a row with its line: each stands for
-    // one hint of that file with that reason.
-    let mut already_listed: Vec<(String, &str)> = hinted_lines
-        .iter()
-        .filter(|hinted| {
-            post_redaction_content
-                .get(&hinted.path)
-                .is_some_and(|text| hinted.is_listed(text, &all_findings, &registry.issued))
-        })
-        .map(|hinted| (group_key(&hinted.path), hinted.reason.as_str()))
-        .collect();
-
     // Convert inspector-emitted redaction hints into findings.
     // Hints represent inspector-detected content that may need redaction
     // but wasn't caught by pattern scanning (e.g., Environment=DB_KEY=value).
@@ -4253,19 +4207,10 @@ pub fn redact(snapshot: &mut InspectionSnapshot, _opts: &RedactOptions) {
         if is_allowlisted_path(&hint.path) {
             continue;
         }
-        let hint_key = group_key(&hint.path);
-        if let Some(i) = already_listed
-            .iter()
-            .position(|(path, reason)| *path == hint_key && *reason == hint.reason)
-        {
-            already_listed.swap_remove(i);
-            continue;
-        }
 
         let effective_confidence = if hint.confidence == Some(Confidence::High) {
             // Per-hint resolution: check if the hint's specific flagged
             // content still survives in the post-redaction content.
-            let mut names_a_value = false;
             let hint_resolved = if let Some(content) = post_redaction_content.get(&hint.path) {
                 // Re-scan the redacted content. If it produces ANY regex
                 // findings, the content still has secrets the regex covers.
@@ -4277,7 +4222,6 @@ pub fn redact(snapshot: &mut InspectionSnapshot, _opts: &RedactOptions) {
                 // If the keyword survives → hint unresolved.
                 let keyword = extract_hint_keyword(&hint.reason);
                 if let Some(ref kw) = keyword {
-                    names_a_value = content.contains(kw.as_str());
                     // Every place the hint's keyword appears now carries,
                     // as its whole value, a token this run issued → the
                     // regex pass handled it.
@@ -4301,13 +4245,6 @@ pub fn redact(snapshot: &mut InspectionSnapshot, _opts: &RedactOptions) {
             };
 
             if hint_resolved {
-                // The value the hint names has a row of its own.
-                let has_a_row = |f: &RedactionFinding| {
-                    f.kind == RedactionKind::Inline && group_key(&f.path) == hint_key
-                };
-                if names_a_value && all_findings.iter().any(has_a_row) {
-                    continue;
-                }
                 Some(Confidence::High)
             } else {
                 // The hint's secret was NOT regex-redacted → unresolved.

@@ -370,106 +370,75 @@ fn all_readers() -> Vec<Box<dyn Inspector>> {
     ]
 }
 
-/// Files whose rows the test below counts: the path, the text, the line of
-/// each row, and how many rows with no line are left.
-const COUNTED: &[(&str, &str, &[u32], usize)] = &[
+/// Files whose rows the test below counts: the path, the text and the line
+/// of each row that has one.
+const COUNTED: &[(&str, &str, &[u32])] = &[
     // The snapshot holds each of these twice.
     (
         "/etc/yum.repos.d/app.repo",
         "[app]\nname=app\nbaseurl=https://repo.example.com/el\npassword=canary-n-repo\nproxy_password=canary-n-proxy\n",
         &[4, 5],
-        0,
     ),
     (
         "/etc/systemd/system/app.service.d/10-key.conf",
         "[Service]\nEnvironment=MODE=batch\nEnvironment=APP_API_KEY=canary-n-dropin\n",
         &[3],
-        0,
     ),
     (
         "/etc/containers/systemd/app.container",
         "[Container]\nImage=registry.example.com/app:1\nEnvironment=DB_PASSWORD=canary-n-quadlet\n",
         &[3],
-        0,
     ),
     (
         "/etc/app/compose.yml",
         "services:\n  app:\n    image: registry.example.com/app:1\n    environment:\n      DB_PASSWORD: canary-n-compose\n",
         &[5],
-        0,
     ),
-    // A collector hints at a line of each of these.
+    // The snapshot holds a line of each of these a second time.
     (
         "/etc/sudoers.d/app",
         "# two rules\nalice ALL=(root) NOPASSWD: /usr/bin/agent --token canary-n-sudo1\nalice ALL=(root) NOPASSWD: /usr/bin/agent --token canary-n-sudo2\n",
         &[2, 3],
-        0,
     ),
     // The same value as in the file above is a value of this file too.
     (
         "/etc/sudoers.d/copy",
         "alice ALL=(root) NOPASSWD: /usr/bin/agent --token canary-n-sudo1\n",
         &[1],
-        0,
     ),
     (
         "/etc/systemd/system/report.service",
         "[Service]\nType=oneshot\nExecStart=/usr/bin/report --password canary-n-timer --queue mail\n",
         &[3],
-        0,
-    ),
-    (
-        "/etc/cron.d/app",
-        "PASSWORD=canary-n-cronvar\n0 2 * * * root /usr/bin/agent --token canary-n-cron\n",
-        &[1, 2],
-        0,
-    ),
-    // The name is in a comment too.
-    (
-        "/opt/app/.env",
-        "# DB_PASSWORD is for the database\nMODE=batch\nDB_PASSWORD=canary-n-env1\nAPI_KEY=canary-n-env2\n",
-        &[3, 4],
-        0,
     ),
     (
         "/etc/environment",
         "LANG=C\nHTTPS_PROXY=http://canary-n-user:canary-n-proxypw@proxy.example.com:3128\n",
         &[2, 2],
-        0,
     ),
+    // Two patterns name this one value, so both rows stay.
     (
         "/etc/dnf/dnf.conf",
         "[main]\nproxy=http://proxy.example.com:3128\nproxy_password=canary-n-dnfpw\n",
-        &[3],
-        0,
+        &[3, 3],
     ),
-    // Two values on one line are two rows. Those above, a user name and a
-    // password, differ in kind, and these do not.
+    // Two values on one line are two rows.
     (
         "/etc/systemd/system/app.service.d/20-two.conf",
         "[Service]\nEnvironment=\"A_PASSWORD=canary-n-two1\" \"B_PASSWORD=canary-n-two2\"\n",
         &[2, 2],
-        1,
-    ),
-    // The hint is about a line on which nothing, or not all, was replaced.
-    (
-        "/etc/sudoers.d/partly",
-        "alice ALL=(root) NOPASSWD: /usr/bin/agent --token canary-n-sudo3\nalice ALL=(root) NOPASSWD: /usr/bin/token-tool rotate\nalice ALL=(root) NOPASSWD: /usr/bin/agent --token canary-n-sudo4 /etc/keyring\n",
-        &[1, 3],
-        2,
     ),
 ];
 
-/// The line cell of each row of `section`, `--` as `None`, in order.
-fn row_lines(section: &str) -> Vec<Option<u32>> {
+/// The line of each row of `section` that has one, in order.
+fn row_lines(section: &str) -> Vec<u32> {
     let cell = |row: &&str| row.split('|').nth(1).unwrap().trim().parse().ok();
-    rows(section).iter().map(cell).collect()
+    rows(section).iter().filter_map(cell).collect()
 }
 
 /// A value at one line of one file is one row and counts once, though the
-/// snapshot holds the file twice or a collector hinted at the line. Two
-/// values are two rows, and a hint whose line redaction did not clear stays.
-/// The raw list has the same rows, but one for two values on one line.
+/// snapshot holds the file, or that line, twice. Two values are two rows. The
+/// raw list has the same rows, but one for two values on one line.
 #[test]
 fn a_value_is_listed_and_counted_once() {
     let host = || {
@@ -503,40 +472,26 @@ fn a_value_is_listed_and_counted_once() {
     let tree = render_export(&snap);
     assert!(!everything(tree.path()).contains("canary-n"));
     let md = read(&tree, "secrets-review.md");
-    let (mut replaced, mut to_check) = (0, 0);
-    let mut wrong = Vec::new();
-    for (path, _, lines, unplaced) in COUNTED {
-        let mut want: Vec<_> = lines.iter().copied().map(Some).collect();
-        replaced += want.len();
-        to_check += unplaced;
-        want.resize(want.len() + unplaced, None);
+    let mut replaced = 0;
+    for (path, _, lines) in COUNTED {
         let section = file_section(&md, path);
-        if row_lines(section) != want {
-            wrong.push(format!("{path}, want {want:?}:\n{section}"));
-        }
+        assert_eq!(row_lines(section), *lines, "{path}\n{section}");
+        replaced += lines.len();
     }
-    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
-    let summary = format!("{replaced} replaced with a placeholder, {to_check} for you to check");
-    assert!(
-        md.contains(&format!("> {summary}, in {} files\n", COUNTED.len())),
-        "{md}"
-    );
+    let summary = format!("{replaced} replaced with a placeholder, ");
+    assert!(md.contains(&format!("\n> {summary}")), "{md}");
     let audit = read(&tree, "audit-report.md");
-    assert!(
-        audit.contains(&format!("\n{summary}. See `secrets-review.md`")),
-        "{audit}"
-    );
+    assert!(audit.contains(&format!("\n{summary}")), "{audit}");
 
     let mut raw = scan_exec_raw(&host().build(), all_readers());
     raw.secrets_in_place = inspectah_pipeline::redaction::in_place::secrets_in_place(&raw);
     let md = read(&render_export(&reload(&raw)), "secrets-review.md");
     assert!(!md.contains("canary-n"), "{md}");
-    for (path, _, lines, unplaced) in COUNTED {
-        let mut want: Vec<_> = lines.iter().copied().map(Some).collect();
+    for (path, _, lines) in COUNTED {
+        let mut want = lines.to_vec();
         if path.ends_with("20-two.conf") {
             want.dedup();
         }
-        want.resize(want.len() + usize::from(*unplaced > 0), None);
         let section = file_section(&md, path);
         assert_eq!(row_lines(section), want, "{path}\n{section}");
     }

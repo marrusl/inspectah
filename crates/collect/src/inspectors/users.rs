@@ -649,25 +649,25 @@ fn extract_sudoers_rules(
         }
         section.sudoers_rules.push(line.to_string());
 
-        hints.extend(sudo_rule_hint(line).map(|reason| RedactionHint {
-            path: path.to_string(),
-            reason,
-            confidence: None,
-        }));
+        // Emit redaction hints for lines matching secret patterns.
+        let upper = line.to_uppercase();
+        for pattern in SECRET_PATTERNS {
+            if upper.contains(pattern) {
+                // Skip false positive: NOPASSWD/PASSWD are policy directives, not secrets.
+                if pattern == &"PASSWORD"
+                    && (upper.contains("NOPASSWD") || upper.contains("PASSWD:"))
+                {
+                    continue;
+                }
+                hints.push(RedactionHint {
+                    path: path.to_string(),
+                    reason: format!("sudoers rule matches secret pattern '{pattern}'"),
+                    confidence: None,
+                });
+                break;
+            }
+        }
     }
-}
-
-/// Why the sudo rule `line` may hold a credential, as its redaction hint
-/// says it: the first secret pattern it matches.
-pub fn sudo_rule_hint(line: &str) -> Option<String> {
-    let upper = line.to_uppercase();
-    // NOPASSWD and PASSWD are policy directives, not secrets.
-    let directive = upper.contains("NOPASSWD") || upper.contains("PASSWD:");
-    SECRET_PATTERNS
-        .iter()
-        .filter(|pattern| !(directive && **pattern == "PASSWORD"))
-        .find(|pattern| upper.contains(**pattern))
-        .map(|pattern| format!("sudoers rule matches secret pattern '{pattern}'"))
 }
 
 /// Checks for ~/.ssh/authorized_keys for each user, counting keys.

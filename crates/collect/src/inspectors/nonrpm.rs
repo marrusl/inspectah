@@ -2002,13 +2002,33 @@ fn collect_env_files(
                 let rel_path = path.trim_start_matches('/').to_string();
 
                 // Flag env file content for redaction.
-                redaction_hints.extend(content.lines().filter_map(env_line_hint).map(
-                    |(reason, confidence)| RedactionHint {
-                        path: rel_path.clone(),
-                        reason,
-                        confidence: Some(confidence),
-                    },
-                ));
+                for line in content.lines() {
+                    let trimmed = line.trim();
+                    if trimmed.is_empty() || trimmed.starts_with('#') {
+                        continue;
+                    }
+                    let before_value = trimmed.split('=').next().unwrap_or(trimmed);
+                    let upper = before_value.to_uppercase();
+                    if !SECRET_PATTERNS.iter().any(|p| upper.contains(p)) {
+                        continue;
+                    }
+                    redaction_hints.push(match super::assigned_name(trimmed) {
+                        Some(name) => RedactionHint {
+                            path: rel_path.clone(),
+                            reason: format!(
+                                "environment variable '{name}' in .env file may contain a secret"
+                            ),
+                            confidence: Some(Confidence::High),
+                        },
+                        // Medium, which redaction never clears: with no
+                        // name it cannot check that the value was replaced.
+                        None => RedactionHint {
+                            path: rel_path.clone(),
+                            reason: UNNAMED_ENV_LINE_REASON.into(),
+                            confidence: Some(Confidence::Medium),
+                        },
+                    });
+                }
 
                 section.env_files.push(ConfigFileEntry {
                     path: rel_path,
@@ -2020,28 +2040,6 @@ fn collect_env_files(
             });
         }
     }
-}
-
-/// Why `line` of a `.env` file may hold a credential, as its redaction hint
-/// says it, and how sure the hint is.
-pub fn env_line_hint(line: &str) -> Option<(String, Confidence)> {
-    let line = line.trim();
-    if line.starts_with('#') {
-        return None;
-    }
-    let before_value = line.split('=').next().unwrap_or(line).to_uppercase();
-    if !SECRET_PATTERNS.iter().any(|p| before_value.contains(p)) {
-        return None;
-    }
-    Some(match super::assigned_name(line) {
-        Some(name) => (
-            format!("environment variable '{name}' in .env file may contain a secret"),
-            Confidence::High,
-        ),
-        // Medium, which redaction never clears: with no name it cannot
-        // check that the value was replaced.
-        None => (UNNAMED_ENV_LINE_REASON.into(), Confidence::Medium),
-    })
 }
 
 // ---------------------------------------------------------------------------
