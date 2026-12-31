@@ -116,8 +116,6 @@ export interface AppShellProps {
   onReviewMachineState?: () => void;
   /** GlobalSearch result navigation. */
   onSearchNavigate: (sectionId: string, itemId: string) => void;
-  /** Extra shortcuts appended to the overlay. */
-  extraShortcuts?: Array<{ key: string; description: string }>;
   /** Aggregate-specific toolbar additions. */
   toolbarExtra?: React.ReactNode;
   /** Hamburger button for mobile responsive layout. */
@@ -195,7 +193,6 @@ export function AppShell({
   machineStateNotices,
   onReviewMachineState,
   onSearchNavigate,
-  extraShortcuts,
   toolbarExtra,
   hamburger,
   aggregateSummary,
@@ -364,7 +361,6 @@ export function AppShell({
       <ShortcutOverlay
         isOpen={shortcutsOpen}
         onClose={() => setShortcutsOpen(false)}
-        extraShortcuts={extraShortcuts}
         isAggregateMode={isAggregateMode}
       />
       <ExportDialog

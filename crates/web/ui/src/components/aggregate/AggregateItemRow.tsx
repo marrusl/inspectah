@@ -1,15 +1,21 @@
-import { useId } from "react";
+import { memo, useId, useRef, type ReactNode } from "react";
 import { Button, Label } from "@patternfly/react-core";
 import type {
   AggregateItem,
   ConfigShadow,
+  Disposition,
   ItemId,
   LanguagePackageMetadata,
   UnmanagedFileMetadata,
 } from "../../api/types";
-import { isLocked } from "../../api/disposition";
+import { isIncluded, isLocked, isToggleable } from "../../api/disposition";
 import { catalogLabel, catalogSentence } from "../../catalog/catalog";
-import { DispositionControl } from "../DispositionControl";
+import {
+  DispositionControl,
+  hasDispositionNotes,
+  type DispositionControlHandle,
+} from "../DispositionControl";
+import { hasRowKeyModifier, isRowToggleKey } from "../../hooks/useRowNavigation";
 import { RowNote } from "../RowNote";
 import {
   CONTROLLED_IN_SYSTEMD_UNITS,
@@ -37,6 +43,12 @@ export interface AggregateItemRowProps {
   repoOwners?: ReadonlyMap<string, string>;
   /** Reveal a repo's row under Repositories, in Packages. */
   onNavigateToRepo?: (sectionId: string) => void;
+  /** Whether this is its list's one row in the Tab order. */
+  isCurrent?: boolean;
+  /** Focus or a click reached this row: it is the current one now. */
+  onCurrent?: (itemId: ItemId) => void;
+  /** The open row's detail, drawn inside the row. */
+  children?: ReactNode;
 }
 
 const SHADOW_LABELS: Record<ConfigShadow, string> = {
@@ -170,7 +182,18 @@ export function itemDisplayName(itemId: ItemId): string {
   }
 }
 
-export function AggregateItemRow({
+/**
+ * A fleet row's accessible name: the item and what the image does with it.
+ * Its badges, hosts and notes are read in the row, not in its name.
+ */
+export function fleetRowName(name: string, disposition: Disposition): string {
+  if (isLocked(disposition)) return `${name}, locked`;
+  if (!isToggleable(disposition)) return name;
+  return `${name}, ${isIncluded(disposition) ? "included" : "excluded"}`;
+}
+
+/** Memoized: moving through a long list draws only the two rows it touches. */
+export const AggregateItemRow = memo(function AggregateItemRow({
   item,
   onToggle,
   pending = false,
@@ -179,6 +202,9 @@ export function AggregateItemRow({
   sectionId,
   repoOwners,
   onNavigateToRepo,
+  isCurrent = true,
+  onCurrent,
+  children,
 }: AggregateItemRowProps) {
   // The tuned row names no profile (decision 53), and a kernel argument
   // row reads as the argument it ships (kernel argument rows spec § 7):
@@ -207,7 +233,16 @@ export function AggregateItemRow({
   const shadow = item.shadowed_by;
   const withheldId = useId();
   const comparisonId = useId();
+  const shadowId = useId();
+  const notesId = useId();
+  const detailId = useId();
+  const controlRef = useRef<DispositionControlHandle>(null);
+  // The switch is described by its own notes. A row without one says there
+  // itself why it has none.
+  const hasSwitch = isToggleable(item.disposition) && !unwritable;
   const describedBy = [
+    shadow && shadowId,
+    !hasSwitch && hasDispositionNotes(item.disposition, item.advisories) && notesId,
     item.withheld && withheldId,
     item.comparison_note && comparisonId,
   ].filter(Boolean);
@@ -216,27 +251,40 @@ export function AggregateItemRow({
       ? (repoOwners?.get(item.item_id.key.path) ?? null)
       : null;
 
-  const handleVariantClick = (e: React.MouseEvent) => {
-    e.stopPropagation();
+  // What the row's button opens. Every row that opens has one, so the state
+  // is said where `aria-expanded` is allowed: a list item has none.
+  const disclosure = !opens
+    ? null
+    : oneValueKernelArgument !== null
+      ? { text: "Value", label: `${oneValueKernelArgument} value` }
+      : hasVariants
+        ? {
+            text: `${item.variants!.count} variants`,
+            label: `${item.variants!.count} variants of ${name}`,
+          }
+        : { text: "Details", label: `Details of ${name}` };
+
+  const toggleOpen = () => {
     if (opens) onExpandVariant?.(item.item_id);
   };
 
-  const handleRowClick = () => {
-    if (opens) onExpandVariant?.(item.item_id);
-  };
-
-  const handleKeyDown = (e: React.KeyboardEvent) => {
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLElement>) => {
     // A key on a control inside the row (the switch, a link) is that
-    // control's: Space on the switch toggles it, not the row.
-    if (e.target !== e.currentTarget) return;
-    if (e.key === "Enter" || e.key === " ") {
+    // control's: Enter on the disclosure button presses it, not the row.
+    if (e.target !== e.currentTarget || hasRowKeyModifier(e)) return;
+    if (isRowToggleKey(e)) {
       e.preventDefault();
-      if (opens) onExpandVariant?.(item.item_id);
+      if (!e.repeat) controlRef.current?.requestChange(e.currentTarget);
+    } else if (e.key === "Enter") {
+      e.preventDefault();
+      toggleOpen();
     } else if (e.key === "Escape" && isExpanded) {
       e.preventDefault();
-      onExpandVariant?.(item.item_id); // toggle close
+      toggleOpen();
     }
   };
+
+  const makeCurrent = () => onCurrent?.(item.item_id);
 
   /* Section-specific metadata fragments */
   let sectionMeta: React.ReactNode = null;
@@ -314,123 +362,117 @@ export function AggregateItemRow({
   }
 
   return (
-    <div
+    <li
       className={`aggregate-item-row${locked ? " aggregate-item-row--locked" : ""}${shadow ? " aggregate-item-row--readonly" : ""}`}
       data-testid="aggregate-item-row"
       data-item-id={JSON.stringify(item.item_id)}
       data-locked={locked ? "true" : undefined}
       data-shadowed-by={shadow}
       aria-describedby={describedBy.length > 0 ? describedBy.join(" ") : undefined}
-      onClick={handleRowClick}
+      aria-label={fleetRowName(name, item.disposition)}
       onKeyDown={handleKeyDown}
-      role="row"
-      tabIndex={0}
+      onFocus={makeCurrent}
+      // Safari gives a clicked button or checkbox no focus, and some
+      // controls here stop the click, so it is caught on the way down.
+      onClickCapture={makeCurrent}
+      tabIndex={isCurrent ? 0 : -1}
     >
-      <DispositionControl
-        disposition={item.disposition}
-        level={item.level}
-        advisories={item.advisories}
-        fleet={item.prevalence}
-        // No `itemId`: the row carries `data-item-id`, which navigation
-        // and reveal look up, and a second would make it ambiguous.
-        label={name}
-        pending={pending}
-        readOnly={unwritable}
-        onChange={(include, acknowledged) =>
-          onToggle(item.item_id, include, acknowledged)
-        }
-      />
-      <div className="aggregate-item-row__name">{name}</div>
-      {selectedOption?.typed && (
-        <Label color="purple" isCompact className="aggregate-item-row__typed">
-          {catalogLabel("typed_value", "reason")}
-        </Label>
-      )}
-
-      {sectionMeta}
-
-      {shadow && (
-        <Label
-          color="purple"
-          isCompact
-          data-testid="shadow-owner-badge"
-          className="aggregate-item-row__shadow-owner"
-        >
-          {SHADOW_LABELS[shadow]}
-        </Label>
-      )}
-
-      {owningRepo !== null && onNavigateToRepo && (
-        <Button
-          variant="link"
-          isInline
-          data-testid="shadow-owner-link"
-          onClick={(e) => {
-            e.stopPropagation();
-            onNavigateToRepo(owningRepo);
-          }}
-          // The row's own Enter and Space handler would cancel the
-          // button's activation.
-          onKeyDown={(e) => e.stopPropagation()}
-        >
-          Go to repo {owningRepo}
-        </Button>
-      )}
-
-      {hasVariants && opens && (
-        <button
-          className="aggregate-item-row__variants"
-          onClick={handleVariantClick}
-          type="button"
-          aria-expanded={isExpanded}
-        >
-          {item.variants!.count} variants{" "}
-          <span
-            className={`aggregate-item-row__variants-chevron${isExpanded ? " aggregate-item-row__variants-chevron--expanded" : ""}`}
-            aria-hidden="true"
-          >
-            &#9656;
-          </span>
-        </button>
-      )}
-      {oneValueKernelArgument !== null && opens && (
-        <button
-          className="aggregate-item-row__variants"
-          onClick={handleVariantClick}
-          type="button"
-          aria-label={`${oneValueKernelArgument} value`}
-          aria-expanded={isExpanded}
-        >
-          Value{" "}
-          <span
-            className={`aggregate-item-row__variants-chevron${isExpanded ? " aggregate-item-row__variants-chevron--expanded" : ""}`}
-            aria-hidden="true"
-          >
-            &#9656;
-          </span>
-        </button>
-      )}
-      {hasVariants && !opens && (
-        <span className="aggregate-item-row__variants aggregate-item-row__variants--readonly">
-          {item.variants!.count} variants
-        </span>
-      )}
-
-      {item.withheld && (
-        <RowNote
-          id={withheldId}
-          testId="aggregate-item-withheld"
-          className="inspectah-unit-note--withheld"
-          text={item.withheld.text}
+      <div className="aggregate-item-row__main" onClick={toggleOpen}>
+        <DispositionControl
+          ref={controlRef}
+          notesId={notesId}
+          disposition={item.disposition}
+          level={item.level}
+          advisories={item.advisories}
+          fleet={item.prevalence}
+          // No `itemId`: the row carries `data-item-id`, which navigation
+          // and reveal look up, and a second would make it ambiguous.
+          label={name}
+          pending={pending}
+          readOnly={unwritable}
+          onChange={(include, acknowledged) =>
+            onToggle(item.item_id, include, acknowledged)
+          }
         />
-      )}
-      {item.comparison_note && (
-        <RowNote
-          id={comparisonId}
-          testId="aggregate-item-comparison-note"
-          text={catalogSentence(item.comparison_note)}
-        />
-      )}
-    </div>
+        <div className="aggregate-item-row__name">{name}</div>
+        {selectedOption?.typed && (
+          <Label color="purple" isCompact className="aggregate-item-row__typed">
+            {catalogLabel("typed_value", "reason")}
+          </Label>
+        )}
+
+        {sectionMeta}
+
+        {shadow && (
+          <Label
+            id={shadowId}
+            color="purple"
+            isCompact
+            data-testid="shadow-owner-badge"
+            className="aggregate-item-row__shadow-owner"
+          >
+            {SHADOW_LABELS[shadow]}
+          </Label>
+        )}
+
+        {owningRepo !== null && onNavigateToRepo && (
+          <Button
+            variant="link"
+            isInline
+            data-testid="shadow-owner-link"
+            onClick={(e) => {
+              e.stopPropagation();
+              onNavigateToRepo(owningRepo);
+            }}
+          >
+            Go to repo {owningRepo}
+          </Button>
+        )}
+
+        {disclosure && (
+          <button
+            className="aggregate-item-row__variants"
+            onClick={(e) => {
+              e.stopPropagation();
+              toggleOpen();
+            }}
+            type="button"
+            aria-label={disclosure.label}
+            aria-expanded={isExpanded}
+            aria-controls={isExpanded ? detailId : undefined}
+          >
+            {disclosure.text}{" "}
+            <span
+              className={`aggregate-item-row__variants-chevron${isExpanded ? " aggregate-item-row__variants-chevron--expanded" : ""}`}
+              aria-hidden="true"
+            >
+              &#9656;
+            </span>
+          </button>
+        )}
+        {hasVariants && !opens && (
+          <span className="aggregate-item-row__variants aggregate-item-row__variants--readonly">
+            {item.variants!.count} variants
+          </span>
+        )}
+
+        {item.withheld && (
+          <RowNote
+            id={withheldId}
+            testId="aggregate-item-withheld"
+            className="inspectah-unit-note--withheld"
+            text={item.withheld.text}
+          />
+        )}
+        {item.comparison_note && (
+          <RowNote
+            id={comparisonId}
+            testId="aggregate-item-comparison-note"
+            text={catalogSentence(item.comparison_note)}
+          />
+        )}
+      </div>
+      {isExpanded && opens && <div id={detailId}>{children}</div>}
+    </li>
   );
-}
+});

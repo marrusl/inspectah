@@ -257,9 +257,7 @@ test.describe("Accessibility: the disposition control", () => {
  * (`e2e_fixtures_test`). Every check here runs every rule axe tags for
  * WCAG 2.0 to 2.2 A and AA plus best practice, colour contrast included,
  * reports every impact, and disables no rule. Each is scoped to the
- * controls and the disclosure, so the fleet row markup around them (a
- * `role="row"` outside any grid, which predates these controls) is that
- * row's test's to report.
+ * controls and the disclosure; `fleet-lists.spec.ts` scans whole pages.
  */
 /**
  * The Export dialog's notices on a single host, each from the recording its

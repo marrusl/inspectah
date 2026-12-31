@@ -99,7 +99,7 @@ describe("AggregateSectionContent", () => {
     fireEvent.click(
       screen.getByRole("button", { name: "Same on every host 2 (2 with a note)" }),
     );
-    const program = screen.getByRole("row", { name: /\/opt\/a\/tool/ });
+    const program = screen.getByRole("listitem", { name: /\/opt\/a\/tool/ });
     const note = within(program).getByText("Not fully compared between hosts.");
     expect(note).toBeVisible();
     expect(program).toHaveAccessibleDescription("Not fully compared between hosts.");
@@ -110,11 +110,11 @@ describe("AggregateSectionContent", () => {
     fireEvent.click(
       screen.getByRole("button", { name: "Same on every host 1 (1 with a note)" }),
     );
-    const file = screen.getByRole("row", { name: /\/etc\/app\/db\.conf/ });
+    const file = screen.getByRole("listitem", { name: /\/etc\/app\/db\.conf/ });
     expect(within(file).getByText("Redacted values may differ between hosts.")).toBeVisible();
     expect(file).toHaveAccessibleDescription("Redacted values may differ between hosts.");
     // Hosts known to differ need no note.
-    const differs = screen.getByRole("row", { name: /\/etc\/app\/tier\.conf/ });
+    const differs = screen.getByRole("listitem", { name: /\/etc\/app\/tier\.conf/ });
     expect(differs).not.toHaveAccessibleDescription();
   });
 
@@ -123,7 +123,7 @@ describe("AggregateSectionContent", () => {
     const [file] = section.zones!.consensus.items;
     file.withheld = { text: "Not in the export." } as AggregateItem["withheld"];
     render(<AggregateItemRow item={file} onToggle={vi.fn()} />);
-    expect(screen.getByRole("row")).toHaveAccessibleDescription(
+    expect(screen.getByRole("listitem")).toHaveAccessibleDescription(
       "Not in the export. Redacted values may differ between hosts.",
     );
   });
@@ -289,7 +289,8 @@ describe("AggregateSectionContent", () => {
 
       expect(row).not.toBeNull();
       expect(scroll).toHaveBeenCalledTimes(1);
-      expect(scroll.mock.contexts[0]).toBe(row);
+      // The row's own line, not the row with its open detail.
+      expect(scroll.mock.contexts[0]).toBe(row!.firstElementChild);
       expect(row).toHaveClass("inspectah-highlight");
       expect(onNavTargetConsumed).toHaveBeenCalledTimes(1);
     });

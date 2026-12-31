@@ -117,10 +117,8 @@ applying the op itself, which is a second copy of the server's rules.
 flows" block, on these recordings: every WCAG 2.0 to 2.2 A and AA rule
 and best practice, colour contrast included, every impact, no rule
 disabled, scoped to the shared control (`[data-testid="disposition-control"]`),
-the confirmations and the read-only per-host disclosure. The scope keeps
-the fleet row out: every fleet row is a `role="row"` outside any grid,
-which fails `aria-required-parent` and `aria-required-children` and
-predates the control. A scope selector that matches nothing makes axe
+the confirmations and the read-only per-host disclosure. Whole fleet
+pages, every section in both themes, are `fleet-lists.spec.ts`'s. A scope selector that matches nothing makes axe
 pass vacuously, so the helper asserts each one matches first.
 `errors/` and `single-host/sections.json` are unchanged.
 

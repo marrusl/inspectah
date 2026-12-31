@@ -161,9 +161,10 @@ export interface DispositionControlProps {
 export interface DispositionControlHandle {
   /**
    * Toggles the row as its switch does, the `warn` confirmation included.
-   * Does nothing on a row with no switch, or while pending.
+   * Does nothing on a row with no switch, or while pending. A cancelled or
+   * settled confirmation gives focus to `returnFocusTo`, else to the switch.
    */
-  requestChange(): void;
+  requestChange(returnFocusTo?: HTMLElement): void;
   /** Focuses the switch, on a row that has one. */
   focus(): void;
 }
@@ -228,6 +229,9 @@ export const DispositionControl = forwardRef<DispositionControlHandle, Dispositi
     const display = usePrevalenceDisplay();
     const ownNotesId = notesId ?? `${generated}-notes`;
     const switchRef = useRef<HTMLInputElement>(null);
+    // What asked for the change, when it was not the switch.
+    const askedFrom = useRef<HTMLElement | null>(null);
+    const giveFocusBack = () => (askedFrom.current ?? switchRef.current)?.focus();
     const [confirming, setConfirming] = useState(false);
     const [returnFocus, setReturnFocus] = useState(false);
 
@@ -236,10 +240,11 @@ export const DispositionControl = forwardRef<DispositionControlHandle, Dispositi
     const hasNotes = reason !== null || entries.length > 0;
     const included = isIncluded(disposition);
 
-    const requestChange = () => {
+    const requestChange = (returnFocusTo?: HTMLElement) => {
       if (disposition.kind !== "decided" || pending || readOnly) return;
       const include = !disposition.include;
       if (include && level === "warn") {
+        askedFrom.current = returnFocusTo ?? null;
         setConfirming(true);
         return;
       }
@@ -253,10 +258,10 @@ export const DispositionControl = forwardRef<DispositionControlHandle, Dispositi
     // The dialog took focus from the switch. A cancelled one gives it back
     // once it is closed; a confirmed one once its request settles, since a
     // disabled switch cannot take it, unless the operator moved on.
-    const confirmed = useFocusReturn(pending, () => switchRef.current?.focus());
+    const confirmed = useFocusReturn(pending, giveFocusBack);
     useEffect(() => {
       if (!returnFocus || confirming || pending) return;
-      switchRef.current?.focus();
+      giveFocusBack();
       setReturnFocus(false);
     }, [returnFocus, confirming, pending]);
 
@@ -292,7 +297,7 @@ export const DispositionControl = forwardRef<DispositionControlHandle, Dispositi
                 aria-label={label}
                 aria-describedby={describedByList(hasNotes && ownNotesId, describedBy)}
                 onClick={(e) => e.stopPropagation()}
-                onChange={requestChange}
+                onChange={() => requestChange()}
                 style={{ minWidth: 20, minHeight: 20 }}
               />
             )}

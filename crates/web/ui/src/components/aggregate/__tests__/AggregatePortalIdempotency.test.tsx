@@ -285,7 +285,7 @@ describe("superseded portal target", () => {
     await waitFor(() => {
       expect(scroll).toHaveBeenCalledTimes(1);
     });
-    expect(scroll.mock.contexts[0]).toBe(target);
+    expect(scroll.mock.contexts[0]).toBe(target!.firstElementChild);
     expect(target).toHaveClass("inspectah-highlight");
   });
 
@@ -352,7 +352,7 @@ describe("superseded portal target", () => {
       expect(scroll).toHaveBeenCalledTimes(1);
     });
     const revealed = document.querySelector(targetSelector);
-    expect(scroll.mock.contexts[0]).toBe(revealed);
+    expect(scroll.mock.contexts[0]).toBe(revealed!.firstElementChild);
     expect(revealed).toHaveClass("inspectah-highlight");
     await waitFor(() => {
       expect(document.activeElement).toBe(revealed);

@@ -118,6 +118,45 @@ describe("useAggregateFocusRecovery", () => {
     expect(document.activeElement).toBe(getByTestId("item-a"));
   });
 
+  /** A list with rows `ids`, a switch in each, and `current` its tab stop. */
+  function ListHarness({ gen, ids, current }: { gen: number; ids: string[]; current: string }) {
+    useAggregateFocusRecovery(gen);
+    return (
+      <>
+        <div data-item-id="other" tabIndex={0} />
+        <ul data-fleet-list="plain">
+          {ids.map((id) => (
+            <li key={id} data-item-id={id} data-testid={id} tabIndex={id === current ? 0 : -1}>
+              <input type="checkbox" data-testid={`${id}-switch`} />
+            </li>
+          ))}
+        </ul>
+      </>
+    );
+  }
+
+  it("gives the focus back to the control that lost it", () => {
+    const { getByTestId, rerender } = render(<ListHarness gen={1} ids={["a", "b"]} current="b" />);
+    const control = getByTestId("b-switch");
+    act(() => {
+      control.focus();
+      control.blur();
+    });
+    rerender(<ListHarness gen={2} ids={["a", "b"]} current="b" />);
+    act(flushRaf);
+    expect(control).toHaveFocus();
+  });
+
+  it("goes to the current row of the list when the item is gone", () => {
+    const { getByTestId, rerender } = render(
+      <ListHarness gen={1} ids={["a", "b", "c"]} current="b" />,
+    );
+    act(() => getByTestId("b").focus());
+    rerender(<ListHarness gen={2} ids={["a", "c"]} current="c" />);
+    act(flushRaf);
+    expect(getByTestId("c")).toHaveFocus();
+  });
+
   it("leaves focus on a control still in the page, such as an editor's button", () => {
     function EditorHarness() {
       const [gen, setGen] = useState(1);

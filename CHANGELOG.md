@@ -29,6 +29,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Breaking: rows of a two-host aggregate have no `zone` in the refine API**: packages and configuration files sent `triage.zone` though the page draws no groups for two hosts. Scripts that read it must use the row's `prevalence`.
 - **Breaking: System Tuning rows moved in the refine API**: an aggregate of three or more hosts sends them in `zones.near_consensus`, not `zones.consensus`, which now holds only rows that every host has with no known difference.
 - **Breaking: a compose version has another hash in the refine API**: it is the hash of the file's text, where it was that of its images. Scripts must take it from the view response again. A saved refine session with a choice of compose version from an earlier release may not resume. Refine then names the file, and `--fresh` starts over.
+- **Space includes or excludes an aggregate's row**: in refine, it opened the row's versions or details. With focus on the row, Space or `x` now changes it as its checkbox does, Enter opens or closes it, and Escape closes it. The list of shortcuts no longer names `c`, which did nothing.
+- **Tab stops once in each list of an aggregate**: in refine, it went through every control of every row. It now stops at the list's current row, then at that row's controls and its open detail, and leaves. `j`, `k`, `g` and `G` move the current row. [The how-to](docs/how-to/review-and-refine.md#move-through-an-aggregates-rows) lists the keys.
 
 ### Fixed
 - **"Exclude all" on Systemd units covers the default target**: in refine, it left the default target in the export.
@@ -49,6 +51,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Search opens a package shown only in a package group**: in refine, picking such a package in the sidebar search opened Packages and stopped there. Its group now opens, and the package takes focus.
 - **A package installed from a disabled repository no longer asks for an RPM**: on a single host, refine showed "RPM needed" and an Upload button for a package the export installs with `--enablerepo` from a repository the host keeps disabled. The package now has its switch.
 - **"From excluded repos" shows the RPM labels on a single host**: in refine, a package listed there had an Upload button or a switch with no word on its RPM. It now says "RPM needed", "RPM provided" or "RPM from host cache", as in the main list.
+- **Screen readers read refine's rows as lists**: an aggregate's rows were table rows without a table, and a single host's package groups were not items of their list. Each group of rows is now a named list, and a row is named by its item and whether it is included. A button with a name of its own opens a row's versions or details.
 - **Some labels on an aggregate are readable**: in refine, the confidence label of a language environment, the "changed" mark in a comparison and the names of locked rows had too little contrast.
 
 ## [0.9.1-beta.5] - 2026-12-30

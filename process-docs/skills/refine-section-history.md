@@ -66,7 +66,8 @@ under a `hidden` region. A section change starts every zone as it opens
 by default (`ZoneGroup` is keyed by section), but the same function runs
 when a dialog closes, over zones the operator may have closed, so the
 first row in the page can be one a `.focus()` cannot reach. The fleet
-skips rows under `[hidden]`, checks that each focus landed, and
+asks for each list's current row (`CURRENT_FLEET_ROW_SELECTOR`, see
+[refine-fleet-lists](refine-fleet-lists.md)), skips rows under `[hidden]`, checks that each focus landed, and
 otherwise focuses the section heading: an
 `h2` naming the current section, first in `aggregate-content`. It stays
 visually hidden; while it has focus the content area takes the focus
@@ -75,7 +76,7 @@ where focus went. Do not reveal the heading on focus instead: it moves
 the content as it takes and loses focus, and a click that starts on
 moved content is lost. A subsection heading (Sysctl, System accounts) is
 never the fallback. Packages is named
-explicitly (`PACKAGE_ROW_SELECTOR`): its rows are `listitem`s, and its
+explicitly on a single host (`PACKAGE_ROW_SELECTOR`): its rows are `listitem`s, and its
 sort header is a `role="row"` that takes no focus. The generic row query
 asks for `[role="row"][tabindex]` for the same reason; a `.focus()` on a
 row with no tabindex does nothing and leaves focus on the body.

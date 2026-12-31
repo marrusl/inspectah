@@ -407,11 +407,7 @@ test.describe("Server connection", () => {
     await page.keyboard.press("Escape");
     await expect(lostDialog(page)).toHaveCount(0);
     await expect(banner(page)).toBeVisible();
-    // Scoped to the banner and the sidebar: the fleet item rows carry a
-    // known aria-required-parent/children violation of their own.
     const results = await new AxeBuilder({ page })
-      .include('[data-testid="server-connection-banner"]')
-      .include('[data-testid="aggregate-sidebar"]')
       .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"])
       .analyze();
     expect(results.violations.map((v) => v.id)).toEqual([]);

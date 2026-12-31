@@ -1,4 +1,4 @@
-import { render, screen, fireEvent, within } from "@testing-library/react";
+import { act, render, screen, fireEvent, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, it, expect, vi } from "vitest";
 import { PackageList } from "../PackageList";
@@ -2331,5 +2331,76 @@ describe("PackageList", () => {
         screen.queryByTestId("version-mismatch-info"),
       ).not.toBeInTheDocument();
     });
+  });
+});
+
+describe("the package lists' structure and focus", () => {
+  const tabStops = () =>
+    screen.getAllByTestId(/^package-row-/).filter((r) => r.tabIndex === 0).map((r) => r.dataset.testid);
+
+  function renderFleet(view = aggregate3View, onToggle = vi.fn()) {
+    const { packages, repoGroups } = recordedFleet(view);
+    render(
+      <PackageList
+        mode="aggregate"
+        packages={packages}
+        repoGroups={repoGroups}
+        onToggle={onToggle}
+        onRepoToggle={vi.fn()}
+      />,
+    );
+    return onToggle;
+  }
+
+  it("a fleet's packages have one row in the Tab order, with its controls", async () => {
+    const user = userEvent.setup();
+    renderFleet();
+    const rows = within(screen.getByRole("list", { name: "Packages" })).getAllByRole("listitem");
+    expect(tabStops()).toEqual([rows[0].dataset.testid]);
+    act(() => rows[0].focus());
+    await user.keyboard("j");
+    expect(rows[1]).toHaveFocus();
+    expect(tabStops()).toEqual([rows[1].dataset.testid]);
+    await user.tab();
+    expect(within(rows[1]).getByRole("checkbox")).toHaveFocus();
+    await user.tab();
+    expect(within(rows[1]).getByTestId("disposition-fleet")).toHaveFocus();
+    await user.tab();
+    expect(screen.getByTestId("package-list")).not.toContainElement(
+      document.activeElement as HTMLElement,
+    );
+  });
+
+  it("a fleet's package row is named by the package and its state", () => {
+    renderFleet();
+    expect(screen.getByRole("listitem", { name: "bash.x86_64, included" })).toBeInTheDocument();
+    expect(
+      screen.getByRole("listitem", { name: "vim-enhanced.x86_64, excluded" }),
+    ).toBeInTheDocument();
+  });
+
+  it("a cancelled confirmation asked for from a fleet row gives that row the focus", async () => {
+    const user = userEvent.setup();
+    const onToggle = renderFleet(fleetRowsView);
+    const row = screen.getByTestId("package-row-localtool.x86_64");
+    act(() => row.focus());
+    await user.keyboard(" ");
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(row).toHaveFocus());
+    expect(onToggle).not.toHaveBeenCalled();
+  });
+
+  it("a single host keeps every switch in the Tab order and no row", () => {
+    render(
+      <PackageList
+        mode="single"
+        packages={[makePkg("bash", "baseos"), makePkg("curl", "baseos")]}
+        repoGroups={allRepos}
+        onToggle={vi.fn()}
+        onRepoToggle={vi.fn()}
+      />,
+    );
+    expect(tabStops()).toEqual([]);
+    expect(screen.getAllByRole("checkbox").map((c) => c.tabIndex)).toEqual([0, 0]);
   });
 });

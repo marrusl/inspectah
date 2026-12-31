@@ -90,6 +90,11 @@ also holds Undo, Redo, Reset to defaults, and Export.
 `?`) do nothing while focus is in a text field, and no shortcut acts while a
 dialog is open.
 
+In a list, `j` or `Down` moves to the next row, `k` or `Up` to the one before,
+`g` to the first and `G` to the last. On a package row, `Space` or `x` includes
+or excludes it. An aggregate's rows have more keys: see
+[Move through an aggregate's rows](#move-through-an-aggregates-rows).
+
 ## Understand triage indicators
 
 Each item gets a triage classification that tells you what it means for
@@ -927,6 +932,34 @@ aggregate only.
 
 The banner above each section links to every item not yet reviewed. A link
 opens the item's group and moves to its row.
+
+### Move through an aggregate's rows
+
+`Tab` stops once in each list, at its current row: the row you used last, or
+the first one. From there it goes to that row's checkbox, its buttons and its
+open detail, then out of the list. To reach another row's controls, move to
+that row first, or click it.
+
+With focus on the row itself:
+
+| Key | Action |
+|-----|--------|
+| `j` or `Down`, `k` or `Up` | Next row, previous row |
+| `g`, `G` | First row, last row |
+| `Space` or `x` | Include or exclude the item, with the same confirmation as its checkbox |
+| `Enter` | Open or close its versions or details |
+| `Escape` | Close them |
+
+In a control inside the row, keys do what they always do for that control. A
+locked row, or one that another section decides, does not change with `Space`,
+and the row says why. `Enter` does nothing on a row with nothing to open, such
+as a package.
+
+Machine-state files, packages that are not carried, and the packages of
+excluded repositories are not in these lists: `Tab` stops at each of their
+controls.
+
+### Conflicts between hosts
 
 Repository source conflicts are also surfaced when a package is sourced
 from different repositories on different hosts.

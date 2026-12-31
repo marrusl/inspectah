@@ -288,7 +288,8 @@ describe("the fleet kernel argument editor (kernel argument rows spec § 7, Flee
         const id = JSON.parse(r.dataset.itemId ?? "{}");
         return id.kind === "KernelArgument" && id.key.name === name;
       })!;
-    await userEvent.click(row);
+    // The row's own line, which a pointer meets; the row holds its detail too.
+    await userEvent.click(row.firstElementChild!);
   }
 
   /** The fleet row of the kernel argument `name`. */

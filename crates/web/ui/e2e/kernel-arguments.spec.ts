@@ -329,9 +329,21 @@ test.describe("Fleet kernel argument rows", () => {
     );
   }
 
+  /** Tab to the list's current row, then move to `name`'s with the row keys. */
+  async function moveToRow(page: Page, name: string) {
+    const rows = page.locator("[data-fleet-list]", { has: fleetRow(page, name) });
+    await tabTo(page, rows.locator('[data-item-id][tabindex="0"]'));
+    await page.keyboard.press("g");
+    for (let i = 0; i < (await rows.locator("[data-item-id]").count()); i += 1) {
+      if (await fleetRow(page, name).evaluate((el) => el === document.activeElement)) return;
+      await page.keyboard.press("j");
+    }
+    await expect(fleetRow(page, name)).toBeFocused();
+  }
+
   /** Open a fleet row's chooser from the keyboard. */
   async function openChooser(page: Page, name: string) {
-    await tabTo(page, fleetRow(page, name));
+    await moveToRow(page, name);
     await page.keyboard.press("Enter");
     await expect(page.getByRole("radiogroup", { name: `${name} value` })).toBeVisible();
   }
@@ -420,6 +432,7 @@ test.describe("Fleet kernel argument rows", () => {
     // Toggle: exclude nosmt.
     const nosmt = fleetRow(page, "nosmt").getByRole("checkbox");
     await expect(nosmt).toBeChecked();
+    await moveToRow(page, "nosmt");
     await tabTo(page, nosmt);
     await page.keyboard.press("Space");
     await expect(nosmt).not.toBeChecked();
@@ -528,6 +541,7 @@ test.describe("Fleet kernel argument rows", () => {
     await expect(nosmt.getByText(/variants/)).toHaveCount(0);
     const disclosure = nosmt.getByRole("button", { name: "nosmt value", exact: true });
     await expect(disclosure).toHaveAttribute("aria-expanded", "false");
+    await moveToRow(page, "nosmt");
     await tabTo(page, disclosure);
     await page.keyboard.press("Enter");
     await expect(disclosure).toHaveAttribute("aria-expanded", "true");

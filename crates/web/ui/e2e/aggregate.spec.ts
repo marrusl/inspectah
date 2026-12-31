@@ -267,8 +267,8 @@ test.describe("Aggregate mode", () => {
     await page.keyboard.press("?");
     await expect(overlay).toBeVisible({ timeout: 2_000 });
 
-    // Aggregate mode adds the "c" shortcut for "Compare variants"
-    await expect(overlay).toContainText("Compare variants");
+    await expect(overlay).toContainText("Toggle include/exclude");
+    await expect(overlay).not.toContainText("Compare variants");
 
     // Close the overlay
     await page.keyboard.press("Escape");
@@ -283,38 +283,6 @@ test.describe("Aggregate mode", () => {
   }) => {
     // Disable color-contrast (false positives with PatternFly theme variables).
     await expectNoAxeViolations(page, undefined, ["color-contrast"]);
-  });
-
-  // -----------------------------------------------------------------------
-  // 10. Aggregate item rows focusable (Configuration Files section uses AggregateItemRow)
-  // -----------------------------------------------------------------------
-  test("aggregate item rows have tabindex for keyboard navigation", async ({
-    page,
-  }) => {
-    // Navigate to Configuration Files section which uses AggregateSectionContent
-    // and renders AggregateItemRow components (Packages uses PackageList instead).
-    const sidebar = page.locator(".inspectah-layout__sidebar");
-    await sidebar.getByText("Configuration Files").click();
-
-    // Aggregate item rows have role="row" and tabIndex={0}
-    const itemRows = page.locator('[data-testid="aggregate-item-row"]');
-    const rowCount = await itemRows.count();
-    expect(rowCount).toBeGreaterThan(0);
-
-    // Check that each visible row has the correct role and tabindex
-    for (let i = 0; i < Math.min(rowCount, 5); i++) {
-      const row = itemRows.nth(i);
-      const visible = await row.isVisible().catch(() => false);
-      if (visible) {
-        await expect(row).toHaveAttribute("role", "row");
-        await expect(row).toHaveAttribute("tabindex", "0");
-      }
-    }
-
-    // Verify a row can receive focus
-    const firstVisible = itemRows.first();
-    await firstVisible.focus();
-    await expect(firstVisible).toBeFocused();
   });
 });
 
@@ -465,12 +433,10 @@ test.describe("Fleet row controls", () => {
 
   /** No critical or serious violation inside `selector`. */
   async function expectClean(page: import("@playwright/test").Page, selector: string) {
-    // Every fleet row is a `role="row"` outside any grid, which predates
-    // these controls: the two structure rules fail on any fleet row.
     const results = await new AxeBuilder({ page })
       .include(selector)
       .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"])
-      .disableRules(["aria-required-parent", "aria-required-children", "color-contrast"])
+      .disableRules(["color-contrast"])
       .analyze();
     const blocking = results.violations.filter(
       (v) => v.impact === "critical" || v.impact === "serious",
@@ -478,10 +444,7 @@ test.describe("Fleet row controls", () => {
     expect(blocking.map((v) => v.id)).toEqual([]);
   }
 
-  /**
-   * No violation of any impact inside `selector`, colour contrast included.
-   * Only the two structure rules every fleet row fails (above) are off.
-   */
+  /** No violation of any impact inside `selector`, colour contrast included. */
   async function expectStrict(page: import("@playwright/test").Page, selector: string) {
     await page.evaluate(() =>
       Promise.all(document.getAnimations().map((a) => a.finished.catch(() => undefined))),
@@ -489,7 +452,6 @@ test.describe("Fleet row controls", () => {
     const results = await new AxeBuilder({ page })
       .include(selector)
       .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa", "best-practice"])
-      .disableRules(["aria-required-parent", "aria-required-children"])
       .analyze();
     expect(
       results.violations.map((v) => `${v.id} (${v.impact}): ${v.nodes.map((n) => `${n.target} ${n.failureSummary}`).join(" ")}`),

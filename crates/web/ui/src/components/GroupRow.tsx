@@ -48,7 +48,7 @@ export function GroupRow({
 }: GroupRowProps) {
   const [localExpanded, setLocalExpanded] = useState(defaultExpanded);
   const [showAll, setShowAll] = useState(false);
-  const rowRef = useRef<HTMLDivElement>(null);
+  const rowRef = useRef<HTMLLIElement>(null);
   const inertStateTextId = useId();
 
   // Group is visually expanded if user expanded it OR search forced it open
@@ -135,11 +135,10 @@ export function GroupRow({
     .join(" ");
 
   return (
-    <div
+    <li
       ref={rowRef}
       data-testid={`group-row-${group.name}`}
       className={rowClassName}
-      role="group"
       aria-label={`${group.name}, ${pkgLabel}`}
       aria-describedby={isInert ? inertStateTextId : undefined}
       tabIndex={-1}
@@ -206,43 +205,49 @@ export function GroupRow({
       </div>
 
       {expanded && (
-        <div className="inspectah-group-row__members" role="list">
-          {visibleMembers.map((member) => {
-            const memberMatches =
-              q.length > 0 && member.name.toLowerCase().includes(q);
-            return (
-              <div
-                key={member.name}
-                data-testid={`${GROUP_MEMBER_TESTID_PREFIX}${member.name}`}
-                className="inspectah-group-row__member"
-                role="listitem"
-                tabIndex={-1}
-                {...(memberMatches ? { "data-search-match": "true" } : {})}
-              >
-                <span
-                  className={`inspectah-group-row__member-name${member.in_base_image ? " inspectah-group-row__member--from-base" : ""}`}
-                  aria-label={
-                    member.in_base_image
-                      ? `${member.name} (from base image, no action needed)`
-                      : undefined
-                  }
+        <div className="inspectah-group-row__members">
+          {/* The button below is no list item, so it sits outside the list. */}
+          <ul
+            className="inspectah-row-list"
+            role="list"
+            aria-label={`Members of ${group.name}`}
+          >
+            {visibleMembers.map((member) => {
+              const memberMatches =
+                q.length > 0 && member.name.toLowerCase().includes(q);
+              return (
+                <li
+                  key={member.name}
+                  data-testid={`${GROUP_MEMBER_TESTID_PREFIX}${member.name}`}
+                  className="inspectah-group-row__member"
+                  tabIndex={-1}
+                  {...(memberMatches ? { "data-search-match": "true" } : {})}
                 >
-                  {member.name}
-                  {member.in_base_image && (
-                    <span className="inspectah-group-row__from-base-label">
-                      {" "}
-                      (from base)
+                  <span
+                    className={`inspectah-group-row__member-name${member.in_base_image ? " inspectah-group-row__member--from-base" : ""}`}
+                    aria-label={
+                      member.in_base_image
+                        ? `${member.name} (from base image, no action needed)`
+                        : undefined
+                    }
+                  >
+                    {member.name}
+                    {member.in_base_image && (
+                      <span className="inspectah-group-row__from-base-label">
+                        {" "}
+                        (from base)
+                      </span>
+                    )}
+                  </span>
+                  {member.locked && (
+                    <span className="inspectah-group-row__member-locked">
+                      <LockIcon /> locked
                     </span>
                   )}
-                </span>
-                {member.locked && (
-                  <span className="inspectah-group-row__member-locked">
-                    <LockIcon /> locked
-                  </span>
-                )}
-              </div>
-            );
-          })}
+                </li>
+              );
+            })}
+          </ul>
           {hasMore && !showAll && (
             <button
               className="inspectah-group-row__show-all"
@@ -271,6 +276,6 @@ export function GroupRow({
       <div aria-live="polite" className="inspectah-sr-only">
         {announcement}
       </div>
-    </div>
+    </li>
   );
 }

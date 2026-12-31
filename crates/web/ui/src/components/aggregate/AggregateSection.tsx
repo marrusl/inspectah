@@ -1,4 +1,4 @@
-import { useState, useEffect, useLayoutEffect, useRef } from "react";
+import { useState, useEffect, useLayoutEffect, useMemo, useRef, type ReactNode } from "react";
 import type {
   AggregateSection,
   AggregateItem,
@@ -8,7 +8,14 @@ import type {
 } from "../../api/types";
 import type { UseVariantAckResult } from "../../hooks/useVariantAck";
 import type { UseAggregateDiffResult } from "../../hooks/useAggregateDiff";
-import { ZoneGroup } from "./ZoneGroup";
+import {
+  FLEET_LIST_ATTRIBUTE,
+  FLEET_ROW_SELECTOR,
+  useCurrentRow,
+  useRowControlTabStops,
+} from "../../hooks/useCurrentRow";
+import { useRowNavigation } from "../../hooks/useRowNavigation";
+import { ZONE_LABELS, ZoneGroup } from "./ZoneGroup";
 import {
   AggregateItemRow,
   itemDisplayName,
@@ -115,6 +122,33 @@ function findItemZone(
   return null;
 }
 
+/** The one list of a section that shows no groups. */
+const PLAIN_LIST = "plain";
+
+/** The groups, in the order the page draws them; only the last starts closed. */
+const ZONES = ["divergent", "near_consensus", "consensus"] as const;
+
+/** One list of rows. `role` keeps it a list in Safari, which drops an unstyled one's. */
+function FleetRowList({ id, name, children }: { id: string; name: string; children: ReactNode }) {
+  const listRef = useRef<HTMLUListElement>(null);
+  const handleNavigation = useRowNavigation(FLEET_ROW_SELECTOR);
+  useRowControlTabStops(listRef);
+  return (
+    <ul
+      ref={listRef}
+      role="list"
+      aria-label={name}
+      className="inspectah-row-list"
+      onKeyDown={handleNavigation}
+      {...{ [FLEET_LIST_ATTRIBUTE]: id }}
+    >
+      {children}
+    </ul>
+  );
+}
+
+const NO_ITEMS: AggregateItem[] = [];
+
 export function AggregateSectionContent({
   section,
   filterText,
@@ -192,9 +226,11 @@ export function AggregateSectionContent({
       const selector = `[data-item-id='${targetKey.replace(/'/g, "\\'")}']`;
       const el = document.querySelector(selector) as HTMLElement | null;
       if (el) {
-        el.scrollIntoView({ behavior: "smooth", block: "center" });
+        // The row holds its open detail, which can be taller than the page:
+        // its own line is what comes to the middle.
+        (el.firstElementChild ?? el).scrollIntoView({ behavior: "smooth", block: "center" });
         el.classList.add("inspectah-highlight");
-        el.focus();
+        el.focus({ preventScroll: true });
         setTimeout(() => el.classList.remove("inspectah-highlight"), 1500);
       }
       setForceExpandZone(null);
@@ -203,6 +239,41 @@ export function AggregateSectionContent({
     return () => cancelAnimationFrame(frame);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [revealCounter]);
+
+  // The rows of each list, filtered: one for each group the server placed
+  // rows in, or one for a section with no groups or with a single one.
+  const filtered = (items: AggregateItem[] | undefined) =>
+    section && items ? filterItems(items, filterText, section.id) : NO_ITEMS;
+  const zones = section?.zones;
+  const grouped =
+    zones != null &&
+    [zones.divergent, zones.near_consensus, zones.consensus].filter((z) => z.items.length > 0)
+      .length > 1;
+  const lists: Record<string, AggregateItem[]> = grouped
+    ? {
+        divergent: filtered(zones.divergent.items),
+        near_consensus: filtered(zones.near_consensus.items),
+        consensus: filtered(zones.consensus.items),
+      }
+    : { [PLAIN_LIST]: filtered(section && sectionRows(section)) };
+  const { current, setCurrent } = useCurrentRow(
+    section?.id ?? "",
+    Object.fromEntries(
+      Object.entries(lists).map(([list, items]) => [list, items.map((i) => itemIdKey(i.item_id))]),
+    ),
+  );
+  // One handler for each list, the same from render to render, so a row is
+  // not drawn again for it.
+  const makeCurrent = useMemo(
+    () =>
+      Object.fromEntries(
+        [PLAIN_LIST, ...ZONES].map((list) => [
+          list,
+          (itemId: ItemId) => setCurrent(list, itemIdKey(itemId)),
+        ]),
+      ),
+    [setCurrent],
+  );
 
   if (!section) return null;
 
@@ -218,26 +289,24 @@ export function AggregateSectionContent({
     expandedItemId != null &&
     JSON.stringify(item.item_id) === JSON.stringify(expandedItemId);
 
-  // Flat mode: section has items directly (aggregate-of-2 or no zones)
-  if (!section.zones) {
-    const filtered = filterItems(section.items ?? [], filterText, section.id);
-    return (
-      <div className="aggregate-section" data-testid="aggregate-section">
-        {filtered.map((item) => {
-          const key = itemIdKey(item.item_id);
-          const expanded = isItemExpanded(item);
-          const hasVariants = opensVariantView(item);
-          return (
-            <div key={key}>
-              <AggregateItemRow
-                item={item}
-                {...rowProps}
-                pending={pendingKeys?.has(key) ?? false}
-                isExpanded={expanded}
-              />
-              {expanded &&
-                hasVariants &&
-                opensDetail(item) &&
+  const renderList = (list: string, name: string) => (
+    <FleetRowList id={list} name={name}>
+      {lists[list].map((item) => {
+        const key = itemIdKey(item.item_id);
+        const expanded = isItemExpanded(item) && opensDetail(item);
+        const pending = pendingKeys?.has(key) ?? false;
+        return (
+          <AggregateItemRow
+            key={key}
+            item={item}
+            {...rowProps}
+            pending={pending}
+            isExpanded={expanded}
+            isCurrent={current[list] === key}
+            onCurrent={makeCurrent[list]}
+          >
+            {expanded &&
+              (opensVariantView(item) ? (
                 onSelectVariant &&
                 diffHook && (
                   <VariantView
@@ -245,128 +314,46 @@ export function AggregateSectionContent({
                     ack={ack}
                     onSelectVariant={onSelectVariant}
                     diffHook={diffHook}
-                    pending={pendingKeys?.has(key) ?? false}
+                    pending={pending}
                     kernelArgumentEdits={kernelArgumentEdits}
                   />
-                )}
-              {expanded &&
-                !hasVariants &&
-                opensDetail(item) && (
+                )
+              ) : (
                 <ItemDetailPane item={item} sectionId={section.id} />
-              )}
-            </div>
-          );
-        })}
+              ))}
+          </AggregateItemRow>
+        );
+      })}
+    </FleetRowList>
+  );
+
+  if (!grouped) {
+    return (
+      <div className="aggregate-section" data-testid="aggregate-section">
+        {lists[PLAIN_LIST].length > 0 && renderList(PLAIN_LIST, section.display_name)}
       </div>
     );
   }
-
-  // Zone mode: the rows in the groups the server placed them in
-  const zones = section.zones;
-  const consensusFiltered = filterItems(zones.consensus.items, filterText, section.id);
-  const nearConsensusFiltered = filterItems(
-    zones.near_consensus.items,
-    filterText,
-    section.id,
-  );
-  const divergentFiltered = filterItems(zones.divergent.items, filterText, section.id);
-
-  // Count zones with unfiltered items for header suppression
-  const populatedZones = [
-    zones.consensus.items.length > 0 ? 1 : 0,
-    zones.near_consensus.items.length > 0 ? 1 : 0,
-    zones.divergent.items.length > 0 ? 1 : 0,
-  ].reduce((a, b) => a + b, 0);
-
-  const suppressHeaders = populatedZones <= 1;
-
-  const renderItems = (items: AggregateItem[]) =>
-    items.map((item) => {
-      const key = itemIdKey(item.item_id);
-      const expanded = isItemExpanded(item);
-      const hasVariants = opensVariantView(item);
-      return (
-        <div key={key}>
-          <AggregateItemRow
-            item={item}
-            {...rowProps}
-            pending={pendingKeys?.has(key) ?? false}
-            isExpanded={expanded}
-          />
-          {expanded &&
-            hasVariants &&
-            opensDetail(item) &&
-            onSelectVariant &&
-            diffHook && (
-              <VariantView
-                item={item}
-                ack={ack}
-                onSelectVariant={onSelectVariant}
-                diffHook={diffHook}
-                pending={pendingKeys?.has(key) ?? false}
-                kernelArgumentEdits={kernelArgumentEdits}
-              />
-            )}
-          {expanded && !hasVariants && opensDetail(item) && (
-            <ItemDetailPane item={item} sectionId={section.id} />
-          )}
-        </div>
-      );
-    });
 
   const noteCount = (items: AggregateItem[]) =>
     items.filter((item) => item.comparison_note !== undefined).length;
-
-  if (suppressHeaders) {
-    return (
-      <div className="aggregate-section" data-testid="aggregate-section">
-        {renderItems(divergentFiltered)}
-        {renderItems(nearConsensusFiltered)}
-        {renderItems(consensusFiltered)}
-      </div>
-    );
-  }
 
   // Keyed by section, so a group opened or closed in one section starts as it
   // does by default in the next.
   return (
     <div className="aggregate-section" data-testid="aggregate-section">
-      {divergentFiltered.length > 0 && (
+      {ZONES.filter((zone) => lists[zone].length > 0).map((zone) => (
         <ZoneGroup
-          key={`${section.id}:divergent`}
-          zone="divergent"
-          count={zones.divergent.count}
-          noteCount={noteCount(zones.divergent.items)}
-          defaultExpanded={true}
-          forceExpanded={forceExpandZone === "divergent"}
+          key={`${section.id}:${zone}`}
+          zone={zone}
+          count={zones[zone].count}
+          noteCount={noteCount(zones[zone].items)}
+          defaultExpanded={zone !== "consensus"}
+          forceExpanded={forceExpandZone === zone}
         >
-          {renderItems(divergentFiltered)}
+          {renderList(zone, ZONE_LABELS[zone])}
         </ZoneGroup>
-      )}
-      {nearConsensusFiltered.length > 0 && (
-        <ZoneGroup
-          key={`${section.id}:near_consensus`}
-          zone="near_consensus"
-          count={zones.near_consensus.count}
-          noteCount={noteCount(zones.near_consensus.items)}
-          defaultExpanded={true}
-          forceExpanded={forceExpandZone === "near_consensus"}
-        >
-          {renderItems(nearConsensusFiltered)}
-        </ZoneGroup>
-      )}
-      {consensusFiltered.length > 0 && (
-        <ZoneGroup
-          key={`${section.id}:consensus`}
-          zone="consensus"
-          count={zones.consensus.count}
-          noteCount={noteCount(zones.consensus.items)}
-          defaultExpanded={false}
-          forceExpanded={forceExpandZone === "consensus"}
-        >
-          {renderItems(consensusFiltered)}
-        </ZoneGroup>
-      )}
+      ))}
     </div>
   );
 }

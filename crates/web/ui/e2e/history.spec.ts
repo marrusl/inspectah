@@ -197,10 +197,7 @@ test.describe("Section history: fleet", () => {
     await page.goForward();
     await expect(link("Systemd units")).toHaveAttribute("aria-current", "page");
 
-    // The navigation this flow drives. The fleet units rows carry a known
-    // aria-required-parent/children violation of their own, outside it.
     const results = await new AxeBuilder({ page })
-      .include('[data-testid="aggregate-sidebar"]')
       .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"])
       .analyze();
     expect(results.violations.map((v) => v.id)).toEqual([]);

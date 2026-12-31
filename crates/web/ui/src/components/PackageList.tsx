@@ -6,6 +6,12 @@ import { ExcludedZone, type ExcludedPackage } from "./ExcludedZone";
 import { GroupRow } from "./GroupRow";
 import { RepoConflictPopover } from "./aggregate/RepoConflictPopover";
 import { isRowToggleKey, useRowNavigation } from "../hooks/useRowNavigation";
+import {
+  FLEET_LIST_ATTRIBUTE,
+  useCurrentRow,
+  useRowControlTabStops,
+} from "../hooks/useCurrentRow";
+import { fleetRowName } from "./aggregate/AggregateItemRow";
 import type {
   AggregateItemPrevalence,
   CarryAdvisory,
@@ -19,6 +25,7 @@ import type {
 } from "../api/types";
 import {
   DispositionControl,
+  hasDispositionNotes,
   type DispositionControlHandle,
 } from "./DispositionControl";
 import { packageWarnConfirmation } from "./packageConfirmation";
@@ -536,6 +543,18 @@ export function PackageList({
 
   const handleRowNavigation = useRowNavigation(PACKAGE_ROW_SELECTOR);
 
+  // A fleet's packages have one row in the Tab order, as its other lists do.
+  const isFleet = mode === "aggregate";
+  const packagesRef = useRef<HTMLUListElement>(null);
+  const { current: currentRow, setCurrent } = useCurrentRow("packages", {
+    [FLEET_PACKAGES_LIST]: isFleet ? displayPackages.map(packageRowKey) : [],
+  });
+  const makeRowCurrent = useCallback(
+    (key: string) => setCurrent(FLEET_PACKAGES_LIST, key),
+    [setCurrent],
+  );
+  useRowControlTabStops(packagesRef, isFleet);
+
   // Labels by mode
   const rightLabel = mode === "single" ? "Repo" : "Prevalence";
 
@@ -603,7 +622,12 @@ export function PackageList({
       </div>
 
       {showGroupsZone && (
-        <div data-testid="groups-zone" role="list">
+        <ul
+          className="inspectah-row-list"
+          data-testid="groups-zone"
+          role="list"
+          aria-label="Package groups"
+        >
           {displayGroups.map((group) => (
             <GroupRow
               key={group.name}
@@ -622,7 +646,7 @@ export function PackageList({
               revealMember={group === revealGroup ? revealMember : undefined}
             />
           ))}
-        </div>
+        </ul>
       )}
 
       {hasGroups && (
@@ -643,10 +667,19 @@ export function PackageList({
         grouped={mode === "aggregate"}
       />
 
-      <div role="list" data-testid="individual-packages-zone">
+      <ul
+        ref={packagesRef}
+        className="inspectah-row-list"
+        role="list"
+        aria-label={hasGroups ? "Individual packages" : "Packages"}
+        data-testid="individual-packages-zone"
+        {...(isFleet ? { [FLEET_LIST_ATTRIBUTE]: FLEET_PACKAGES_LIST } : {})}
+      >
         {displayPackages.map((pkg) => (
           <PackageRow
-            key={pkg.identity ? rpmUploadKey(pkg.identity) : pkg.name}
+            key={packageRowKey(pkg)}
+            isCurrent={isFleet && currentRow[FLEET_PACKAGES_LIST] === packageRowKey(pkg)}
+            onCurrent={isFleet ? makeRowCurrent : undefined}
             pkg={pkg}
             mode={mode}
             tier={repoTierMap.get(pkg.source_repo) ?? "distro"}
@@ -661,7 +694,7 @@ export function PackageList({
             onRemoveRpmUpload={onRemoveRpmUpload}
           />
         ))}
-      </div>
+      </ul>
 
       <ExcludedZone
         mode={mode}
@@ -679,9 +712,21 @@ export function PackageList({
 
 // --- Internal: PackageRow ---
 
+/** The fleet package list's name for the current row and for focus recovery. */
+const FLEET_PACKAGES_LIST = "packages";
+
+/** A row's identity in the list: its name and arch, not the joined name. */
+function packageRowKey(pkg: PackageListPackage): string {
+  return pkg.identity ? rpmUploadKey(pkg.identity) : pkg.name;
+}
+
 interface PackageRowProps {
   pkg: PackageListPackage;
   mode: "single" | "aggregate";
+  /** On a fleet, whether this is the list's one row in the Tab order. */
+  isCurrent: boolean;
+  /** On a fleet: focus or a click reached this row. */
+  onCurrent?: (key: string) => void;
   tier: RepoTier;
   dismissed: boolean;
   packageProvenances?: Record<string, PackageProvenance>;
@@ -698,6 +743,8 @@ interface PackageRowProps {
 function PackageRow({
   pkg,
   mode,
+  isCurrent,
+  onCurrent,
   tier,
   dismissed,
   packageProvenances,
@@ -713,6 +760,24 @@ function PackageRow({
   const controlRef = useRef<DispositionControlHandle>(null);
 
   const rpmStateId = useId();
+  const notesId = useId();
+  const makeCurrent = onCurrent && (() => onCurrent(packageRowKey(pkg)));
+  // A fleet row is named by its package, not by all it holds, and one with
+  // no switch says why itself.
+  const fleetProps =
+    mode === "aggregate"
+      ? {
+          "data-item-id": JSON.stringify({ kind: "Package", key: pkg.identity }),
+          "aria-label": fleetRowName(pkg.name, pkg.disposition),
+          "aria-describedby":
+            pkg.disposition.kind !== "decided" &&
+            hasDispositionNotes(pkg.disposition, pkg.advisories)
+              ? notesId
+              : undefined,
+          onFocus: makeCurrent,
+          onClickCapture: makeCurrent,
+        }
+      : {};
 
   // RPM upload row state derivations. Only a single host has an upload, so
   // only there does its button replace the switch.
@@ -783,16 +848,16 @@ function PackageRow({
   const rowClassName = `inspectah-package-row${isBlocked ? " inspectah-package-row--blocked" : ""}`;
 
   return (
-    <div
-      role="listitem"
-      tabIndex={-1}
+    <li
+      tabIndex={isCurrent ? 0 : -1}
+      {...fleetProps}
       data-testid={`package-row-${pkg.name}`}
       className={rowClassName}
       onKeyDown={(e) => {
         if (e.target !== e.currentTarget) return;
         if (isRowToggleKey(e) && !isBlocked && !isPending) {
           e.preventDefault();
-          controlRef.current?.requestChange();
+          controlRef.current?.requestChange(mode === "aggregate" ? e.currentTarget : undefined);
         }
       }}
     >
@@ -811,6 +876,7 @@ function PackageRow({
         ) : (
           <DispositionControl
             ref={controlRef}
+            notesId={notesId}
             disposition={pkg.disposition}
             level={pkg.level}
             advisories={pkg.advisories}
@@ -913,7 +979,7 @@ function PackageRow({
           {liveAnnouncement}
         </span>
       )}
-    </div>
+    </li>
   );
 }
 

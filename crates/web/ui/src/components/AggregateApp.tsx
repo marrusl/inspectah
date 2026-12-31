@@ -41,6 +41,7 @@ import { packagesMissingRpm } from "./MissingRpmNotice";
 import { useVariantAck, type UseVariantAckResult } from "../hooks/useVariantAck";
 import { useAggregateDiff } from "../hooks/useAggregateDiff";
 import { useAggregateFocusRecovery } from "../hooks/useAggregateFocusRecovery";
+import { CURRENT_FLEET_ROW_SELECTOR, focusFirstShown } from "../hooks/useCurrentRow";
 import { useGroups } from "../hooks/useGroups";
 import { useNotCarriedReveal } from "../hooks/useNotCarriedReveal";
 import { initialSectionFromHash, useSectionHistory } from "../hooks/useSectionHistory";
@@ -84,7 +85,7 @@ import { RepoFileVersions, repoFileVersionsTestId } from "./aggregate/RepoFileVe
 import { UnownedRepoFiles } from "./aggregate/UnownedRepoFiles";
 import { VersionsDisclosure } from "./aggregate/VersionsDisclosure";
 import { FcontextRuleList } from "./aggregate/FleetLists";
-import { PACKAGE_ROW_SELECTOR, PackageList } from "./PackageList";
+import { PackageList } from "./PackageList";
 import { elementByTestId, findPackageRow } from "./packageRow";
 import type { PackageListPackage } from "./PackageList";
 import { rpmUploadKey, type PackageIdentity } from "../hooks/useRpmUpload";
@@ -249,22 +250,8 @@ function buildRepoOwners(repos: RepoGroupInfo[]): Map<string, string> {
 const SECTION_HEADING_TESTID = "aggregate-section-heading";
 
 /**
- * Focus the first of `rows` that shows and takes focus. A collapsed zone
- * keeps its rows in the page under a `hidden` region, where `.focus()`
- * does nothing, so each focus is checked rather than assumed.
- */
-function focusFirstShown(rows: Iterable<HTMLElement>): boolean {
-  for (const row of rows) {
-    if (row.closest("[hidden]") !== null) continue;
-    row.focus();
-    if (document.activeElement === row) return true;
-  }
-  return false;
-}
-
-/**
- * Focus the fleet section's first reviewable row that shows: an item row,
- * or on Packages a group or package row. A section with none, its rows
+ * Focus the current row of the fleet section's first list that shows one:
+ * its first row, in a section just opened. A section with none, its rows
  * filtered out or in collapsed zones included, has its heading focused,
  * which names the section.
  */
@@ -273,12 +260,7 @@ function focusFleetSectionContent(): void {
     '[data-testid="aggregate-content"]',
   );
   if (!content) return;
-  if (
-    focusFirstShown(
-      content.querySelectorAll<HTMLElement>('[data-testid="aggregate-item-row"]'),
-    ) ||
-    focusFirstShown(content.querySelectorAll<HTMLElement>(PACKAGE_ROW_SELECTOR))
-  ) {
+  if (focusFirstShown(content.querySelectorAll<HTMLElement>(CURRENT_FLEET_ROW_SELECTOR))) {
     return;
   }
   content
@@ -1087,7 +1069,6 @@ export function AggregateApp({
           packagesMissingRpm={missingRpm}
           onReviewPackage={handleReviewPackage}
           toolbarExtra={<ReviewCount ack={ack} />}
-          extraShortcuts={[{ key: "c", description: "Compare variants" }]}
           aggregateSummary={{
             hostCount: aggregate.host_count,
             hostnames: aggregate.hostnames,

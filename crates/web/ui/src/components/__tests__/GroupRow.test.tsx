@@ -279,12 +279,21 @@ describe("GroupRow", () => {
 
   // --- Task 26: Keyboard and ARIA ---
 
-  it("group row has role=group with aria-label", () => {
+  it("a group row is a list item with a name", () => {
     render(
       <GroupRow group={mockGroup} onToggle={vi.fn()} onUngroup={vi.fn()} />,
     );
-    const row = screen.getByRole("group", { name: "core, 8 packages" });
+    const row = screen.getByRole("listitem", { name: "core, 8 packages" });
     expect(row).toBeInTheDocument();
+  });
+
+  it("lists its members alone: the button that shows the rest is outside the list", () => {
+    render(
+      <GroupRow group={mockGroup} onToggle={vi.fn()} onUngroup={vi.fn()} defaultExpanded />,
+    );
+    const members = screen.getByRole("list", { name: "Members of core" });
+    expect([...members.children].map((c) => c.tagName)).toEqual(Array(5).fill("LI"));
+    expect(screen.getByRole("button", { name: /^Show all/ })).toBeInTheDocument();
   });
 
   it("group row has tabIndex=-1 for programmatic focus", () => {
@@ -709,7 +718,7 @@ describe("GroupRow", () => {
       // multiple tokens that resolve to nothing -- reproduced here by
       // splitting on whitespace the way assistive tech would, rather than
       // looking up the raw (possibly multi-token) attribute value directly.
-      const row = screen.getByRole("group", { name: new RegExp(name) });
+      const row = screen.getByRole("listitem", { name: new RegExp(name) });
       const describedBy = row.getAttribute("aria-describedby");
       expect(describedBy).toBeTruthy();
       const ids = describedBy!.trim().split(/\s+/);

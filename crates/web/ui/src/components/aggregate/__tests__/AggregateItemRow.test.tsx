@@ -398,12 +398,13 @@ describe("AggregateItemRow", () => {
       expect(onExpandVariant).toHaveBeenCalledWith(item.item_id);
     });
 
-    it("Space expands details", async () => {
+    it("Space toggles the row and does not open it", async () => {
       const item = network();
-      const { onExpandVariant } = renderRow(item);
+      const { onToggle, onExpandVariant } = renderRow(item);
       screen.getByTestId("aggregate-item-row").focus();
       await userEvent.keyboard(" ");
-      expect(onExpandVariant).toHaveBeenCalledWith(item.item_id);
+      expect(onToggle).toHaveBeenCalledWith(item.item_id, false, false);
+      expect(onExpandVariant).not.toHaveBeenCalled();
     });
 
     it("Escape closes expanded details", async () => {
@@ -445,7 +446,7 @@ describe("AggregateItemRow", () => {
         onNavigateToRepo: vi.fn(),
       });
       expect(screen.queryByRole("checkbox")).toBeNull();
-      await userEvent.click(screen.getByTestId("aggregate-item-row"));
+      await userEvent.click(screen.getByTestId("aggregate-item-row").firstElementChild!);
       screen.getByTestId("aggregate-item-row").focus();
       await userEvent.keyboard("{Enter}");
       expect(onExpandVariant).not.toHaveBeenCalled();

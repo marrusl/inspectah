@@ -28,7 +28,8 @@
 
 /* ─── Aggregate item row ─────────────────────────────────────────────────── */
 
-.aggregate-item-row {
+/* The row's own line; its open detail follows it inside the row. */
+.aggregate-item-row__main {
   display: flex;
   /* The disposition control's notes take a line of their own. */
   flex-wrap: wrap;
@@ -40,7 +41,7 @@
   transition: background-color 150ms ease;
 }
 
-.aggregate-item-row:hover {
+.aggregate-item-row__main:hover {
   background-color: var(--pf-t--global--background--color--secondary--default);
 }
 
@@ -50,11 +51,16 @@
 }
 
 /* A row another section decides: nothing to expand or toggle. */
-.aggregate-item-row--readonly {
+.aggregate-item-row--readonly > .aggregate-item-row__main {
   cursor: default;
 }
 
+/* The ring is drawn on the row's line, so an open detail does not grow it. */
 .aggregate-item-row:focus-visible {
+  outline: none;
+}
+
+.aggregate-item-row:focus-visible > .aggregate-item-row__main {
   outline: 2px solid var(--pf-t--global--color--brand--default);
   outline-offset: -2px;
   border-radius: var(--pf-t--global--border--radius--small);
@@ -161,8 +167,8 @@
 }
 
 .aggregate-item-row__attention--needs_review {
-  background-color: var(--pf-t--global--color--status--warning--100, #fef6e7);
-  color: #795600;
+  background-color: var(--pf-t--global--color--status--warning--default);
+  color: var(--pf-t--global--text--color--status--on-warning--default);
   border: 1px solid #c58c00;
 }
 
@@ -173,8 +179,8 @@
 }
 
 .aggregate-item-row__attention--routine {
-  background-color: var(--pf-t--global--color--status--success--100, #f3faf2);
-  color: #1e4620;
+  background-color: var(--pf-t--global--color--status--success--default);
+  color: var(--pf-t--global--text--color--status--on-success--default);
   border: 1px solid #2d6a30;
 }
 

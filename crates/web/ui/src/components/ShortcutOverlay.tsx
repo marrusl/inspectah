@@ -55,8 +55,6 @@ function shortcutGroups(isAggregateMode: boolean): ShortcutGroup[] {
 export interface ShortcutOverlayProps {
   isOpen: boolean;
   onClose: () => void;
-  /** Additional shortcuts appended to the Global group. */
-  extraShortcuts?: Array<{ key: string; description: string }>;
   /** Fleet mode: flat section numbering and no sidebar group exclude. */
   isAggregateMode?: boolean;
 }
@@ -68,30 +66,11 @@ export interface ShortcutOverlayProps {
 export function ShortcutOverlay({
   isOpen,
   onClose,
-  extraShortcuts,
   isAggregateMode = false,
 }: ShortcutOverlayProps) {
   if (!isOpen) return null;
 
-  const baseGroups = shortcutGroups(isAggregateMode);
-
-  // Merge extra shortcuts into the Global group
-  const groups = extraShortcuts?.length
-    ? baseGroups.map((group) =>
-        group.title === "Global"
-          ? {
-              ...group,
-              shortcuts: [
-                ...group.shortcuts,
-                ...extraShortcuts.map((s) => ({
-                  keys: s.key,
-                  description: s.description,
-                })),
-              ],
-            }
-          : group,
-      )
-    : baseGroups;
+  const groups = shortcutGroups(isAggregateMode);
 
   return (
     <Modal

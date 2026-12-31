@@ -123,7 +123,7 @@ describe("read-only rows in the fleet view", () => {
     expect(row).toBeDefined();
     expect(row).toHaveAttribute("data-shadowed-by", "repositories");
 
-    await user.click(row!);
+    await user.click(row!.firstElementChild!);
 
     expect(screen.queryByTestId("variant-view")).not.toBeInTheDocument();
     expect(screen.queryByTestId("item-detail-pane")).not.toBeInTheDocument();
@@ -138,7 +138,7 @@ describe("read-only rows in the fleet view", () => {
     expect(row).toBeDefined();
     expect(within(row!).getByRole("checkbox", { name: "/opt/app/venv" })).toBeChecked();
 
-    await user.click(row!);
+    await user.click(row!.firstElementChild!);
 
     expect(screen.getByTestId("item-detail-pane")).toBeInTheDocument();
   });

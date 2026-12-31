@@ -595,6 +595,13 @@ body,
   font-size: 0.75em;
 }
 
+/* A list whose items draw themselves: package rows, groups, fleet rows. */
+.inspectah-row-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
 /* ─── Package row (unified) ──────────────────────────────────────────── */
 
 .inspectah-package-row {
@@ -607,6 +614,11 @@ body,
 
 .inspectah-package-row:hover {
   background: var(--pf-t--global--background--color--secondary--default);
+}
+
+.inspectah-package-row:focus-visible {
+  outline: 2px solid var(--pf-t--global--color--brand--default);
+  outline-offset: -2px;
 }
 
 .inspectah-package-row__left {

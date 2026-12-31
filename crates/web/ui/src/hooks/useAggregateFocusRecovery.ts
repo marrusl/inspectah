@@ -1,28 +1,47 @@
 import { useEffect, useRef, useCallback } from "react";
+import {
+  CURRENT_FLEET_ROW_SELECTOR,
+  FLEET_LIST_ATTRIBUTE,
+  focusFirstShown,
+} from "./useCurrentRow";
+
+/** Where focus was last, inside an element with `data-item-id`. */
+interface LastFocus {
+  /** The element itself: the row, or a control in it. */
+  element: HTMLElement;
+  itemId: string | null;
+  /** The key of the fleet list the item was in, if it was in one. */
+  list: string | null;
+}
 
 /**
- * Tracks the last focused aggregate item (by data-item-id) and restores
- * focus after view updates (e.g. refetch) when the update lost it. If the
- * previously focused item no longer exists, falls back to the first item
- * with data-item-id. Focus still on a control in the page is left there:
- * an editor that closes after its edit applied returns focus to its own
- * button (kernel argument rows spec § 7).
+ * Restores focus after a view update (a refetch) that lost it, to where it
+ * was last inside an aggregate item (`data-item-id`): the control, such as
+ * a switch that was disabled while its request ran, else its item. When the
+ * item is gone, or in a closed group, the current row of its list takes
+ * over, which is the one nearest to it, else the first item that shows.
+ * Focus still on a control in the page is left there: an editor that closes
+ * after its edit applied returns focus to its own button (kernel argument
+ * rows spec § 7).
  *
  * @param generation - The view generation counter; focus recovery runs
  *   whenever this changes (indicating a refetch).
  */
 export function useAggregateFocusRecovery(generation: number | null): void {
-  const lastFocusedItemIdRef = useRef<string | null>(null);
+  const lastFocusRef = useRef<LastFocus | null>(null);
 
-  // Track focus changes — record the data-item-id of the focused element
   const handleFocusIn = useCallback((e: FocusEvent) => {
     const target = e.target;
     if (!(target instanceof HTMLElement)) return;
 
-    // Walk up the DOM to find an element with data-item-id
     const itemEl = target.closest("[data-item-id]");
     if (itemEl) {
-      lastFocusedItemIdRef.current = itemEl.getAttribute("data-item-id");
+      lastFocusRef.current = {
+        element: target,
+        itemId: itemEl.getAttribute("data-item-id"),
+        list:
+          itemEl.closest(`[${FLEET_LIST_ATTRIBUTE}]`)?.getAttribute(FLEET_LIST_ATTRIBUTE) ?? null,
+      };
     }
   }, []);
 
@@ -37,8 +56,8 @@ export function useAggregateFocusRecovery(generation: number | null): void {
   // Restore focus after generation changes (view refetch)
   useEffect(() => {
     if (generation === null) return;
-    const savedId = lastFocusedItemIdRef.current;
-    if (!savedId) return;
+    const last = lastFocusRef.current;
+    if (!last) return;
 
     // Use requestAnimationFrame to let the DOM settle after the state update
     requestAnimationFrame(() => {
@@ -46,16 +65,16 @@ export function useAggregateFocusRecovery(generation: number | null): void {
       if (active instanceof HTMLElement && active !== document.body && active.isConnected) {
         return;
       }
-      const el = document.querySelector(
-        `[data-item-id='${CSS.escape(savedId)}']`,
-      );
-      if (el) {
-        (el as HTMLElement).focus();
-      } else {
-        // Item no longer exists — focus the first available item
-        const firstItem = document.querySelector("[data-item-id]");
-        if (firstItem) (firstItem as HTMLElement).focus();
-      }
+      const all = (selector: string) => [...document.querySelectorAll<HTMLElement>(selector)];
+      focusFirstShown([
+        last.element,
+        ...all("[data-item-id]").filter((el) => el.getAttribute("data-item-id") === last.itemId),
+        ...(last.list === null
+          ? []
+          : all(`[${FLEET_LIST_ATTRIBUTE}="${last.list}"] ${CURRENT_FLEET_ROW_SELECTOR}`)),
+        ...all(CURRENT_FLEET_ROW_SELECTOR),
+        ...all("[data-item-id]"),
+      ]);
     });
   }, [generation]);
 }
