@@ -1118,9 +1118,12 @@ A finding carries no matched text, so two equal findings can be two values on
 one line. A field that holds a whole file goes through `Copies::not_yet_found`
 with its text as read. Findings go, one for one, only when an earlier copy of
 the file held byte-identical text; copies that differ keep both. Wire a new
-field that holds a file the same way. A field that is one line of a
-configuration file (a sudo rule, a timer's command, a proxy setting) finds its
-`Origin` first, and drops a finding equal to one recorded at that line.
+field that holds a file the same way, and give every copy the same passes: a
+compose file's configuration copy once took the patterns alone, so a value only
+the compose pass finds shipped in the image while the review called it replaced.
+A field that is one line of a configuration file (a sudo rule, a timer's
+command, a proxy setting) finds its `Origin` first, and drops a finding equal to
+one recorded at that line.
 
 A hint has no line, so it is never matched to a finding: a sudo rule, a
 scheduled command or a `.env` value can show a second row, "for you to check",

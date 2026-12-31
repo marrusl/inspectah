@@ -663,7 +663,7 @@ rendering. It is not an inspector but operates on inspector output.
 | Non-RPM software | `.env` files, git remote URLs, and language-package manifests (`requirements.txt`, `package.json`, `package-lock.json`, `Gemfile`, `Gemfile.lock`), where registry URLs can carry credentials |
 | Users | Sudoers rules and shadow entries |
 
-Compose files get two passes. The compose scrubber rewrites credentials by its own key list, in a URL of any scheme. The generic pattern pass then reports, and catches a connection string whose key name carries no secret-like word.
+Compose files get two passes, in every copy the export holds. The compose scrubber rewrites credentials by its own key list, in a URL of any scheme. The generic pattern pass then reports, and catches a connection string whose key name carries no secret-like word.
 
 ### Pattern types
 

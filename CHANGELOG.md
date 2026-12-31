@@ -69,6 +69,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Refusing to edit a compose file says why**: the refine API answered with internal names. It now says that a compose file cannot be edited or have an edit discarded in refine, and what to do instead: edit the file in the export, or select another version.
 - **The audit report no longer suggests adding a credential to the image**: for a file in `/etc/credstore/` or `/etc/credstore.encrypted/` that the scan could not read, it said to add the file by hand. It now says to supply the credential on each deployed machine, or to encrypt it again there, and `secrets-review.md` names each such file.
 
+### Security
+- **A compose file under `/etc` is redacted in the image too**: a value under a key such as `WEB_AUTH` or `APP_CREDENTIAL` was replaced in the export's `compose/` copy, but shipped as written in the `config/` copy, the image and the snapshot, though `secrets-review.md` listed it as replaced. Both copies are now redacted. Re-scan, and change any credential an earlier scan exported.
+
 ## [0.9.1-beta.5] - 2026-12-30
 
 ### Added

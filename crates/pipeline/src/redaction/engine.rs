@@ -2611,13 +2611,22 @@ fn compose_secret_finding(source: Source<'_>, number: usize) -> RedactionFinding
     }
 }
 
+/// Whether the file at `path` is a compose file, by its name.
+fn is_compose_path(path: &str) -> bool {
+    std::path::Path::new(path)
+        .file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(is_compose_file_name)
+}
+
 /// A snapshot field that holds a whole file's text, which `redact`
 /// redacts by that field's pass ([`redact_snapshot_text`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SnapshotText {
     /// An `.env` file's `content` in `non_rpm_software.env_files`.
     EnvFile,
-    /// A compose file's `raw_content` in `containers.compose_files`.
+    /// A compose file's `raw_content` in `containers.compose_files`, or its
+    /// `content` in `config.files`.
     ComposeFile,
 }
 
@@ -3151,10 +3160,7 @@ fn redact_urls_and(
 /// the snapshot can carry another number.
 pub fn redact_payload(content: &str, path: &str) -> Option<(String, Vec<RedactionFinding>)> {
     let mut registry = CounterRegistry::default();
-    let is_compose = std::path::Path::new(path)
-        .file_name()
-        .and_then(|n| n.to_str())
-        .is_some_and(is_compose_file_name);
+    let is_compose = is_compose_path(path);
     let source = Source::File(path);
     let (url_edits, mut findings) = url_credential_edits(content, source, &[]);
     let user_names = user_name_ranges(&url_edits);
@@ -3458,6 +3464,20 @@ pub fn redact(snapshot: &mut InspectionSnapshot, _opts: &RedactOptions) {
     if let Some(ref mut config) = snapshot.config {
         for file in &mut config.files {
             let read = file.content.clone();
+            let format_path = rpm_backup_base(&file.path).unwrap_or(&file.path);
+            // The containers section holds a compose file too, and its pass
+            // finds values the patterns do not. This copy ships in the image,
+            // so it takes the same pass.
+            if is_compose_path(format_path) {
+                let found = redact_snapshot_text(
+                    SnapshotText::ComposeFile,
+                    &mut file.content,
+                    &file.path,
+                    &mut registry,
+                );
+                all_findings.extend(copies.not_yet_found(&file.path, &read, found));
+                continue;
+            }
             let mut found = Vec::new();
             let mut written = Vec::new();
             let mut source = Source::File(&file.path);
@@ -3466,7 +3486,7 @@ pub fn redact(snapshot: &mut InspectionSnapshot, _opts: &RedactOptions) {
             // (`vendor.repo.rpmsave`) is in its format but in no
             // inventory, so the file's path and not the inventory picks
             // the scrub.
-            if is_repo_file_path(rpm_backup_base(&file.path).unwrap_or(&file.path))
+            if is_repo_file_path(format_path)
                 && let Some((scrubbed, at, finding)) = scrub_repo_urls(&file.content, &file.path)
             {
                 source = Source::rewritten(&file.path, &file.content, &scrubbed);
@@ -7617,6 +7637,30 @@ subid:      sss {include if "with-subid"}
                 snapshot.redactions.iter().any(|f| f.path == path),
                 "no finding names {path}"
             );
+        }
+    }
+
+    /// The configuration copy of a compose file takes the compose pass, and so
+    /// does rpm's copy of one.
+    #[test]
+    fn a_compose_file_in_the_configuration_takes_the_compose_pass() {
+        for path in ["/etc/app/compose.yml", "/etc/app/compose.yml.rpmsave"] {
+            let mut snapshot = InspectionSnapshot::new();
+            snapshot.config = Some(ConfigSection {
+                withheld: Vec::new(),
+                files: vec![ConfigFileEntry {
+                    path: path.into(),
+                    content: "    environment:\n      WEB_AUTH: orchid92\n".into(),
+                    ..Default::default()
+                }],
+            });
+            redact(&mut snapshot, &RedactOptions::default());
+            assert_eq!(
+                snapshot.config.unwrap().files[0].content,
+                "    environment:\n      WEB_AUTH: <REDACTED>\n"
+            );
+            assert_eq!(snapshot.redactions.len(), 1, "{:?}", snapshot.redactions);
+            assert_eq!(snapshot.redactions[0].line, Some(2));
         }
     }
 

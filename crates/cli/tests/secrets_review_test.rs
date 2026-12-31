@@ -708,3 +708,70 @@ fn a_credential_some_hosts_could_not_read_can_be_in_the_export() {
         );
     }
 }
+
+/// Files the snapshot holds twice, whose copies on two hosts differ: every
+/// host's values are listed at their own lines and counted once, no copy in
+/// the snapshot or the export holds one, and the raw list prints none. The
+/// values of the compose file are found under a key any file's pass reads, and
+/// under one only the compose pass knows.
+#[test]
+fn a_file_held_twice_that_differs_across_hosts_is_scrubbed_and_listed() {
+    const REPO: &str = "/etc/yum.repos.d/app.repo";
+    const COMPOSE: &str = "/etc/app/compose.yml";
+    const FOUND: usize = 6;
+    let host = |name: &str, comment: &str| {
+        SysctlHost::new()
+            .file("/etc/hostname", &format!("{name}\n"))
+            .file(
+                REPO,
+                &format!(
+                    "{comment}[app]\nname=app\nbaseurl=https://repo.example.com/el\n\
+                     password=canary-v-repo-{name}\n"
+                ),
+            )
+            .file(
+                COMPOSE,
+                &format!(
+                    "{comment}services:\n  app:\n    environment:\n      \
+                     DB_PASSWORD: canary-v-both-{name}\n      WEB_AUTH: canary-v-compose-{name}\n"
+                ),
+            )
+    };
+    let hosts = || [host("host-a", ""), host("host-b", "# second host\n")];
+    // The same text twice on one host is one row for each value.
+    let listed = |md: &str| {
+        assert!(!md.contains("canary-v"), "{md}");
+        assert_eq!(row_lines(file_section(md, REPO)), [4, 5], "{md}");
+        let compose = file_section(md, COMPOSE);
+        assert_eq!(row_lines(compose), [4, 5, 5, 6], "{md}");
+        for row in ["| 4 | `password` |", "| 5 | `password` |"] {
+            assert_eq!(compose.matches(row).count(), 1, "{compose}");
+        }
+        for row in [
+            "| 5 | `compose_secret_value` |",
+            "| 6 | `compose_secret_value` |",
+        ] {
+            assert_eq!(compose.matches(row).count(), 1, "{compose}");
+        }
+    };
+
+    let fleet = fleet_of(
+        hosts()
+            .map(|h| reload(&scan_with(h, all_readers())))
+            .to_vec(),
+    );
+    for tree in [render_export(&fleet), export_session(&session(&fleet))] {
+        let text = everything(tree.path());
+        let survivor = text.lines().find(|line| line.contains("canary-v"));
+        assert_eq!(survivor, None);
+        let md = read(&tree, "secrets-review.md");
+        listed(&md);
+        let summary = format!("\n> {FOUND} replaced with a placeholder, ");
+        assert!(md.contains(&summary), "{md}");
+    }
+
+    let raw = fleet_of(hosts().map(|h| raw_scan(h, all_readers())).to_vec());
+    // A fleet's raw list has its files one heading level lower.
+    let md = read(&render_export(&raw), "secrets-review.md");
+    listed(&md.replace("\n### ", "\n## "));
+}
