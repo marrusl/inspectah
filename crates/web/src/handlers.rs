@@ -950,6 +950,7 @@ fn decided_items(
         })
     };
     let snap = session.snapshot();
+    let fleet = snap.aggregate_meta.is_some();
     let mut items: Vec<ItemId> = Vec::new();
     let mut add = |disposition: &Disposition, item_id: ItemId| {
         if disposition.is_decided() {
@@ -1039,7 +1040,9 @@ fn decided_items(
                     let path = quadlet.path.clone();
                     add(&quadlet.disposition, ItemId::Quadlet { path });
                 }
-                for compose in &containers.compose_files {
+                // Only a fleet has a switch for a compose file. A single
+                // host's is for reference, and could not be included again.
+                for compose in containers.compose_files.iter().filter(|_| fleet) {
                     let path = compose.path.clone();
                     add(&compose.disposition, ItemId::Compose { path });
                 }
@@ -1059,7 +1062,6 @@ fn decided_items(
         // single host. A fleet lists every item under Non-RPM Software, and
         // under Language Packages the environments its view classifies.
         "non_rpm_software" => {
-            let fleet = snap.aggregate_meta.is_some();
             for item in snap.non_rpm_software.iter().flat_map(|n| &n.items) {
                 match language_env(item) {
                     Some(env) if fleet => add(&item.disposition, env),
@@ -1069,7 +1071,7 @@ fn decided_items(
             }
         }
         "language_packages" => {
-            if snap.aggregate_meta.is_some() {
+            if fleet {
                 for (item, env) in crate::aggregate_handlers::classify_language_envs(snap) {
                     add(&item.disposition, env);
                 }

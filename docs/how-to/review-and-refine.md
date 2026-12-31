@@ -508,7 +508,8 @@ It does nothing from a group heading. There is no
 Include rows one at a time, or by repository or directory. Excluding every package
 asks you to confirm first, and leaves the switches under Repositories as they
 are. There is no menu on Users & Identity, and none on the reference sections.
-On a single host, some items without a checkbox are excluded too; see
+On a single host, compose files have no checkbox and stay in the export. Some
+other items without a checkbox are excluded; see
 [Known limitations](../reference/known-limitations.md#exclude-all-also-excludes-items-a-single-host-shows-read-only).
 
 To discard every change, use Reset to defaults in the stats bar. It is

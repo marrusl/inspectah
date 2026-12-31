@@ -141,8 +141,11 @@ snapshot, where a fleet has an entry for each version of an item, so
 `batch_exclude_ops` drops the repeats by `ItemId`. Packages are the
 exception: they come from the view's rows. A dependency the list leaves out
 is decided too, and excluded by name it would stay out when the package that
-needs it is included again. A new kind with a switch must be added to
-`decided_items`:
+needs it is included again. A compose file is in the batch on a fleet only:
+the single-host page has no switch to include it again. A test of what a
+package exclusion exports needs the scan's defaults (`crate::scanned`): on a
+hand-built host a dependency is included, and its unit commands stay. A new
+kind with a switch must be added to `decided_items`:
 `aggregate_dto_test::exclude_all_covers_every_switch_of_a_fleet_section_once`
 compares the batch with the switches the fleet view sends.
 

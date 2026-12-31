@@ -209,11 +209,11 @@ A client of the API must do the same.
 
 **Symptom.** On a single host, "Exclude all" also excludes items that have no
 switch there, so they cannot be turned back on one by one: port labels and
-file-context rules on Security & Access Control, compose files on Containers,
-and the items of Non-RPM Software. A fleet has a switch for each of them.
+file-context rules on Security & Access Control, and the items of Non-RPM
+Software. A fleet has a switch for each of them.
 
-**Cause.** The section's bulk exclude covers every item that can be excluded
-from the image, and the single-host view shows these without a switch.
+**Cause.** The section's bulk exclude covers these items, and the single-host
+view shows them without a switch.
 
 **Workaround.** Undo the "Exclude all", which restores them, then exclude
 the other rows one at a time.

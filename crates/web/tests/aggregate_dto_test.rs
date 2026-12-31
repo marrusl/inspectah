@@ -2829,21 +2829,64 @@ async fn exclude_all_covers_every_switch_of_a_fleet_section_once() {
     }
 }
 
-/// "Exclude all" on Packages leaves out a dependency, which is no row: the
-/// result is each row excluded by hand, and a package included again
-/// brings its dependency back.
+/// The packages that the first `dnf install` of `containerfile` names.
+fn installs(containerfile: &str) -> Vec<&str> {
+    containerfile
+        .lines()
+        .skip_while(|line| !line.starts_with("RUN dnf install"))
+        .skip(1)
+        .map_while(|line| line.strip_suffix(" \\"))
+        .map(str::trim)
+        .take_while(|line| !line.starts_with("&&"))
+        .collect()
+}
+
+/// "Exclude all" on Packages records nothing for a dependency, which is no
+/// row. The image then installs neither the package nor its dependency, as
+/// when each row is excluded by hand, and a package included again brings
+/// its dependency back. What the package needs and the host also installed
+/// on its own is a row, one for each architecture, and stays excluded.
 #[tokio::test]
 async fn exclude_all_on_packages_leaves_dependencies_to_dnf() {
+    use inspectah_core::types::units::{CarriedUnit, PresetDefault, UnitState, UnitStateChange};
+    // The SELinux settings install it, whatever the operator excludes.
+    const TOOL: &str = "policycoreutils-python-utils";
+    // Written while the image has `web-libs`, which no install line names.
+    const DEPENDENCY_LINE: &str = "RUN systemctl disable -- web-libs.service";
     let id = |name: &str| format!("{name}.x86_64");
     let host = |i: usize| {
         let mut h = grouping_host(i);
+        let name = unit_name("web-libs.service");
+        let subject = UnitSubject::new(
+            name.clone(),
+            UnitFragment::Vendor {
+                file: name,
+                owning_package: Some("web-libs".into()),
+            },
+        )
+        .expect("a subject");
+        let unit = CarriedUnit::try_from(subject).expect("a carried unit");
+        let change = UnitStateChange::new(unit, UnitState::Disabled, Some(PresetDefault::Enable));
+        let units = h.units.as_mut().expect("units");
+        units.state_changes.push(change.expect("a change"));
+        let shared_i686 = PackageEntry {
+            arch: "i686".into(),
+            ..added("shared")
+        };
         let closures = [
-            (id("web"), vec![id("web-libs")]),
+            (id("web"), vec![id("web-libs"), id("shared")]),
             (id("web-libs"), Vec::new()),
+            (id("shared"), Vec::new()),
+            ("shared.i686".into(), Vec::new()),
         ];
         h.rpm = Some(RpmSection {
-            packages_added: vec![added("web"), added("web-libs")],
-            leaf_packages: Some(vec![id("web")]),
+            packages_added: vec![
+                added("web"),
+                added("web-libs"),
+                added("shared"),
+                shared_i686,
+            ],
+            leaf_packages: Some(vec![id("web"), id("shared"), "shared.i686".into()]),
             auto_packages: Some(vec![id("web-libs")]),
             leaf_dep_tree: json!({id("web"): [id("web-libs")]}),
             dep_closures: Some(closures.into_iter().collect()),
@@ -2851,43 +2894,139 @@ async fn exclude_all_on_packages_leaves_dependencies_to_dnf() {
             unresolved_requirements: Some(Vec::new()),
             ..Default::default()
         });
-        h
+        crate::scanned(h)
     };
+    let rows = [("web", "x86_64"), ("shared", "x86_64"), ("shared", "i686")];
     for (view, snapshot) in [
         ("/api/view", host(0)),
         ("/api/aggregate/view", fleet((0..4).map(host).collect())),
     ] {
-        let web = |include: bool| {
-            json!({
-                "item_id": {"kind": "Package", "key": {"name": "web", "arch": "x86_64"}},
-                "include": include,
-            })
+        let set = async |app: &axum::Router, (name, arch): (&str, &str), include: bool| {
+            let item = json!({"kind": "Package", "key": {"name": name, "arch": arch}});
+            let target = json!({"item_id": item, "include": include});
+            let (status, body) = op(app, "SetInclude", target).await;
+            assert_eq!(status, StatusCode::OK, "{view} {name}.{arch}: {body}");
         };
         let packages = async |app: &axum::Router| {
             let (_, body) = send(app, "GET", view, Value::Null).await;
-            let rows = [
+            [
                 "packages",
                 "sections",
                 "not_carried_packages",
                 "containerfile_preview",
             ]
-            .map(|field| body[field].clone());
-            (body["batch_exclude_targets"]["packages"].clone(), rows)
+            .map(|field| body[field].clone())
         };
+        // What the image installs, and whether the dependency is in it.
+        let image = async |app: &axum::Router| {
+            let [_, _, not_carried, containerfile] = packages(app).await;
+            let containerfile = containerfile.as_str().expect("a preview").to_owned();
+            let left_out: Vec<String> = not_carried
+                .as_array()
+                .expect("the packages not carried")
+                .iter()
+                .map(|row| row["display_name"].as_str().expect("a name").to_owned())
+                .collect();
+            let has_dependency = containerfile.lines().any(|line| line == DEPENDENCY_LINE);
+            assert_eq!(
+                left_out,
+                if has_dependency {
+                    vec![]
+                } else {
+                    vec!["web-libs"]
+                },
+                "{view}: the dependency is in the image or listed as not carried"
+            );
+            let installed = installs(&containerfile).join(" ");
+            (installed, has_dependency)
+        };
+
         let batch = served(snapshot.clone());
         let by_hand = served(snapshot);
-        assert_eq!(packages(&batch).await.0, 1, "{view}: the count");
+        let (_, body) = send(&batch, "GET", view, Value::Null).await;
+        assert_eq!(
+            body["batch_exclude_targets"]["packages"],
+            rows.len(),
+            "{view}: the count"
+        );
+        let all = format!("{TOOL} shared.i686 shared.x86_64 web");
+        assert_eq!(image(&batch).await, (all, true), "{view}: at first");
 
         let path = "/api/batch-toggle/packages";
         let (status, body) = send(&batch, "POST", path, json!({"include": false})).await;
         assert_eq!(status, StatusCode::OK, "{view}: {body}");
-        op(&by_hand, "SetInclude", web(false)).await;
+        for row in rows {
+            set(&by_hand, row, false).await;
+        }
+        assert_eq!(image(&batch).await, (TOOL.into(), false), "{view}: swept");
         assert_eq!(packages(&batch).await, packages(&by_hand).await, "{view}");
 
-        op(&batch, "SetInclude", web(true)).await;
-        op(&by_hand, "SetInclude", web(true)).await;
+        set(&batch, rows[0], true).await;
+        set(&by_hand, rows[0], true).await;
+        let web = format!("{TOOL} web");
+        assert_eq!(image(&batch).await, (web, true), "{view}: web again");
         assert_eq!(packages(&batch).await, packages(&by_hand).await, "{view}");
     }
+}
+
+/// One undo of "Exclude all" brings back a version the operator chose and
+/// one they edited, not the versions the merge selected.
+#[tokio::test]
+async fn one_undo_of_exclude_all_restores_a_chosen_and_an_edited_version() {
+    const CHOSEN: &str = "/etc/differs.conf";
+    const EDITED: &str = "/etc/half.conf";
+    const TEXT: &str = "written = by hand\n";
+    let app = served(exclude_all_fleet());
+    let view = async || {
+        send(&app, "GET", "/api/aggregate/view", Value::Null)
+            .await
+            .1
+    };
+    let selected = |view: &Value, path: &str| {
+        let row = row(view, "config", "Config", json!({"path": path}));
+        (
+            row["variants"]["selected"].clone(),
+            row["disposition"]["include"].clone(),
+        )
+    };
+    let id = |path: &str| json!({"kind": "Config", "key": {"path": path}});
+
+    let opened = view().await;
+    let merged = row(&opened, "config", "Config", json!({"path": CHOSEN}))["variants"].clone();
+    let other = merged["options"]
+        .as_array()
+        .expect("options")
+        .iter()
+        .map(|option| option["hash"].clone())
+        .find(|hash| *hash != merged["selected"])
+        .expect("another host's version");
+    let choice = json!({"item_id": id(CHOSEN), "target": other});
+    let (status, body) = op(&app, "SelectVariant", choice).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let edit = json!({"item_id": id(EDITED), "content": TEXT});
+    let (status, body) = op(&app, "EditVariant", edit).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let written = inspectah_core::types::hash::ContentHash::from_content(TEXT.as_bytes());
+    let written = json!(written.as_str());
+
+    let before = view().await;
+    let included = selected(&before, EDITED).1;
+    assert_eq!(selected(&before, CHOSEN), (other.clone(), json!(true)));
+    assert_eq!(selected(&before, EDITED).0, written);
+
+    let path = "/api/batch-toggle/config";
+    let (status, body) = send(&app, "POST", path, json!({"include": false})).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let swept = view().await;
+    assert_eq!(selected(&swept, CHOSEN), (other.clone(), json!(false)));
+    assert_eq!(selected(&swept, EDITED), (written.clone(), json!(false)));
+
+    let (status, body) = send(&app, "POST", "/api/undo", json!({})).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let undone = view().await;
+    assert_eq!(selected(&undone, CHOSEN), (other, json!(true)));
+    assert_eq!(selected(&undone, EDITED), (written, included));
+    assert_eq!(decided_part(undone), decided_part(before));
 }
 
 /// Every kind whose row has a switch is excluded by its own section's

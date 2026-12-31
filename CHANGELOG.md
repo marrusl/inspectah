@@ -31,7 +31,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Breaking: a compose version has another hash in the refine API**: it is the hash of the file's text, where it was that of its images. Scripts must take it from the view response again. A saved refine session with a choice of compose version from an earlier release may not resume. Refine then names the file, and `--fresh` starts over.
 
 ### Fixed
-- **"Exclude all" covers compose files and the default target**: in refine, it left both in the export. On a single host a compose file has no checkbox, so use Undo to bring it back.
+- **"Exclude all" on Systemd units covers the default target**: in refine, it left the default target in the export.
 - **"Exclude all" on Packages leaves dependencies alone**: in refine, it also excluded the packages that dnf installs with the ones listed. They then showed up as rows, and stayed excluded when you included the package that needs them.
 - **`batch_exclude_targets` counts items in the refine API**: it counted an item once for each version its hosts hold, and Packages counted dependencies that are not listed.
 - **The sidebar's Actions menu works from the keyboard**: in refine, the arrow keys and Escape did nothing on its button, and choosing "Exclude all" dropped the focus. Both keys now work, and the button has the focus again when the change is done.

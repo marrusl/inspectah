@@ -8323,9 +8323,10 @@ fn timeline_ids(state: &AppState) -> Vec<serde_json::Value> {
 /// section's rows stay as they were. Exclude all on the group's slug
 /// reaches every section's rows. Each section has a decided row of every
 /// kind it lists here (Systemd units a unit, a drop-in and the default
-/// target, Containers a quadlet, a compose file and a flatpak), and the
-/// timeline must hold exactly those rows,
-/// so a row left out is caught as well as a sibling's row let in.
+/// target, Containers a quadlet and a flatpak), and the timeline must hold
+/// exactly those rows, so a row left out is caught as well as a sibling's
+/// row let in. The compose file, which has no switch on a single host, is
+/// in neither the count nor the timeline.
 #[tokio::test]
 async fn exclude_all_on_a_section_leaves_its_sibling_sections_alone() {
     use inspectah_core::types::containers::ComposeFile;
@@ -8424,10 +8425,6 @@ async fn exclude_all_on_a_section_leaves_its_sibling_sections_alone() {
             serde_json::json!({"path": "/etc/containers/systemd/myapp.container"}),
         ),
         id(
-            "Compose",
-            serde_json::json!({"path": "opt/app/compose.yml"}),
-        ),
-        id(
             "Flatpak",
             serde_json::json!({"app_id": "org.gimp.GIMP", "remote": "flathub", "branch": "stable"}),
         ),
@@ -8478,6 +8475,12 @@ async fn exclude_all_on_a_section_leaves_its_sibling_sections_alone() {
             [nonrpm, language, unmanaged].concat(),
         ),
     ] {
+        let (_, view) = get_json(&app(state.clone()), "/api/view").await;
+        assert_eq!(
+            view["batch_exclude_targets"][slug],
+            expected.len(),
+            "{slug}: the count"
+        );
         let (status, body) = post_json(
             &app(state.clone()),
             &format!("/api/batch-toggle/{slug}"),
