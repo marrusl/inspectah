@@ -3245,6 +3245,19 @@ traffic except the ssh subnet with nft on the guest; a host that fails
 DNS fast does not show the hang. `makecache` runs before the repo files
 are captured, so the captured `redhat.repo` is the regenerated one.
 
+### Measured, 2026-12-31: what a scan runs and opens
+
+- **The audit log needs no install and shows every process.** `auditd` runs
+  on stock RHEL 9.8 and 10.2. Add an `execve` rule for the scan's session,
+  raise the backlog (`auditctl -b 65536`), and check that `auditctl -s`
+  still says `lost 0` afterwards. Delete the rules when done.
+- **Match opened files by inode, not by name.** The scan reopens a file it
+  has pinned as `/proc/self/fd/<n>`, and tools such as `getcap` open names
+  relative to a directory, so a search for the path misses both.
+- **Plant special files, and run each scan under `timeout`.** A FIFO, a
+  socket and a device node under `/opt` cost one line each, and an open
+  that waits shows only as a scan that never ends.
+
 ## Test VM hygiene
 
 - Killing a local `ssh` does **not** kill the remote process. Output

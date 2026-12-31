@@ -237,8 +237,9 @@ still read there. If a package installed files in an excluded directory,
 the scan still looks up that directory's metadata.
 
 `--exclude-path` limits this scan only. The default scan still looks for
-software in the directory, and `rpm -Va`, `getfacl` and `getcap` still
-cover it. See
+software in the directory. `rpm -Va` still reads the packaged files in it,
+and `getfacl` and `getcap` still go through it if it is under `/opt` or
+`/usr/local`. See
 [What a scan reads and runs](../reference/inspector-coverage.md#what-a-scan-reads-and-runs).
 
 ### Provenance signals
