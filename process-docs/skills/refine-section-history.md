@@ -114,4 +114,5 @@ browser flows (Back, Forward, reload, pasted URL, the `configs` and
 `compose` aliases, focus on Packages, both views, and on a fleet a
 zone closed in the section before and a section with no rows) are in
 `e2e/history.spec.ts`; Back during an outage, in both views, and a
-dialog stacked over Export are in `e2e/server-connection.spec.ts`.
+dialog stacked over Export are in `e2e/server-connection.spec.ts`, with
+the focus after a dialog closes over closed zones.

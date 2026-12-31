@@ -364,6 +364,42 @@ test.describe("Server connection", () => {
     ).toBeFocused();
   });
 
+  for (const [name, opensLast, lands] of [
+    ["takes the first row that shows", true, "/etc/sysconfig/network"],
+    ["with every row in a closed group, takes the heading", false, null],
+  ] as const) {
+    test(`fleet: focus that has nowhere to return to ${name}`, async ({ page }) => {
+      await open(page, "aggregate-3", "/#config");
+      const content = page.getByTestId("aggregate-content");
+      const group = (label: RegExp) => content.getByRole("button", { name: label });
+      await group(/^Versions differ/).click();
+      await expect(group(/^Versions differ/)).toHaveAttribute("aria-expanded", "false");
+      if (opensLast) await group(/^Same on every host/).click();
+      await expect(group(/^Same on every host/)).toHaveAttribute(
+        "aria-expanded",
+        String(opensLast),
+      );
+
+      // Focus is on the body when the dialog opens, so its close leaves
+      // focus to the section, whose first row is in the page but hidden.
+      await page.evaluate(() => (document.activeElement as HTMLElement).blur());
+      await loseServer(page);
+      await page.keyboard.press("Escape");
+      await expect(lostDialog(page)).toHaveCount(0);
+      await page.clock.runFor(100);
+      await expect(content.getByTestId("aggregate-item-row").first()).toBeHidden();
+      if (lands === null) {
+        await expect(
+          content.getByRole("heading", { level: 2, name: "Configuration Files", exact: true }),
+        ).toBeFocused();
+      } else {
+        await expect(
+          content.getByTestId("aggregate-item-row").filter({ hasText: lands }),
+        ).toBeFocused();
+      }
+    });
+  }
+
   test("fleet: the dialog, the banner and the reload prompt work the same way", async ({ page }) => {
     await open(page, "aggregate-3", "/#config");
     await loseServer(page);

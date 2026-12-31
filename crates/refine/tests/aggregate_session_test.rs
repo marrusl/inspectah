@@ -244,7 +244,8 @@ fn variants_changed_net_zero_is_clean() {
 }
 
 // ---------------------------------------------------------------------------
-// R4 round-4: Compose multi-variant dirty-state regression
+// A compose path with two versions counts as changed only while the selected
+// version is not the one the merge selected
 // ---------------------------------------------------------------------------
 
 #[test]

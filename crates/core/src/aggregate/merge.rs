@@ -4935,7 +4935,8 @@ mod tests {
         use crate::types::containers::{ContainerSection, FlatpakApp};
 
         // Same (app_id, remote, branch) across hosts with different remote_url.
-        // remote_url is render metadata — these should collapse to one entry.
+        // remote_url is no part of the identity, so these are one entry, and
+        // the entry records that the hosts hold different ones.
         let host_a = ContainerSection {
             flatpak_apps: vec![FlatpakApp {
                 app_id: "org.mozilla.Firefox".into(),
@@ -4979,6 +4980,7 @@ mod tests {
         assert_eq!(agg.total, 2);
         assert!(agg.hosts.contains(&"host-a".to_string()));
         assert!(agg.hosts.contains(&"host-b".to_string()));
+        assert!(agg.hosts_differ(), "the row says that its remotes differ");
     }
 
     #[test]

@@ -2440,8 +2440,8 @@ async fn a_row_on_one_host_has_no_note() {
 }
 
 /// A version the operator writes says nothing of the hosts, so an edit,
-/// any later choice of version and an undo leave the row in the group the
-/// scans put it in, with the hosts the scans found it on.
+/// any later choice of version, an undo and a redo leave the row in the
+/// group the scans put it in, with the hosts the scans found it on.
 #[tokio::test]
 async fn an_operators_version_never_moves_a_row() {
     const WRITTEN: &str = "written = by hand\n";
@@ -2522,6 +2522,16 @@ async fn an_operators_version_never_moves_a_row() {
             assert_eq!(status, StatusCode::OK, "{answer}");
             let (_, view) = send(&app, "GET", "/api/aggregate/view", Value::Null).await;
             check("undo", &view);
+        }
+        for step in [
+            "redo the edit",
+            "redo a host's version",
+            "redo the edit again",
+        ] {
+            let (status, answer) = send(&app, "POST", "/api/redo", json!({})).await;
+            assert_eq!(status, StatusCode::OK, "{answer}");
+            let (_, view) = send(&app, "GET", "/api/aggregate/view", Value::Null).await;
+            check(step, &view);
         }
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
