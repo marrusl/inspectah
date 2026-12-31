@@ -335,16 +335,21 @@ already excluded".
 After you exclude a repository with a full switch, its packages are listed
 under "From excluded repos" at the end of the Packages view. Each has its own
 checkbox, so you can bring one package back without re-including the
-repository; the repository's label then shows the partial count. A package
-with no serving repository has an Upload button in place of the checkbox,
-here as in the main list. Use it to supply the RPM, as described in
-[Handle Repo-less RPMs](repoless-rpms.md).
+repository; the repository's label then shows the partial count.
+
+On a single host, a package with no serving repository has an Upload button
+in place of the checkbox, here as in the main list. Use it to supply the
+RPM, as described in [Handle Repo-less RPMs](repoless-rpms.md). A fleet has
+no upload: the package keeps its checkbox and says "RPM needed". See
+[On a fleet](repoless-rpms.md#on-a-fleet).
 
 A package stays included when the export leaves out the `.repo` file or a
 key its repository needs, for example after you turn off a files-and-keys
-switch, but it cannot be installed by name. It shows an Upload button,
-the Export dialog names it before the download, and the Containerfile prints a `# FIXME:` in place of its install, naming the
-repository switch that brings the file and keys back, or the RPM upload.
+switch, but it cannot be installed by name. It says "RPM needed", with an
+Upload button on a single host, and the Export dialog names it before the
+download. The Containerfile prints a `# FIXME:` in place of its install,
+naming the repository switch that brings the file and keys back, or the RPM
+upload.
 
 ### Packages not carried
 
