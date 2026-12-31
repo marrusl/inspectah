@@ -249,13 +249,19 @@ describe("NotCarriedGroup", () => {
     ).toBeDisabled();
   });
 
-  // Since beta.7 an enabled-unit owner is carried by default and only an
-  // excluded or held one is listed; including a package also takes the
+  // An enabled-unit owner is carried by default, so on a single host only an
+  // excluded or held one is listed, and on a fleet also one that some host
+  // lacks or leaves out; including a package also takes the
   // packages it needs off the list. The help must not describe the old rules.
   it("explains which unit owners are listed and what including does", async () => {
     await renderExpanded(ROWS);
     const help = screen.getByTestId("not-carried-help");
-    expect(help).toHaveTextContent(/enabled unit .* carried by default/i);
+    expect(help).toHaveTextContent(
+      /on a single host, a package that owns an enabled unit .* carried by default unless it is held back/i,
+    );
+    // The fleet's own default leaves one out with no exclusion and no hold.
+    expect(help).toHaveTextContent(/on a fleet, .* not every host has or includes it/i);
+    expect(help).not.toHaveTextContent(/only if you excluded it/i);
     expect(help).toHaveTextContent(/repo disabled on the host/i);
     expect(help).toHaveTextContent(/gives each held package's reason/i);
     expect(help).toHaveTextContent(

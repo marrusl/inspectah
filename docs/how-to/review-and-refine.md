@@ -380,6 +380,10 @@ dnf may or may not install is not listed here either: one of several that
 provide the same thing, one a package only recommends, or one a conditional
 dependency needs once the export leaves another package out.
 
+On an aggregate, a package that owns an enabled unit can also be listed
+because not every host has or includes it. Its row in the package list shows
+the host counts.
+
 The group is not shown when nothing is listed, and also when the scan
 has no leaf data to decide what is needed.
 

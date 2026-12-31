@@ -324,11 +324,12 @@ export function NotCarriedGroup({
         >
           Auto-installed packages the export leaves out, listed in the
           Containerfile's <code># Not carried</code> block. Most are packages
-          nothing carried in the image needs. A package that owns an enabled
-          unit on the source host is carried by default, so it is listed here
-          only if you excluded it or it is held back: it may need a package the
-          image cannot install, such as one from a repo disabled on the host.
-          The Containerfile gives each held package's reason. As there, the
+          nothing carried in the image needs. On a single host, a package that
+          owns an enabled unit is carried by default unless it is held back: it
+          may need a package the image cannot install, such as one from a repo
+          disabled on the host. On a fleet, it can also be left out because not
+          every host has or includes it. Packages you exclude can appear here
+          too. The Containerfile gives each held package's reason. As there, the
           packages that own an enabled unit or have changed files are named and
           the rest are counted in one line, which you can expand here.
           Including a package adds it to the install list, lets dnf resolve its
