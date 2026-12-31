@@ -196,7 +196,10 @@ sudo inspectah scan --include-unmanaged
 
 `--include-unmanaged` catalogs and bundles unmanaged files from `/opt`,
 `/srv`, and `/usr/local`: files that are not owned by an RPM package and
-not already claimed by a Tier 1 language package environment.
+not already claimed by a Tier 1 language package environment. This is
+also the way to list a program that was added inside a vendor's `/opt`
+directory: a default scan lists no programs in `/opt/<name>` when a
+package installed a file there.
 
 Before bundling, inspectah shows the total size and prompts for
 confirmation:
@@ -226,6 +229,10 @@ sudo inspectah scan --include-unmanaged \
     --exclude-path /opt/backups \
     --exclude-path /srv/archive
 ```
+
+An excluded directory is not read by the unmanaged file scan at all. To
+see what a scan reads and runs on a host with security software, see
+[What a scan reads and runs](../reference/inspector-coverage.md#what-a-scan-reads-and-runs).
 
 ### Provenance signals
 

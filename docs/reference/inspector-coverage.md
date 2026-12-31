@@ -27,6 +27,18 @@ After both waves, one cross-inspector pass marks a file that two sections both c
 
 The modernization advisory catalog (`inspectors/modernization.rs`) is not an inspector. The Config inspector calls it. See [Advisory catalogs](#advisory-catalogs).
 
+## What a scan reads and runs
+
+This section is for security teams who review the scan or see it in the logs of an endpoint security product. A scan runs as root. It reads files itself and also starts the host's own tools, such as `rpm`, `dnf`, `podman`, `systemctl`, and `pip`, `npm` and `gem` where they are installed. A product may still report any of this.
+
+**Programs.** The scan starts no command on a program it finds. In the [scan roots](#nonrpminspector), it reads the first 8 bytes of each file that no package owns, to see whether it is a program, and records the name and path of each one. It does not open packaged files for this, or any file in a `/opt/<name>` directory where a package installed a file, in a Python virtual environment, or in containers storage. Files that it knows by name, such as `package-lock.json`, `.env` files, compose files and the metadata of Python packages, are read in full, also in those directories.
+
+**Packaged files.** `rpm -Va` compares every packaged file with its package to find changed configuration. It reads the files in full, those of security agents included, and runs the verify scripts that some packages carry. No option turns this off.
+
+**Attributes.** `getfacl -R` and `getcap -r` go through `/etc`, `/opt` and `/usr/local`, and read the access control lists and capabilities of every file there. They do not read file contents.
+
+**With `--include-unmanaged`.** The scan reads each file under `/opt`, `/srv` and `/usr/local` that no package owns in full, so that it can keep private keys out of its output. That includes files that a security agent's updater placed in `/opt`. It starts no command on them. For files elsewhere in `/usr` that no package owns, it reads at most the first 8 bytes. `--exclude-path /opt/<name>` leaves a directory out of this reading. It has no effect on the reads described above.
+
 ## Inspector reference
 
 ### RpmInspector
@@ -359,7 +371,7 @@ Parses `Image=` directives from `.container` Quadlet files to identify container
 | **Snapshot fields** | `non_rpm_software` (`NonRpmSoftwareSection`), `unmanaged_files` (`UnmanagedFileSection`) |
 | **Source** | `inspectors/nonrpm.rs` |
 
-**Scan roots:** `/opt`, `/srv`, `/usr/local`, `/var/www`. Two flags add to them. `--scan-home all|USER,...` adds the home directories of users with UID 1000 through 59999 (`all`) or of the named users, never a home of `/`, and `--scan-path PATH` (repeatable) adds an absolute path that exists. A flag path already under a default root, or under another added root, is not added again. Directories matching `node_modules`, `.git`, `.cache`, `.npm`, `__pycache__`, `.tox`, `.venv`, `.eggs`, `target`, `build`, `dist` and `vendor` are pruned during recursive walks.
+**Scan roots:** `/opt`, `/srv`, `/usr/local`, `/var/www`. Two flags add to them. `--scan-home all|USER,...` adds the home directories of users with UID 1000 through 59999 (`all`) or of the named users, never a home of `/`, and `--scan-path PATH` (repeatable) adds an absolute path that exists. A flag path already under a default root, or under another added root, is not added again. Directories matching `node_modules`, `.git`, `.cache`, `.npm`, `__pycache__`, `.tox`, `.venv`, `.eggs`, `target`, `build`, `dist` and `vendor` are pruned during recursive walks, and so is containers storage: `/var/lib/containers/storage` and each user's `.local/share/containers/storage`.
 
 **What it reads:**
 
@@ -378,7 +390,7 @@ Parses `Image=` directives from `.container` Quadlet files to identify container
 | `gem environment gemdir`, `gem list --local --no-details` | System-installed gem detection |
 | `.env`, `.env.local` and similar files under the scan roots | Environment variable files (redaction-sensitive) |
 | `.git/config` under the scan roots | Git remote URLs |
-| `readelf` and `file` on unpackaged binaries | ELF binary detection |
+| The first 8 bytes of each file under the scan roots that no package owns | ELF binary detection |
 
 **Language package detection methods:**
 
@@ -392,7 +404,9 @@ Parses `Image=` directives from `.container` Quadlet files to identify container
 | `gem lockfile` | gem | High | `Gemfile.lock` found; gems parsed from specs section |
 | `gem system` | gem | Medium or Low | System gems via `gem list --local --no-details`. Medium when RPM-owned gems were filtered out, otherwise Low. |
 
-Binaries are reported as `readelf (<language>)` (High) or `file scan` (Low), and git repositories as `git repo`.
+Programs are reported as `ELF binary` (High), with their name and path, and git repositories as `git repo`. A program is a file that starts with the ELF magic number, so shared libraries are listed too, and static libraries (`.a`) are not.
+
+**Programs that are not listed.** When a package owns a file anywhere below `/opt/<name>`, no program in that directory is listed. A vendor's updater adds programs there that no package owns. The rule covers the whole of `/opt/<name>`: with a packaged product in `/opt/acme/a`, a program that you installed in `/opt/acme/b` is not listed either. Use `--include-unmanaged` to list such programs. Programs in a Python virtual environment are not listed one by one, because the environment has its own entry.
 
 **npm global packages.** The inspector asks `npm root -g` for the global prefix and also checks `/usr/lib/node_modules` and `/usr/local/lib/node_modules`. For the prefix `npm` reports, it merges `npm list -g --json` with a directory walk of `<prefix>/<pkg>/package.json` (scoped `@scope/pkg` packages included), preferring the `npm list` versions. Other prefixes use the directory walk only. A package whose install path an RPM owns is dropped. Each prefix with remaining packages becomes one `npm global` item.
 
@@ -404,7 +418,8 @@ Binaries are reported as `readelf (<language>)` (High) or `file scan` (Low), and
 
 | Signal | Source | Description |
 |:-------|:-------|:------------|
-| Size, last modified | `stat -c '%s %Y'` | File size and modification time |
+| Kind | `lstat`, the first 8 bytes, and the file name | ELF binary, script (starts with `#!`), Java archive (`.jar`, `.war`, `.ear`), configuration file (by extension), symlink, or data file |
+| Size, last modified | `lstat` | File size and modification time |
 | Owner, group, mode | `lstat` | Owning user and group IDs, and permission and special bits, recorded in the snapshot's `ownership` section by path |
 | Writable mount | `/proc/mounts` | Whether the file resides on a mount with the `rw` option (longest matching mount point wins) |
 | Mutable | `stat -c %Z /etc/machine-id` (fallback: install time of the `filesystem` package) | Whether the file changed after the system was installed |
