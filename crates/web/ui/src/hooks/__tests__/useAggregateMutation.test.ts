@@ -420,6 +420,28 @@ describe("useAggregateMutation", () => {
     expect(result.current.refetchError).toBeNull();
   });
 
+  it("keeps a failed refresh on record while a later op is refused, until a refresh works", async () => {
+    let viewDown = true;
+    let refuse = false;
+    const ok = { ok: true, json: () => Promise.resolve(MOCK_AGGREGATE_VIEW_2) } as Response;
+    serve([], {
+      "/api/op": () => (refuse ? refusal(409, "no") : ok),
+      "/api/aggregate/view": () => (viewDown ? refusal(500, "down") : ok),
+    });
+    const { result } = renderHook(() => useAggregateMutation(vi.fn(), vi.fn()));
+    await act(async () => void (await result.current.mutate(EXCLUDE)));
+    expect(result.current.refetchError).toBe("down");
+
+    refuse = true;
+    await act(async () => expect(await result.current.mutate(EXCLUDE)).toBe("refused"));
+    expect(result.current.refetchError).toBe("down");
+
+    viewDown = false;
+    await act(async () => result.current.retry());
+    await act(async () => expect(await result.current.mutate(EXCLUDE)).toBe("refused"));
+    expect(result.current.refetchError).toBeNull();
+  });
+
   it("takes a reset with nothing to undo as done, and refuses any other failure", async () => {
     const sent: string[] = [];
     let answer = refusal(409, "nothing to undo");

@@ -76,6 +76,14 @@ export function useAggregateMutation(
 ): UseAggregateMutationResult {
   const [isPending, setIsPending] = useState(false);
   const [refetchError, setRefetchError] = useState<string | null>(null);
+  // Why the view on screen is older than the server's, until a refresh
+  // works. `refetchError` is cleared while a request runs; a refused one
+  // refreshes nothing, so the error is shown again from here.
+  const staleViewError = useRef<string | null>(null);
+  const recordRefresh = useCallback((failure: string | null) => {
+    staleViewError.current = failure;
+    setRefetchError(failure);
+  }, []);
   const lastConfirmedView = useRef<AggregateViewResponse | null>(null);
   const queueRef = useRef<QueueEntry[]>([]);
   const processingRef = useRef(false);
@@ -120,10 +128,10 @@ export function useAggregateMutation(
           const aggregateView = await fetchAggregateView();
           lastConfirmedView.current = aggregateView;
           onViewUpdate(aggregateView);
-          setRefetchError(null);
+          recordRefresh(null);
           entry.settle("applied");
         } catch (refetchErr: unknown) {
-          setRefetchError(
+          recordRefresh(
             refetchErr instanceof Error
               ? refetchErr.message
               : "View update failed",
@@ -134,6 +142,7 @@ export function useAggregateMutation(
       } catch (err: unknown) {
         queueRef.current.shift();
         dropQueue();
+        setRefetchError(staleViewError.current);
         onError(
           err instanceof Error ? err : new Error(String(err)),
           entry.kind === "op" ? entry.op : undefined,
@@ -144,7 +153,7 @@ export function useAggregateMutation(
 
     processingRef.current = false;
     setIsPending(false);
-  }, [onViewUpdate, onError, onLeftUnchanged, dropQueue]);
+  }, [onViewUpdate, onError, onLeftUnchanged, dropQueue, recordRefresh]);
 
   const enqueue = useCallback(
     (work: QueueWork): Promise<MutationOutcome> =>
@@ -176,10 +185,11 @@ export function useAggregateMutation(
       const aggregateView = await fetchAggregateView();
       lastConfirmedView.current = aggregateView;
       onViewUpdate(aggregateView);
+      recordRefresh(null);
     } catch (err: unknown) {
-      setRefetchError(err instanceof Error ? err.message : "Retry failed");
+      recordRefresh(err instanceof Error ? err.message : "Retry failed");
     }
-  }, [onViewUpdate]);
+  }, [onViewUpdate, recordRefresh]);
 
   return {
     mutate,
