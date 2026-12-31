@@ -27,12 +27,11 @@ function formatTimestamp(epochSeconds: number): string {
   return new Date(epochSeconds * 1000).toLocaleString();
 }
 
-function LanguagePackageDetail({ item }: { item: AggregateItem }) {
-  const meta = item.section_metadata as unknown as LanguagePackageMetadata;
-  if (!meta) return null;
-
+// The fields below are fragments: a `dl` allows one `div` around a term and
+// its description, and no second one around several.
+function LanguagePackageFields({ meta }: { meta: LanguagePackageMetadata }) {
   return (
-    <div className="item-detail-pane__section-detail">
+    <>
       <div className="item-detail-pane__field">
         <dt>Confidence</dt>
         <dd data-testid="detail-confidence">{meta.confidence}</dd>
@@ -43,28 +42,29 @@ function LanguagePackageDetail({ item }: { item: AggregateItem }) {
           <dd>from {meta.manifest_basis}</dd>
         </div>
       )}
-      {meta.packages.length > 0 && (
-        <table
-          className="item-detail-pane__pkg-table"
-          data-testid="detail-package-table"
-        >
-          <thead>
-            <tr>
-              <th>Package</th>
-              <th>Version</th>
-            </tr>
-          </thead>
-          <tbody>
-            {meta.packages.map((pkg) => (
-              <tr key={`${pkg.name}-${pkg.detected_version}`}>
-                <td className="item-detail-pane__mono">{pkg.name}</td>
-                <td className="item-detail-pane__mono">{pkg.detected_version}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      )}
-    </div>
+    </>
+  );
+}
+
+function LanguagePackageTable({ meta }: { meta: LanguagePackageMetadata }) {
+  if (meta.packages.length === 0) return null;
+  return (
+    <table className="item-detail-pane__pkg-table" data-testid="detail-package-table">
+      <thead>
+        <tr>
+          <th>Package</th>
+          <th>Version</th>
+        </tr>
+      </thead>
+      <tbody>
+        {meta.packages.map((pkg) => (
+          <tr key={`${pkg.name}-${pkg.detected_version}`}>
+            <td className="item-detail-pane__mono">{pkg.name}</td>
+            <td className="item-detail-pane__mono">{pkg.detected_version}</td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
   );
 }
 
@@ -92,10 +92,7 @@ function UnmanagedFileDetail({ item }: { item: AggregateItem }) {
   const prov = meta.provenance;
 
   return (
-    <div
-      className="item-detail-pane__section-detail"
-      data-testid="detail-provenance"
-    >
+    <>
       <div className="item-detail-pane__field">
         <dt>File type</dt>
         <dd data-testid="detail-file-type">{formatFileType(meta.file_type)}</dd>
@@ -145,7 +142,7 @@ function UnmanagedFileDetail({ item }: { item: AggregateItem }) {
         <dt>Service working dir</dt>
         <dd>{prov.service_working_dir ? "Yes" : "No"}</dd>
       </div>
-    </div>
+    </>
   );
 }
 
@@ -159,6 +156,10 @@ export function ItemDetailPane({ item, sectionId }: ItemDetailPaneProps) {
     (item.item_id.kind === "NonRpm" && item.item_id.key.by === "name");
   // What the row's hosts hold where it has no picker (spec § 9.2).
   const payload = item.variant_payload;
+  const languageMeta =
+    sectionId === "language_packages" && item.section_metadata
+      ? (item.section_metadata as unknown as LanguagePackageMetadata)
+      : null;
 
   return (
     <div className="item-detail-pane" data-testid="item-detail-pane">
@@ -192,15 +193,14 @@ export function ItemDetailPane({ item, sectionId }: ItemDetailPaneProps) {
             </dd>
           </div>
         )}
-        {sectionId === "language_packages" && item.section_metadata && (
-          <LanguagePackageDetail item={item} />
-        )}
+        {languageMeta && <LanguagePackageFields meta={languageMeta} />}
         {sectionId === "unmanaged_files" && item.section_metadata && (
           <UnmanagedFileDetail item={item} />
         )}
         {payload?.kind === "unit_state" && <UnitStateDetail payload={payload} />}
         {payload?.kind === "payloads" && <PayloadsDetail payload={payload} />}
       </dl>
+      {languageMeta && <LanguagePackageTable meta={languageMeta} />}
       {item.variants?.options.some((o) => o.value !== undefined) && (
         // A value row with one value has no chooser: its value and hosts.
         <ValuesDetail

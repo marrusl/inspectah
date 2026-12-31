@@ -91,6 +91,7 @@ export function OpFailureAlert({
           key={failure.id}
           variant="danger"
           isInline
+          component="h3"
           title={OP_FAILURE_TITLE}
           data-testid="op-failure"
           actionClose={

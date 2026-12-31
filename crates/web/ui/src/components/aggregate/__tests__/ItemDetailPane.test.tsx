@@ -138,7 +138,7 @@ describe("ItemDetailPane", () => {
         <ItemDetailPane item={unmanagedItem} sectionId="unmanaged_files" />,
       );
 
-      const prov = screen.getByTestId("detail-provenance");
+      const prov = screen.getByTestId("item-detail-pane");
       expect(prov).toBeInTheDocument();
 
       // Check key provenance fields
@@ -155,7 +155,7 @@ describe("ItemDetailPane", () => {
         <ItemDetailPane item={unmanagedItem} sectionId="unmanaged_files" />,
       );
 
-      const prov = screen.getByTestId("detail-provenance");
+      const prov = screen.getByTestId("item-detail-pane");
       // 1700000000 = 2023-11-14T22:13:20Z
       expect(within(prov).getByText("Last modified")).toBeInTheDocument();
       // Just check the date is rendered (locale-dependent, check year)
@@ -169,7 +169,7 @@ describe("ItemDetailPane", () => {
         <ItemDetailPane item={unmanagedItem} sectionId="unmanaged_files" />,
       );
 
-      const prov = screen.getByTestId("detail-provenance");
+      const prov = screen.getByTestId("item-detail-pane");
       expect(within(prov).getByText("Writable mount")).toBeInTheDocument();
       // "Yes" appears for both writable_mount and service_working_dir
       const yesTexts = within(prov).getAllByText("Yes");
@@ -181,7 +181,7 @@ describe("ItemDetailPane", () => {
         <ItemDetailPane item={unmanagedItem} sectionId="unmanaged_files" />,
       );
 
-      const prov = screen.getByTestId("detail-provenance");
+      const prov = screen.getByTestId("item-detail-pane");
       expect(within(prov).getByText("Service working dir")).toBeInTheDocument();
     });
 
@@ -190,7 +190,7 @@ describe("ItemDetailPane", () => {
         <ItemDetailPane item={unmanagedItem} sectionId="unmanaged_files" />,
       );
 
-      const prov = screen.getByTestId("detail-provenance");
+      const prov = screen.getByTestId("item-detail-pane");
       expect(within(prov).getByText("GID")).toBeInTheDocument();
     });
 
@@ -240,7 +240,7 @@ describe("ItemDetailPane", () => {
       render(<ItemDetailPane item={unmanagedItem} />);
 
       expect(
-        screen.queryByTestId("detail-provenance"),
+        screen.queryByTestId("detail-file-type"),
       ).not.toBeInTheDocument();
     });
   });

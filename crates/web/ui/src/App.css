@@ -914,8 +914,10 @@ body,
   opacity: 1;
 }
 
-.aggregate-item-row--locked {
-  opacity: 0.55;
+/* Dimmed by colour, not opacity, which took its text and its focus ring
+   below the contrast they need (WCAG 1.4.3, 1.4.11). */
+.aggregate-item-row--locked .aggregate-item-row__name {
+  color: var(--pf-t--global--text--color--subtle);
 }
 
 /* ─── Service drop-in child rows ─────────────────────────────────────── */

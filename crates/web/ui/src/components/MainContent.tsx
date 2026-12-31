@@ -958,6 +958,7 @@ export function MainContent({
       <Alert
         variant="info"
         isInline
+        component="h3"
         title={`Baseline compared against ${baselineSummary.image_ref} (${baselineSummary.image_digest.substring(0, 12)}…): ${baselineSummary.baseline_count} in base image, ${baselineSummary.user_added_count} user-installed, ${baselineSummary.review_count} require review`}
         style={{ marginBottom: "var(--pf-t--global--spacer--md)" }}
       />

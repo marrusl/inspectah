@@ -49,6 +49,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Search opens a package shown only in a package group**: in refine, picking such a package in the sidebar search opened Packages and stopped there. Its group now opens, and the package takes focus.
 - **A package installed from a disabled repository no longer asks for an RPM**: on a single host, refine showed "RPM needed" and an Upload button for a package the export installs with `--enablerepo` from a repository the host keeps disabled. The package now has its switch.
 - **"From excluded repos" shows the RPM labels on a single host**: in refine, a package listed there had an Upload button or a switch with no word on its RPM. It now says "RPM needed", "RPM provided" or "RPM from host cache", as in the main list.
+- **Some labels on an aggregate are readable**: in refine, the confidence label of a language environment, the "changed" mark in a comparison and the names of locked rows had too little contrast.
 
 ## [0.9.1-beta.5] - 2026-12-30
 
