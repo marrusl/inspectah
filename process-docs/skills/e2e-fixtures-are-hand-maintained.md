@@ -93,7 +93,8 @@ and whose drop-in has two versions and no picker),
 the chrony diff (`post-responses/aggregate-diff/success.json`), the
 `vendor.repo` diff (`repo-file.json`) and the
 `sequences/aggregate-toggle-undo/` and `sequences/repo-disagree/` steps
-through the real ops, `sequences/not-carried-fleet/` (the not-carried
+through the real ops, `sequences/fleet-reset/` (the chrony file moved to its
+other version, then reset), `sequences/not-carried-fleet/` (the not-carried
 fleet after `rhc` is included), `sequences/rpm-needed-fleet/` (the
 rpm-needed fleet after its two local installs are included, then after the
 disabled repo's file is excluded), `sequences/rpm-needed-single-host/` (one

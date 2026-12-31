@@ -959,6 +959,10 @@ Who counts what:
   as the list is read, never by pruning at load: the list is empty until
   the view arrives. The toolbar's counter (the one live region), the banner
   and `VariantView` all read this hook.
+- **A fleet's reset goes through the mutation queue** (`reset` in
+  `useAggregateMutation`), after a request in flight, and an earlier
+  entry's failure does not drop it. The server refuses a reset with no
+  steps, so with marks alone the page clears them and sends nothing.
 - `AggregateBanner` shows on every section while the list is not empty,
   the active section's links first and the rest behind a disclosure. A
   repo file and a machine-state file have no `AggregateItemRow`, so

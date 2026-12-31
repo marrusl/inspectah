@@ -509,9 +509,10 @@ Include rows one at a time, or by repository or directory. Excluding every packa
 asks you to confirm first. There is no menu on Users & Identity, and none on
 the reference sections.
 
-To discard every include and exclude change, use Reset to defaults in the
-stats bar. It is available once you have made a change, and asks you to
-confirm.
+To discard every change, use Reset to defaults in the stats bar. It is
+available once you have made a change, and asks you to confirm. It cannot be
+undone. On a fleet it also clears the versions you chose or edited and your
+"Reviewed" marks, and is available when marks are all there is to clear.
 
 ## Review sysctl settings
 

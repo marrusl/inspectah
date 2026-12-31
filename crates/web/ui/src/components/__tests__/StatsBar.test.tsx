@@ -141,6 +141,7 @@ describe("StatsBar", () => {
           hostCount: 5,
           hostnames: ["host-a", "host-b", "host-c", "host-d", "host-e"],
           totalItems: 2480,
+          canReset: false,
         }}
       />,
     );
@@ -169,6 +170,7 @@ describe("StatsBar", () => {
           hostCount: 3,
           hostnames: ["zulu-host", "alpha-host", "mid-host"],
           totalItems: 100,
+          canReset: false,
         }}
       />,
     );
@@ -206,6 +208,7 @@ describe("StatsBar", () => {
           hostCount: 2,
           hostnames: ["beta", "alpha"],
           totalItems: 50,
+          canReset: false,
         }}
       />,
     );
@@ -350,6 +353,33 @@ describe("StatsBar reset pending guard", () => {
     expect(modal).toHaveTextContent(/user account choices/);
     expect(modal).toHaveTextContent(/password/);
     expect(modal).toHaveTextContent(/cannot be undone/);
+  });
+
+  it("says what a fleet's reset clears, and nothing of user accounts", () => {
+    const { callback } = heldCallback();
+    const fleet = (canReset: boolean) => (
+      <StatsBar
+        stats={{ ...MOCK_STATS, ops_applied: 0 }}
+        onUndo={vi.fn()}
+        onRedo={vi.fn()}
+        onExport={vi.fn()}
+        onReset={callback}
+        isPending={false}
+        aggregateSummary={{ hostCount: 2, hostnames: ["a", "b"], totalItems: 4, canReset }}
+      />
+    );
+    const { rerender } = render(fleet(false));
+    expect(resetButton()).toBeDisabled();
+    rerender(fleet(true));
+    openConfirm();
+    const modal = screen.getByTestId("reset-confirm-modal");
+    expect(modal).toHaveTextContent(/include and exclude choices/);
+    expect(modal).toHaveTextContent(/versions you chose or edited/);
+    expect(modal).toHaveTextContent(/steps you could redo/);
+    expect(modal).toHaveTextContent(/review marks/);
+    expect(modal).toHaveTextContent(/uploaded RPMs stay/);
+    expect(modal).toHaveTextContent(/cannot be undone/);
+    expect(modal).not.toHaveTextContent(/user account|password/);
   });
 
   it("returns focus to the trigger when reset is cancelled", async () => {

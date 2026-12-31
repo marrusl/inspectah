@@ -1915,6 +1915,39 @@ async fn a_picked_version_is_reported_until_it_is_undone() {
     );
 }
 
+/// The `aggregate-3` fleet's chrony file moved to its other version, then
+/// reset: the views the Playwright reset sequence shows. The view after is
+/// the opened one but for its generation.
+#[tokio::test]
+async fn aggregate_reset_sequence() {
+    const DIR: &str = "sequences/fleet-reset";
+    let app = app(fleet(e2e_presets::aggregate_hosts()));
+    let opened = aggregate_view(&app).await;
+    let row = aggregate_rows(&opened, "config")
+        .into_iter()
+        .find(|r| r["item_id"]["key"]["path"] == "/etc/chrony.conf")
+        .expect("a chrony row");
+    let other = row["variants"]["options"]
+        .as_array()
+        .expect("options")
+        .iter()
+        .find(|o| o["selected"] == false)
+        .expect("a second version")["hash"]
+        .clone();
+    let id: ItemId = serde_json::from_value(row["item_id"].clone()).expect("an id");
+    op(&app, select_variant(id, &other)).await;
+    record(
+        &format!("{DIR}/01-after-select.json"),
+        aggregate_view(&app).await,
+        None,
+    );
+    step(&app, "/api/reset").await;
+    let mut after = aggregate_view(&app).await;
+    record(&format!("{DIR}/02-after-reset.json"), after.clone(), None);
+    after["generation"] = opened["generation"].clone();
+    assert_eq!(after, opened);
+}
+
 /// Reset on a fleet returns every kind of choice to what the merge chose,
 /// from a state with redo steps only too, and is refused when there is
 /// nothing left to undo.

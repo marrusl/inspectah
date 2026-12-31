@@ -115,6 +115,8 @@ export interface AggregateSummary {
   hostCount: number;
   hostnames: string[];
   totalItems: number;
+  /** There is a step to undo or redo, or a review mark, for Reset to clear. */
+  canReset: boolean;
 }
 
 export interface StatsBarProps {
@@ -186,7 +188,7 @@ export function StatsBar({
     focusExportOnCloseRef.current = false;
     exportRef.current?.focus();
   }, [resetConfirmOpen]);
-  const hasOps = (stats?.ops_applied ?? 0) > 0;
+  const canReset = aggregateSummary?.canReset ?? (stats?.ops_applied ?? 0) > 0;
 
   return (
     <>
@@ -251,7 +253,7 @@ export function StatsBar({
                 <ToolbarItem>
                   <Button
                     variant="link"
-                    isDisabled={!hasOps || isPending || resetPending}
+                    isDisabled={!canReset || isPending || resetPending}
                     onClick={() => setResetConfirmOpen(true)}
                     data-testid="reset-defaults-btn"
                   >
@@ -287,10 +289,22 @@ export function StatsBar({
         >
           <ModalHeader title="Reset to defaults?" />
           <ModalBody>
-            Reset every change you have made back to the analysis
-            defaults? This clears your include and exclude choices, your
-            user account choices and any password you set. Reset cannot be
-            undone.
+            {aggregateSummary ? (
+              <>
+                Reset every change you have made back to the fleet's
+                defaults? This clears your include and exclude choices, the
+                versions you chose or edited, the steps you could redo and
+                your review marks. Any uploaded RPMs stay. Reset cannot be
+                undone.
+              </>
+            ) : (
+              <>
+                Reset every change you have made back to the analysis
+                defaults? This clears your include and exclude choices, your
+                user account choices and any password you set. Reset cannot
+                be undone.
+              </>
+            )}
           </ModalBody>
           <ModalFooter>
             <Button

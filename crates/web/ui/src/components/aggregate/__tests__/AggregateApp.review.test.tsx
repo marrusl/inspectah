@@ -9,7 +9,8 @@ import type {
   ItemId,
 } from "../../../api/types";
 import { aggregate3View, tmpfilesOwnerView, variantKindsView } from "./recordedRows";
-import { applyOp } from "../../../api/client";
+import { applyOp, resetDefaults } from "../../../api/client";
+import { ApiError } from "../../../api/types";
 
 const mockFetchAggregateView = vi.fn<() => Promise<AggregateViewResponse>>();
 vi.mock("../../../api/aggregate-client", () => ({
@@ -21,6 +22,7 @@ vi.mock("../../../api/client", () => ({
   applyOp: vi.fn().mockResolvedValue({}),
   undo: vi.fn().mockResolvedValue({}),
   redo: vi.fn().mockResolvedValue({}),
+  resetDefaults: vi.fn().mockResolvedValue({}),
   fetchGroups: async () => (await import("./recordedRows")).recordedGroups,
 }));
 
@@ -45,6 +47,7 @@ beforeEach(() => {
   Element.prototype.scrollIntoView = vi.fn();
   mockFetchAggregateView.mockReset();
   vi.mocked(applyOp).mockClear();
+  vi.mocked(resetDefaults).mockReset().mockResolvedValue({} as never);
   window.location.hash = "";
 });
 
@@ -229,4 +232,74 @@ describe("AggregateApp review of versions", () => {
       unmount();
     }
   }, 60_000);
+});
+
+describe("AggregateApp reset", () => {
+  const resetButton = () => screen.getByTestId("reset-defaults-btn");
+  async function confirmReset() {
+    await userEvent.click(resetButton());
+    await userEvent.click(screen.getByTestId("reset-confirm-yes"));
+  }
+  async function markChrony() {
+    await userEvent.click(await bannerLink("/etc/chrony.conf"));
+    await userEvent.click(await screen.findByRole("button", { name: "Mark as reviewed" }));
+  }
+  const announced = () => screen.getByTestId("reset-announcement");
+
+  it("is available with something to undo or redo, or a mark, and not otherwise", async () => {
+    for (const [can_undo, can_redo] of [[true, false], [false, true]]) {
+      mockFetchAggregateView.mockResolvedValue({ ...aggregate3View, can_undo, can_redo });
+      const { unmount } = renderFleet();
+      await count();
+      expect(resetButton()).toBeEnabled();
+      unmount();
+    }
+    mockFetchAggregateView.mockResolvedValue(structuredClone(aggregate3View));
+    renderFleet();
+    await count();
+    expect(resetButton()).toBeDisabled();
+    await markChrony();
+    expect(resetButton()).toBeEnabled();
+  });
+
+  it("clears the steps and the marks, shows the fresh view and says so", async () => {
+    mockFetchAggregateView.mockResolvedValueOnce({ ...aggregate3View, can_undo: true });
+    renderFleet();
+    await count();
+    await markChrony();
+    const fresh = structuredClone(aggregate3View);
+    fresh.generation += 5;
+    mockFetchAggregateView.mockResolvedValueOnce(fresh);
+    await confirmReset();
+    await waitFor(() => expect(announced()).toHaveTextContent(/back to its defaults/));
+    expect(resetDefaults).toHaveBeenCalledTimes(1);
+    expect(await count()).toHaveTextContent("0 of 1 item with versions reviewed");
+    expect(screen.getByRole("button", { name: "Export" })).toHaveFocus();
+    expect(resetButton()).toBeDisabled();
+  });
+
+  it("clears marks alone without a request", async () => {
+    mockFetchAggregateView.mockResolvedValue(structuredClone(aggregate3View));
+    renderFleet();
+    await count();
+    await markChrony();
+    await confirmReset();
+    expect(resetDefaults).not.toHaveBeenCalled();
+    expect(await count()).toHaveTextContent("0 of 1 item with versions reviewed");
+    expect(announced()).toHaveTextContent(/back to its defaults/);
+    expect(screen.getByRole("button", { name: "Export" })).toHaveFocus();
+  });
+
+  it("keeps the marks and reports the failure when the reset fails", async () => {
+    mockFetchAggregateView.mockResolvedValue({ ...aggregate3View, can_undo: true });
+    vi.mocked(resetDefaults).mockRejectedValue(new ApiError(500, { error: "disk on fire" }));
+    renderFleet();
+    await count();
+    await markChrony();
+    await confirmReset();
+    expect(await screen.findByText(/disk on fire/)).toBeInTheDocument();
+    expect(await count()).toHaveTextContent("1 of 1 item with versions reviewed");
+    expect(announced()).toHaveTextContent("");
+    expect(resetButton()).toBeEnabled();
+  });
 });

@@ -1,6 +1,12 @@
 import { useState, useCallback, useRef } from "react";
 import type { RefinementOp, AggregateViewResponse, ItemId } from "../api/types";
-import { applyOp, undo as apiUndo, redo as apiRedo } from "../api/client";
+import {
+  applyOp,
+  undo as apiUndo,
+  redo as apiRedo,
+  resetDefaults,
+} from "../api/client";
+import { ApiError } from "../api/types";
 import { fetchAggregateView } from "../api/aggregate-client";
 
 /**
@@ -21,6 +27,12 @@ export interface UseAggregateMutationResult {
   mutate: (op: RefinementOp) => Promise<MutationOutcome>;
   undo: () => void;
   redo: () => void;
+  /**
+   * Queues a reset, so it runs after a request in flight. An earlier
+   * entry's failure does not drop it: whatever that entry did, the reset
+   * clears it. Settles as `mutate` does.
+   */
+  reset: () => Promise<MutationOutcome>;
   isPending: boolean;
   refetchError: string | null;
   retry: () => Promise<void>;
@@ -28,7 +40,23 @@ export interface UseAggregateMutationResult {
 }
 
 type QueueWork =
-  { kind: "op"; op: RefinementOp } | { kind: "undo" } | { kind: "redo" };
+  | { kind: "op"; op: RefinementOp }
+  | { kind: "undo" }
+  | { kind: "redo" }
+  | { kind: "reset" };
+
+/** The server's refusal of a reset when the session has no steps. */
+const NOTHING_TO_UNDO = "nothing to undo";
+
+/** Reset the session; one with nothing to undo is already reset. */
+async function resetSession(): Promise<void> {
+  try {
+    await resetDefaults();
+  } catch (err) {
+    if (err instanceof ApiError && err.body.error === NOTHING_TO_UNDO) return;
+    throw err;
+  }
+}
 
 type QueueEntry = QueueWork & {
   /** Called once the entry is done or dropped, with its outcome. */
@@ -37,7 +65,7 @@ type QueueEntry = QueueWork & {
 
 export function useAggregateMutation(
   onViewUpdate: (view: AggregateViewResponse) => void,
-  /** `op` is the refused op; absent when an undo or redo failed. */
+  /** `op` is the refused op; absent when an undo, redo or reset failed. */
   onError: (err: Error, op?: RefinementOp) => void,
   /**
    * The `warn` rows an applied repo cascade or group switch left
@@ -52,10 +80,13 @@ export function useAggregateMutation(
   const queueRef = useRef<QueueEntry[]>([]);
   const processingRef = useRef(false);
 
-  /** Empties the queue, settling every entry in it as dropped. */
+  /** Settles as dropped every entry queued ahead of a reset, or all. */
   const dropQueue = useCallback(() => {
-    const dropped = queueRef.current;
-    queueRef.current = [];
+    const queue = queueRef.current;
+    const reset = queue.findIndex((entry) => entry.kind === "reset");
+    const end = reset === -1 ? queue.length : reset;
+    const dropped = queue.slice(0, end);
+    queueRef.current = queue.slice(end);
     for (const entry of dropped) entry.settle("dropped");
   }, []);
 
@@ -77,8 +108,10 @@ export function useAggregateMutation(
           if (left.length > 0) onLeftUnchanged?.(left);
         } else if (entry.kind === "undo") {
           await apiUndo();
-        } else {
+        } else if (entry.kind === "redo") {
           await apiRedo();
+        } else {
+          await resetSession();
         }
         queueRef.current.shift();
 
@@ -87,6 +120,7 @@ export function useAggregateMutation(
           const aggregateView = await fetchAggregateView();
           lastConfirmedView.current = aggregateView;
           onViewUpdate(aggregateView);
+          setRefetchError(null);
           entry.settle("applied");
         } catch (refetchErr: unknown) {
           setRefetchError(
@@ -96,7 +130,6 @@ export function useAggregateMutation(
           );
           entry.settle("applied");
           dropQueue();
-          break;
         }
       } catch (err: unknown) {
         queueRef.current.shift();
@@ -106,7 +139,6 @@ export function useAggregateMutation(
           entry.kind === "op" ? entry.op : undefined,
         );
         entry.settle("refused");
-        break;
       }
     }
 
@@ -136,6 +168,8 @@ export function useAggregateMutation(
     void enqueue({ kind: "redo" });
   }, [enqueue]);
 
+  const reset = useCallback(() => enqueue({ kind: "reset" }), [enqueue]);
+
   const retry = useCallback(async () => {
     setRefetchError(null);
     try {
@@ -151,6 +185,7 @@ export function useAggregateMutation(
     mutate,
     undo,
     redo,
+    reset,
     isPending,
     refetchError,
     retry,

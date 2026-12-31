@@ -29,6 +29,7 @@ import type {
 import { fetchAggregateView } from "../api/aggregate-client";
 import "../aggregate.css";
 import { useAggregateMutation } from "../hooks/useAggregateMutation";
+import { useLiveAnnouncement } from "../hooks/useLiveAnnouncement";
 import { usePendingGuard } from "../hooks/usePendingGuard";
 import { useItemFailures } from "../hooks/useItemFailures";
 import {
@@ -103,6 +104,9 @@ const SELECT_VERSION_LABEL = "Use this version in image";
 /** What the page says, before the reason, when the view could not be fetched again. */
 export const REFRESH_FAILED_TEXT =
   "The fleet view could not be refreshed and may be out of date.";
+
+/** Announced once a reset is done. */
+const RESET_ANNOUNCEMENT = "The fleet is back to its defaults, with no review marks.";
 
 export interface AggregateAppProps {
   aggregate: AggregateHealthInfo;
@@ -357,6 +361,7 @@ export function AggregateApp({
     mutate,
     undo: undoOp,
     redo: redoOp,
+    reset: resetOp,
     isPending,
     refetchError,
     retry,
@@ -394,18 +399,19 @@ export function AggregateApp({
   }, []);
   // An Undo or Redo can replace any repo's or kernel argument's state, so
   // it ends every failure the rows show.
+  const clearRowFailures = useCallback(() => {
+    setRepoFailures(new Map());
+    setOpNotice(null);
+    clearKernelEditFailures();
+  }, [clearKernelEditFailures]);
   const undo = useCallback(() => {
-    setRepoFailures(new Map());
-    setOpNotice(null);
-    clearKernelEditFailures();
+    clearRowFailures();
     undoOp();
-  }, [undoOp, clearKernelEditFailures]);
+  }, [undoOp, clearRowFailures]);
   const redo = useCallback(() => {
-    setRepoFailures(new Map());
-    setOpNotice(null);
-    clearKernelEditFailures();
+    clearRowFailures();
     redoOp();
-  }, [redoOp, clearKernelEditFailures]);
+  }, [redoOp, clearRowFailures]);
   // A kernel argument's failure ends when its row leaves the view, and
   // when a view confirms another selection for it: the refused draft and
   // its refusal described the value that was selected before (spec § 7,
@@ -435,6 +441,19 @@ export function AggregateApp({
     aggregate.merged_at,
     view?.summary.actionable_variant_items,
   );
+  // Reset clears the server's steps, then this browser's marks. With marks
+  // alone there is nothing for the server to undo, unless the view on
+  // screen could not be refreshed and may not show a step.
+  const [resetAnnouncement, announceReset] = useLiveAnnouncement();
+  const { clearMarks } = ack;
+  const hasSteps =
+    view !== null && (view.can_undo || view.can_redo || refetchError !== null);
+  const handleReset = useCallback(async () => {
+    if (hasSteps && (await resetOp()) !== "applied") return;
+    clearRowFailures();
+    clearMarks();
+    announceReset(RESET_ANNOUNCEMENT);
+  }, [hasSteps, resetOp, clearRowFailures, clearMarks, announceReset]);
   const diffHook = useAggregateDiff();
   // The sidebar's registry (spec § 9.3 item 3). Until it loads, or if it
   // fails, the sidebar lists the sent sections in the server's order.
@@ -1002,6 +1021,7 @@ export function AggregateApp({
           sessionIsSensitive={aggregateView.session_is_sensitive}
           onUndo={undo}
           onRedo={redo}
+          onReset={handleReset}
           onExportComplete={() => {
             fetchAggregateView().then(publishView);
           }}
@@ -1026,6 +1046,7 @@ export function AggregateApp({
             hostCount: aggregate.host_count,
             hostnames: aggregate.hostnames,
             totalItems,
+            canReset: aggregateView.can_undo || aggregateView.can_redo || ack.hasMarks,
           }}
           isAggregateMode
           sectionIds={sidebarSectionIds(groups.data, aggregateView.sections)}
@@ -1301,6 +1322,9 @@ export function AggregateApp({
             );
           }}
         </AppShell>
+        <div className="inspectah-sr-only" role="status" data-testid="reset-announcement">
+          <span key={resetAnnouncement.id}>{resetAnnouncement.text}</span>
+        </div>
         {toasts.length > 0 && (
           <AlertGroup isToast isLiveRegion data-testid="aggregate-toasts">
             {toasts.map((toast) => (

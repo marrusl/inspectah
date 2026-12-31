@@ -341,6 +341,90 @@ describe("useAggregateMutation", () => {
     expect(onError).toHaveBeenCalledTimes(1);
   });
 
+  /** Routes the queue's requests, recording each POST in `sent`. */
+  function serve(sent: string[], answers: Record<string, () => Response>) {
+    const ok = (body: unknown) => ({ ok: true, json: () => Promise.resolve(body) }) as Response;
+    const route = (path: string) => () => {
+      sent.push(path);
+      return Promise.resolve(answers[path]?.() ?? ok({}));
+    };
+    mockFetch({
+      "/api/op": route("/api/op"),
+      "/api/reset": route("/api/reset"),
+      "/api/aggregate/view": () => {
+        const answer = answers["/api/aggregate/view"]?.();
+        return Promise.resolve(answer ?? ok(MOCK_AGGREGATE_VIEW_2));
+      },
+    });
+  }
+  const refusal = (status: number, error: string) =>
+    ({ ok: false, status, json: () => Promise.resolve({ error }) }) as unknown as Response;
+  const EXCLUDE: RefinementOp = {
+    op: "ExcludePackage",
+    target: { name: "httpd", arch: "x86_64" },
+  };
+
+  it("sends a reset after the op in flight, then shows the view after both", async () => {
+    const sent: string[] = [];
+    serve(sent, {});
+    const onViewUpdate = vi.fn();
+    const { result } = renderHook(() => useAggregateMutation(onViewUpdate, vi.fn()));
+    let outcome: string | undefined;
+    await act(async () => {
+      void result.current.mutate(EXCLUDE);
+      outcome = await result.current.reset();
+    });
+    expect(sent).toEqual(["/api/op", "/api/reset"]);
+    expect(outcome).toBe("applied");
+    expect(onViewUpdate).toHaveBeenLastCalledWith(MOCK_AGGREGATE_VIEW_2);
+  });
+
+  it("still sends a reset when the op before it is refused or its refresh fails", async () => {
+    for (const failing of ["/api/op", "/api/aggregate/view"]) {
+      const sent: string[] = [];
+      let failed = false;
+      serve(sent, {
+        [failing]: () => {
+          if (failed) {
+            return { ok: true, json: () => Promise.resolve(MOCK_AGGREGATE_VIEW_2) } as Response;
+          }
+          failed = true;
+          return refusal(500, "down");
+        },
+      });
+      const onViewUpdate = vi.fn();
+      const { result } = renderHook(() => useAggregateMutation(onViewUpdate, vi.fn()));
+      let outcomes: string[] = [];
+      await act(async () => {
+        const first = result.current.mutate(EXCLUDE);
+        const dropped = result.current.mutate(EXCLUDE);
+        outcomes = [await first, await dropped, await result.current.reset()];
+      });
+      expect(sent, failing).toEqual(["/api/op", "/api/reset"]);
+      expect(outcomes[1]).toBe("dropped");
+      expect(outcomes[2]).toBe("applied");
+      expect(onViewUpdate).toHaveBeenLastCalledWith(MOCK_AGGREGATE_VIEW_2);
+      expect(result.current.refetchError).toBeNull();
+      vi.restoreAllMocks();
+    }
+  });
+
+  it("takes a reset with nothing to undo as done, and refuses any other failure", async () => {
+    const sent: string[] = [];
+    let answer = refusal(409, "nothing to undo");
+    serve(sent, { "/api/reset": () => answer });
+    const onError = vi.fn();
+    const onViewUpdate = vi.fn();
+    const { result } = renderHook(() => useAggregateMutation(onViewUpdate, onError));
+    await act(async () => expect(await result.current.reset()).toBe("applied"));
+    expect(onViewUpdate).toHaveBeenCalledWith(MOCK_AGGREGATE_VIEW_2);
+    expect(onError).not.toHaveBeenCalled();
+
+    answer = refusal(500, "down");
+    await act(async () => expect(await result.current.reset()).toBe("refused"));
+    expect(onError).toHaveBeenCalledTimes(1);
+  });
+
   it("resolves an op an earlier failure dropped from the queue as dropped, never sent", async () => {
     // The first op is held until the second is queued behind it, then
     // fails: the second never reaches the server.
