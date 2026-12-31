@@ -5,6 +5,7 @@ import {
   focusFirstShown,
 } from "./useCurrentRow";
 import { isFocusReturnAwaited } from "./useFocusReturn";
+import { isModalOpen } from "./useModalFocusFallback";
 
 /** Where focus was last, inside an element with `data-item-id`. */
 interface LastFocus {
@@ -88,6 +89,8 @@ export function useAggregateFocusRecovery(
       if (active instanceof HTMLElement && active !== document.body && active.isConnected) {
         return;
       }
+      // A dialog keeps the focus, and gives it back when it closes.
+      if (isModalOpen()) return;
       const all = (selector: string) => [...document.querySelectorAll<HTMLElement>(selector)];
       const recovered = focusFirstShown([
         last.element,

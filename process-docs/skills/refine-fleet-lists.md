@@ -59,7 +59,13 @@ is no exception: its group's button does not take the focus, so that there is
 one landing, the one a section change has. A control that waits to take its
 focus back (`useFocusReturn`) goes first: recovery holds until the wait ends,
 then runs only if the focus is still on the body. Focus that moves during the
-wait cancels it, even if the element that took it lets it go again.
+wait cancels it, even if the element that took it lets it go again. Recovery
+leaves the focus alone while a dialog is open.
+
+An RPM upload or removal replaces the row's button. The dialog returns focus to
+the button that opened it, else to `findPackageRow`'s target: the row, or an
+excluded row's switch. `FleetRpmButton` keys Upload and Remove apart, so that
+one never inherits the other's focus and a second Enter does not undo the first.
 
 ## Keys
 

@@ -126,9 +126,8 @@ export interface AppShellProps {
    * True in the fleet view, false in single-host mode. Four uses: the
    * Containerfile panel defaults to open regardless of viewport width;
    * GlobalSearch indexes the fleet view's `units` section as before instead
-   * of the single-host units rows; the Containerfile panel's footer
-   * keeps its fleet text instead of the single-host one (spec § 6.15);
-   * and the Export dialog offers no RPM upload.
+   * of the single-host units rows; and the Containerfile panel's footer
+   * keeps its fleet text instead of the single-host one (spec § 6.15).
    */
   isAggregateMode?: boolean;
   /** Override section IDs for 1-9 keyboard navigation (aggregate mode). */
@@ -372,7 +371,6 @@ export function AppShell({
         onViewUpdate={onExportComplete}
         unmatchedUploadCount={unmatchedUploadCount}
         packagesMissingRpm={packagesMissingRpm}
-        isFleet={isAggregateMode}
         onReviewPackage={handleReviewPackage}
         notCarriedPackages={notCarriedPackages}
         notCarriedNotice={notCarriedNotice}

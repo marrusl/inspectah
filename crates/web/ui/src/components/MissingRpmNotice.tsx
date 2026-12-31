@@ -88,12 +88,9 @@ function PackageGroup({
  */
 export function MissingRpmNotice({
   packages,
-  isFleet,
   onReview,
 }: {
   packages: MissingRpmPackage[];
-  /** A fleet has no upload, so its advice is for the downloaded export. */
-  isFleet: boolean;
   onReview: (pkg: PackageIdentity) => void;
 }) {
   if (packages.length === 0) return null;
@@ -116,9 +113,7 @@ export function MissingRpmNotice({
           onReview={onReview}
         />
         <PackageGroup
-          advice={catalogSentence({
-            kind: isFleet ? "selected_packages_need_rpm_in_fleet" : "selected_packages_need_rpm",
-          })}
+          advice={catalogSentence({ kind: "selected_packages_need_rpm" })}
           packages={packages.filter((p) => p.repoOff === undefined)}
           onReview={onReview}
         />

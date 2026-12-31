@@ -25,6 +25,8 @@ export interface RpmUploadModalProps {
   isOpen: boolean;
   packageName: string;
   packageArch: string;
+  /** What the page adds to the instructions. */
+  note?: string;
   onUpload: (
     packageName: string,
     file: File,
@@ -32,6 +34,8 @@ export interface RpmUploadModalProps {
   onClose: () => void;
   /** Ref to the trigger element for focus return on close. */
   triggerRef: React.RefObject<HTMLElement | null>;
+  /** What takes focus on close when the upload removed the trigger. */
+  findFallbackFocus?: () => HTMLElement | null;
 }
 
 /**
@@ -58,9 +62,11 @@ export function RpmUploadModal({
   isOpen,
   packageName,
   packageArch,
+  note,
   onUpload,
   onClose,
   triggerRef,
+  findFallbackFocus,
 }: RpmUploadModalProps) {
   const [file, setFile] = useState<File | null>(null);
   const [filename, setFilename] = useState("");
@@ -77,6 +83,7 @@ export function RpmUploadModal({
   );
   const [uploadError, setUploadError] = useState<string | null>(null);
   const uploadAreaRef = useRef<HTMLDivElement>(null);
+  const doneRef = useRef<HTMLButtonElement>(null);
   const expectedKey = `${packageName}.${packageArch}`;
 
   // Focus the upload area on open
@@ -89,6 +96,21 @@ export function RpmUploadModal({
       return () => clearTimeout(timer);
     }
   }, [isOpen]);
+
+  // Return focus once the dialog has left the page: its focus trap would
+  // pull it back before. A matched upload replaces the row's Upload button.
+  useEffect(() => {
+    if (!isOpen) return;
+    return () => {
+      const trigger = triggerRef.current;
+      (trigger?.isConnected ? trigger : findFallbackFocus?.())?.focus();
+    };
+  }, [isOpen]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Done takes the place of the button the operator pressed.
+  useEffect(() => {
+    if (matchResult) doneRef.current?.focus();
+  }, [matchResult]);
 
   const handleFileChange = useCallback(
     (_event: unknown, selectedFile: File) => {
@@ -122,7 +144,6 @@ export function RpmUploadModal({
           // Legacy: onUpload returned void — close immediately
           handleClear();
           onClose();
-          triggerRef.current?.focus();
         }
       } catch (err: unknown) {
         setMatchResult(null);
@@ -132,15 +153,7 @@ export function RpmUploadModal({
         setUploading(false);
       }
     }
-  }, [
-    file,
-    validation,
-    packageName,
-    onUpload,
-    onClose,
-    handleClear,
-    triggerRef,
-  ]);
+  }, [file, validation, packageName, onUpload, onClose, handleClear]);
 
   // No close while an upload is in flight. This component stays mounted
   // while closed, so a close here left the request running: reopening
@@ -150,9 +163,7 @@ export function RpmUploadModal({
     if (uploadingRef.current) return;
     handleClear();
     onClose();
-    // Return focus to trigger element
-    triggerRef.current?.focus();
-  }, [onClose, handleClear, triggerRef]);
+  }, [onClose, handleClear]);
 
   if (!isOpen) return null;
 
@@ -162,9 +173,9 @@ export function RpmUploadModal({
       isOpen={isOpen}
       // Without onClose the Modal drops its close button and ignores Escape.
       onClose={uploading ? undefined : handleClose}
-      aria-label={`Upload RPM for ${packageName}`}
+      aria-label={`Upload RPM for ${expectedKey}`}
     >
-      <ModalHeader title={`Upload RPM for ${packageName}`} />
+      <ModalHeader title={`Upload RPM for ${expectedKey}`} />
       <ModalBody>
         <Content component="p">
           Usually named{" "}
@@ -174,6 +185,7 @@ export function RpmUploadModal({
           . inspectah identifies the package from the RPM header when it is
           uploaded.
         </Content>
+        {note && <Content component="p">{note}</Content>}
         <div ref={uploadAreaRef} tabIndex={-1}>
           <FileUpload
             id={`rpm-upload-${packageName}`}
@@ -188,68 +200,71 @@ export function RpmUploadModal({
             aria-label={`Upload RPM for ${packageName}`}
           />
         </div>
-        {validation && !matchResult && !uploadError && (
-          <HelperText>
-            <HelperTextItem
-              variant={validation.valid ? "success" : "error"}
-              icon={
-                validation.valid ? (
-                  <CheckCircleIcon />
-                ) : (
-                  <ExclamationCircleIcon />
-                )
-              }
-            >
-              {validation.valid
-                ? `Ready to upload ${filename}`
-                : validation.error}
-            </HelperTextItem>
-          </HelperText>
-        )}
-        {uploadError && (
-          <HelperText data-testid="upload-error">
-            <HelperTextItem variant="error" icon={<ExclamationCircleIcon />}>
-              {uploadError}
-            </HelperTextItem>
-          </HelperText>
-        )}
-        {matchResult?.matched && (
-          <HelperText data-testid="upload-match-result">
-            {matchResult.matched_name === packageName &&
-            matchResult.matched_arch === packageArch ? (
-              <HelperTextItem variant="success" icon={<CheckCircleIcon />}>
-                Matched to {matchResult.matched}
-              </HelperTextItem>
-            ) : (
-              // The header named another package that needs an RPM: that
-              // row is the one now uploaded, and this one still needs one.
+        {/* In the page before its text, so the text is announced. */}
+        <div role="status" data-testid="upload-status">
+          {validation && !matchResult && !uploadError && (
+            <HelperText>
               <HelperTextItem
-                variant="warning"
-                icon={<ExclamationTriangleIcon />}
+                variant={validation.valid ? "success" : "error"}
+                icon={
+                  validation.valid ? (
+                    <CheckCircleIcon />
+                  ) : (
+                    <ExclamationCircleIcon />
+                  )
+                }
               >
-                Matched to {matchResult.matched}, not {expectedKey}
+                {validation.valid
+                  ? `Ready to upload ${filename}`
+                  : validation.error}
               </HelperTextItem>
-            )}
-          </HelperText>
-        )}
-        {matchResult && !matchResult.matched && (
-          <Alert
-            variant="warning"
-            isInline
-            isPlain
-            // PatternFly's default h4 skips levels under the dialog's h1.
-            component="h2"
-            title="No matching package"
-            data-testid="upload-unmatched-warning"
-          >
-            The RPM is staged, but its RPM header matches no package that
-            needs an RPM.
-          </Alert>
-        )}
+            </HelperText>
+          )}
+          {uploadError && (
+            <HelperText data-testid="upload-error">
+              <HelperTextItem variant="error" icon={<ExclamationCircleIcon />}>
+                {uploadError}
+              </HelperTextItem>
+            </HelperText>
+          )}
+          {matchResult?.matched && (
+            <HelperText data-testid="upload-match-result">
+              {matchResult.matched_name === packageName &&
+              matchResult.matched_arch === packageArch ? (
+                <HelperTextItem variant="success" icon={<CheckCircleIcon />}>
+                  Matched to {matchResult.matched}
+                </HelperTextItem>
+              ) : (
+                // The header named another package that needs an RPM: that
+                // row is the one now uploaded, and this one still needs one.
+                <HelperTextItem
+                  variant="warning"
+                  icon={<ExclamationTriangleIcon />}
+                >
+                  Matched to {matchResult.matched}, not {expectedKey}
+                </HelperTextItem>
+              )}
+            </HelperText>
+          )}
+          {matchResult && !matchResult.matched && (
+            <Alert
+              variant="warning"
+              isInline
+              isPlain
+              // PatternFly's default h4 skips levels under the dialog's h1.
+              component="h2"
+              title="No matching package"
+              data-testid="upload-unmatched-warning"
+            >
+              The RPM is staged, but its RPM header matches no package that
+              needs an RPM.
+            </Alert>
+          )}
+        </div>
       </ModalBody>
       <ModalFooter>
         {matchResult ? (
-          <Button variant="primary" onClick={handleClose}>
+          <Button ref={doneRef} variant="primary" onClick={handleClose}>
             Done
           </Button>
         ) : (
@@ -257,7 +272,9 @@ export function RpmUploadModal({
             <Button
               variant="primary"
               onClick={handleConfirm}
-              isDisabled={!file || !validation?.valid || uploading}
+              isDisabled={!file || !validation?.valid}
+              // Keeps the focus, which a disabled button would drop.
+              isAriaDisabled={uploading}
               isLoading={uploading}
               aria-label="Confirm upload"
             >

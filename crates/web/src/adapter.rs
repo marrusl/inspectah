@@ -91,6 +91,26 @@ fn restore_config_advisories(
     }
 }
 
+/// A package row's disposition as the page shows it. A matched upload
+/// settles `unknown_provenance` (`RefineSession::upload_settles`), so the
+/// row drops the reason and with it the `warn` level and its
+/// confirmation. The projection keeps it: it is the scan's, and the
+/// export writes it.
+pub(crate) fn settled_disposition(
+    session: &RefineSession,
+    item_id: &ItemId,
+    disposition: &Disposition,
+) -> Disposition {
+    let mut shown = disposition.clone();
+    if let Disposition::Decided { reason, .. } = &mut shown
+        && *reason == Some(DefaultReason::UnknownProvenance)
+        && session.upload_settles(item_id)
+    {
+        *reason = None;
+    }
+    shown
+}
+
 pub fn build_web_view(session: &RefineSession) -> ViewResponse {
     let mut view = session.view().clone();
     restore_config_advisories(&mut view.config_files, session.snapshot());
@@ -646,21 +666,11 @@ pub fn build_web_view(session: &RefineSession) -> ViewResponse {
                 row.entry.uploaded = fields.uploaded;
                 row.entry.uploaded_version = fields.uploaded_version;
             }
-            // A matched upload settles `unknown_provenance`
-            // (`RefineSession::upload_settles`), so the row drops the
-            // reason and with it the `warn` level and its confirmation.
-            // The projection keeps it: it is the scan's, and the export
-            // writes it.
             let item_id = ItemId::Package {
                 name: row.entry.name.clone(),
                 arch: row.entry.arch.clone(),
             };
-            if session.upload_settles(&item_id)
-                && let Disposition::Decided { reason, .. } = &mut row.entry.disposition
-                && *reason == Some(DefaultReason::UnknownProvenance)
-            {
-                *reason = None;
-            }
+            row.entry.disposition = settled_disposition(session, &item_id, &row.entry.disposition);
             PackageRowDto {
                 level: row.entry.disposition.level(SINGLE_HOST),
                 advisories: Vec::new(),

@@ -48,6 +48,62 @@ describe("RpmUploadModal", () => {
     ).toBeInTheDocument();
   });
 
+  it("announces the outcome once, and moves focus from Upload to Done", async () => {
+    const user = userEvent.setup();
+    let answer: (result: UploadMatchResult) => void = () => {};
+    const onUpload = vi
+      .fn()
+      .mockRejectedValueOnce(new Error("Upload failed (422): another package"))
+      .mockReturnValueOnce(new Promise((resolve) => (answer = resolve)));
+    render(<RpmUploadModal {...defaultProps} note="One RPM for all." onUpload={onUpload} />);
+    expect(screen.getByText("One RPM for all.")).toBeVisible();
+    const status = screen.getByRole("status");
+    expect(status).toBeEmptyDOMElement();
+    await user.upload(
+      document.querySelector<HTMLInputElement>("input[type=file]")!,
+      new File(["x"], "custom-agent-1-1.x86_64.rpm"),
+    );
+    const upload = await screen.findByRole("button", { name: "Confirm upload" });
+    await waitFor(() => expect(upload).toBeEnabled());
+    await user.click(upload);
+    await waitFor(() => expect(status).toHaveTextContent("Upload failed (422): another package"));
+    expect(upload).toHaveFocus();
+
+    await user.click(upload);
+    expect(upload).toHaveAttribute("aria-disabled", "true");
+    expect(upload).toHaveFocus();
+    await act(async () =>
+      answer({
+        uploaded: 1,
+        matched: "custom-agent.x86_64",
+        matched_name: "custom-agent",
+        matched_arch: "x86_64",
+        status: "matched",
+        generation: 1,
+      }),
+    );
+    expect(status).toHaveTextContent("Matched to custom-agent.x86_64");
+    expect(screen.getByRole("button", { name: "Done" })).toHaveFocus();
+  });
+
+  it("returns focus to its trigger, or to the fallback when that is gone", () => {
+    const trigger = document.body.appendChild(document.createElement("button"));
+    const row = document.body.appendChild(document.createElement("button"));
+    const props = {
+      ...defaultProps,
+      triggerRef: { current: trigger },
+      findFallbackFocus: () => row,
+    };
+    const { rerender } = render(<RpmUploadModal {...props} />);
+    rerender(<RpmUploadModal {...props} isOpen={false} />);
+    expect(trigger).toHaveFocus();
+    rerender(<RpmUploadModal {...props} />);
+    trigger.remove();
+    rerender(<RpmUploadModal {...props} isOpen={false} />);
+    expect(row).toHaveFocus();
+    row.remove();
+  });
+
   it("validates RPM filename against bare package name (not canonical key)", () => {
     // Simulate what App.tsx does: split canonical "nginx.x86_64" into
     // packageName="nginx" and packageArch="x86_64"

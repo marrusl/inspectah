@@ -246,7 +246,7 @@ describe("AggregateApp reset", () => {
     await userEvent.click(await bannerLink("/etc/chrony.conf"));
     await userEvent.click(await screen.findByRole("button", { name: "Mark as reviewed" }));
   }
-  const announced = () => screen.getByTestId("reset-announcement");
+  const announced = () => screen.getByTestId("page-announcement");
 
   it("is available with something to undo or redo, or a mark, and not otherwise", async () => {
     for (const [can_undo, can_redo] of [[true, false], [false, true]]) {

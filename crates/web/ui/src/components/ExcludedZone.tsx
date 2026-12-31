@@ -1,4 +1,4 @@
-import { useId, useState } from "react";
+import { Fragment, useId, useState } from "react";
 import { Button } from "@patternfly/react-core";
 import { UploadIcon } from "@patternfly/react-icons";
 import type {
@@ -11,9 +11,10 @@ import type {
 import { isIncluded } from "../api/disposition";
 import { DispositionControl } from "./DispositionControl";
 import { packageWarnConfirmation } from "./packageConfirmation";
-import { RpmStateLabel } from "./RpmStateLabel";
+import { FleetRpmButton, RPM_BUTTON_TESTID, RpmStateLabel } from "./RpmStateLabel";
 import { catalogSentence } from "../catalog/catalog";
 import {
+  offersRpmUpload,
   packagePendingKey,
   rpmRowState,
   rpmUploadKey,
@@ -29,6 +30,8 @@ export interface ExcludedPackage {
   /** The package's name and arch; the row's key, guard and upload state go by it. */
   identity?: PackageIdentity;
   repo: string;
+  /** The repo, when turning it on installs the package. */
+  repoOff?: string;
   /** The row's decision fields, as the server sends them (spec § 9.2). */
   disposition: Disposition;
   level: OverrideLevel;
@@ -63,6 +66,8 @@ export interface ExcludedZoneProps {
    * button clicked, which gets focus back when the upload dialog closes.
    */
   onUploadClick?: (pkg: PackageIdentity, trigger: HTMLElement) => void;
+  /** Callback when an uploaded fleet row's Remove button is clicked. */
+  onRemoveRpmUpload?: (pkg: PackageIdentity) => void;
   /** The package (`name.arch`) a navigation reveals; opens the area when it is here. */
   revealPackage?: string;
 }
@@ -77,6 +82,7 @@ export function ExcludedZone({
   pendingKeys,
   rpmRowStates,
   onUploadClick,
+  onRemoveRpmUpload,
   revealPackage,
 }: ExcludedZoneProps) {
   const [expanded, setExpanded] = useState(false);
@@ -127,8 +133,7 @@ export function ExcludedZone({
   const collapsed = packages.length >= COLLAPSE_THRESHOLD && !expanded;
   const packageWord = packages.length === 1 ? "package" : "packages";
   // Every package here is from a repo that is off, so a fleet says once
-  // what that means for the ones that need an RPM. A single host's row has
-  // an upload.
+  // what that means for the ones that need an RPM.
   const rpmNoteId =
     mode === "aggregate" &&
     packages.some((pkg) => rpmRowState(rpmRowStates, pkg.identity) === "needs_upload")
@@ -197,8 +202,10 @@ export function ExcludedZone({
           // toggles it), but `button` is also labelable, so wrapping the
           // blocked branch's Upload button in the same <label> would make
           // clicking the package name activate the file picker. Use a plain
-          // <span> container there instead.
-          const Container = isBlocked ? "span" : "label";
+          // <span> container there instead. A fleet row has both, so its
+          // <label> leaves the button out.
+          const Container = isBlocked || mode === "aggregate" ? "span" : "label";
+          const Label = mode === "aggregate" ? "label" : Fragment;
           return (
             <Container
               key={
@@ -218,49 +225,62 @@ export function ExcludedZone({
                 gap: "var(--pf-t--global--spacer--xs)",
               }}
             >
-              {isBlocked ? (
-                <Button
-                  variant="plain"
-                  aria-label={`Upload RPM for ${pkg.name}`}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    if (pkg.identity) onUploadClick?.(pkg.identity, e.currentTarget);
+              <Label {...(mode === "aggregate" ? { style: { display: "contents" } } : {})}>
+                {isBlocked ? (
+                  <Button
+                    variant="plain"
+                    data-testid={RPM_BUTTON_TESTID}
+                    aria-label={`Upload RPM for ${pkg.name}`}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      if (pkg.identity) onUploadClick?.(pkg.identity, e.currentTarget);
+                    }}
+                    icon={<UploadIcon />}
+                  />
+                ) : (
+                  <DispositionControl
+                    disposition={pkg.disposition}
+                    level={pkg.level}
+                    advisories={pkg.advisories}
+                    fleet={mode === "aggregate" ? pkg.prevalence : undefined}
+                    label={pkg.name}
+                    pending={pending}
+                    describedBy={
+                      fleetRpmStateId && rowState === "needs_upload"
+                        ? `${fleetRpmStateId} ${rpmNoteId}`
+                        : fleetRpmStateId
+                    }
+                    onChange={(include, acknowledged) =>
+                      onToggle(pkg.name, include, acknowledged, pkg.identity)
+                    }
+                    confirmation={packageWarnConfirmation(pkg.name)}
+                  />
+                )}
+                <span
+                  style={{
+                    textDecoration: included ? "none" : "line-through",
+                    color: "var(--pf-t--global--text--color--subtle)",
+                    fontSize: "var(--pf-t--global--font--size--body--sm)",
                   }}
-                  icon={<UploadIcon />}
-                />
-              ) : (
-                <DispositionControl
-                  disposition={pkg.disposition}
-                  level={pkg.level}
-                  advisories={pkg.advisories}
-                  fleet={mode === "aggregate" ? pkg.prevalence : undefined}
-                  label={pkg.name}
-                  pending={pending}
-                  describedBy={
-                    fleetRpmStateId && rowState === "needs_upload"
-                      ? `${fleetRpmStateId} ${rpmNoteId}`
-                      : fleetRpmStateId
-                  }
-                  onChange={(include, acknowledged) =>
-                    onToggle(pkg.name, include, acknowledged, pkg.identity)
-                  }
-                  confirmation={packageWarnConfirmation(pkg.name)}
-                />
-              )}
-              <span
-                style={{
-                  textDecoration: included ? "none" : "line-through",
-                  color: "var(--pf-t--global--text--color--subtle)",
-                  fontSize: "var(--pf-t--global--font--size--body--sm)",
-                }}
-              >
-                {pkg.name}
-              </span>
-              {mode === "single" && rowState && <RpmStateLabel rowState={rowState} />}
-              {fleetRpmStateId && rowState && (
-                <span id={fleetRpmStateId} data-testid="fleet-rpm-state">
-                  <RpmStateLabel rowState={rowState} />
+                >
+                  {pkg.name}
                 </span>
+                {mode === "single" && rowState && <RpmStateLabel rowState={rowState} />}
+                {fleetRpmStateId && rowState && (
+                  <span id={fleetRpmStateId} data-testid="fleet-rpm-state">
+                    <RpmStateLabel rowState={rowState} />
+                  </span>
+                )}
+              </Label>
+              {mode === "aggregate" && (
+                <FleetRpmButton
+                  name={pkg.name}
+                  rowState={rowState}
+                  offersUpload={offersRpmUpload(pkg.disposition, pkg.repoOff)}
+                  isPending={pending}
+                  onUpload={(trigger) => pkg.identity && onUploadClick?.(pkg.identity, trigger)}
+                  onRemove={() => pkg.identity && onRemoveRpmUpload?.(pkg.identity)}
+                />
               )}
             </Container>
           );

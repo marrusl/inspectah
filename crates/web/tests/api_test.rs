@@ -62,7 +62,7 @@ fn test_state() -> Arc<AppState> {
     })
 }
 
-fn app(state: Arc<AppState>) -> axum::Router {
+pub(crate) fn app(state: Arc<AppState>) -> axum::Router {
     inspectah_web::router(state, "http://localhost:8642")
         .layer(axum::middleware::map_request(with_loopback_host))
 }
@@ -583,7 +583,7 @@ async fn get_json(app: &axum::Router, path: &str) -> (StatusCode, serde_json::Va
     (status, json)
 }
 
-async fn post_json(
+pub(crate) async fn post_json(
     app: &axum::Router,
     path: &str,
     body: serde_json::Value,
@@ -3786,14 +3786,14 @@ fn upload_state_for(packages_added: Vec<PackageEntry>) -> (Arc<AppState>, tempfi
 
 /// One multipart part: the `Content-Disposition` value verbatim, and the
 /// body bytes.
-type MultipartPart = (Vec<u8>, Vec<u8>);
+pub(crate) type MultipartPart = (Vec<u8>, Vec<u8>);
 
 fn part(disposition: &str, content: &[u8]) -> MultipartPart {
     (disposition.as_bytes().to_vec(), content.to_vec())
 }
 
 /// A `file` part whose filename is `name`, quoted as a browser sends it.
-fn file_part(name: &str, content: &[u8]) -> MultipartPart {
+pub(crate) fn file_part(name: &str, content: &[u8]) -> MultipartPart {
     part(
         &format!("form-data; name=\"file\"; filename=\"{name}\""),
         content,
@@ -3855,7 +3855,7 @@ async fn post_upload_body(app: &axum::Router, body: Body) -> (StatusCode, serde_
     (status, json)
 }
 
-async fn post_upload(
+pub(crate) async fn post_upload(
     app: &axum::Router,
     parts: &[MultipartPart],
 ) -> (StatusCode, serde_json::Value) {
@@ -4304,7 +4304,7 @@ async fn upload_tool(app: &axum::Router) {
 }
 
 /// Remove the upload for `(name, arch)`, sent as two path segments.
-async fn delete_upload(app: &axum::Router, name: &str, arch: &str) -> StatusCode {
+pub(crate) async fn delete_upload(app: &axum::Router, name: &str, arch: &str) -> StatusCode {
     app.clone()
         .oneshot(
             Request::builder()
@@ -5053,7 +5053,9 @@ async fn export_warns_when_a_staged_upload_cannot_be_verified() {
 }
 
 /// `POST /api/tarball` at the current generation: status, headers, body.
-async fn post_tarball(app: &axum::Router) -> (StatusCode, axum::http::HeaderMap, Vec<u8>) {
+pub(crate) async fn post_tarball(
+    app: &axum::Router,
+) -> (StatusCode, axum::http::HeaderMap, Vec<u8>) {
     let generation = view(app).await["generation"].as_u64().unwrap();
     let request = Request::builder()
         .method("POST")
@@ -5072,7 +5074,7 @@ async fn post_tarball(app: &axum::Router) -> (StatusCode, axum::http::HeaderMap,
 
 /// One member's bytes from a gzipped export tarball, by its path below
 /// the top-level directory.
-fn tarball_member(tarball: &[u8], rel: &str) -> Option<Vec<u8>> {
+pub(crate) fn tarball_member(tarball: &[u8], rel: &str) -> Option<Vec<u8>> {
     let mut archive = tar::Archive::new(flate2::read::GzDecoder::new(tarball));
     for entry in archive.entries().unwrap() {
         let mut entry = entry.unwrap();
@@ -8614,7 +8616,7 @@ async fn webapp_export(app: &axum::Router) -> (usize, Option<String>) {
 
 /// Writes `snap` as a scan tarball at `path`, the file a session
 /// autosaves beside and restores from.
-fn write_scan_tarball(path: &std::path::Path, snap: &InspectionSnapshot) {
+pub(crate) fn write_scan_tarball(path: &std::path::Path, snap: &InspectionSnapshot) {
     let json = serde_json::to_vec(snap).unwrap();
     let gz = flate2::write::GzEncoder::new(
         std::fs::File::create(path).unwrap(),

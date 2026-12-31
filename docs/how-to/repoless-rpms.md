@@ -205,7 +205,7 @@ section. Include the package in refine to get it.
 
 ## Providing missing RPMs
 
-On a single host, upload the RPM in refine, as described next. For an
+Upload the RPM in refine, as described next. For what differs in an
 aggregate, see [On a fleet](#on-a-fleet).
 
 ### Single upload
@@ -411,31 +411,35 @@ matched.
 
 ### On a fleet
 
-Refine has no upload button for an aggregate. A package that needs an RPM
-keeps its checkbox and says "RPM needed"; one whose RPM the aggregate
-carries says "RPM from host cache", and you include it as on a single host.
+Upload an RPM for an aggregate as on a single host, for one package with its
+row's **Upload RPM** button or for several with **Upload RPMs** in the
+toolbar. Two things differ:
 
-Including a package that says "RPM needed" does not install it. The
-Containerfile holds only comments about it, and the image is built without
-it. The label shows before you include the package too, so you can see it
-under "From excluded repos" as soon as you turn a repository off. The
-aggregate uses the package record most hosts share, so the label can show
-although some hosts had the RPM in their dnf cache.
+- **One RPM for a package and architecture serves every host.** A package
+  installed for two architectures needs one RPM for each.
+- **The row keeps its checkbox beside the button.** Including a package that
+  says "RPM needed" does not install it: until you upload the RPM, the image
+  is built without it. After the upload the row says "RPM provided", and you
+  include the package to install it.
 
-When the package's repository is off, refine says so beside the label. Turn
-the repository on under Repositories, and the image installs the package
-from there with no RPM. Otherwise, export the aggregate and edit the
-result. Before the download, the Export dialog lists the packages you
-included that the image will not have.
+The aggregate uses the package record most hosts share, so a package can say
+"RPM needed" although some hosts still have the RPM in their dnf cache. Look
+there first. One whose RPM the aggregate carries says "RPM from host cache",
+and needs no upload.
 
-1. Extract the export and copy the `.rpm` into its `repoless-packages/`
-   directory. Create the directory if it is not there.
-2. In the Containerfile, replace the package's comment with a `COPY` of the
-   file and a `RUN` that installs it, like the block under
-   [Cached RPM](#cached-rpm).
+When the package's repository is off, refine says so. Turn the repository on
+under Repositories, and the image installs the package from there with no RPM.
+To keep it off, include the package under "From excluded repos": its row then
+has the upload button.
 
-If a repository you can reach has the package, add that repository to the
-Containerfile and install from it instead.
+If you upload a version other than the scanned one, the row shows both, and
+the image gets the uploaded one. **Remove** takes the upload away and leaves
+the package needing an RPM again. Undo, Redo and Reset to defaults change no
+upload. While a file uploads, the dialog stays open and the rest of the page
+waits for it.
+
+Before the download, the Export dialog lists the packages you included that
+the image will not have, and says when an uploaded RPM matches no package.
 
 ### Including cached RPMs
 

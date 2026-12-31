@@ -67,7 +67,8 @@ const RENDER_FIXTURE: &str =
 /// of the views' `tmpfiles_missing_owners`, which the pipeline's
 /// `the_catalog_remedy_is_the_reports` holds to the audit reports' text;
 /// `rpm_needed_in_fleet` is the UI key for a fleet package row with a
-/// `repoless_annotation` and no RPM, `rpm_needed_repo_off` for one whose
+/// `repoless_annotation` and no RPM, `rpm_upload_serves_fleet` for its
+/// upload dialogs, `rpm_needed_repo_off` for one whose
 /// repo's switch is off, and `rpm_needed_excluded_repos` for the fleet's
 /// list of packages from excluded repos. The `selected_packages_*` keys are
 /// the UI's, for the Export dialog's notice of included packages the image
@@ -95,12 +96,12 @@ const KEYS_OUTSIDE_CORE: &[&str] = &[
     "cron_user_provisioned_with_reboot_job",
     "tmpfiles_owner_remedy",
     "rpm_needed_in_fleet",
+    "rpm_upload_serves_fleet",
     "rpm_needed_repo_off",
     "rpm_needed_excluded_repos",
     "selected_packages_not_installed",
     "selected_packages_repo_off",
     "selected_packages_need_rpm",
-    "selected_packages_need_rpm_in_fleet",
 ];
 
 /// The typed fields of a key outside core that has any, with an example

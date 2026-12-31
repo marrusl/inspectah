@@ -270,7 +270,10 @@ describe("RpmBatchUploadModal — upload results", () => {
     const file = httpd();
     await chooseAndUpload(user, [file]);
 
-    expect(screen.getByRole("button", { name: "Confirm upload" })).toBeDisabled();
+    // Marked, not disabled, so it keeps the focus.
+    const upload = screen.getByRole("button", { name: "Confirm upload" });
+    expect(upload).toHaveAttribute("aria-disabled", "true");
+    expect(upload).toHaveFocus();
     expect(screen.getByRole("button", { name: "Cancel" })).toBeDisabled();
     expect(screen.getByRole("status")).toHaveTextContent("Uploading 1 RPM");
     finish([{ file, status: "matched", matched: "httpd.x86_64" }]);

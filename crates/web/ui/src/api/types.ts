@@ -2218,8 +2218,10 @@ export interface AggregateItem {
   repoless_cached?: boolean;
   /** The session staged an upload; `repoless_cached` is set for one too. */
   uploaded?: boolean;
-  /** Version of the uploaded RPM when it differs from the hosts'. */
+  /** Version of the uploaded RPM when it differs from `scanned_version`. */
   uploaded_version?: string;
+  /** The version in the fleet's one record of the package, with `uploaded_version`. */
+  scanned_version?: string;
 }
 
 export interface AggregateZoneGroup {

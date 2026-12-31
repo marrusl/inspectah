@@ -505,6 +505,104 @@ describe("useAggregateMutation", () => {
     });
   });
 
+  describe("RPM changes", () => {
+    /** An upload or a removal, held until `answer` or `refuse` is called. */
+    function held() {
+      let answer: (value: string) => void = () => {};
+      let refuse: (err: Error) => void = () => {};
+      const send = vi.fn(
+        () =>
+          new Promise<string>((resolve, reject) => {
+            answer = resolve;
+            refuse = reject;
+          }),
+      );
+      return { send, answer: (v: string) => answer(v), refuse: (e: Error) => refuse(e) };
+    }
+
+    it("runs between the changes around it, each with the view after it", async () => {
+      const sent: string[] = [];
+      serve(sent, {});
+      const onViewUpdate = vi.fn();
+      const { result } = renderHook(() => useAggregateMutation(onViewUpdate, vi.fn()));
+      const rpm = held();
+      let answer: Promise<string>;
+      act(() => {
+        void result.current.mutate(EXCLUDE);
+        answer = result.current.changeRpms(rpm.send);
+        void result.current.reset();
+      });
+      await waitFor(() => expect(rpm.send).toHaveBeenCalledTimes(1));
+      expect(sent).toEqual(["/api/op"]);
+      expect(onViewUpdate).toHaveBeenCalledTimes(1);
+      expect(result.current.isPending).toBe(true);
+      await act(async () => {
+        rpm.answer("matched");
+        await answer;
+      });
+      await waitFor(() => expect(result.current.isPending).toBe(false));
+      await expect(answer!).resolves.toBe("matched");
+      expect(sent).toEqual(["/api/op", "/api/reset"]);
+      expect(onViewUpdate).toHaveBeenCalledTimes(3);
+    });
+
+    it("hands its refusal to the caller alone, and drops nothing behind it", async () => {
+      const sent: string[] = [];
+      serve(sent, {});
+      const onError = vi.fn();
+      const { result } = renderHook(() => useAggregateMutation(vi.fn(), onError));
+      const rpm = held();
+      let answer: Promise<string>;
+      let change: Promise<string>;
+      act(() => {
+        answer = result.current.changeRpms(rpm.send);
+        change = result.current.mutate(EXCLUDE);
+      });
+      await act(async () => {
+        rpm.refuse(new Error("wrong package"));
+        await expect(answer).rejects.toThrow("wrong package");
+        await change;
+      });
+      await expect(change!).resolves.toBe("applied");
+      expect(sent).toEqual(["/api/op"]);
+      expect(onError).not.toHaveBeenCalled();
+    });
+
+    it("still answers when only the refresh after it failed, and sends what is behind it", async () => {
+      const sent: string[] = [];
+      let views = 0;
+      serve(sent, {
+        "/api/aggregate/view": () =>
+          ++views === 1
+            ? refusal(500, "down")
+            : ({ ok: true, json: async () => MOCK_AGGREGATE_VIEW_2 } as Response),
+      });
+      const { result } = renderHook(() => useAggregateMutation(vi.fn(), vi.fn()));
+      const messages: (string | null)[] = [];
+      await act(async () => {
+        const answer = result.current.changeRpms(async () => "matched");
+        const change = result.current.mutate(EXCLUDE);
+        await expect(answer).resolves.toBe("matched");
+        messages.push(await change);
+      });
+      expect(messages).toEqual(["applied"]);
+      expect(result.current.refetchError).toBeNull();
+
+      views = 0;
+      await act(async () => void (await result.current.changeRpms(async () => "matched")));
+      expect(result.current.refetchError).toBe("down");
+    });
+
+    it("is sent although a change ahead of it is refused", async () => {
+      serve([], { "/api/op": () => refusal(422, "no") });
+      const { result } = renderHook(() => useAggregateMutation(vi.fn(), vi.fn()));
+      await act(async () => {
+        void result.current.mutate(EXCLUDE);
+        await expect(result.current.changeRpms(async () => "matched")).resolves.toBe("matched");
+      });
+    });
+  });
+
   describe("Retry", () => {
     const json = (body: unknown) =>
       ({ ok: true, json: () => Promise.resolve(body) }) as Response;

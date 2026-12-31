@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
-import { Label } from "@patternfly/react-core";
+import { Button, Label } from "@patternfly/react-core";
+import { UploadIcon } from "@patternfly/react-icons";
 import type { RpmUploadRowState } from "../api/types";
 import { catalogSentence } from "../catalog/catalog";
 
@@ -30,7 +31,7 @@ export function RpmStateLabel({
 }
 
 /**
- * The same label on a fleet row, which keeps its switch and has no upload:
+ * The same label on a fleet row, which keeps its switch beside the upload:
  * a needed RPM also says what the build does without it, and what to do.
  * `id` holds both, for the switch's description.
  */
@@ -61,4 +62,67 @@ export function FleetRpmState({
       )}
     </span>
   );
+}
+
+/** The test id of an excluded package's Upload or Remove button. */
+export const RPM_BUTTON_TESTID = "rpm-button";
+
+/**
+ * A fleet row's button for its RPM: Upload while it needs one, Remove once
+ * one is uploaded, else none. Remove is only marked disabled while the
+ * row's change runs, so a refusal leaves the focus on it. The two are
+ * keyed apart, so neither inherits the other's focus: a second press of
+ * Enter must not undo the first.
+ */
+export function FleetRpmButton({
+  name,
+  rowState,
+  offersUpload,
+  isPending,
+  onUpload,
+  onRemove,
+}: {
+  /** `name.arch`. */
+  name: string;
+  rowState: RpmUploadRowState | undefined;
+  /** Whether a row that needs an RPM takes one (`offersRpmUpload`). */
+  offersUpload: boolean;
+  isPending: boolean;
+  /** Gets the button, which takes the focus back when the dialog closes. */
+  onUpload: (trigger: HTMLElement) => void;
+  onRemove: () => void;
+}) {
+  if (rowState === "needs_upload" && offersUpload) {
+    return (
+      <Button
+        key="upload"
+        variant="link"
+        isInline
+        data-testid={RPM_BUTTON_TESTID}
+        size="sm"
+        icon={<UploadIcon />}
+        aria-label={`Upload RPM for ${name}`}
+        onClick={(e) => onUpload(e.currentTarget)}
+      >
+        Upload RPM
+      </Button>
+    );
+  }
+  if (rowState === "uploaded_excluded" || rowState === "uploaded_included") {
+    return (
+      <Button
+        key="remove"
+        variant="link"
+        isInline
+        data-testid={RPM_BUTTON_TESTID}
+        size="sm"
+        isAriaDisabled={isPending}
+        aria-label={`Remove uploaded RPM for ${name}`}
+        onClick={onRemove}
+      >
+        Remove
+      </Button>
+    );
+  }
+  return null;
 }

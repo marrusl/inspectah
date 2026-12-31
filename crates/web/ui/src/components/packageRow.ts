@@ -1,5 +1,6 @@
 import { EXCLUDED_PACKAGE_ROW_TESTID_PREFIX } from "./ExcludedZone";
 import { GROUP_MEMBER_TESTID_PREFIX } from "./GroupRow";
+import { RPM_BUTTON_TESTID } from "./RpmStateLabel";
 import { extractBareName, PACKAGE_ROW_TESTID_PREFIX } from "./PackageList";
 
 /**
@@ -17,10 +18,10 @@ export function elementByTestId(testId: string): HTMLElement | null {
 
 /**
  * What an excluded repository's package offers: its checkbox, or the
- * Upload button in its place. Not the fleet counts, a button as well.
+ * RPM button in its place. Not the fleet counts, a button as well.
  */
 const EXCLUDED_ROW_CONTROL_SELECTOR =
-  '[data-testid="disposition-switch"], :scope > button';
+  `[data-testid="disposition-switch"], [data-testid="${RPM_BUTTON_TESTID}"]`;
 
 /**
  * The row of the package `nameArch` that `PackageList` shows, and the

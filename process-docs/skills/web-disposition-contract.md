@@ -176,8 +176,8 @@ as separate fields, not the joined `name.arch`: a snapshot chooses both,
 and `custom-tool.x86` for `noarch` spells the same as `custom-tool` for
 `x86.noarch`, so a joined key would let one package's upload settle the
 other. `RefineSession::upload_settles` reads that set, and so does
-everything else: the adapter sends a settled row
-without the reason, so at `plain` with no label, sentence or
+everything else: both pages' views send a settled row
+(`adapter::settled_disposition`) without the reason, so at `plain` with no label, sentence or
 confirmation; `check_acknowledgement` passes its include; the
 projection keeps the reason, which is the scan's and is exported.
 
@@ -539,16 +539,18 @@ an operator sees them.
   `demote_lost_routes` annotates only included ones; its row sends the one
   it would get (`lost_route_annotation`), so the label shows before the
   operator includes it. The page's "RPM needed" and "RPM from host cache"
-  labels (`fleetRpmRowStates`, `FleetRpmState`) read nothing else. A
+  labels (`fleetRpmPackages`, `FleetRpmState`) read nothing else. A
   single-host row with an annotation goes through the same function in
   `adapter.rs`, so its Upload button and labels follow the route too. One
   without an annotation sends none, whatever its route, and keeps its
   switch. The
   sentence beside "RPM needed" names the repo when its switch reads off
   (`repoToTurnOn`), since turning it on installs the package with no RPM;
-  "From excluded repos" says that once for all its rows. A fleet has no
-  upload in the UI: the row keeps its switch, and no Upload or remove
-  button shows.
+  "From excluded repos" says that once for all its rows. A fleet row keeps
+  its switch, with Upload or Remove beside it (`FleetRpmButton`). An
+  excluded package of a repo that is off gets no Upload on either page
+  (`offersRpmUpload`): including it comes first. `scanned_version` goes
+  with `uploaded_version`, for the row to show both.
 
 - **The section a row is listed in decides nothing.** The aggregate
   section DTO has no `is_decision_section`, and the UI has no

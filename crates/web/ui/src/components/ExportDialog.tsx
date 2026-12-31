@@ -81,8 +81,6 @@ export interface ExportDialogProps {
   unmatchedUploadCount?: number;
   /** The included packages the image will not have; non-empty shows the notice. */
   packagesMissingRpm?: MissingRpmPackage[];
-  /** The page is a fleet's, which has no RPM upload. */
-  isFleet?: boolean;
   /** Shows a package's row. */
   onReviewPackage?: (pkg: PackageIdentity) => void;
   /** The view's `not_carried_packages`; the notice counts the unit owners. */
@@ -116,7 +114,6 @@ export function ExportDialog({
   onViewUpdate,
   unmatchedUploadCount = 0,
   packagesMissingRpm = NO_MISSING,
-  isFleet = false,
   onReviewPackage,
   notCarriedPackages = NO_ROWS,
   notCarriedNotice = null,
@@ -378,7 +375,6 @@ export function ExportDialog({
 
         <MissingRpmNotice
           packages={packagesMissingRpm}
-          isFleet={isFleet}
           onReview={handleReviewPackage}
         />
 

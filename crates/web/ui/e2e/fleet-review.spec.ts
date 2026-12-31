@@ -159,7 +159,7 @@ test.describe("Fleet reset", () => {
 
     await reset(page).click();
     await dialog.getByRole("button", { name: "Reset to defaults" }).click();
-    await expect(page.getByTestId("reset-announcement")).toHaveText(
+    await expect(page.getByTestId("page-announcement")).toHaveText(
       "The fleet is back to its defaults, with no review marks.",
     );
     await expect(exportButton(page)).toBeFocused();
@@ -179,7 +179,7 @@ test.describe("Fleet reset", () => {
     await page.getByTestId("reset-confirm-yes").click();
     await expect(counter(page)).toHaveText("0 of 1 item with versions reviewed");
     await expect(exportButton(page)).toBeFocused();
-    await expect(page.getByTestId("reset-announcement")).toContainText("no review marks");
+    await expect(page.getByTestId("page-announcement")).toContainText("no review marks");
     expect(resets).toEqual([]);
     await page.reload();
     await expect(counter(page)).toHaveText("0 of 1 item with versions reviewed");

@@ -48,6 +48,15 @@ export interface UseAggregateMutationResult {
    */
   refetchError: string | null;
   /**
+   * Queues an upload or a removal of RPMs, which `send` makes. Resolves to
+   * its answer once the view refresh after it is done or has failed: a
+   * failed refresh is `refetchError`'s to say, not a failed upload. Rejects
+   * with the refusal, which `onError` does not get. No decision depends on
+   * an RPM and an RPM on none, so neither failure drops what is queued
+   * behind it, and no failure ahead drops it.
+   */
+  changeRpms: <T>(send: () => Promise<T>) => Promise<T>;
+  /**
    * Queues a refresh of the view alone. Unlike a change, its failure
    * drops nothing queued behind it, and no failure ahead drops it.
    * Resolves to whether the view is now the server's.
@@ -62,7 +71,13 @@ type QueueWork =
   | { kind: "undo" }
   | { kind: "redo" }
   | { kind: "reset" }
+  | { kind: "rpms"; send: () => Promise<void> }
   | { kind: "refresh" };
+
+/** Whether `entry` stands alone: an earlier entry's failure does not drop it. */
+function standsAlone(entry: QueueWork): boolean {
+  return entry.kind === "refresh" || entry.kind === "rpms";
+}
 
 /** The server's refusal of a reset when the session has no steps. */
 const NOTHING_TO_UNDO = "nothing to undo";
@@ -107,14 +122,14 @@ export function useAggregateMutation(
 
   /**
    * Settles as dropped every change queued ahead of a reset, or all.
-   * Refreshes stay: they depend on no earlier entry.
+   * Refreshes and RPM changes stay: they depend on no earlier entry.
    */
   const dropQueue = useCallback(() => {
     const queue = queueRef.current;
     const reset = queue.findIndex((entry) => entry.kind === "reset");
     const end = reset === -1 ? queue.length : reset;
     const drops = (entry: QueueEntry, i: number) =>
-      i < end && entry.kind !== "refresh";
+      i < end && !standsAlone(entry);
     const dropped = queue.filter(drops);
     queueRef.current = queue.filter((entry, i) => !drops(entry, i));
     for (const entry of dropped) entry.settle("dropped");
@@ -143,6 +158,8 @@ export function useAggregateMutation(
           await apiRedo();
         } else if (entry.kind === "reset") {
           await resetSession();
+        } else if (entry.kind === "rpms") {
+          await entry.send();
         }
         queueRef.current.shift();
 
@@ -163,14 +180,16 @@ export function useAggregateMutation(
             entry.settle("refused");
           } else {
             entry.settle("applied");
-            dropQueue();
+            if (!standsAlone(entry)) dropQueue();
           }
         }
       } catch (err: unknown) {
         queueRef.current.shift();
-        dropQueue();
         const refusal = err instanceof Error ? err : new Error(String(err));
-        onError(refusal, entry.kind === "op" ? entry.op : undefined);
+        if (!standsAlone(entry)) {
+          dropQueue();
+          onError(refusal, entry.kind === "op" ? entry.op : undefined);
+        }
         entry.settle("refused", refusal);
       }
     }
@@ -206,6 +225,23 @@ export function useAggregateMutation(
     [processQueue],
   );
 
+  const changeRpms = useCallback(
+    <T,>(send: () => Promise<T>) =>
+      new Promise<T>((resolve, reject) => {
+        let answer: T;
+        queueRef.current.push({
+          kind: "rpms",
+          send: async () => {
+            answer = await send();
+          },
+          settle: (outcome, refusal) =>
+            outcome === "applied" ? resolve(answer) : reject(refusal),
+        });
+        processQueue();
+      }),
+    [processQueue],
+  );
+
   const undo = useCallback(() => {
     void enqueue({ kind: "undo" });
   }, [enqueue]);
@@ -224,6 +260,7 @@ export function useAggregateMutation(
   return {
     mutate,
     excludeAll,
+    changeRpms,
     undo,
     redo,
     reset,

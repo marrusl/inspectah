@@ -6,10 +6,8 @@ import {
   EmptyStateBody,
   EmptyStateFooter,
   Button,
-  ToolbarItem,
 } from "@patternfly/react-core";
-import { UploadIcon } from "@patternfly/react-icons";
-import type { ViewResponse, RpmUploadRowState } from "./api/types";
+import type { ViewResponse } from "./api/types";
 import { fetchOps, batchToggleGroup, setPackagePin, setBulkPackagePin, resetDefaults } from "./api/client";
 import { isIncluded } from "./api/disposition";
 import type { AnnotatedTimelineEntry } from "./api/types";
@@ -33,7 +31,6 @@ import {
 } from "./components/AutosaveAlert";
 import type { MutationKind } from "./hooks/useMutation";
 import { usePendingGuard } from "./hooks/usePendingGuard";
-import { useRpmUpload, rpmUploadKey } from "./hooks/useRpmUpload";
 import type { PackageIdentity } from "./hooks/useRpmUpload";
 import { useGroups } from "./hooks/useGroups";
 import { useNotCarriedReveal } from "./hooks/useNotCarriedReveal";
@@ -51,8 +48,7 @@ import type { PinOutcome } from "./components/LanguagePackageList";
 import { AppShell } from "./components/AppShell";
 import { packagesMissingRpm } from "./components/MissingRpmNotice";
 import { AggregateApp } from "./components/AggregateApp";
-import { RpmUploadModal } from "./components/RpmUploadModal";
-import { RpmBatchUploadModal } from "./components/RpmBatchUploadModal";
+import { usePackageRpmUploads, type RunRpmChange } from "./components/usePackageRpmUploads";
 import { rowKeyForItemId, type RowKey } from "./components/unitOutcome";
 import {
   MACHINE_STATE_ITEM_PREFIX,
@@ -455,53 +451,33 @@ function SingleHostApp({
   );
 
   // --- RPM upload ---
-  const rpmUpload = useRpmUpload();
-  const [uploadTarget, setUploadTarget] = useState<{
-    name: string;
-    arch: string;
-  } | null>(null);
-  const [batchUploadOpen, setBatchUploadOpen] = useState(false);
-  const uploadTriggerRef = useRef<HTMLElement | null>(null);
-
-  // Initialize rpmUpload from backend repoless_annotation fields
-  useEffect(() => {
-    if (view.data?.packages) {
-      const repolessEntries = view.data.packages
-        .filter((p) => p.entry.repoless_annotation)
-        .map((p) => ({
-          name: p.entry.name,
-          arch: p.entry.arch,
-          repoless_annotation: p.entry.repoless_annotation!,
-          repoless_cached: p.entry.repoless_cached ?? false,
-          uploaded: p.entry.uploaded ?? false,
-        }));
-      // Every view, even one with none: a package whose route a repo
-      // switch restored has no annotation any more, and its upload
-      // control must go with it.
-      rpmUpload.initFromBackend(repolessEntries);
-    }
-  }, [view.data?.packages]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  // Derive per-row RPM upload states, merging hook state with view include state.
-  // Keyed by `rpmUploadKey`, not "name.arch": two packages can join to one.
-  const rpmRowStates = useMemo(() => {
-    const states: Record<string, RpmUploadRowState> = {};
-    for (const pkg of view.data?.packages ?? []) {
-      const key = rpmUploadKey(pkg.entry);
-      const state = rpmUpload.getRowState(pkg.entry);
-      if (state) {
-        const pkgIncluded = isIncluded(pkg.entry.disposition);
-        if (state === "cached_excluded" && pkgIncluded) {
-          states[key] = "cached_included";
-        } else if (state === "uploaded_excluded" && pkgIncluded) {
-          states[key] = "uploaded_included";
-        } else {
-          states[key] = state;
-        }
-      }
-    }
-    return states;
-  }, [view.data?.packages, rpmUpload]); // eslint-disable-line react-hooks/exhaustive-deps
+  // An upload or a removal moves the view's generation like any other
+  // change, but the page has no view that includes it until it asks: the
+  // server alone knows what a removal restores (the dnf-cache RPM an
+  // upload had displaced). So each answers with its generation, and the
+  // page refetches with that as its floor. Until a view at or past it
+  // arrives, the row keeps the state the change gave it; a view requested
+  // before the change, answering late, is not shown at all, even when the
+  // refetch fails. A batch changes a row as each file is accepted, so the
+  // floor rises with each one, before the next is sent; one refetch at the
+  // end then brings everything the batch changed.
+  const runRpmChange: RunRpmChange = useCallback(
+    async (send) => {
+      const answer = await send(view.raiseFloor);
+      if (answer.generation !== null) view.invalidateAt(answer.generation);
+      return answer;
+    },
+    [view.raiseFloor, view.invalidateAt],
+  );
+  const rpmPackages = useMemo(
+    () => view.data?.packages.map(({ entry }) => ({ ...entry, identity: entry })),
+    [view.data?.packages],
+  );
+  const rpmUploads = usePackageRpmUploads({
+    packages: rpmPackages,
+    runChange: runRpmChange,
+  });
+  const { rowStates: rpmRowStates, removeUpload } = rpmUploads;
 
   const missingRpm = useMemo(
     () =>
@@ -631,56 +607,14 @@ function SingleHostApp({
     [view.publish, reportOpFailure],
   );
 
-  // An upload or a removal moves the view's generation like any other
-  // change, but the page has no view that includes it until it asks: the
-  // server alone knows what a removal restores (the dnf-cache RPM an
-  // upload had displaced). So each answers with its generation, and the
-  // page refetches with that as its floor. Until a view at or past it
-  // arrives, the row keeps the state the change gave it; a view requested
-  // before the change, answering late, is not shown at all, even when the
-  // refetch fails.
   const handleRemoveRpmUpload = useCallback(
     (pkg: PackageIdentity) => {
-      rpmUpload.removeUpload(pkg).then(view.invalidateAt, (err: unknown) => {
+      removeUpload(pkg).catch((err: unknown) => {
         console.error("Failed to remove uploaded RPM:", err);
         reportOpFailure(err);
       });
     },
-    [rpmUpload, view.invalidateAt, reportOpFailure],
-  );
-
-  const handleUploadRpm = useCallback(
-    async (file: File) => {
-      const result = await rpmUpload.uploadRpm(file);
-      view.invalidateAt(result.generation);
-      return result;
-    },
-    [rpmUpload, view.invalidateAt],
-  );
-
-  // A batch changes a row as each file is accepted, so the floor rises
-  // with each one, before the next is sent; one refetch at the end then
-  // brings everything the batch changed.
-  const handleBatchUpload = useCallback(
-    async (files: File[]) => {
-      const { outcomes, generation } = await rpmUpload.uploadFiles(
-        files,
-        view.raiseFloor,
-      );
-      if (generation !== null) view.invalidateAt(generation);
-      return outcomes;
-    },
-    [rpmUpload, view.raiseFloor, view.invalidateAt],
-  );
-
-  // The button clicked gets focus back when the dialog closes: a lookup by
-  // its label could find a look-alike row's button, or fail on a quote.
-  const handleUploadClick = useCallback(
-    ({ name, arch }: PackageIdentity, trigger: HTMLElement) => {
-      uploadTriggerRef.current = trigger;
-      setUploadTarget({ name, arch });
-    },
-    [],
+    [removeUpload, reportOpFailure],
   );
 
   function getItemTestIdFromEntry(
@@ -1035,7 +969,7 @@ function SingleHostApp({
         searchUnmanagedFileGroups={view.data?.unmanaged_files}
         onSearchNavigate={handleNavigateFromSearch}
         groups={groups.data ?? undefined}
-        unmatchedUploadCount={rpmUpload.unmatchedUploads.length}
+        unmatchedUploadCount={rpmUploads.unmatchedCount}
         packagesMissingRpm={missingRpm}
         onReviewPackage={handleReviewPackage}
         notCarriedPackages={view.data?.not_carried_packages}
@@ -1045,19 +979,7 @@ function SingleHostApp({
         machineStateSteps={view.data?.machine_state_steps}
         machineStateNotices={view.data?.machine_state_notices}
         onReviewMachineState={handleReviewMachineState}
-        toolbarExtra={
-          rpmUpload.needsUploadCount > 0 ? (
-            <ToolbarItem>
-              <Button
-                variant="secondary"
-                onClick={() => setBatchUploadOpen(true)}
-                icon={<UploadIcon />}
-              >
-                Upload RPMs ({rpmUpload.needsUploadCount})
-              </Button>
-            </ToolbarItem>
-          ) : undefined
-        }
+        toolbarExtra={rpmUploads.toolbarButton}
         hamburger={
           isMobile ? (
             <button
@@ -1140,7 +1062,7 @@ function SingleHostApp({
                 isPending={mutation.isPending}
                 hasUnmanagedScan={view.data?.has_unmanaged_scan ?? false}
                 rpmRowStates={rpmRowStates}
-                onUploadClick={handleUploadClick}
+                onUploadClick={rpmUploads.onUploadClick}
                 onRemoveRpmUpload={handleRemoveRpmUpload}
                 revealNotCarried={notCarriedReveal.reveal}
                 onNotCarriedRevealed={notCarriedReveal.onRevealed}
@@ -1171,25 +1093,7 @@ function SingleHostApp({
       </AppShell>
       {announcer}
 
-      <RpmUploadModal
-        isOpen={uploadTarget !== null}
-        packageName={uploadTarget?.name ?? ""}
-        packageArch={uploadTarget?.arch ?? "x86_64"}
-        onUpload={async (_name, file) => {
-          if (uploadTarget) {
-            return handleUploadRpm(file);
-          }
-        }}
-        onClose={() => setUploadTarget(null)}
-        triggerRef={uploadTriggerRef}
-      />
-
-      <RpmBatchUploadModal
-        isOpen={batchUploadOpen}
-        needsUploadPackages={rpmUpload.needsUploadPackages}
-        onBatchUpload={handleBatchUpload}
-        onClose={() => setBatchUploadOpen(false)}
-      />
+      {rpmUploads.dialogs}
     </>
   );
 }

@@ -30,6 +30,7 @@ use inspectah_web::handlers::AppState;
 use serde_json::{Value, json};
 use tower::ServiceExt;
 
+use crate::api_test::{file_part, post_upload};
 use crate::{e2e_presets, units_presets};
 
 /// Set to write the presets instead of comparing against them.
@@ -674,7 +675,7 @@ fn written_and_read(snap: &InspectionSnapshot) -> InspectionSnapshot {
 }
 
 /// `hosts` merged and decided as `inspectah aggregate` writes them.
-fn fleet(hosts: Vec<InspectionSnapshot>) -> InspectionSnapshot {
+pub(crate) fn fleet(hosts: Vec<InspectionSnapshot>) -> InspectionSnapshot {
     let hosts = hosts.iter().map(written_and_read).collect();
     let (facts, _) =
         inspectah_pipeline::defaults::merge_fleet(hosts, None, None).expect("the hosts merge");
@@ -687,12 +688,12 @@ fn fleet(hosts: Vec<InspectionSnapshot>) -> InspectionSnapshot {
     written_and_read(&merged)
 }
 
-async fn aggregate_view(app: &axum::Router) -> Value {
+pub(crate) async fn aggregate_view(app: &axum::Router) -> Value {
     send(app, "GET", "/api/aggregate/view", None).await
 }
 
 /// Every row of `section` in the aggregate view, flat or by zone.
-fn aggregate_rows<'a>(view: &'a Value, section: &str) -> Vec<&'a Value> {
+pub(crate) fn aggregate_rows<'a>(view: &'a Value, section: &str) -> Vec<&'a Value> {
     let s = view["sections"]
         .as_array()
         .expect("sections")
@@ -1142,6 +1143,7 @@ fn present_rpm_fields(row: &Value) -> Value {
         "repoless_cached",
         "uploaded",
         "uploaded_version",
+        "scanned_version",
     ];
     fields
         .into_iter()
@@ -1319,30 +1321,31 @@ async fn aggregate_packages_of_an_excluded_repo_need_an_rpm() {
     );
 }
 
-/// An RPM uploaded through the API: the fleet row says so.
+/// The rpm-needed fleet with its two local installs included, then an RPM
+/// uploaded for the one that needs it, then that upload removed.
 #[tokio::test]
 async fn a_fleet_row_carries_its_upload() {
     let tmp = tempfile::tempdir().expect("tempdir");
     let mut session = RefineSession::new(fleet(e2e_presets::rpm_needed_hosts()));
     session.set_upload_dir(tmp.path().join("uploads"));
-    session.ensure_upload_dir().expect("upload dir");
+    let app = router(session);
+    for name in ["vendor-tool", "vendor-agent"] {
+        let include = TimelineEntry::Op(RefinementOp::SetInclude {
+            item_id: package(name),
+            include: true,
+            acknowledged: true,
+        });
+        op(&app, include).await;
+    }
     let rpm = TestRpm::new("vendor-tool", "2.0", "1.el9", "x86_64");
-    let matched = session
-        .match_uploaded_rpm(&rpm.filename(), &rpm.identity())
-        .expect("the header agrees with the filename")
-        .expect("the package takes an upload");
-    let staged = session
-        .upload_dir_canon()
-        .expect("the prepared directory")
-        .join(rpm.filename());
-    std::fs::write(&staged, rpm.bytes()).expect("stage");
-    session.set_uploaded(
-        &matched.name,
-        &matched.arch,
-        staged,
-        matched.uploaded_version,
+    let (status, answer) = post_upload(&app, &[file_part(&rpm.filename(), &rpm.bytes())]).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    record(
+        "post-responses/upload-rpm/fleet-matched.json",
+        answer,
+        Some(200),
     );
-    let view = aggregate_view(&router(session)).await;
+    let view = aggregate_view(&app).await;
     assert_eq!(
         rpm_fields(&view, "vendor-tool"),
         json!({
@@ -1350,7 +1353,26 @@ async fn a_fleet_row_carries_its_upload() {
             "repoless_cached": true,
             "uploaded": true,
             "uploaded_version": "2.0-1.el9",
+            "scanned_version": "1.0-1.el9",
         })
+    );
+    record(
+        "sequences/rpm-needed-fleet/03-after-upload.json",
+        view,
+        None,
+    );
+
+    let answer = send(&app, "DELETE", "/api/upload-rpm/vendor-tool/x86_64", None).await;
+    assert_eq!(answer["status"], "removed");
+    let view = aggregate_view(&app).await;
+    assert_eq!(
+        rpm_fields(&view, "vendor-tool"),
+        json!({ "repoless_annotation": NEEDED_ANNOTATION })
+    );
+    record(
+        "sequences/rpm-needed-fleet/04-after-remove.json",
+        view,
+        None,
     );
 }
 

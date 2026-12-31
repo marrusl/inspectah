@@ -36,10 +36,13 @@ import {
   PrevalenceDisplayContext,
   usePrevalenceDisplayState,
 } from "../hooks/usePrevalenceDisplay";
-import { fleetPackages, fleetRpmRowStates } from "./aggregate/fleetPackages";
+import { fleetPackages, fleetRpmPackages } from "./aggregate/fleetPackages";
 import { packagesMissingRpm } from "./MissingRpmNotice";
+import { usePackageRpmUploads, type RunRpmChange } from "./usePackageRpmUploads";
+import { catalogSentence } from "../catalog/catalog";
 import { useVariantAck, type UseVariantAckResult } from "../hooks/useVariantAck";
 import { useAggregateDiff } from "../hooks/useAggregateDiff";
+import { useFocusReturn } from "../hooks/useFocusReturn";
 import { useAggregateFocusRecovery } from "../hooks/useAggregateFocusRecovery";
 import { CURRENT_FLEET_ROW_SELECTOR, focusFirstShown } from "../hooks/useCurrentRow";
 import { useGroups } from "../hooks/useGroups";
@@ -387,6 +390,7 @@ export function AggregateApp({
   const {
     mutate,
     excludeAll,
+    changeRpms,
     undo: undoOp,
     redo: redoOp,
     reset: resetOp,
@@ -474,7 +478,7 @@ export function AggregateApp({
   // Reset clears the server's steps, then this browser's marks. With marks
   // alone there is nothing for the server to undo, unless the view on
   // screen could not be refreshed and may not show a step.
-  const [resetAnnouncement, announceReset] = useLiveAnnouncement();
+  const [announcement, announce] = useLiveAnnouncement();
   const { clearMarks } = ack;
   const hasSteps =
     view !== null && (view.can_undo || view.can_redo || refetchError !== null);
@@ -482,8 +486,8 @@ export function AggregateApp({
     if (hasSteps && (await resetOp()) !== "applied") return;
     clearRowFailures();
     clearMarks();
-    announceReset(RESET_ANNOUNCEMENT);
-  }, [hasSteps, resetOp, clearRowFailures, clearMarks, announceReset]);
+    announce(RESET_ANNOUNCEMENT);
+  }, [hasSteps, resetOp, clearRowFailures, clearMarks, announce]);
   const diffHook = useAggregateDiff();
   // The sidebar's registry (spec § 9.3 item 3). Until it loads, or if it
   // fails, the sidebar lists the sent sections in the server's order.
@@ -862,9 +866,57 @@ export function AggregateApp({
     () => (view ? fleetPackages(view) : []),
     [view],
   );
-  const rpmRowStates = useMemo(
-    () => (view ? fleetRpmRowStates(view) : undefined),
+  // A package's row in the view. Two name and arch pairs can join to one
+  // `name.arch`, so the pair finds it, never the joined name.
+  const packageItemId = useCallback(
+    ({ name, arch }: PackageIdentity): ItemId | undefined => {
+      const section = view?.sections.find((s) => s.id === "packages");
+      return (section ? sectionRows(section) : [])
+        .map((item) => item.item_id)
+        .find((id) => id.kind === "Package" && id.key.name === name && id.key.arch === arch);
+    },
     [view],
+  );
+
+  // Uploads and removals run in the change queue, which refreshes the view
+  // after each, so none overlaps another change.
+  const rpmPackages = useMemo(() => (view ? fleetRpmPackages(view) : undefined), [view]);
+  const runRpmChange: RunRpmChange = useCallback(
+    (send) => changeRpms(() => send(() => {})),
+    [changeRpms],
+  );
+  const rpmUploads = usePackageRpmUploads({
+    packages: rpmPackages,
+    runChange: runRpmChange,
+    note: catalogSentence({ kind: "rpm_upload_serves_fleet" }),
+    onBatchDone: (files) => announce(files === 1 ? "1 RPM uploaded" : `${files} RPMs uploaded`),
+  });
+  const { rowStates: rpmRowStates, removeUpload } = rpmUploads;
+  // Held under the row's key, so its switch waits for the removal. The
+  // button goes with the upload, and its focus to the row, also when the
+  // refresh after it fails and no new view moves it.
+  // A removal takes its button away: its row, or an excluded row's switch
+  // once that is enabled again, gets the focus.
+  const [removedUpload, setRemovedUpload] = useState({ itemKey: "", nameArch: "" });
+  const removalSent = useFocusReturn(pendingKeys.has(removedUpload.itemKey), () =>
+    findPackageRow(removedUpload.nameArch)?.focusTarget.focus(),
+  );
+  const handleRemoveRpmUpload = useCallback(
+    (pkg: PackageIdentity) => {
+      const itemId = packageItemId(pkg);
+      if (!itemId) return;
+      const itemKey = JSON.stringify(itemId);
+      const nameArch = `${pkg.name}.${pkg.arch}`;
+      runGuarded(itemKey, () => {
+        setRemovedUpload({ itemKey, nameArch });
+        removalSent();
+        return removeUpload(pkg).then(
+          () => announce(`RPM removed for ${nameArch}`),
+          reportOpFailure,
+        );
+      });
+    },
+    [packageItemId, runGuarded, removalSent, removeUpload, announce, reportOpFailure],
   );
   const missingRpm = useMemo(
     () => packagesMissingRpm(aggregatePackages, rpmRowStates, view?.repo_groups ?? []),
@@ -888,9 +940,7 @@ export function AggregateApp({
     return keys;
   }, [view, pendingKeys]);
 
-  // Package toggle for unified PackageList: the row's name and arch pair →
-  // aggregate ItemId toggle. Two pairs can join to one `name.arch`, so the
-  // row's identity finds its item, never the joined name.
+  // Package toggle for unified PackageList.
   const handleAggregatePackageToggle = useCallback(
     (
       _nameArch: string,
@@ -898,19 +948,10 @@ export function AggregateApp({
       acknowledged: boolean,
       identity?: PackageIdentity,
     ) => {
-      if (!view || !identity) return;
-      const pkgSection = view.sections.find((s) => s.id === "packages");
-      if (!pkgSection) return;
-      const item = sectionRows(pkgSection).find(
-        (i) =>
-          i.item_id.kind === "Package" &&
-          i.item_id.key.name === identity.name &&
-          i.item_id.key.arch === identity.arch,
-      );
-      if (!item) return;
-      handleToggle(item.item_id, include, acknowledged);
+      const itemId = identity && packageItemId(identity);
+      if (itemId) handleToggle(itemId, include, acknowledged);
     },
-    [view, handleToggle],
+    [packageItemId, handleToggle],
   );
 
   // An include from the Not carried group. A package with no repo source
@@ -1069,7 +1110,13 @@ export function AggregateApp({
           onReviewNotCarried={notCarriedReveal.review}
           packagesMissingRpm={missingRpm}
           onReviewPackage={handleReviewPackage}
-          toolbarExtra={<ReviewCount ack={ack} />}
+          unmatchedUploadCount={rpmUploads.unmatchedCount}
+          toolbarExtra={
+            <>
+              <ReviewCount ack={ack} />
+              {rpmUploads.toolbarButton}
+            </>
+          }
           aggregateSummary={{
             hostCount: aggregate.host_count,
             hostnames: aggregate.hostnames,
@@ -1231,6 +1278,8 @@ export function AggregateApp({
                         searchQuery={filterText}
                         packages={aggregatePackages}
                         rpmRowStates={rpmRowStates}
+                        onUploadClick={rpmUploads.onUploadClick}
+                        onRemoveRpmUpload={handleRemoveRpmUpload}
                         repoGroups={aggregateView.repo_groups}
                         onToggle={handleAggregatePackageToggle}
                         pendingKeys={pendingPackages}
@@ -1351,9 +1400,10 @@ export function AggregateApp({
             );
           }}
         </AppShell>
-        <div className="inspectah-sr-only" role="status" data-testid="reset-announcement">
-          <span key={resetAnnouncement.id}>{resetAnnouncement.text}</span>
+        <div className="inspectah-sr-only" role="status" data-testid="page-announcement">
+          <span key={announcement.id}>{announcement.text}</span>
         </div>
+        {rpmUploads.dialogs}
         {toasts.length > 0 && (
           <AlertGroup isToast isLiveRegion data-testid="aggregate-toasts">
             {toasts.map((toast) => (

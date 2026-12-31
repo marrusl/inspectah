@@ -51,7 +51,11 @@ runGuarded(key, () =>
   `onViewUpdate` only a view the server sent. App's own handlers do the
   same: every op, Undo, Redo, reset, Exclude all and pin publishes its
   answer (`AnsweredView.app.test.tsx`). Only an RPM upload or removal
-  refetches, because it answers with a generation and no view.
+  refetches, because it answers with a generation and no view. On a fleet,
+  where every change refetches, it goes through the page's queue
+  (`changeRpms` in `useAggregateMutation`): it waits its turn, its refusal is
+  its caller's alone and drops nothing queued behind it, and a refresh that
+  fails after it does not make it a failure.
 - **Give focus back with `useFocusReturn`.** Disabling the control for its
   request drops its focus to the body. The hook returns it on settle only
   if no other element took focus while the request ran, even one that let

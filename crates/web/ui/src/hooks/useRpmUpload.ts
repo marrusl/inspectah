@@ -1,5 +1,6 @@
 import { useState, useCallback, useMemo } from "react";
-import type { RpmUploadRowState } from "../api/types";
+import type { Disposition, RpmUploadRowState } from "../api/types";
+import { isIncluded } from "../api/disposition";
 import { ApiError } from "../api/types";
 import { sendChange } from "../api/changeGate";
 
@@ -66,6 +67,23 @@ interface RepolessEntry extends PackageIdentity {
    * that tells an operator's upload from an RPM in the host's dnf cache.
    */
   uploaded?: boolean;
+  /**
+   * Whether the row offers an upload (`offersRpmUpload`) while it needs
+   * an RPM. Only one that does counts as needing one.
+   */
+  offersUpload?: boolean;
+}
+
+/**
+ * Whether a package that needs an RPM offers an upload for it. An excluded
+ * one whose repository is off does not: including it is a decision to make
+ * first, and turning the repository on is the way to install it.
+ */
+export function offersRpmUpload(
+  disposition: Disposition,
+  repoOff: string | undefined,
+): boolean {
+  return isIncluded(disposition) || repoOff === undefined;
 }
 
 /** Response from POST /api/upload-rpm after backend matching. */
@@ -305,25 +323,17 @@ export function useRpmUpload(): UseRpmUploadResult {
     return generation;
   }, []);
 
-  const needsUploadCount = useMemo(() => {
-    let count = 0;
-    for (const [key, entry] of repolessMap) {
-      if (!entry.repoless_cached && !uploadedSet.has(key)) {
-        count++;
-      }
-    }
-    return count;
-  }, [repolessMap, uploadedSet]);
-
   const needsUploadPackages = useMemo(() => {
     const pkgs: string[] = [];
     for (const [key, entry] of repolessMap) {
+      if (entry.offersUpload === false) continue;
       if (!entry.repoless_cached && !uploadedSet.has(key)) {
         pkgs.push(`${entry.name}.${entry.arch}`);
       }
     }
     return pkgs;
   }, [repolessMap, uploadedSet]);
+  const needsUploadCount = needsUploadPackages.length;
 
   const uploadFiles = useCallback(
     async (

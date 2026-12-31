@@ -97,7 +97,9 @@ through the real ops, `sequences/fleet-reset/` (the chrony file moved to its
 other version, then reset), `sequences/not-carried-fleet/` (the not-carried
 fleet after `rhc` is included), `sequences/rpm-needed-fleet/` (the
 rpm-needed fleet after its two local installs are included, then after the
-disabled repo's file is excluded), `sequences/rpm-needed-single-host/` (one
+disabled repo's file is excluded; and, from the first of those, after an RPM
+is uploaded for `vendor-tool` and then removed, with the upload's answer in
+`post-responses/upload-rpm/fleet-matched.json`), `sequences/rpm-needed-single-host/` (one
 of that fleet's hosts scanned alone, then after the same exclusion), and
 `sequences/value-rows/` on the variant-kinds
 fleet: its tuned profile's other value selected while the row is off,

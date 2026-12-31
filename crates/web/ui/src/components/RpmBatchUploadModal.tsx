@@ -52,6 +52,8 @@ function resultSummary(outcomes: BatchUploadOutcome[]): string {
 export interface RpmBatchUploadModalProps {
   isOpen: boolean;
   needsUploadPackages: string[];
+  /** What the page adds to the instructions. */
+  note?: string;
   /** Uploads the files; resolves with what the server made of each. */
   onBatchUpload: (files: File[]) => Promise<BatchUploadOutcome[]>;
   onClose: () => void;
@@ -65,6 +67,7 @@ export interface RpmBatchUploadModalProps {
 export function RpmBatchUploadModal({
   isOpen,
   needsUploadPackages,
+  note,
   onBatchUpload,
   onClose,
 }: RpmBatchUploadModalProps) {
@@ -215,6 +218,7 @@ export function RpmBatchUploadModal({
             className="inspectah-rpm-batch__checklist-summary"
           >
             inspectah identifies each RPM from its header when it is uploaded.
+            {note && ` ${note}`}
           </Content>
           <div
             className="inspectah-rpm-batch__checklist-labels"
@@ -312,7 +316,9 @@ export function RpmBatchUploadModal({
         <Button
           variant="primary"
           onClick={handleConfirm}
-          isDisabled={!canConfirm}
+          // Aria-disabled once pressed: a disabled button drops the focus.
+          isDisabled={!canConfirm && !isUploading && outcomes === null}
+          isAriaDisabled={!canConfirm}
           isLoading={isUploading}
           aria-label="Confirm upload"
         >

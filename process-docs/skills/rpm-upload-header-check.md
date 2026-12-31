@@ -105,7 +105,9 @@ Where each path applies them:
   word on any cache state the upload had displaced. A mocked view in an
   e2e spec has to mark a matched package `uploaded` too, as the server
   does, and carry a generation at or past the one the mocked upload or
-  removal answered with, or the page never shows it.
+  removal answered with, or the page never shows it. Both pages draw the
+  dialogs and row states from `usePackageRpmUploads`; the fleet page hands it
+  its change queue in place of the generation floor.
 
 What the retained handle buys, and what it does not: a rename or a new
 file at the staged name cannot redirect the header read or the copy. A

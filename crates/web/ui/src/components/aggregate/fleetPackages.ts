@@ -1,7 +1,8 @@
-import type { AggregateViewResponse, RpmUploadRowState } from "../../api/types";
-import { isIncluded } from "../../api/disposition";
-import { rpmUploadKey } from "../../hooks/useRpmUpload";
+import type { AggregateViewResponse } from "../../api/types";
+import { offersRpmUpload } from "../../hooks/useRpmUpload";
 import type { PackageListPackage } from "../PackageList";
+import { repoToTurnOn } from "../repoControl";
+import type { RpmPackage } from "../usePackageRpmUploads";
 import { itemDisplayName } from "./AggregateItemRow";
 import { sectionRows } from "./AggregateSection";
 
@@ -26,29 +27,26 @@ export function fleetPackages(view: AggregateViewResponse): PackageListPackage[]
     advisories: item.advisories,
     prevalence: item.prevalence,
     repo_conflict: item.repo_conflict,
+    uploaded_version: item.uploaded_version,
+    installed_version: item.scanned_version,
   }));
 }
 
-/**
- * The RPM state of each fleet package row that has one, by `rpmUploadKey`,
- * from the server's fields alone: a fleet has no upload of its own yet,
- * but one made through the API counts.
- */
-export function fleetRpmRowStates(
-  view: AggregateViewResponse,
-): Record<string, RpmUploadRowState> {
-  const states: Record<string, RpmUploadRowState> = {};
+/** The same rows' RPMs, for the page's uploads (`usePackageRpmUploads`). */
+export function fleetRpmPackages(view: AggregateViewResponse): RpmPackage[] {
   const section = view.sections.find((s) => s.id === "packages");
-  for (const item of section ? sectionRows(section) : []) {
-    if (item.item_id.kind !== "Package" || !item.repoless_annotation) continue;
-    const included = isIncluded(item.disposition);
-    let state: RpmUploadRowState = "needs_upload";
-    if (item.uploaded) {
-      state = included ? "uploaded_included" : "uploaded_excluded";
-    } else if (item.repoless_cached) {
-      state = included ? "cached_included" : "cached_excluded";
-    }
-    states[rpmUploadKey(item.item_id.key)] = state;
-  }
-  return states;
+  return (section ? sectionRows(section) : []).flatMap((item) =>
+    item.item_id.kind === "Package"
+      ? [
+          {
+            ...item,
+            identity: item.item_id.key,
+            offersUpload: offersRpmUpload(
+              item.disposition,
+              repoToTurnOn(view.repo_groups, item.source_repo),
+            ),
+          },
+        ]
+      : [],
+  );
 }

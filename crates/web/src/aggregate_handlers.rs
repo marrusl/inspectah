@@ -7,6 +7,7 @@ use inspectah_core::aggregate::merge::AggregateMergeable;
 use inspectah_core::aggregate::{ItemKey, RowKind, host_count_zone};
 use inspectah_core::defaults::reasons::DefaultReason;
 use inspectah_core::redaction::{URL_CREDENTIAL_MASK, holds_redaction_token};
+use inspectah_core::rpm_header::scanned_evr;
 use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::types::Disposition;
 use inspectah_core::types::advisory::CarryAdvisory;
@@ -281,6 +282,10 @@ pub struct AggregateItem {
     pub uploaded: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub uploaded_version: Option<String>,
+    /// The version in the fleet's one record of the package, sent with
+    /// `uploaded_version` for the row to compare the two.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scanned_version: Option<String>,
 }
 
 impl AggregateItem {
@@ -327,6 +332,7 @@ impl AggregateItem {
             repoless_cached: false,
             uploaded: false,
             uploaded_version: None,
+            scanned_version: None,
         }
     }
 }
@@ -1607,16 +1613,21 @@ fn build_aggregate_sections_with(
                         .collect()
                 });
                 let package_rpm = PackageRpm::of(rpm, &repos, &pkg.entry);
+                let disposition =
+                    crate::adapter::settled_disposition(session, &item_id, &pkg.entry.disposition);
                 AggregateItem {
                     source_repo: pkg.entry.source_repo.clone(),
                     repo_conflict,
                     repoless_annotation: package_rpm.repoless_annotation,
                     repoless_cached: package_rpm.repoless_cached,
                     uploaded: package_rpm.uploaded,
+                    scanned_version: package_rpm.uploaded_version.as_ref().map(|_| {
+                        scanned_evr(&pkg.entry.epoch, &pkg.entry.version, &pkg.entry.release)
+                    }),
                     uploaded_version: package_rpm.uploaded_version,
                     ..AggregateItem::new(
                         item_id,
-                        &pkg.entry.disposition,
+                        &disposition,
                         advisories.row(Vec::new(), RowKind::Package, &pkg.entry, None),
                         build_triage_dto(&pkg.triage),
                         HostCopies::Compared,

@@ -21,8 +21,7 @@ import fleetIncluded from "../../e2e/fixtures/sequences/rpm-needed-fleet/01-afte
 import fleetRepoOff from "../../e2e/fixtures/sequences/rpm-needed-fleet/02-after-repo-exclude.json";
 
 const REPO_OFF = catalogSentence({ kind: "selected_packages_repo_off" });
-const HOST_NEEDS_RPM = catalogSentence({ kind: "selected_packages_need_rpm" });
-const FLEET_NEEDS_RPM = catalogSentence({ kind: "selected_packages_need_rpm_in_fleet" });
+const NEEDS_RPM = catalogSentence({ kind: "selected_packages_need_rpm" });
 
 function title(count: number): string {
   return catalogSentence({ key: "selected_packages_not_installed", count });
@@ -68,7 +67,7 @@ describe("the Export dialog's missing packages", () => {
     expect(notice.getByRole("heading", { level: 2 })).toHaveTextContent(
       "1 selected package will not be installed",
     );
-    expect(notice.getByText(FLEET_NEEDS_RPM)).toBeVisible();
+    expect(notice.getByText(NEEDS_RPM)).toBeVisible();
     expect(notice.queryByText(REPO_OFF)).toBeNull();
     // vendor-agent is included too, and the export copies its RPM.
     expect(notice.getAllByRole("listitem").map((li) => li.textContent)).toEqual([
@@ -90,7 +89,7 @@ describe("the Export dialog's missing packages", () => {
     const notice = within(dialog.getByTestId("missing-rpm-notice"));
     expect(notice.getByRole("heading", { level: 2 })).toHaveTextContent(title(2));
     expect(notice.getByText(REPO_OFF)).toBeVisible();
-    expect(notice.getByText(FLEET_NEEDS_RPM)).toBeVisible();
+    expect(notice.getByText(NEEDS_RPM)).toBeVisible();
     expect(notice.getAllByRole("listitem").map((li) => li.textContent)).toEqual([
       "openh264.x86_64 from epel-cisco-openh264",
       "vendor-tool.x86_64",
@@ -102,7 +101,7 @@ describe("the Export dialog's missing packages", () => {
     const notice = within(dialog.getByTestId("missing-rpm-notice"));
     expect(notice.getByRole("heading", { level: 2 })).toHaveTextContent(title(1));
     expect(notice.getByText(REPO_OFF)).toBeVisible();
-    expect(notice.queryByText(HOST_NEEDS_RPM)).toBeNull();
+    expect(notice.queryByText(NEEDS_RPM)).toBeNull();
     expect(dialog.getByRole("button", { name: "Export" })).toBeEnabled();
 
     await user.click(notice.getByRole("button", { name: "See openh264.x86_64 in Packages" }));
@@ -117,7 +116,7 @@ describe("the Export dialog's missing packages", () => {
     tool.entry.disposition.include = true;
     const { dialog } = await openExport("host", view);
     const notice = within(dialog.getByTestId("missing-rpm-notice"));
-    expect(notice.getByText(HOST_NEEDS_RPM)).toBeVisible();
+    expect(notice.getByText(NEEDS_RPM)).toBeVisible();
     expect(notice.getAllByRole("listitem")).toHaveLength(1);
   });
 

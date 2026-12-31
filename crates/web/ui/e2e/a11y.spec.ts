@@ -431,7 +431,7 @@ test.describe("Accessibility: the fleet flows", () => {
       page.getByTestId("package-row-vendor-agent.x86_64").getByText("RPM from host cache"),
     ).toBeVisible();
     await expect(page.locator(label)).toHaveCount(2);
-    await expect(page.getByRole("button", { name: /upload/i })).toHaveCount(0);
+    await expect(needed.getByRole("button", { name: "Upload RPM for vendor-tool.x86_64" })).toBeVisible();
     await expectStrict(page, [label, '[data-testid="individual-packages-zone"]']);
 
     // One of the two is included.

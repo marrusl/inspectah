@@ -31,8 +31,9 @@ import {
 import { packageWarnConfirmation } from "./packageConfirmation";
 import { PRESSED_REPO_FILTER_SELECTOR } from "./RepoBar";
 import { repoDisplayName, repoToTurnOn } from "./repoControl";
-import { FleetRpmState, RpmStateLabel } from "./RpmStateLabel";
+import { FleetRpmButton, FleetRpmState, RpmStateLabel } from "./RpmStateLabel";
 import {
+  offersRpmUpload,
   packagePendingKey,
   rpmRowState,
   rpmUploadKey,
@@ -73,7 +74,7 @@ export interface PackageListPackage {
   repo_conflict?: { repo: string; host_count: number }[];
   /** Version of the uploaded RPM when it differs from installed. */
   uploaded_version?: string;
-  /** Currently installed version (for version mismatch display). */
+  /** The version the scan found, to show beside `uploaded_version`. */
   installed_version?: string;
 }
 
@@ -270,6 +271,7 @@ export function PackageList({
         excluded.push({
           name: pkg.name,
           identity: pkg.identity,
+          repoOff: repoToTurnOn(repoGroups, pkg.source_repo),
           repo: pkg.source_repo,
           disposition: pkg.disposition,
           level: pkg.level,
@@ -281,7 +283,7 @@ export function PackageList({
       }
     }
     return { includedPackages: included, excludedPackages: excluded };
-  }, [packages, disabledRepos, repoFilter]);
+  }, [packages, disabledRepos, repoFilter, repoGroups]);
 
   // Sort logic
   const sortedPackages = useMemo(() => {
@@ -704,6 +706,7 @@ export function PackageList({
         pendingKeys={pendingKeys}
         rpmRowStates={rpmRowStates}
         onUploadClick={onUploadClick}
+        onRemoveRpmUpload={onRemoveRpmUpload}
         revealPackage={revealPackage}
       />
     </div>
@@ -779,8 +782,8 @@ function PackageRow({
         }
       : {};
 
-  // RPM upload row state derivations. Only a single host has an upload, so
-  // only there does its button replace the switch.
+  // RPM upload row state derivations. Only on a single host does the
+  // Upload button replace the switch.
   const isBlocked = mode === "single" && rowState === "needs_upload";
   const isUploaded =
     rowState === "uploaded_excluded" || rowState === "uploaded_included";
@@ -799,7 +802,7 @@ function PackageRow({
   useEffect(() => {
     const prev = prevRowStateRef.current;
     prevRowStateRef.current = rowState;
-    // A fleet row's state changes with no upload made on this page.
+    // A fleet's page announces its own uploads and removals.
     if (mode !== "single") return;
 
     if (
@@ -903,7 +906,17 @@ function PackageRow({
           )}
         </div>
         {rowState && mode === "aggregate" && (
-          <FleetRpmState id={rpmStateId} rowState={rowState} repoOff={repoOff} />
+          <>
+            <FleetRpmState id={rpmStateId} rowState={rowState} repoOff={repoOff} />
+            <FleetRpmButton
+              name={pkg.name}
+              rowState={rowState}
+              offersUpload={offersRpmUpload(pkg.disposition, repoOff)}
+              isPending={isPending}
+              onUpload={(trigger) => pkg.identity && onUploadClick?.(pkg.identity, trigger)}
+              onRemove={() => pkg.identity && onRemoveRpmUpload?.(pkg.identity)}
+            />
+          </>
         )}
         {rowState && mode === "single" && (
           <RpmStateLabel rowState={rowState}>
@@ -927,12 +940,12 @@ function PackageRow({
             data-testid="version-mismatch-info"
             className="inspectah-package-row__version-mismatch"
             style={{
-              color:
-                "var(--pf-t--global--color--nonstatus--gray--default)",
+              color: "var(--pf-t--global--text--color--subtle)",
               fontSize: "var(--pf-t--global--font--size--xs)",
             }}
           >
-            Uploaded: {pkg.uploaded_version} (installed:{" "}
+            Uploaded: {pkg.uploaded_version} (
+            {mode === "single" ? "installed" : "scanned"}:{" "}
             {pkg.installed_version})
           </span>
         )}

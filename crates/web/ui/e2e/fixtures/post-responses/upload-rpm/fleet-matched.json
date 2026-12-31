@@ -1,0 +1,18 @@
+{
+  "_status": 200,
+  "generation": 3,
+  "host_version": "1.0-1.el9",
+  "match_kind": "version_differs",
+  "matched": "vendor-tool.x86_64",
+  "matched_arch": "x86_64",
+  "matched_name": "vendor-tool",
+  "parsed": {
+    "arch": "x86_64",
+    "name": "vendor-tool",
+    "version_release": "2.0-1.el9"
+  },
+  "staged_as": "vendor-tool-2.0-1.el9.x86_64.rpm",
+  "status": "matched",
+  "uploaded": 1,
+  "uploaded_version": "2.0-1.el9"
+}
