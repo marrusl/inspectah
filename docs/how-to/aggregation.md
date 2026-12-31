@@ -64,6 +64,9 @@ hosts.
   `hostnamectl set-hostname` before you scan.
 - The same OS major version on every host. `aggregate` refuses a mix, for
   example RHEL 9 and RHEL 10, with `OS major version mismatch`.
+- The same architecture on every host. `aggregate` refuses a mix, for example
+  x86_64 and aarch64, with `architecture mismatch`. Aggregate each
+  architecture on its own.
 - All hosts should target the same base image for meaningful comparison
 
 ## Scan multiple hosts
