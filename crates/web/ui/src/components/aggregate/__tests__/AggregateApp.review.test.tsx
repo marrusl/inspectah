@@ -350,6 +350,7 @@ describe("AggregateApp reset", () => {
     const dialog = await screen.findByRole("dialog");
     await userEvent.click(within(dialog).getByRole("button", { name: /^(Export|Download)/ }));
     expect(await screen.findByTestId("refetch-error")).toHaveTextContent("connection lost");
+    expect(dialog).toHaveTextContent("The current state could not be loaded.");
     await userEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
 
     mockFetchAggregateView.mockResolvedValueOnce(structuredClone(aggregate3View));

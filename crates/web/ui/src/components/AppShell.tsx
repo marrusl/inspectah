@@ -6,7 +6,7 @@ import { ContainerfilePanel } from "./ContainerfilePanel";
 import { ShortcutOverlay } from "./ShortcutOverlay";
 import { GlobalSearch } from "./GlobalSearch";
 import type { GlobalSearchHandle } from "./GlobalSearch";
-import { ExportDialog } from "./ExportDialog";
+import { ExportDialog, type ExportDialogProps } from "./ExportDialog";
 import { useConnectionBanner } from "./ServerConnectionNotice";
 import type {
   DefaultTargetView,
@@ -81,8 +81,8 @@ export interface AppShellProps {
   onRedo: () => void;
   /** Reset to analysis defaults callback. */
   onReset?: () => Promise<unknown> | void;
-  /** Called after a successful export to refresh view. */
-  onExportComplete: (view: import("../api/types").ViewResponse) => void;
+  /** The Export dialog's `onViewUpdate`, called after a stale export. */
+  onExportComplete: ExportDialogProps["onViewUpdate"];
   /** Whether a mutation is pending (disables undo/redo buttons). */
   isPending?: boolean;
   /** Section list for keyboard 1-9 navigation (unused by shell -- delegated to useKeyboard). */

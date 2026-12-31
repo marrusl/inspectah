@@ -72,7 +72,11 @@ export interface ExportDialogProps {
   stats: RefineStats | null;
   generation: number;
   sessionIsSensitive: boolean;
-  onViewUpdate: (view: ViewResponse) => void;
+  /**
+   * Shows the single-host view loaded after a 409. A page with a view of
+   * its own, a fleet's, loads that one instead and answers whether it did.
+   */
+  onViewUpdate: (view: ViewResponse) => void | Promise<boolean>;
   /** Number of uploaded RPMs that did not match any package. */
   unmatchedUploadCount?: number;
   /** The included packages the image will not have; non-empty shows the notice. */
@@ -205,8 +209,11 @@ export function ExportDialog({
         setStale("refreshing");
         try {
           const view = await fetchView();
-          onViewUpdate(view);
-          setStale("refreshed");
+          const refreshed = onViewUpdate(view);
+          // Awaited only for a page that loads its own view: a published
+          // one must land in the same render as the end of `exporting`.
+          const failed = refreshed instanceof Promise && !(await refreshed);
+          setStale(failed ? "refresh-failed" : "refreshed");
         } catch {
           setStale("refresh-failed");
         }

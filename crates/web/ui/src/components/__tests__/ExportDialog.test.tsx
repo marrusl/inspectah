@@ -861,6 +861,38 @@ describe("ExportDialog", () => {
     URL.revokeObjectURL = origRevokeObjectURL;
   });
 
+  // A fleet's page loads its own view after a 409, which can fail when the
+  // single-host view the dialog loads did not.
+  it.each([
+    [true, /The view now shows the current state/],
+    [false, /The current state could not be loaded/],
+  ])("says how the page's own refresh after a 409 went (%s)", async (refreshed, text) => {
+    const user = userEvent.setup();
+    mockFetch
+      .mockResolvedValueOnce({
+        ok: false,
+        status: 409,
+        json: () => Promise.resolve({ error: "generation mismatch" }),
+      })
+      .mockResolvedValueOnce({ ok: true, json: () => Promise.resolve(MOCK_VIEW) });
+    let settle!: (refreshed: boolean) => void;
+    render(
+      <ExportDialog
+        isOpen
+        onClose={vi.fn()}
+        stats={MOCK_STATS}
+        generation={7}
+        sessionIsSensitive={false}
+        onViewUpdate={() => new Promise((resolve) => (settle = resolve))}
+      />,
+    );
+    await user.click(screen.getByRole("button", { name: "Export" }));
+    expect(await screen.findByText(/Loading the current state/)).toBeInTheDocument();
+    await waitFor(() => expect(settle).toBeDefined());
+    settle(refreshed);
+    expect(await screen.findByText(text)).toBeInTheDocument();
+  });
+
   it("shows error alert on non-409 failure", async () => {
     const user = userEvent.setup();
 

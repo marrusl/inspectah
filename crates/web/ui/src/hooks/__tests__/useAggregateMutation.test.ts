@@ -466,23 +466,20 @@ describe("useAggregateMutation", () => {
       const { result } = renderHook(() => useAggregateMutation(onViewUpdate, vi.fn()));
       await act(async () => void (await result.current.mutate(EXCLUDE)));
       expect(result.current.refetchError).toBe("down");
-      expect(result.current.viewIsStale).toBe(true);
       hold = true;
       sent.length = 0;
       return { result, sent, held, onViewUpdate };
     }
 
-    it("hides the message while it runs, and a refresh that works ends the stale view", async () => {
+    it("keeps the message while it runs, until a refresh works", async () => {
       const { result, held, onViewUpdate } = await afterFailedRefresh();
       act(() => void result.current.retry());
       expect(result.current.isPending).toBe(true);
-      expect(result.current.refetchError).toBeNull();
-      expect(result.current.viewIsStale).toBe(true);
+      expect(result.current.refetchError).toBe("down");
 
       await act(async () => held[0](json(MOCK_AGGREGATE_VIEW_2)));
       expect(result.current.isPending).toBe(false);
       expect(result.current.refetchError).toBeNull();
-      expect(result.current.viewIsStale).toBe(false);
       expect(onViewUpdate).toHaveBeenLastCalledWith(MOCK_AGGREGATE_VIEW_2);
     });
 
@@ -506,7 +503,6 @@ describe("useAggregateMutation", () => {
         await act(async () => held[1](answer()));
         await expect(change!).resolves.toBe("applied");
         expect(result.current.refetchError).toBe(message);
-        expect(result.current.viewIsStale).toBe(message !== null);
       },
     );
 
@@ -526,7 +522,17 @@ describe("useAggregateMutation", () => {
       await act(async () => held[0](answer()));
       await expect(change!).resolves.toBe("refused");
       expect(result.current.refetchError).toBe(message);
-      expect(result.current.viewIsStale).toBe(message !== null);
+    });
+
+    it.each([
+      ["works", () => json(MOCK_AGGREGATE_VIEW_2), true],
+      ["fails", () => refusal(500, "still down"), false],
+    ])("that %s answers whether it did", async (_, answer, refreshed) => {
+      const { result, held } = await afterFailedRefresh();
+      let retried: Promise<boolean> | undefined;
+      act(() => void (retried = result.current.retry()));
+      await act(async () => held[0](answer()));
+      await expect(retried!).resolves.toBe(refreshed);
     });
 
     it("clicked twice sends one request at a time, and the last one counts", async () => {
@@ -541,7 +547,6 @@ describe("useAggregateMutation", () => {
       await act(async () => held[1](json(MOCK_AGGREGATE_VIEW_2)));
       expect(result.current.isPending).toBe(false);
       expect(result.current.refetchError).toBeNull();
-      expect(result.current.viewIsStale).toBe(false);
     });
 
     it("is still sent when a change ahead of it is refused", async () => {
@@ -554,7 +559,7 @@ describe("useAggregateMutation", () => {
       });
       await waitFor(() => expect(held).toHaveLength(1));
       await act(async () => held[0](json(MOCK_AGGREGATE_VIEW_2)));
-      expect(result.current.viewIsStale).toBe(false);
+      expect(result.current.refetchError).toBeNull();
     });
   });
 

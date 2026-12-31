@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useRef, useMemo } from "react";
+import { useState, useEffect, useLayoutEffect, useCallback, useRef, useMemo } from "react";
 import {
   Alert,
   AlertActionCloseButton,
@@ -101,12 +101,58 @@ const STATS_KIND_OF_SECTION: Record<string, string> = {
 /** The confirming button of a version chosen on an included `warn` row. */
 const SELECT_VERSION_LABEL = "Use this version in image";
 
+/** Shown in place of the failure while the view is refreshed again. */
+export const REFRESHING_TEXT = "Refreshing the view.";
+
 /** What the page says, before the reason, when the view could not be fetched again. */
 export const REFRESH_FAILED_TEXT =
   "The fleet view could not be refreshed and may be out of date.";
 
 /** Announced once a reset is done. */
 const RESET_ANNOUNCEMENT = "The fleet is back to its defaults, with no review marks.";
+
+/**
+ * The failed refresh and its Retry. The text changes while a refresh runs,
+ * so one that fails again is announced again, and Retry stays in place,
+ * busy, with its focus. When a refresh works both leave, and a focus on
+ * Retry goes to `focusTargetRef`: a layout cleanup runs before React
+ * removes the button, while it still holds it.
+ */
+function RefreshFailure({
+  error,
+  isRefreshing,
+  onRetry,
+  focusTargetRef,
+}: {
+  error: string;
+  isRefreshing: boolean;
+  onRetry: () => void;
+  focusTargetRef: React.RefObject<HTMLElement | null>;
+}) {
+  const buttonRef = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => {
+    const button = buttonRef.current;
+    return () => {
+      if (button !== null && document.activeElement === button) {
+        focusTargetRef.current?.focus();
+      }
+    };
+  }, [focusTargetRef]);
+  return (
+    <div className="refetch-error" data-testid="refetch-error">
+      {isRefreshing ? REFRESHING_TEXT : `${REFRESH_FAILED_TEXT} ${error}`}
+      <Button
+        ref={buttonRef}
+        variant="link"
+        isAriaDisabled={isRefreshing}
+        aria-busy={isRefreshing}
+        onClick={onRetry}
+      >
+        Retry
+      </Button>
+    </div>
+  );
+}
 
 export interface AggregateAppProps {
   aggregate: AggregateHealthInfo;
@@ -327,7 +373,7 @@ export function AggregateApp({
   // The mutation hook's view refresh, set once the hook below is called:
   // a refused repo op's recovery fetch goes through it, so a failure shows
   // as a failed refresh with Retry, as one after an applied op does.
-  const refreshViewRef = useRef<() => Promise<void>>(async () => {});
+  const refreshViewRef = useRef<() => Promise<unknown>>(async () => {});
   const handleMutationError = useCallback(
     (err: Error, op?: RefinementOp) => {
       const recordKernelEdit = op ? kernelEditRecorders.current.get(op) : undefined;
@@ -363,7 +409,6 @@ export function AggregateApp({
     reset: resetOp,
     isPending,
     refetchError,
-    viewIsStale,
     retry,
   } = useAggregateMutation(
     publishView,
@@ -447,7 +492,7 @@ export function AggregateApp({
   const [resetAnnouncement, announceReset] = useLiveAnnouncement();
   const { clearMarks } = ack;
   const hasSteps =
-    view !== null && (view.can_undo || view.can_redo || viewIsStale);
+    view !== null && (view.can_undo || view.can_redo || refetchError !== null);
   const handleReset = useCallback(async () => {
     if (hasSteps && (await resetOp()) !== "applied") return;
     clearRowFailures();
@@ -1022,7 +1067,7 @@ export function AggregateApp({
           onUndo={undo}
           onRedo={redo}
           onReset={handleReset}
-          onExportComplete={() => void retry()}
+          onExportComplete={() => retry()}
           isPending={isPending}
           activeSection={activeSection}
           onNavigateSection={handleSelectSection}
@@ -1127,17 +1172,15 @@ export function AggregateApp({
                     onDismiss={opFailure.dismiss}
                   />
                   {/* A polite live region kept in the page, so a failed
-                      refresh that lands later is announced. Retry clears
-                      the failure first, so one that fails again mounts
-                      afresh and is announced again. */}
+                      refresh that lands later is announced. */}
                   <div aria-live="polite" data-testid="refetch-error-region">
-                    {refetchError && (
-                      <div className="refetch-error" data-testid="refetch-error">
-                        {REFRESH_FAILED_TEXT} {refetchError}
-                        <Button variant="link" onClick={retry}>
-                          Retry
-                        </Button>
-                      </div>
+                    {refetchError !== null && (
+                      <RefreshFailure
+                        error={refetchError}
+                        isRefreshing={isPending}
+                        onRetry={() => void retry()}
+                        focusTargetRef={mainContentRef}
+                      />
                     )}
                   </div>
                   {opNotice && (

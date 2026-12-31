@@ -34,19 +34,17 @@ export interface UseAggregateMutationResult {
    */
   reset: () => Promise<MutationOutcome>;
   isPending: boolean;
-  /** Why the last refresh failed; null while the queue runs. */
-  refetchError: string | null;
   /**
-   * Whether the view on screen is known to be older than the server's.
-   * Unlike `refetchError` it holds while the queue runs, until a refresh
-   * works.
+   * Why the view on screen is older than the server's: the last refresh's
+   * failure. It holds while the queue runs, until a refresh works.
    */
-  viewIsStale: boolean;
+  refetchError: string | null;
   /**
    * Queues a refresh of the view alone. Unlike a change, its failure
    * drops nothing queued behind it, and no failure ahead drops it.
+   * Resolves to whether the view is now the server's.
    */
-  retry: () => Promise<void>;
+  retry: () => Promise<boolean>;
   lastConfirmedView: React.RefObject<AggregateViewResponse | null>;
 }
 
@@ -70,14 +68,17 @@ async function resetSession(): Promise<void> {
   }
 }
 
+/** A refresh of the view alone is `applied` when it worked. */
+type Settle = (outcome: MutationOutcome) => void;
+
 type QueueEntry = QueueWork & {
   /** Called once the entry is done or dropped, with its outcome. */
-  settle: (outcome: MutationOutcome) => void;
+  settle: Settle;
 };
 
 export function useAggregateMutation(
   onViewUpdate: (view: AggregateViewResponse) => void,
-  /** `op` is the refused op; absent when an undo, redo or reset failed. */
+  /** `op` is the refused op; absent when another kind of change failed. */
   onError: (err: Error, op?: RefinementOp) => void,
   /**
    * The `warn` rows an applied repo cascade or group switch left
@@ -90,7 +91,7 @@ export function useAggregateMutation(
   // Why the view on screen is older than the server's, until a refresh
   // works. Every refresh runs in the queue, so the last one to end is the
   // last one asked for.
-  const [staleViewError, setStaleViewError] = useState<string | null>(null);
+  const [refetchError, setRefetchError] = useState<string | null>(null);
   const lastConfirmedView = useRef<AggregateViewResponse | null>(null);
   const queueRef = useRef<QueueEntry[]>([]);
   const processingRef = useRef(false);
@@ -139,16 +140,20 @@ export function useAggregateMutation(
           const aggregateView = await fetchAggregateView();
           lastConfirmedView.current = aggregateView;
           onViewUpdate(aggregateView);
-          setStaleViewError(null);
+          setRefetchError(null);
           entry.settle("applied");
         } catch (refetchErr: unknown) {
-          setStaleViewError(
+          setRefetchError(
             refetchErr instanceof Error
               ? refetchErr.message
               : "View update failed",
           );
-          entry.settle("applied");
-          if (entry.kind !== "refresh") dropQueue();
+          if (entry.kind === "refresh") {
+            entry.settle("refused");
+          } else {
+            entry.settle("applied");
+            dropQueue();
+          }
         }
       } catch (err: unknown) {
         queueRef.current.shift();
@@ -189,9 +194,10 @@ export function useAggregateMutation(
 
   const reset = useCallback(() => enqueue({ kind: "reset" }), [enqueue]);
 
-  const retry = useCallback(async () => {
-    await enqueue({ kind: "refresh" });
-  }, [enqueue]);
+  const retry = useCallback(
+    async () => (await enqueue({ kind: "refresh" })) === "applied",
+    [enqueue],
+  );
 
   return {
     mutate,
@@ -199,8 +205,7 @@ export function useAggregateMutation(
     redo,
     reset,
     isPending,
-    refetchError: isPending ? null : staleViewError,
-    viewIsStale: staleViewError !== null,
+    refetchError,
     retry,
     lastConfirmedView,
   };

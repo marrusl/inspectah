@@ -22,7 +22,7 @@ import {
   act,
   within,
 } from "@testing-library/react";
-import { AggregateApp, REFRESH_FAILED_TEXT } from "../../AggregateApp";
+import { AggregateApp, REFRESHING_TEXT, REFRESH_FAILED_TEXT } from "../../AggregateApp";
 import type { AggregateAppProps } from "../../AggregateApp";
 import type {
   AggregateViewResponse,
@@ -319,20 +319,35 @@ describe("RepoBar's Switch in AggregateApp reads the decision and the files it c
     expect(screen.queryByTestId("op-failure")).toBeNull();
     expect(screen.getByTestId("aggregate-content")).toBeInTheDocument();
 
-    // A Retry that fails again puts a new failure in the same announcer,
-    // so it is announced again.
-    mockFetchAggregateView.mockRejectedValueOnce(new TypeError("Failed to fetch"));
-    fireEvent.click(within(refetchError).getByRole("button", { name: "Retry" }));
-    await waitFor(() =>
-      expect(within(region).getByTestId("refetch-error")).not.toBe(refetchError),
+    // While a Retry runs, the text says so and the button stays, busy, with
+    // its focus. One that fails again changes the text back, so the same
+    // announcer says it again.
+    let failRetry!: (err: Error) => void;
+    mockFetchAggregateView.mockReturnValueOnce(
+      new Promise((_, reject) => (failRetry = reject)),
     );
-    const again = within(region).getByTestId("refetch-error");
-    expect(again).toHaveTextContent(REFRESH_FAILED_TEXT);
+    const retry = within(refetchError).getByRole("button", { name: "Retry" });
+    retry.focus();
+    fireEvent.click(retry);
+    await waitFor(() => expect(refetchError).toHaveTextContent(REFRESHING_TEXT));
+    expect(refetchError).not.toHaveTextContent(REFRESH_FAILED_TEXT);
+    expect(retry).toHaveAttribute("aria-busy", "true");
+    expect(retry).toHaveAttribute("aria-disabled", "true");
+    expect(retry).toHaveFocus();
+    // A second press while it runs sends nothing.
+    const fetchesDuring = mockFetchAggregateView.mock.calls.length;
+    fireEvent.click(retry);
+    await act(async () => failRetry(new TypeError("Failed to fetch")));
+    expect(mockFetchAggregateView.mock.calls.length).toBe(fetchesDuring);
+    expect(refetchError).toHaveTextContent(REFRESH_FAILED_TEXT);
+    expect(retry).toHaveAttribute("aria-busy", "false");
+    expect(retry).toHaveFocus();
     expect(screen.getByTestId("refetch-error-region")).toBe(region);
 
     const fetchesBefore = mockFetchAggregateView.mock.calls.length;
-    fireEvent.click(within(again).getByRole("button", { name: "Retry" }));
+    fireEvent.click(retry);
     await waitFor(() => expect(screen.queryByTestId("refetch-error")).toBeNull());
+    expect(screen.getByTestId("aggregate-content")).toHaveFocus();
     expect(mockFetchAggregateView.mock.calls.length).toBe(fetchesBefore + 1);
     expect(screen.getByTestId("refetch-error-region")).toBe(region);
   });
