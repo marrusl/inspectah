@@ -47,6 +47,9 @@ memory finds every control at -1 and never gives it back.
 The row's handler returns unless the event's target is the row itself, so keys
 in a control inside it are that control's. `Space` and `x` go through the
 control's `requestChange(row)`: the argument is where Cancel returns focus.
+The handler calls `preventDefault` on a toggle key before any check, then drops
+a repeat: a key that changes nothing must still not scroll the page, and a held
+one must not toggle again as each request settles.
 
 ## Tests
 

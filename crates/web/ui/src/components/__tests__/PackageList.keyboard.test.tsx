@@ -136,6 +136,43 @@ describe("PackageList row shortcuts", () => {
     },
   );
 
+  // A held key repeats its keydown, before, during and after the request.
+  it.each(
+    (["single", "aggregate"] as const).flatMap((mode) =>
+      TOGGLE_KEYS.map(({ label, key }) => ({ mode, label, key })),
+    ),
+  )("$label held on a row toggles it once and never scrolls ($mode)", ({ mode, key }) => {
+    const onToggle = vi.fn();
+    const list = (included: boolean, pendingKeys?: ReadonlySet<string>) => (
+      <PackageList
+        mode={mode}
+        packages={PACKAGES.map((p) =>
+          p.name === "bat.aarch64" ? { ...p, ...decidedRow(included) } : p,
+        )}
+        repoGroups={[distroRepo]}
+        onToggle={onToggle}
+        onRepoToggle={vi.fn()}
+        pendingKeys={pendingKeys}
+      />
+    );
+    // fireEvent returns false when a handler called preventDefault.
+    const press = (repeat: boolean) =>
+      expect(fireEvent.keyDown(row("bat.aarch64"), { key, repeat })).toBe(false);
+
+    const { rerender } = render(list(true));
+    row("bat.aarch64").focus();
+    press(false);
+    press(true);
+    rerender(list(true, new Set([rpmUploadKey({ name: "bat", arch: "aarch64" })])));
+    press(true);
+    rerender(list(false));
+    press(true);
+    expect(onToggle).toHaveBeenCalledTimes(1);
+
+    press(false);
+    expect(onToggle).toHaveBeenCalledTimes(2);
+  });
+
   it.each(TOGGLE_KEYS)(
     "$label does nothing on a row waiting for an RPM upload",
     async ({ typed }) => {

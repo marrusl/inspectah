@@ -147,6 +147,44 @@ test.describe("Fleet lists", () => {
     await expect(vim.getByTestId("disposition-switch")).toBeFocused();
   });
 
+  test("holding Space on a package sends one change and never scrolls", async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 320 });
+    const view = "aggregate/aggregate-view.json";
+    await openFleet(page, view, "packages");
+    await mockSequence(
+      page,
+      "/api/aggregate/view",
+      [path.join(FIXTURES, view), "sequences/aggregate-toggle-undo/01-after-toggle.json"],
+      { triggerOn: "/api/op" },
+    );
+    let sent = 0;
+    let answer = () => {};
+    const held = new Promise<void>((resolve) => (answer = resolve));
+    await page.route("**/api/op", async (route) => {
+      sent += 1;
+      await held;
+      await route.fallback();
+    });
+    const vim = page.getByTestId("package-row-vim-enhanced.x86_64");
+    await vim.focus();
+    const content = page.getByTestId("aggregate-content");
+    const below = () => content.evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop);
+    // It has somewhere to scroll to, or the check below says nothing.
+    const before = await below();
+    expect(before).toBeGreaterThan(50);
+    // Each further `down` with no `up` is a repeat.
+    for (let i = 0; i < 5; i += 1) await page.keyboard.down("Space");
+    await expect(vim.getByTestId("disposition-switch")).toBeDisabled();
+    for (let i = 0; i < 5; i += 1) await page.keyboard.down("Space");
+    answer();
+    await expect(vim).toHaveAccessibleName("vim-enhanced.x86_64, included");
+    for (let i = 0; i < 5; i += 1) await page.keyboard.down("Space");
+    await page.keyboard.up("Space");
+    await expect(vim).toBeFocused();
+    expect(await below()).toBe(before);
+    expect(sent).toBe(1);
+  });
+
   test("a review link makes its row the current one", async ({ page }) => {
     await openFleet(page, VARIANT_KINDS, "packages");
     const banner = page.getByRole("region", { name: "Versions to review" });

@@ -52,6 +52,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **A package installed from a disabled repository no longer asks for an RPM**: on a single host, refine showed "RPM needed" and an Upload button for a package the export installs with `--enablerepo` from a repository the host keeps disabled. The package now has its switch.
 - **"From excluded repos" shows the RPM labels on a single host**: in refine, a package listed there had an Upload button or a switch with no word on its RPM. It now says "RPM needed", "RPM provided" or "RPM from host cache", as in the main list.
 - **Screen readers read refine's rows as lists**: an aggregate's rows were table rows without a table, and a single host's package groups were not items of their list. Each group of rows is now a named list, and a row is named by its item and whether it is included. A button with a name of its own opens a row's versions or details.
+- **Holding Space or `x` on a package toggles it once**: in refine, on a single host and an aggregate, a held key changed the package again each time a change was saved, and Space scrolled the page meanwhile.
 - **Some labels on an aggregate are readable**: in refine, the confidence label of a language environment, the "changed" mark in a comparison and the names of locked rows had too little contrast.
 
 ## [0.9.1-beta.5] - 2026-12-30

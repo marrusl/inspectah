@@ -854,11 +854,12 @@ function PackageRow({
       data-testid={`package-row-${pkg.name}`}
       className={rowClassName}
       onKeyDown={(e) => {
-        if (e.target !== e.currentTarget) return;
-        if (isRowToggleKey(e) && !isBlocked && !isPending) {
-          e.preventDefault();
-          controlRef.current?.requestChange(mode === "aggregate" ? e.currentTarget : undefined);
-        }
+        if (e.target !== e.currentTarget || !isRowToggleKey(e)) return;
+        // Taken even when it changes nothing (a held key, a request in
+        // flight, no switch), or Space would scroll the page.
+        e.preventDefault();
+        if (e.repeat) return;
+        controlRef.current?.requestChange(mode === "aggregate" ? e.currentTarget : undefined);
       }}
     >
       <div data-testid="left-column" className="inspectah-package-row__left">
