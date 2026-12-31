@@ -70,7 +70,7 @@ fn host() -> MockExecutor {
             "/etc/systemd/system/app.service",
             "[Service]\nExecStart=/opt/app/bin/server\n",
         )
-        .command("npm root -g", 0, "/usr/local/lib/node_modules\n", "")
+        .command("test -d /usr/local/lib/node_modules", 0, "", "")
         .command("ls -1 /usr/local/lib/node_modules", 0, "yarn\n", "");
     for path in LISTED_PROGRAMS {
         host = host.file_bytes(path, PROGRAM);
@@ -136,10 +136,43 @@ fn the_unmanaged_walk_gives_no_command_a_path_under_the_scan_roots() {
     assert!(!exec.was_read(VENDOR_PROGRAM));
 }
 
+/// Whether a scan may run `command`, which names a path under a scan
+/// root: one of [`DIRECTORY_COMMANDS`], on a directory the host has.
+fn is_allowed(exec: &MockExecutor, command: &str) -> bool {
+    DIRECTORY_COMMANDS
+        .iter()
+        .find_map(|(before, after)| command.strip_prefix(before)?.strip_suffix(after))
+        .is_some_and(|directory| exec.read_dir(directory.as_ref()).is_ok())
+}
+
+/// The check below refuses every tool on a program, the allowed ones too,
+/// and an allowed tool on a path that is no directory.
+#[test]
+fn a_command_that_names_a_program_is_refused() {
+    let exec = host();
+    for program in LISTED_PROGRAMS {
+        for (before, after) in DIRECTORY_COMMANDS {
+            let command = format!("{before}{program}{after}");
+            assert!(names_a_root(&command), "{command}");
+            assert!(!is_allowed(&exec, &command), "{command}");
+        }
+        for tool in ["readelf -S", "strings", "file -b", "stat -c %s"] {
+            assert!(!is_allowed(&exec, &format!("{tool} {program}")), "{tool}");
+        }
+    }
+    assert!(!is_allowed(&exec, "test -d /opt/absent"));
+    assert!(!is_allowed(&exec, "find /opt/app -type f -exec file {} +"));
+    assert!(is_allowed(&exec, "test -d /opt/app"));
+}
+
 /// Every inspector a default scan runs, over the default scan roots, and
-/// the ownership pass after them. The test sees each command line
-/// inspectah starts, not what a tool such as `rpm -Va` or `getfacl -R`
-/// opens on its own.
+/// the ownership pass after them.
+///
+/// The test sees each command line inspectah starts in those. It does not
+/// cover a branch that [`host`] does not reach, an inspector or a scan
+/// root that is not listed here, a command the scan runs before
+/// collection (the target and base image checks), or what a tool such as
+/// `rpm -Va` or `getfacl -R` opens and starts on its own.
 #[test]
 fn a_default_scan_gives_no_command_a_file_under_the_scan_roots() {
     let exec = host();
@@ -175,13 +208,9 @@ fn a_default_scan_gives_no_command_a_file_under_the_scan_roots() {
             .any(|c| c == "getfacl -R --skip-base --absolute-names /opt")
     );
     for command in commands.iter().filter(|c| names_a_root(c)) {
-        let directory = DIRECTORY_COMMANDS
-            .iter()
-            .find_map(|(before, after)| command.strip_prefix(before)?.strip_suffix(after))
-            .unwrap_or_else(|| panic!("a new command names a path under a scan root: {command}"));
         assert!(
-            exec.read_dir(directory.as_ref()).is_ok() || command.starts_with("test -d "),
-            "not a directory: {command}"
+            is_allowed(&exec, command),
+            "names a path under a scan root: {command}"
         );
     }
     assert!(!exec.was_read(VENDOR_PROGRAM));

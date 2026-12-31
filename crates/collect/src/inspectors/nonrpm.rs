@@ -2522,6 +2522,9 @@ pub fn scan_unmanaged_files(
             .collect();
         let owned = OwnedPaths::new(exec, rpm_owned, &resolve_roots(exec, &root_names));
         for root in UNMANAGED_SCAN_ROOTS {
+            if exclude_paths.iter().any(|ep| path_is_within(root, ep)) {
+                continue;
+            }
             walk_for_unmanaged(
                 exec,
                 ownership,
@@ -2619,6 +2622,12 @@ fn walk_for_unmanaged(
     for entry in &entries {
         let child = format!("{}/{}", dir, entry);
 
+        // Layer 1: User-specified exclusions (path containment), before the
+        // entry is looked at, so an excluded directory is never listed.
+        if exclude_paths.iter().any(|ep| path_is_within(&child, ep)) {
+            continue;
+        }
+
         // Security: check for symlinks BEFORE following. Directory symlinks
         // could escape scan roots (e.g., /opt/app/leak -> /etc/shadow).
         // File symlinks are recorded as Symlink type but not followed.
@@ -2627,11 +2636,6 @@ fn walk_for_unmanaged(
             .is_ok_and(|meta| meta.is_symlink());
 
         if is_symlink {
-            // Layer 1: User-specified exclusions (path containment).
-            if exclude_paths.iter().any(|ep| path_is_within(&child, ep)) {
-                continue;
-            }
-
             // Layer 2: RPM-owned path exclusion.
             if rpm_owns_unmanaged_entry(owned, dir_id, &child, entry) {
                 continue;
@@ -2684,10 +2688,6 @@ fn walk_for_unmanaged(
             if PRUNE_DIRS.contains(&entry.as_str()) {
                 continue;
             }
-            // Short-circuit excluded subtrees before recursion.
-            if exclude_paths.iter().any(|ep| path_is_within(&child, ep)) {
-                continue;
-            }
             // Short-circuit Tier 1 language environment subtrees before recursion.
             if language_env_paths
                 .iter()
@@ -2709,11 +2709,6 @@ fn walk_for_unmanaged(
                 withheld,
                 total_size,
             );
-            continue;
-        }
-
-        // Layer 1: User-specified exclusions (path containment).
-        if exclude_paths.iter().any(|ep| path_is_within(&child, ep)) {
             continue;
         }
 
@@ -3302,6 +3297,43 @@ mod tests {
 
         assert_eq!(elf_paths(&exec, &[]), ["opt/app/tool"]);
         assert_eq!(find_venvs(&exec, "/opt").len(), 1);
+    }
+
+    /// The marker alone makes a directory an environment, for both walks: a
+    /// stray `pyvenv.cfg` beside a program puts the directory in the venv
+    /// probe's result and keeps the program off the ELF walk's.
+    #[test]
+    fn a_stray_venv_marker_moves_a_directory_from_one_walk_to_the_other() {
+        let exec = MockExecutor::new()
+            .with_dir("/opt", vec!["app"])
+            .with_dir("/opt/app", vec!["pyvenv.cfg", "tool"])
+            .with_file("/opt/app/pyvenv.cfg", "")
+            .with_file_bytes("/opt/app/tool", ELF_HEAD);
+
+        assert_eq!(elf_paths(&exec, &[]), [""; 0]);
+        let venvs = find_venvs(&exec, "/opt");
+        assert_eq!(venvs.len(), 1);
+        assert_eq!(venvs[0].path, "/opt/app");
+    }
+
+    /// Containers storage named as a scan root is walked, as `--scan-path`
+    /// asks; reached from a root above it, it is not.
+    #[test]
+    fn elf_walk_enters_containers_storage_only_as_a_scan_root() {
+        const LAYER: &str = "/var/lib/containers/storage/overlay";
+        let exec = MockExecutor::new()
+            .with_dir("/var/lib/containers", vec!["storage"])
+            .with_dir(ROOT_CONTAINERS_STORAGE, vec!["overlay"])
+            .with_dir(LAYER, vec!["tool"])
+            .with_file_bytes(&format!("{LAYER}/tool"), ELF_HEAD);
+        let found = |root: &str| {
+            let mut section = NonRpmSoftwareSection::default();
+            scan_dirs(&exec, &mut section, &HashSet::new(), &[root.to_string()]);
+            section.items.len()
+        };
+
+        assert_eq!(found("/var/lib/containers"), 0);
+        assert_eq!(found(ROOT_CONTAINERS_STORAGE), 1);
     }
 
     /// Containers storage, root's and a user's, is not entered by any walk

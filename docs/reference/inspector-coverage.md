@@ -31,13 +31,20 @@ The modernization advisory catalog (`inspectors/modernization.rs`) is not an ins
 
 This section is for security teams who review the scan or see it in the logs of an endpoint security product. A scan runs as root. It reads files itself and also starts the host's own tools, such as `rpm`, `dnf`, `podman`, `systemctl`, and `pip`, `npm` and `gem` where they are installed. A product may still report any of this.
 
-**Programs.** The scan starts no command on a program it finds. In the [scan roots](#nonrpminspector), it reads the first 8 bytes of each file that no package owns, to see whether it is a program, and records the name and path of each one. It does not open packaged files for this, or any file in a `/opt/<name>` directory where a package installed a file, in a Python virtual environment, or in containers storage. Files that it knows by name, such as `package-lock.json`, `.env` files, compose files and the metadata of Python packages, are read in full, also in those directories.
+**Programs.** The scan starts no command on a program it finds. In the [scan roots](#nonrpminspector), it reads the first 8 bytes of each file that no package owns, to see whether it is a program, and records the name and path of each one. For this it opens no packaged file, no file in a `/opt/<name>` directory where a package installed a file, and none in a Python virtual environment or in containers storage. Containers storage that you name with `--scan-path` is read. Files that the scan knows by name, such as `package-lock.json`, `.env` files, compose files and the metadata of Python packages, are read in full, also in packaged directories.
 
-**Packaged files.** `rpm -Va` compares every packaged file with its package to find changed configuration. It reads the files in full, those of security agents included, and runs the verify scripts that some packages carry. No option turns this off.
+**Commands that go through files.** A command here names a directory at most, never a program. No option turns off the first two rows:
 
-**Attributes.** `getfacl -R` and `getcap -r` go through `/etc`, `/opt` and `/usr/local`, and read the access control lists and capabilities of every file there. They do not read file contents.
+| Command | On | Why |
+|:--------|:---|:----|
+| `rpm -Va` | Every packaged file, those of security agents included | Finds changed configuration. Reads the files in full, and runs the verify scripts that some packages carry |
+| `getfacl -R`, `getcap -r` | `/etc`, `/opt`, `/usr/local` | Find access control lists and capabilities. Read attributes, not contents |
+| `pip list --path` | The `site-packages` directory of each virtual environment | Lists its packages |
+| `find ... -name '*.so'` | Each `site-packages` directory | Looks for compiled extensions by name |
+| `test -d`, `ls -1` | The directories of global npm packages | Finds the packages |
+| `rpm -qf` | The directory of each global npm package | Asks whether a package owns it |
 
-**With `--include-unmanaged`.** The scan reads each file under `/opt`, `/srv` and `/usr/local` that no package owns in full, so that it can keep private keys out of its output. That includes files that a security agent's updater placed in `/opt`. It starts no command on them. For files elsewhere in `/usr` that no package owns, it reads at most the first 8 bytes. `--exclude-path /opt/<name>` leaves a directory out of this reading. It has no effect on the reads described above.
+**With `--include-unmanaged`.** The scan also reads files under `/opt`, `/srv` and `/usr/local` that no package owns in full, so that it can keep private keys out of its output. That includes files that a security agent's updater placed in `/opt`, and containers storage below these directories. It starts no command on them. It does not open links or special files such as sockets, and leaves out the language environments it has already listed, directories with the pruned names listed under [NonRpmInspector](#nonrpminspector), and excluded paths. For files elsewhere in `/usr` that no package owns, it reads at most the first 8 bytes. `--exclude-path /opt/<name>` keeps this scan from listing the directory or opening its files, but has no effect on the reads and commands above. See [Excluding paths](../how-to/non-rpm-software.md#excluding-paths).
 
 ## Inspector reference
 
@@ -72,7 +79,7 @@ This section is for security teams who review the scan or see it in the logs of 
 
 **dnf and the network.** On a dnf 4 host with the subscription-manager plugin installed (detected by its module, `/usr/lib/python3.*/site-packages/dnf-plugins/subscription-manager.py`, whether or not `/etc/dnf/plugins/subscription-manager.conf` exists; the scan does not read that file), dnf loads that plugin on every call, and the plugin contacts its server before dnf reads anything. The queries that read only the rpmdb (`repoquery --installed`, `--userinstalled`, `--requires --resolve --recursive --installed`, `history list`) therefore run with `--disableplugin=subscription-manager`, so they answer on a host with no network. `makecache` and the metadata queries keep every plugin, so the repositories they read are the ones dnf would use. If `dnf repoquery --installed` still fails, the packages it asked about are recorded with their source repository unknown (`repo_attribution` `lookup_failed`), excluded for review, and never treated as repo-less, and the scan warns. When dnf could not be run at all (exit status 127), the `cause` is `dnf_unavailable` and the advice is to make the dnf command usable before re-scanning; otherwise it is `query_failed` and the advice is to re-scan with repository access.
 
-**Shared ownership query.** The Storage and NonRpm inspectors need the full set of RPM-owned paths, not the per-package grouping. They run `rpm --query --all --qf '[%{FILENAMES}\n]'`, which prints one path per line and nothing else, so a path containing a space stays whole. A path recorded under `/lib`, `/lib64`, `/bin` or `/sbin` is also recorded in its `/usr` form so ownership matches on a usrmerged host. The RPM inspector itself still uses the sentinel format above for its grouped result.
+**Shared ownership query.** The Storage and NonRpm inspectors need the full set of RPM-owned paths, not the per-package grouping. They run `rpm --query --all --qf '[%{FILESTATES} %{FILENAMES}\n]'`, which prints one path per line and nothing else, so a path containing a space stays whole. A path recorded under `/lib`, `/lib64`, `/bin` or `/sbin` is also recorded in its `/usr` form so ownership matches on a usrmerged host. The RPM inspector itself still uses the sentinel format above for its grouped result.
 
 **Section fields:** `packages_added`, `base_image_only`, `rpm_va`, `repo_files`, `gpg_keys`, `version_changes`, `leaf_packages`, `auto_packages`, `leaf_dep_tree`, `dep_closures`, `dep_alternatives`, `unresolved_requirements`, `module_streams`, `version_locks`, `installed_groups`, `file_ownership`.
 
@@ -381,7 +388,8 @@ Parses `Image=` directives from `.container` Quadlet files to identify container
 | `pip list --path <site-packages> --format=json` | Per-venv pip package inventory |
 | `.dist-info/` directory scan | Fallback venv package detection when `pip list` fails, and system-level pip packages under `/usr/lib/python3*/site-packages`, `/usr/lib64/python3*/site-packages` and `/usr/local/lib/python3*/site-packages` |
 | `find <site-packages> -name '*.so'` | C extension detection |
-| `rpm -qf <path>` | RPM ownership filtering for system pip packages, npm globals and system gems |
+| `rpm --query --all --qf '[%{FILESTATES} %{FILENAMES}\n]'` | RPM ownership filtering for system pip packages, system gems and programs, from one list of all packaged files |
+| `rpm -qf <path>` | RPM ownership filtering for npm globals |
 | `package-lock.json` file walk | npm project discovery (lockfile version 1, 2 and 3 parsing) |
 | `package.json` | npm manifest fallback when no lockfile present |
 | `npm root -g`, `npm list -g --json`, `<prefix>/<pkg>/package.json` | npm global packages (see below) |
@@ -397,16 +405,21 @@ Parses `Image=` directives from `.container` Quadlet files to identify container
 | Method | Ecosystem | Confidence | Description |
 |:-------|:----------|:-----------|:------------|
 | `python venv` | pip | High or Medium | `pyvenv.cfg` found. High when a `requirements.txt` is collected and RPM state is available, otherwise Medium. Packages come from `pip list`, or from `.dist-info/` directories if that fails. |
-| `pip dist-info` | pip | Medium | System-level site-packages. RPM-owned packages are filtered out by `rpm -qf` on the dist-info path. Low when RPM state is unavailable. |
+| `pip dist-info` | pip | Medium | System-level site-packages. A package whose dist-info directory is in the list of packaged files is filtered out. When that list cannot be read, no package is listed and a warning says so. |
 | `npm lockfile` | npm | High | `package-lock.json` found; dependencies parsed from lockfile |
 | `npm manifest` | npm | Low | `package.json` found but no lockfile; dependency names extracted, no pinned versions |
 | `npm global` | npm | High or Medium | Global packages. High when `npm list -g --json` supplied the list for the prefix `npm root -g` reported, otherwise Medium. |
 | `gem lockfile` | gem | High | `Gemfile.lock` found; gems parsed from specs section |
-| `gem system` | gem | Medium or Low | System gems via `gem list --local --no-details`. Medium when RPM-owned gems were filtered out, otherwise Low. |
+| `gem system` | gem | Medium | System gems via `gem list --local --no-details`, without the default gems that ship with Ruby. A gem whose gemspec is in the list of packaged files is filtered out. When that list cannot be read, no gem is listed and a warning says so. |
 
 Programs are reported as `ELF binary` (High), with their name and path, and git repositories as `git repo`. A program is a file that starts with the ELF magic number, so shared libraries are listed too, and static libraries (`.a`) are not.
 
-**Programs that are not listed.** When a package owns a file anywhere below `/opt/<name>`, no program in that directory is listed. A vendor's updater adds programs there that no package owns. The rule covers the whole of `/opt/<name>`: with a packaged product in `/opt/acme/a`, a program that you installed in `/opt/acme/b` is not listed either. Use `--include-unmanaged` to list such programs. Programs in a Python virtual environment are not listed one by one, because the environment has its own entry.
+**Programs that are not listed.** When a package owns a file anywhere below `/opt/<name>`, no program in that directory is listed. A vendor's updater adds programs there that no package owns. The rule covers the whole of `/opt/<name>`: with a packaged product in `/opt/acme/a`, a program that you installed in `/opt/acme/b` is not listed either. Use `--include-unmanaged` to list such programs. Two cases can leave out more than you expect:
+
+- Directories are compared by identity, not by path. If `/opt/local` is a link to `/usr/local` and a package installed a file through that link, all of `/usr/local` is left out.
+- A file that a package lists counts even when it is missing from the host.
+
+Programs in a Python virtual environment are not listed one by one, because the environment has its own entry. Any directory that holds a `pyvenv.cfg` file counts as one.
 
 **npm global packages.** The inspector asks `npm root -g` for the global prefix and also checks `/usr/lib/node_modules` and `/usr/local/lib/node_modules`. For the prefix `npm` reports, it merges `npm list -g --json` with a directory walk of `<prefix>/<pkg>/package.json` (scoped `@scope/pkg` packages included), preferring the `npm list` versions. Other prefixes use the directory walk only. A package whose install path an RPM owns is dropped. Each prefix with remaining packages becomes one `npm global` item.
 

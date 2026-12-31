@@ -230,8 +230,15 @@ sudo inspectah scan --include-unmanaged \
     --exclude-path /srv/archive
 ```
 
-An excluded directory is not read by the unmanaged file scan at all. To
-see what a scan reads and runs on a host with security software, see
+The unmanaged file scan does not list an excluded directory, and does not
+open the files in it. The path is matched as you spell it: a directory
+that the scan also reaches under another path, such as a bind mount, is
+still read there. If a package installed files in an excluded directory,
+the scan still looks up that directory's metadata.
+
+`--exclude-path` limits this scan only. The default scan still looks for
+software in the directory, and `rpm -Va`, `getfacl` and `getcap` still
+cover it. See
 [What a scan reads and runs](../reference/inspector-coverage.md#what-a-scan-reads-and-runs).
 
 ### Provenance signals

@@ -248,6 +248,37 @@ fn scan_unmanaged_applies_exclude_paths() {
     );
 }
 
+/// The walk neither lists nor opens an excluded directory or a file in
+/// it, a whole scan root included. A trailing slash changes nothing.
+#[test]
+fn scan_unmanaged_does_not_look_into_an_excluded_directory() {
+    let exec = base_mock()
+        .with_dir("/opt", vec!["edr", "mine"])
+        .with_dir("/opt/edr", vec!["sensor"])
+        .with_file_bytes("/opt/edr/sensor", ELF)
+        .with_dir("/opt/mine", vec!["tool"])
+        .with_file_bytes("/opt/mine/tool", ELF)
+        .with_dir("/srv", vec!["data"])
+        .with_file_bytes("/srv/data", TEXT);
+
+    let result = scan_unmanaged_files(
+        &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
+        &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
+        &[],
+        &["/opt/edr/".to_string(), "/srv".to_string()],
+        &mut Vec::new(),
+    );
+
+    let paths: Vec<_> = result.items.iter().map(|i| i.path.as_str()).collect();
+    assert_eq!(paths, ["/opt/mine/tool"]);
+    let listed: Vec<_> = exec
+        .event_log()
+        .into_iter()
+        .filter(|e| e.contains("/opt/edr") || e.contains("/srv"))
+        .collect();
+    assert!(listed.is_empty(), "{listed:?}");
+}
+
 // ── Test 4b: path lists match on a path boundary ─────────────────
 
 #[test]
