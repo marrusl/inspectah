@@ -1889,6 +1889,31 @@
     },
     {
       "message": {
+        "key": "selected_packages_not_installed",
+        "count": 2
+      },
+      "sentence": "2 selected packages will not be installed"
+    },
+    {
+      "message": {
+        "kind": "selected_packages_repo_off"
+      },
+      "sentence": "Each package below comes from a repository that is off. Turn the repository on under Repositories."
+    },
+    {
+      "message": {
+        "kind": "selected_packages_need_rpm"
+      },
+      "sentence": "Each package below has no RPM and no repository in the export. Upload its RPM in Packages."
+    },
+    {
+      "message": {
+        "kind": "selected_packages_need_rpm_in_fleet"
+      },
+      "sentence": "Each package below has no RPM and no repository in the export. After the download, add its RPM, or a repository that has it, to the export."
+    },
+    {
+      "message": {
         "kind": "at_job_not_carried"
       },
       "sentence": "If the image still needs this job, add it to cron or write a systemd timer. The Containerfile lists the command in a FIXME."

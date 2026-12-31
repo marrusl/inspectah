@@ -36,6 +36,7 @@ import {
   usePrevalenceDisplayState,
 } from "../hooks/usePrevalenceDisplay";
 import { fleetPackages, fleetRpmRowStates } from "./aggregate/fleetPackages";
+import { packagesMissingRpm } from "./MissingRpmNotice";
 import { useVariantAck } from "../hooks/useVariantAck";
 import { useAggregateDiff } from "../hooks/useAggregateDiff";
 import { useAggregateFocusRecovery } from "../hooks/useAggregateFocusRecovery";
@@ -787,6 +788,13 @@ export function AggregateApp({
     },
     [handleSelectSection],
   );
+  const handleReviewPackage = useCallback(
+    ({ name, arch }: PackageIdentity) => {
+      const itemId: ItemId = { kind: "Package", key: { name, arch } };
+      handleSearchNavigate("packages", JSON.stringify(itemId));
+    },
+    [handleSearchNavigate],
+  );
 
   // A repo-owned Configuration row's link: open Packages and focus the
   // repo's switch under Repositories, or its row when it has none.
@@ -848,6 +856,10 @@ export function AggregateApp({
   const rpmRowStates = useMemo(
     () => (view ? fleetRpmRowStates(view) : undefined),
     [view],
+  );
+  const missingRpm = useMemo(
+    () => packagesMissingRpm(aggregatePackages, rpmRowStates, view?.repo_groups ?? []),
+    [aggregatePackages, rpmRowStates, view],
   );
 
   // The packages whose toggle is in flight, by `packagePendingKey` (the
@@ -1054,6 +1066,8 @@ export function AggregateApp({
           notCarriedPackages={aggregateView.not_carried_packages}
           notCarriedNotice={aggregateView.not_carried_notice}
           onReviewNotCarried={notCarriedReveal.review}
+          packagesMissingRpm={missingRpm}
+          onReviewPackage={handleReviewPackage}
           toolbarExtra={
             <>
               <AckProgress

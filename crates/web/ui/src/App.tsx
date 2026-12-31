@@ -49,6 +49,7 @@ import { changedUsers } from "./components/userHistory";
 import type { HistoryChange } from "./components/userHistory";
 import type { PinOutcome } from "./components/LanguagePackageList";
 import { AppShell } from "./components/AppShell";
+import { packagesMissingRpm } from "./components/MissingRpmNotice";
 import { AggregateApp } from "./components/AggregateApp";
 import { RpmUploadModal } from "./components/RpmUploadModal";
 import { RpmBatchUploadModal } from "./components/RpmBatchUploadModal";
@@ -502,6 +503,20 @@ function SingleHostApp({
     return states;
   }, [view.data?.packages, rpmUpload]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  const missingRpm = useMemo(
+    () =>
+      packagesMissingRpm(
+        (view.data?.packages ?? []).map(({ entry }) => ({
+          identity: entry,
+          source_repo: entry.source_repo,
+          disposition: entry.disposition,
+        })),
+        rpmRowStates,
+        view.data?.repo_groups ?? [],
+      ),
+    [view.data, rpmRowStates],
+  );
+
   // --- Language package + unmanaged file toggle callbacks ---
   const handleToggleLangEnv = useCallback(
     (ecosystem: string, path: string) => {
@@ -770,6 +785,11 @@ function SingleHostApp({
     },
     [isMobile, sidebarOverlayOpen, closeSidebarOverlay],
   );
+  const handleReviewPackage = useCallback(
+    ({ name, arch }: PackageIdentity) =>
+      handleNavigateFromSearch("packages", `${PACKAGE_ITEM_PREFIX}${name}.${arch}`),
+    [handleNavigateFromSearch],
+  );
 
   useEffect(() => {
     const itemId = pendingFocusItemRef.current;
@@ -1016,6 +1036,8 @@ function SingleHostApp({
         onSearchNavigate={handleNavigateFromSearch}
         groups={groups.data ?? undefined}
         unmatchedUploadCount={rpmUpload.unmatchedUploads.length}
+        packagesMissingRpm={missingRpm}
+        onReviewPackage={handleReviewPackage}
         notCarriedPackages={view.data?.not_carried_packages}
         notCarriedNotice={view.data?.not_carried_notice}
         onReviewNotCarried={notCarriedReveal.review}

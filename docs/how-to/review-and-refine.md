@@ -342,8 +342,8 @@ here as in the main list. Use it to supply the RPM, as described in
 
 A package stays included when the export leaves out the `.repo` file or a
 key its repository needs, for example after you turn off a files-and-keys
-switch, but it cannot be installed by name. It shows an Upload button, and
-the Containerfile prints a `# FIXME:` in place of its install, naming the
+switch, but it cannot be installed by name. It shows an Upload button,
+the Export dialog names it before the download, and the Containerfile prints a `# FIXME:` in place of its install, naming the
 repository switch that brings the file and keys back, or the RPM upload.
 
 ### Packages not carried

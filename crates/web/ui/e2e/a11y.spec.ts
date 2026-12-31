@@ -591,6 +591,31 @@ test.describe("Accessibility: the fleet flows", () => {
     await expectStrict(page, ['[data-testid="not-carried-group"]']);
   });
 
+  test("the notice of selected packages the image will not have", async ({ page }) => {
+    await openFleet(page, "../sequences/rpm-needed-fleet/02-after-repo-exclude.json");
+    await page.getByRole("button", { name: /^export$/i }).click();
+    const dialog = page.getByRole("dialog");
+    const notice = dialog.getByTestId("missing-rpm-notice");
+    await expect(
+      notice.getByRole("heading", { name: "2 selected packages will not be installed" }),
+    ).toBeVisible();
+    await expect(notice.getByRole("listitem")).toHaveText([
+      "openh264.x86_64 from epel-cisco-openh264",
+      "vendor-tool.x86_64",
+    ]);
+    await expect(dialog.getByRole("button", { name: "Export" })).toBeEnabled();
+    await expectStrict(page, ['[role="dialog"]']);
+
+    // A name leads to its row, which keeps the focus the dialog returns.
+    await notice.getByRole("button", { name: "See vendor-tool.x86_64 in Packages" }).click();
+    await expect(dialog).toHaveCount(0);
+    const row = page.getByTestId("package-row-vendor-tool.x86_64");
+    await expect(row).toBeFocused();
+    await page.waitForTimeout(300);
+    await expect(row).toBeFocused();
+    await expect(row).toBeInViewport();
+  });
+
   test("the tmpfiles.d owner notice", async ({ page }) => {
     await openFleet(page, "tmpfiles-owner-aggregate-view.json");
     await section(page, /^Configuration Files /);

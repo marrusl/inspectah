@@ -67,7 +67,9 @@ const RENDER_FIXTURE: &str =
 /// `rpm_needed_in_fleet` is the UI key for a fleet package row with a
 /// `repoless_annotation` and no RPM, `rpm_needed_repo_off` for one whose
 /// repo's switch is off, and `rpm_needed_excluded_repos` for the fleet's
-/// list of packages from excluded repos.
+/// list of packages from excluded repos. The `selected_packages_*` keys are
+/// the UI's, for the Export dialog's notice of included packages the image
+/// will not have.
 const KEYS_OUTSIDE_CORE: &[&str] = &[
     "row_locked",
     "locks_contradicted",
@@ -93,6 +95,10 @@ const KEYS_OUTSIDE_CORE: &[&str] = &[
     "rpm_needed_in_fleet",
     "rpm_needed_repo_off",
     "rpm_needed_excluded_repos",
+    "selected_packages_not_installed",
+    "selected_packages_repo_off",
+    "selected_packages_need_rpm",
+    "selected_packages_need_rpm_in_fleet",
 ];
 
 /// The typed fields of a key outside core that has any, with an example
@@ -119,7 +125,10 @@ const OUTSIDE_CORE_FIELDS: &[(&str, &[(&str, &str)])] = &[
 /// what the owning type serializes, so the render fixture's case for it
 /// matches: `image_holds_kept_ssh_keys` is the serialized
 /// `inspectah_pipeline::export_warning::ExportMessage`.
-const OUTSIDE_CORE_MESSAGES: &[&str] = &[r#"{"key":"image_holds_kept_ssh_keys","users":2}"#];
+const OUTSIDE_CORE_MESSAGES: &[&str] = &[
+    r#"{"key":"image_holds_kept_ssh_keys","users":2}"#,
+    r#"{"key":"selected_packages_not_installed","count":2}"#,
+];
 
 /// The one triage reason the catalog renders, as a configuration file's
 /// row sends it. It shares its key with the carry advisory of the same

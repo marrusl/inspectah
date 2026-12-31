@@ -28,6 +28,8 @@ import type { ExportWarning } from "../api/exportWarnings";
 import type { DecisionItemKind } from "./DecisionItem";
 import type { UserDecision } from "../api/types";
 import type { AggregateSummary } from "./StatsBar";
+import type { MissingRpmPackage } from "./MissingRpmNotice";
+import type { PackageIdentity } from "../hooks/useRpmUpload";
 
 const LS_PANEL_KEY = "inspectah-cf-panel-open";
 
@@ -123,11 +125,12 @@ export interface AppShellProps {
   /** Aggregate-mode one-line summary for StatsBar. */
   aggregateSummary?: AggregateSummary;
   /**
-   * True in the fleet view, false in single-host mode. Three uses: the
+   * True in the fleet view, false in single-host mode. Four uses: the
    * Containerfile panel defaults to open regardless of viewport width;
    * GlobalSearch indexes the fleet view's `units` section as before instead
-   * of the single-host units rows; and the Containerfile panel's footer
-   * keeps its fleet text instead of the single-host one (spec § 6.15).
+   * of the single-host units rows; the Containerfile panel's footer
+   * keeps its fleet text instead of the single-host one (spec § 6.15);
+   * and the Export dialog offers no RPM upload.
    */
   isAggregateMode?: boolean;
   /** Override section IDs for 1-9 keyboard navigation (aggregate mode). */
@@ -136,6 +139,10 @@ export interface AppShellProps {
   groups?: SectionGroupMeta[];
   /** Number of uploaded RPMs that did not match any package (gates export). */
   unmatchedUploadCount?: number;
+  /** The included packages the image will not have, for the Export dialog. */
+  packagesMissingRpm?: MissingRpmPackage[];
+  /** Shows a package's row (the Export dialog's links to those packages). */
+  onReviewPackage?: (pkg: PackageIdentity) => void;
   /** The view's not-carried rows, for the Export dialog's notice. */
   notCarriedPackages?: NotCarriedRow[];
   /** The view's not-carried notice; null or absent shows none. */
@@ -196,6 +203,8 @@ export function AppShell({
   sectionIds,
   groups,
   unmatchedUploadCount = 0,
+  packagesMissingRpm,
+  onReviewPackage,
   notCarriedPackages,
   notCarriedNotice,
   onReviewNotCarried,
@@ -269,6 +278,15 @@ export function AppShell({
           }
         : undefined,
     [onReviewMachineState],
+  );
+
+  // The same for a package's row, in Packages.
+  const handleReviewPackage = useCallback(
+    (pkg: PackageIdentity) => {
+      setFilterClearCounter((c) => c + 1);
+      onReviewPackage?.(pkg);
+    },
+    [onReviewPackage],
   );
 
   useKeyboard({
@@ -357,6 +375,9 @@ export function AppShell({
         sessionIsSensitive={sessionIsSensitive}
         onViewUpdate={onExportComplete}
         unmatchedUploadCount={unmatchedUploadCount}
+        packagesMissingRpm={packagesMissingRpm}
+        isFleet={isAggregateMode}
+        onReviewPackage={handleReviewPackage}
         notCarriedPackages={notCarriedPackages}
         notCarriedNotice={notCarriedNotice}
         onReviewNotCarried={onReviewNotCarried}

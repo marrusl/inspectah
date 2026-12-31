@@ -1,4 +1,5 @@
 import { rowBucket, rowIncluded } from "./MachineStateGroup";
+import { MissingRpmNotice, type MissingRpmPackage } from "./MissingRpmNotice";
 import { useState, useCallback, useId } from "react";
 import {
   Modal,
@@ -23,7 +24,9 @@ import { catalogSentence } from "../catalog/catalog";
 import { ApiError } from "../api/types";
 import { withoutShownNotice } from "../api/exportWarnings";
 import type { ExportWarning } from "../api/exportWarnings";
+import type { PackageIdentity } from "../hooks/useRpmUpload";
 
+const NO_MISSING: MissingRpmPackage[] = [];
 const NO_ROWS: NotCarriedRow[] = [];
 const NO_MACHINE_STATE: MachineStateRowDto[] = [];
 const NO_STEPS: ProvisioningStepDto[] = [];
@@ -72,6 +75,12 @@ export interface ExportDialogProps {
   onViewUpdate: (view: ViewResponse) => void;
   /** Number of uploaded RPMs that did not match any package. */
   unmatchedUploadCount?: number;
+  /** The included packages the image will not have; non-empty shows the notice. */
+  packagesMissingRpm?: MissingRpmPackage[];
+  /** The page is a fleet's, which has no RPM upload. */
+  isFleet?: boolean;
+  /** Shows a package's row. */
+  onReviewPackage?: (pkg: PackageIdentity) => void;
   /** The view's `not_carried_packages`; the notice counts the unit owners. */
   notCarriedPackages?: NotCarriedRow[];
   /**
@@ -102,6 +111,9 @@ export function ExportDialog({
   sessionIsSensitive,
   onViewUpdate,
   unmatchedUploadCount = 0,
+  packagesMissingRpm = NO_MISSING,
+  isFleet = false,
+  onReviewPackage,
   notCarriedPackages = NO_ROWS,
   notCarriedNotice = null,
   onReviewNotCarried,
@@ -230,6 +242,14 @@ export function ExportDialog({
     onClose();
   }, [onClose]);
 
+  const handleReviewPackage = useCallback(
+    (pkg: PackageIdentity) => {
+      handleClose();
+      onReviewPackage?.(pkg);
+    },
+    [handleClose, onReviewPackage],
+  );
+
   const handleReviewNotCarried = useCallback(() => {
     handleClose();
     onReviewNotCarried?.();
@@ -334,6 +354,12 @@ export function ExportDialog({
             <strong>Generation:</strong> {generation}
           </p>
         </Content>
+
+        <MissingRpmNotice
+          packages={packagesMissingRpm}
+          isFleet={isFleet}
+          onReview={handleReviewPackage}
+        />
 
         {notCarriedNotice !== null && (
           // Info, compact and collapsed: a stock host lists unit owners, so

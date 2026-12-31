@@ -36,6 +36,11 @@ The value is a JSON array of objects, never a bare string:
 - `[]` when there is nothing to say. Every successful export sends the
   header.
 
+The header has no entry for an included package the export has no RPM or
+repository for. The Export dialog says it before the download instead
+(`MissingRpmNotice.tsx`), from the package rows' `needs_upload` state, so
+nothing in the header repeats it.
+
 ## Producers
 
 `ExportWarning` has private fields and two constructors, `failure()` and

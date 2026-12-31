@@ -863,6 +863,26 @@
     "label": "RPM needed",
     "sentence": "Even if you include it, the image is built without a package marked \"RPM needed\" here while its repository is off. Turn the repository on under Repositories to install the package from there."
   },
+  "selected_packages_not_installed": {
+    "label": "RPM needed",
+    "sentence": {
+      "one": "{count} selected package will not be installed",
+      "other": "{count} selected packages will not be installed"
+    },
+    "plural_on": "count"
+  },
+  "selected_packages_repo_off": {
+    "label": "RPM needed",
+    "sentence": "Each package below comes from a repository that is off. Turn the repository on under Repositories."
+  },
+  "selected_packages_need_rpm": {
+    "label": "RPM needed",
+    "sentence": "Each package below has no RPM and no repository in the export. Upload its RPM in Packages."
+  },
+  "selected_packages_need_rpm_in_fleet": {
+    "label": "RPM needed",
+    "sentence": "Each package below has no RPM and no repository in the export. After the download, add its RPM, or a repository that has it, to the export."
+  },
   "at_job_not_carried": {
     "label": "Not carried",
     "sentence": "If the image still needs this job, add it to cron or write a systemd timer. The Containerfile lists the command in a FIXME."
