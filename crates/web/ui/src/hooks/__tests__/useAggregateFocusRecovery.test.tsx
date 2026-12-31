@@ -265,6 +265,19 @@ describe("useAggregateFocusRecovery", () => {
       });
     });
 
+    it("stops listening for focus once another control's focus cancels it", () => {
+      const added = vi.spyOn(document, "addEventListener");
+      const removed = vi.spyOn(document, "removeEventListener");
+      const { container } = refreshWhileWaiting(true);
+      const listeners = added.mock.calls.filter(([type]) => type === "focusin");
+      const [, listener] = listeners[listeners.length - 1];
+      expect(removed).not.toHaveBeenCalledWith("focusin", listener);
+      const other = container.appendChild(document.createElement("button"));
+      act(() => other.focus());
+      expect(removed).toHaveBeenCalledWith("focusin", listener);
+      expect(rafCallbacks.size).toBe(0);
+    });
+
     it("focuses the section when the control is removed and no row is left", () => {
       const { rerender } = refreshWhileWaiting(false);
       rerender(<WaitingHarness gen={2} pending={false} row={false} control="removed" />);

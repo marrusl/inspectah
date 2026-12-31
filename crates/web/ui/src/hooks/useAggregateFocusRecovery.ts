@@ -72,7 +72,10 @@ export function useAggregateFocusRecovery(
 
     // Focus that moves during a wait ends this recovery with the wait: the
     // operator who moved on is not pulled back, even after letting go.
-    const cancel = () => cancelAnimationFrame(frame);
+    const cancel = () => {
+      cancelAnimationFrame(frame);
+      document.removeEventListener("focusin", cancel);
+    };
     if (isFocusReturnAwaited()) document.addEventListener("focusin", cancel);
     // Use requestAnimationFrame to let the DOM settle after the state update
     let frame = requestAnimationFrame(function recover() {
@@ -103,9 +106,6 @@ export function useAggregateFocusRecovery(
       ]);
       if (!recovered) focusSectionRef.current();
     });
-    return () => {
-      cancel();
-      document.removeEventListener("focusin", cancel);
-    };
+    return cancel;
   }, [generation]);
 }
