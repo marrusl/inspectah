@@ -500,7 +500,7 @@ describe("search finds the notes and labels a row shows, and no hidden one (§ 6
     const labelled = [
       ...(keyed.defaultTarget?.record.data.declined ? [keyed.defaultTarget] : []),
       ...keyed.unitStates.filter((k) => unitRowPresentation(k.record.data, context).outcome !== null),
-      ...[...keyed.manualLinks, ...keyed.undeterminedInstalls].filter((k) =>
+      ...[...keyed.mountFindings, ...keyed.manualLinks, ...keyed.undeterminedInstalls].filter((k) =>
         reportedRowLabels(k.record).cause?.startsWith("Not carried"),
       ),
     ].map((k) => k.rowKey);

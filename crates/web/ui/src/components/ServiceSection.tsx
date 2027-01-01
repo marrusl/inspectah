@@ -494,6 +494,7 @@ function MountFindingRow({
             )}
           </div>
         )}
+        {labels.cause !== null && <CauseLabel text={labels.cause} />}
       </div>
       <FindingNote id={noteId} testId="mount-finding-note" note={f.note} />
     </div>

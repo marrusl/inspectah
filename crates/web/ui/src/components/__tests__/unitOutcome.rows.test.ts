@@ -372,8 +372,14 @@ describe("a reported row's words (§ 6.6 item 12, § 6.7, strings 17 and 18)", (
     );
   });
 
-  it("gives a mount finding its kind and no cause", () => {
+  it("gives a mount finding its kind, and Not carried unless the image enables it", () => {
     expect(reportedRowLabels({ kind: "mount_finding", data: mount })).toEqual({
+      detail: mount.kind,
+      cause: "Not carried",
+    });
+    const reason = { kind: "mount_enabled_renamed", unit: "var-srv.mount", link: "/srv", step: "nothing" } as const;
+    const enabled = { ...mount, note: { reason, commands: [] } };
+    expect(reportedRowLabels({ kind: "mount_finding", data: enabled })).toEqual({
       detail: mount.kind,
       cause: null,
     });

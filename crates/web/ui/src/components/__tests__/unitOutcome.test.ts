@@ -17,8 +17,12 @@ import {
   keyFields,
   outcomeCounts,
   outcomeOf,
+  showGroups,
+  type FilterValue,
   type GroupId,
   type Outcome,
+  type RecordOf,
+  type UnitFields,
   type UnitGroupModel,
   type UnitRecord,
 } from "../unitOutcome";
@@ -41,6 +45,12 @@ function group(groups: UnitGroupModel[], id: GroupId): UnitGroupModel {
 
 const heads = (g: UnitGroupModel) => g.branches.map((b) => b.head.record.data.unit);
 
+/** The planted mount finding, as the server sends one it renamed. */
+function renamedMount(kind: "mount_enabled_renamed" | "mount_renamed_not_enabled"): RecordOf<"mount_finding"> {
+  const reason = { kind, unit: "var-srv.mount", link: "/srv", step: "nothing" as const };
+  return { kind: "mount_finding", data: { ...planted.mount_findings[0], note: { reason, commands: [] } } };
+}
+
 describe("U1: a row's outcome (§ 6.1)", () => {
   const target = kitchenSink.default_target!;
   it.each<[string, UnitRecord, Outcome | null]>([
@@ -53,6 +63,8 @@ describe("U1: a row's outcome (§ 6.1)", () => {
     ["excluded target", { kind: "default_target", data: { ...target, ...decidedRow(false) } }, "excluded"],
     ["carried target", { kind: "default_target", data: target }, "carried"],
     ["mount finding", { kind: "mount_finding", data: planted.mount_findings[0] }, "needs_follow_up"],
+    ["mount unit enabled under a new name", renamedMount("mount_enabled_renamed"), "carried"],
+    ["mount unit renamed and not enabled", renamedMount("mount_renamed_not_enabled"), "needs_follow_up"],
     ["manual link", { kind: "manual_link", data: planted.manual_links[0] }, "needs_follow_up"],
     ["undetermined install", { kind: "undetermined_install", data: planted.undetermined_installs[0] }, "needs_follow_up"],
     ["drop-in", { kind: "dropin", data: planted.unit_dropins[0] }, null],
@@ -82,6 +94,26 @@ describe("U2: outcome counts (§ 6.4)", () => {
       unit_dropins: [...kitchenSink.unit_dropins, ...planted.unit_dropins],
     };
     expect(outcomeCounts(keyFields(more))).toEqual(outcomeCounts(keyFields(kitchenSink)));
+  });
+});
+
+describe("a mount unit enabled under a new name (§ 6.1)", () => {
+  it("counts as Carried in the bar and its group, and shows under that filter alone", () => {
+    const counts = (fields: UnitFields) => outcomeCounts(keyFields(fields));
+    const before = counts(planted);
+    const fields = { ...planted, mount_findings: [renamedMount("mount_enabled_renamed").data] };
+    expect(counts(fields)).toEqual({
+      ...before,
+      carried: before.carried + 1,
+      needs_follow_up: before.needs_follow_up - 1,
+    });
+    const mounts = (filter: FilterValue) =>
+      showGroups(groupUnits(keyFields(fields)), { filter, query: "", pins: new Set() })
+        .filter((g) => g.id === "reported")
+        .flatMap((g) => g.reported.flatMap((b) => b.rows))
+        .filter((r) => r.record.kind === "mount_finding");
+    expect(mounts("carried")).toHaveLength(1);
+    expect(mounts("needs_follow_up")).toHaveLength(0);
   });
 });
 

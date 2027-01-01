@@ -544,6 +544,23 @@ describe("ServiceSection: mount findings", () => {
     expect([...at].sort((a, b) => a - b)).toEqual(at);
   });
 
+  it("labels a finding Not carried, and not one the image enables under a new name", () => {
+    const enabled = makeFinding({
+      unit: "srv-app.mount",
+      note: {
+        reason: { kind: "mount_enabled_renamed", unit: "var-srv-app.mount", link: "/srv", step: "nothing" },
+        commands: [],
+      },
+    });
+    render(<ServiceSection {...baseProps} mountFindings={[makeFinding(), enabled]} />);
+    expect(within(screen.getByTestId("mount-finding-srv.mount")).getByText("Not carried")).toBeInTheDocument();
+    const row = screen.getByTestId("mount-finding-srv-app.mount");
+    expect(within(row).queryByText("Not carried")).not.toBeInTheDocument();
+    expect(describedBy(row)).toEqual([
+      "Enabled in the image as var-srv-app.mount, because /srv is a link there. Nothing is needed.",
+    ]);
+  });
+
   it("does not toggle a finding from the keyboard", async () => {
     render(<ServiceSection {...baseProps} mountFindings={[makeFinding()]} />);
     const row = screen.getByTestId("mount-finding-srv.mount");

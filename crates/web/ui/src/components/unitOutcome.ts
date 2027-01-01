@@ -181,8 +181,10 @@ export function outcomeOf(record: UnitRecord): Outcome | null {
       return null;
     case "manual_link":
     case "undetermined_install":
-    case "mount_finding":
       return "needs_follow_up";
+    case "mount_finding":
+      // The image enables the unit, under the name the export gave its file.
+      return record.data.note.reason.kind === "mount_enabled_renamed" ? "carried" : "needs_follow_up";
   }
 }
 
@@ -674,10 +676,7 @@ export interface ReportedRowLabels {
    * files (`null` when it has none), a mount finding's kind.
    */
   detail: string | null;
-  /**
-   * The label in the badge cell. A mount finding has none: its fields do not
-   * say whether the export renamed the unit and enables it.
-   */
+  /** The label in the badge cell; `null` for a mount unit the image enables. */
   cause: string | null;
 }
 
@@ -692,7 +691,10 @@ export function reportedRowLabels(record: ReportedRow["record"]): ReportedRowLab
         cause: undeterminedLabel(record.data),
       };
     case "mount_finding":
-      return { detail: record.data.kind, cause: null };
+      return {
+        detail: record.data.kind,
+        cause: outcomeOf(record) === "needs_follow_up" ? NOT_CARRIED : null,
+      };
   }
 }
 
@@ -811,7 +813,13 @@ function recordFields(record: UnitRecord): (string | null | undefined)[] {
         ...noteFields(record.data.note),
       ];
     case "mount_finding":
-      return [record.data.unit, record.data.kind, record.data.mount_point, ...noteFields(record.data.note)];
+      return [
+        record.data.unit,
+        record.data.kind,
+        record.data.mount_point,
+        reportedRowLabels(record).cause,
+        ...noteFields(record.data.note),
+      ];
   }
 }
 

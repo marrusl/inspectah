@@ -288,7 +288,8 @@ already carries, in this order:
 Every reported row (each `mount_findings`, `manual_links` and
 `undetermined_installs` entry) has the outcome **Not carried**: it
 has no toggle and the Containerfile writes comments for it and no
-command.
+command. The one exception is a mount unit the image enables under a new
+name (`note.reason` is `mount_enabled_renamed`): it is **Carried**.
 
 Drop-ins have no outcome of their own: they are shown with their parent
 row and follow it through the filter (§ 6.4). A locked row follows the
@@ -518,11 +519,12 @@ default target, drop-ins or reported rows.
     `requires` → "required by", `upholds` → "upheld by", `alias` → "also
     named", `also` → "switched together with". A compact grey outline
     label in the badge cell gives the outcome, or the cause for a link or
-    pair only the vendor unit names (§ 7 string 18); the lines give the
+    pair only the vendor unit names (§ 7 string 18); the note gives the
     cause. An undetermined-install row reads "install settings in" before
     its files, never its reason, which would read as a statement about
-    the files. Advisory lines are shown without their `#`
-    and the word that opens them. `Not in the export:` is unchanged.
+    the files. Every reported row has one note: the catalog's sentence,
+    then the warning, if any, then each command on its own line.
+    `Not in the export:` lists the paths when there are several.
 13. **A locked row's badge never prints a slug** (§ 9.3).
 14. **Dimmed rows keep full strength where it counts.** A locked row
     (unit, drop-in or default target) and a drop-in under an excluded
@@ -557,8 +559,8 @@ elements of the section share an id. Each occurrence's
 ### 6.7 Other links and mounts
 
 The last group, open, with a one-line description under its header:
-"These rows have no box. Each one says what to add, if anything." It holds the rows of § 6.6 item 11. It is drawn under "All" and "Not carried" and
-counts toward "Not carried". A mount finding keeps its link to its
+"These rows have no box. Each one says what to add, if anything." It holds the rows of § 6.6 item 11. Its rows are drawn under "All" and under
+their outcome (§ 6.1), and count there. A mount finding keeps its link to its
 unit file's Configuration Files row.
 
 ### 6.8 Orphan drop-ins
@@ -845,7 +847,8 @@ it and the words the row shows (§ 2 item 10), lowercased:
 - an undetermined install: `unit`, "install settings in" (which the row
   shows before its files when it has any), `install_files`, its label
   (string 18) and its note;
-- a mount finding: `unit`, `kind`, `mount_point` and its note.
+- a mount finding: `unit`, `kind`, `mount_point`, its label
+  (string 18) and its note.
 
 Global search indexes the same text for each row (table below, whose
 only differences are a unit row's drop-in paths and the default
@@ -1169,7 +1172,7 @@ package").
 | 15 | `Not carried` | Outcome label, whatever `declined.renders` is |
 | 16 | `preset: {default_state}` | State against preset (was `(preset: {default_state})`) |
 | 17 | `wanted by` / `required by` / `upheld by` / `also named` / `switched together with` | A link's relation, by `relation` |
-| 18 | `Not carried`; `Only the vendor unit names it` for a link with cause `vendor_install_only`, since an exported file can replace that link in the image, and `Vendor unit pairs them, the host's does not` for that cause with relation `also`. While `not_applied` holds a path, the row's note is about that file and does not give the cause, so `host_install_only` reads `Not carried: only this host's files name it`, or `Not carried: the vendor unit does not pair them` with relation `also`, and an undetermined install `Not carried: install settings not understood`. A mount finding has none | A reported row's label |
+| 18 | `Not carried`; `Only the vendor unit names it` for a link with cause `vendor_install_only`, since an exported file can replace that link in the image, and `Vendor unit pairs them, the host's does not` for that cause with relation `also`. While `not_applied` holds a path, the row's note is about that file and does not give the cause, so `host_install_only` reads `Not carried: only this host's files name it`, or `Not carried: the vendor unit does not pair them` with relation `also`, and an undetermined install `Not carried: install settings not understood`. A mount finding reads `Not carried`, or has no label when the image enables it under a new name | A reported row's label |
 | 19 | `Showing all {n} rows.` | Live region, filter All (`row` when n = 1). In strings 19 to 22, n is the number of rows shown, orphan drop-ins included (§ 6.4 Announcement), so under All it can exceed the bar's All count |
 | 20 | `Showing {n} rows that are not carried.` (`1 row that is not carried` when n = 1) | Live region |
 | 21 | `Showing {n} carried rows.` (`1 carried row`) | Live region |
@@ -1217,9 +1220,9 @@ catalog's, for the `note.reason` the row is served with.
     whether it is locked (which dims it) and toggleable, and its outcome
     label (§ 6.5).
   - `reportedRowLabels`: the words a reported row shows beside its unit
-    (a link's relation phrase, an undetermined install's reason words, a
-    mount finding's kind) and its cause label, which a mount finding does
-    not have (§ 6.6 item 12).
+    (a link's relation phrase, the words before an undetermined install's
+    files, a mount finding's kind) and its label, which a mount unit the
+    image enables does not have (§ 6.6 item 12).
   - `focusAfterRemoval`: where focus goes when the control holding it is
     removed (§ 6.13).
   - `rowKeyIgnored`: whether a row key press carries Ctrl, Cmd or Alt and

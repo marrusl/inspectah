@@ -202,7 +202,9 @@ exclude it. The groups and rows work as follows:
   source host's files for the unit leave that link out. A unit whose
   `[Install]` cannot be relied on reads "install settings in" and its
   files. The note under the row gives the cause. A mount unit's row shows its
-  kind, a link to its file and its note, and no label.
+  kind, a link to its file, its note and "Not carried". One that the image
+  enables under a new name, because its directory is a link there, counts
+  as Carried and has no label.
 - **Drop-ins and files.** A full unit file that replaces the vendor's
   shows "Replaces vendor unit", and a drop-in with an `[Install]` section
   shows "Changes what starts it". A drop-in's badge reads "Unit excluded"
