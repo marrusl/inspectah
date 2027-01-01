@@ -417,11 +417,10 @@ const COUNTED: &[(&str, &str, &[u32])] = &[
         "LANG=C\nHTTPS_PROXY=http://canary-n-user:canary-n-proxypw@proxy.example.com:3128\n",
         &[2, 2],
     ),
-    // Two patterns name this one value, so both rows stay.
     (
         "/etc/dnf/dnf.conf",
         "[main]\nproxy=http://proxy.example.com:3128\nproxy_password=canary-n-dnfpw\n",
-        &[3, 3],
+        &[3],
     ),
     // Two values on one line are two rows.
     (

@@ -201,7 +201,7 @@ pub(crate) fn export_snapshot(
 }
 
 /// Every file under `dir`, with its bytes.
-fn files(dir: &std::path::Path) -> Vec<(String, Vec<u8>)> {
+pub(crate) fn files(dir: &std::path::Path) -> Vec<(String, Vec<u8>)> {
     let mut out = Vec::new();
     let mut dirs = vec![dir.to_path_buf()];
     while let Some(d) = dirs.pop() {

@@ -3,7 +3,9 @@
 
 use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::types::config::{ConfigFileEntry, ConfigSection};
-use inspectah_core::types::network::{NetworkSection, ProxyEntry};
+use inspectah_core::types::network::{
+    FirewallDirectRule, FirewallZone, NetworkSection, ProxyEntry,
+};
 use inspectah_core::types::rpm::{RepoFile, RpmSection};
 use inspectah_core::types::scheduled::{AtJob, ScheduledTaskSection, SystemdTimer};
 use inspectah_core::types::storage::{FstabEntry, StorageSection};
@@ -208,6 +210,121 @@ fn a_timer_finding_names_the_unit_file_the_value_is_in() {
         snapshot.config = with_files(&files).config;
         assert_eq!(locations(&mut snapshot), want, "{what}");
     }
+}
+
+/// The network section's copies of lines and elements of four files, and
+/// those files.
+fn network_files(value: &str) -> (NetworkSection, Vec<(&'static str, String)>) {
+    let proxy = format!("https_proxy=https://p.example/?token={value}");
+    let host = format!("192.0.2.1 app # password={value}");
+    let rule = format!("<rule>\n  <log prefix=\"password={value}\"/>\n</rule>");
+    let args = format!("-A INPUT\n  --comment password={value}");
+    let zone = format!("<zone>\n<rule><accept/></rule>\n{rule}\n</zone>\n");
+    let section = NetworkSection {
+        proxy: vec![ProxyEntry {
+            source: "etc/environment".into(),
+            line: proxy.clone(),
+        }],
+        hosts_additions: vec!["192.0.2.9 db".into(), host.clone()],
+        firewall_zones: vec![FirewallZone {
+            path: "etc/firewalld/zones/a.xml".into(),
+            content: zone.clone(),
+            rich_rules: vec!["<rule><accept/></rule>".into(), rule],
+            ..Default::default()
+        }],
+        firewall_direct_rules: vec![FirewallDirectRule {
+            args: args.clone(),
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    let files = vec![
+        ("/etc/environment", format!("LANG=C\n{proxy}\n")),
+        (
+            "/etc/hosts",
+            format!("# by hand\n\n192.0.2.9 db\n  {host}\n"),
+        ),
+        ("/etc/firewalld/zones/a.xml", zone),
+        (
+            "/etc/firewalld/direct.xml",
+            format!("<direct>\n<passthrough ipv=\"ipv4\">\n {args} </passthrough>\n</direct>\n"),
+        ),
+    ];
+    (section, files)
+}
+
+/// A line or an element copied out of a file takes the file's redaction, and
+/// its value has one row, at its line. With no copy of the file to point
+/// into, the value is redacted all the same, under the file's path.
+#[test]
+fn a_value_copied_out_of_a_file_is_listed_once() {
+    let (section, files) = network_files(SECRET);
+    let mut held = with_files(&files);
+    held.network = Some(section.clone());
+    let want = [
+        at("/etc/environment", 2),
+        at("/etc/firewalld/direct.xml", 4),
+        at("/etc/firewalld/zones/a.xml", 4),
+        at("/etc/hosts", 4),
+    ];
+    assert_eq!(locations(&mut held), want);
+
+    let mut not_held = InspectionSnapshot::new();
+    not_held.network = Some(section);
+    let want = [
+        at("/etc/firewalld/direct.xml", None),
+        at("/etc/hosts", None),
+        at("etc/environment", None),
+        at("etc/firewalld/zones/a.xml", 4),
+    ];
+    assert_eq!(locations(&mut not_held), want);
+}
+
+/// A word such as `token` in a host name, a rule or a description is no
+/// credential, and the text stays as written.
+#[test]
+fn an_ordinary_line_copied_out_of_a_file_stays_as_written() {
+    let mut snapshot = InspectionSnapshot::new();
+    let rules = [
+        r#"<rule family="ipv4"><service name="kpasswd"/><log prefix="auth-token "/><accept/></rule>"#,
+        r#"<rule><source address="10.0.0.0/8"/><port port="443" protocol="tcp"/><accept/></rule>"#,
+    ];
+    snapshot.network = Some(NetworkSection {
+        proxy: vec![ProxyEntry {
+            source: "etc/environment".into(),
+            line: "no_proxy=localhost,token.example,secret.example:8443".into(),
+        }],
+        hosts_additions: vec![
+            "10.0.0.5 password.example secret token".into(),
+            "fe80::1 vault # the password is in the vault".into(),
+        ],
+        firewall_zones: vec![FirewallZone {
+            path: "etc/firewalld/zones/a.xml".into(),
+            content: format!("<zone>\n{}\n</zone>\n", rules.join("\n")),
+            rich_rules: rules.map(String::from).to_vec(),
+            ..Default::default()
+        }],
+        firewall_direct_rules: vec![FirewallDirectRule {
+            args: "-A INPUT -p tcp -m comment --comment \"token service\" -j ACCEPT".into(),
+            ..Default::default()
+        }],
+        ..Default::default()
+    });
+    snapshot.scheduled_tasks = Some(ScheduledTaskSection {
+        systemd_timers: vec![SystemdTimer {
+            name: "rotate".into(),
+            path: "etc/systemd/system/rotate.timer".into(),
+            description: "# Rotate the API token and the password".into(),
+            exec_start: "/usr/bin/rotate-password --all".into(),
+            ..Default::default()
+        }],
+        ..Default::default()
+    });
+    let read = snapshot.clone();
+    redact(&mut snapshot, &RedactOptions::default());
+    assert_eq!(snapshot.redactions, []);
+    assert_eq!(snapshot.network, read.network);
+    assert_eq!(snapshot.scheduled_tasks, read.scheduled_tasks);
 }
 
 /// Text the snapshot keeps out of its file has no line to name.

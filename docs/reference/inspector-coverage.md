@@ -657,11 +657,13 @@ rendering. It is not an inspector but operates on inspector output.
 | Services | Drop-in and full-shadow unit content |
 | Storage | Mount options, in `/etc/fstab` and the mount table (see "Mount options" below), and references to credentials files |
 | Kernel/Boot | The kernel command line, and the sysctl section: file content, link targets and running values. A running value with a match is removed, not scrubbed, and a changed file or a removed value leaves the host's sysctl values and drift unstated. |
-| Network | Proxy URLs with embedded credentials (a dedicated masker) |
+| Network | Proxy lines, firewalld zones and their rich rules, direct rules, and added `/etc/hosts` lines |
 | Containers | Container environment variables, Quadlet unit content, and compose file content |
-| Scheduled tasks | The whole text of personal crontabs, and at and timer commands. The text of a cron file under `/etc` is covered as a configuration file. |
+| Scheduled tasks | The whole text of personal crontabs, and at and timer commands, and timer descriptions. The text of a cron file under `/etc` is covered as a configuration file. |
 | Non-RPM software | `.env` files, git remote URLs, and language-package manifests (`requirements.txt`, `package.json`, `package-lock.json`, `Gemfile`, `Gemfile.lock`), where registry URLs can carry credentials |
 | Users | Sudoers rules and shadow entries |
+
+What a section copies out of a configuration file, such as a proxy line or a timer's description, is redacted as the file is. A value replaced in the file is replaced in the copy too, and `secrets-review.md` lists it once.
 
 Compose files get two passes, in every copy the export holds. The compose scrubber rewrites credentials by its own key list, in a URL of any scheme. The generic pattern pass then reports, and catches a connection string whose key name carries no secret-like word.
 
@@ -906,16 +908,16 @@ Compose files get two passes, in every copy the export holds. The compose scrubb
   supplement pattern-based scanning. A hint whose flagged content survives
   the pattern pass is reported as unresolved. Known limit:
   `secrets-review.md` can show a value an inspector hinted at, such as one in a
-  sudo rule, a scheduled command or a `.env` file, a second time, as a possible
-  credential with `--` for the line, and `proxy_password` in `dnf.conf` has two
-  rows.
+  sudo rule, a scheduled command or a `.env` file, or `proxy_password` in
+  `dnf.conf`, a second time, as a possible credential with `--` for the line.
   A hint whose content was replaced is listed as "already replaced" and not
   counted.
 - **Where a finding is**: a line number in `secrets-review.md` is the line of
   the file on the host. `--` in its place means the scan kept that text apart
   from its file, as it does for `/etc/fstab` fields and the mount table. A
-  secret in a sudo rule or a timer's command is listed at its line of the
-  sudoers or service file when that is a carried configuration file. A sudo
+  secret in a sudo rule, a proxy line, an `/etc/hosts` line, a firewalld rule
+  or a timer's command or description is listed at its line of the file when
+  that is a carried configuration file. A sudo
   rule from any other file is listed under
   `sudo rules: /etc/sudoers and /etc/sudoers.d`: search both for the
   finding's key.

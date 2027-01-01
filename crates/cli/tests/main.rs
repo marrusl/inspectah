@@ -31,6 +31,7 @@ mod copy_source_exists_test;
 mod decide_host_test;
 mod directory_mode_refine_export_test;
 mod export_marker_test;
+mod file_extracts_redaction_test;
 mod fleet_dependency_owner_test;
 mod fleet_notices_cli_test;
 mod fleet_payload_store_test;

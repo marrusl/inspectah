@@ -592,7 +592,7 @@ mod tests {
             name: _,
             services: _, // service names
             ports: _,    // port/protocol pairs
-            // scrubbed: the URL pass; a `log prefix` is free text
+            // scrubbed: the content pass; a `log prefix` is free text
             rich_rules: _,
             disposition: _,
             aggregate: _,
@@ -608,7 +608,7 @@ mod tests {
             ip_routes: _,         // `ip route` output: addresses and devices
             ip_rules: _,          // `ip rule` output: selectors and tables
             resolv_provenance: _, // classification
-            hosts_additions: _,   // scrubbed: the URL pass; a line can end in a comment
+            hosts_additions: _,   // scrubbed: the content pass; a line can end in a comment
             proxy: _,             // classified below
         } = NetworkSection::default();
         let FirewallDirectRule {
@@ -616,12 +616,12 @@ mod tests {
             table: _,
             chain: _,
             priority: _,
-            args: _, // scrubbed: the URL pass; `--comment` is free text
+            args: _, // scrubbed: the content pass; `--comment` is free text
             disposition: _,
         } = FirewallDirectRule::default();
         let ProxyEntry {
             source: _, // identifier: the file path
-            line: _,   // scrubbed: the URL pass, passwords and user names
+            line: _,   // scrubbed: the content pass
         } = ProxyEntry::default();
 
         // `storage`.

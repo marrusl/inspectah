@@ -2098,8 +2098,9 @@ fn is_shadow_path(path: &str) -> bool {
 enum Source<'a> {
     /// The whole text of the file at this path, line for line.
     File(&'a str),
-    /// The line with this number of the file at this path.
-    Line(&'a str, usize),
+    /// The part of the file at this path that starts in the line with this
+    /// number, line for line.
+    From(&'a str, usize),
     /// Any other part of the file at this path, or text that is in no file,
     /// under a label.
     Extract(&'a str),
@@ -2118,7 +2119,7 @@ impl<'a> Source<'a> {
 
     fn path(self) -> &'a str {
         match self {
-            Self::File(path) | Self::Line(path, _) | Self::Extract(path) => path,
+            Self::File(path) | Self::From(path, _) | Self::Extract(path) => path,
         }
     }
 
@@ -2126,7 +2127,7 @@ impl<'a> Source<'a> {
     fn line(self, number: usize) -> Option<i32> {
         match self {
             Self::File(_) => i32::try_from(number).ok(),
-            Self::Line(_, line) => i32::try_from(line).ok(),
+            Self::From(_, first) => i32::try_from(first + number - 1).ok(),
             Self::Extract(_) => None,
         }
     }
@@ -2149,14 +2150,14 @@ impl<'a> Source<'a> {
 struct Origin {
     /// The file, or a label when the snapshot does not say which.
     path: String,
-    /// The line, when the configuration section holds the file.
+    /// The line it starts in, when the snapshot holds the file.
     line: Option<usize>,
 }
 
 impl Origin {
     fn source(&self) -> Source<'_> {
         match self.line {
-            Some(line) => Source::Line(&self.path, line),
+            Some(line) => Source::From(&self.path, line),
             None => Source::Extract(&self.path),
         }
     }
@@ -2228,6 +2229,88 @@ fn proxy_origins(snapshot: &InspectionSnapshot) -> Vec<Origin> {
         .collect()
 }
 
+/// Where each of `extracts` is from: the lines or elements of the file at
+/// `path` that a collector copied, in the file's order. `pieces` is every
+/// line or element of that kind in the file, with the number of the line it
+/// starts in. An extract that none of them matches gets no line.
+fn origins_in_order<'t>(
+    path: &str,
+    mut pieces: impl Iterator<Item = (&'t str, usize)>,
+    extracts: impl Iterator<Item = &'t str>,
+) -> Vec<Origin> {
+    extracts
+        .map(|extract| Origin {
+            path: path.to_owned(),
+            line: pieces
+                .find(|(piece, _)| *piece == extract)
+                .map(|(_, line)| line),
+        })
+        .collect()
+}
+
+/// A rich rule in a firewalld zone file, as the network collector copies it.
+static RICH_RULE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?s)(<rule.*?</rule>)").expect("the rich rule regex compiles"));
+
+/// What is before a passthrough rule's arguments in firewalld's
+/// `direct.xml`, for [`scan_and_redact_setting`].
+const PASSTHROUGH_TAG: &str = "<passthrough>";
+
+/// The arguments of a passthrough rule in firewalld's `direct.xml`.
+static PASSTHROUGH_ARGS: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?s)<passthrough[^>]*>(.*?)</passthrough>")
+        .expect("the passthrough regex compiles")
+});
+
+/// Each match of `element`'s one group in `text`, trimmed, with the number
+/// of the line it starts in.
+fn elements<'t>(text: &'t str, element: &'t Regex) -> impl Iterator<Item = (&'t str, usize)> {
+    let (mut at, mut line) = (0, 1);
+    element.captures_iter(text).map(move |found| {
+        let group = found.get(1).expect("the regex has a group");
+        let piece = group.as_str().trim_start();
+        let start = group.end() - piece.len();
+        line += text[at..start].matches('\n').count();
+        at = start;
+        (piece.trim_end(), line)
+    })
+}
+
+/// The text of the file at `path` in the configuration section, with the
+/// path as that section spells it.
+fn config_text<'s>(snapshot: &'s InspectionSnapshot, path: &str) -> Option<(&'s str, &'s str)> {
+    let files = snapshot.config.iter().flat_map(|config| &config.files);
+    let mut files = files.map(|file| (file.path.as_str(), file.content.as_str()));
+    files.find(|(held, _)| group_key(held) == path)
+}
+
+/// Where each of the network section's `/etc/hosts` lines is from.
+fn hosts_origins(snapshot: &InspectionSnapshot) -> Vec<Origin> {
+    let (path, text) = config_text(snapshot, HOSTS_PATH).unwrap_or((HOSTS_PATH, ""));
+    let additions = snapshot.network.iter().flat_map(|n| &n.hosts_additions);
+    origins_in_order(
+        path,
+        text.lines().map(str::trim).zip(1..),
+        additions.map(String::as_str),
+    )
+}
+
+/// Where the arguments of each of the network section's direct rules are
+/// from.
+fn direct_rule_origins(snapshot: &InspectionSnapshot) -> Vec<Origin> {
+    let held = config_text(snapshot, FIREWALL_DIRECT_PATH);
+    let (path, text) = held.unwrap_or((FIREWALL_DIRECT_PATH, ""));
+    let rules = snapshot
+        .network
+        .iter()
+        .flat_map(|n| &n.firewall_direct_rules);
+    origins_in_order(
+        path,
+        elements(text, &PASSTHROUGH_ARGS),
+        rules.map(|rule| rule.args.as_str()),
+    )
+}
+
 /// The path findings in the timer's own file carry.
 fn timer_file(timer: &SystemdTimer) -> String {
     if timer.path.is_empty() {
@@ -2237,8 +2320,8 @@ fn timer_file(timer: &SystemdTimer) -> String {
     }
 }
 
-/// Where the value of `key` in the unit file at `path` is from.
-fn unit_setting_origin(
+/// Where the value of `key` in the file at `path` is from.
+fn setting_origin(
     snapshot: &InspectionSnapshot,
     path: &str,
     key: &str,
@@ -2264,8 +2347,8 @@ fn unit_setting_origin(
 /// the origin is a label.
 fn timer_origins(snapshot: &InspectionSnapshot, timer: &SystemdTimer) -> (Origin, Origin) {
     let file = timer_file(timer);
-    let description = unit_setting_origin(snapshot, &file, "Description", &timer.description)
-        .unwrap_or(Origin {
+    let description =
+        setting_origin(snapshot, &file, "Description", &timer.description).unwrap_or(Origin {
             path: file,
             line: None,
         });
@@ -2283,7 +2366,7 @@ fn timer_origins(snapshot: &InspectionSnapshot, timer: &SystemdTimer) -> (Origin
     let service = |name: &str| format!("{dir}/{name}.service");
     let command = [service(&timer.name), service(stem)]
         .iter()
-        .find_map(|path| unit_setting_origin(snapshot, path, "ExecStart", &timer.exec_start))
+        .find_map(|path| setting_origin(snapshot, path, "ExecStart", &timer.exec_start))
         .unwrap_or_else(|| {
             if stem == timer.name {
                 Origin {
@@ -2298,15 +2381,31 @@ fn timer_origins(snapshot: &InspectionSnapshot, timer: &SystemdTimer) -> (Origin
 }
 
 /// The findings of a text from `origin`, without those `recorded` has
-/// from the configuration file the text is a line of.
+/// from the file the text is a part of.
 fn not_yet_recorded(
     found: Vec<RedactionFinding>,
     origin: &Origin,
     recorded: &[RedactionFinding],
 ) -> Vec<RedactionFinding> {
+    if found.is_empty() || origin.line.is_none() {
+        return found;
+    }
+    let key = group_key(&origin.path);
+    let is_recorded = |finding: &RedactionFinding| {
+        recorded.iter().any(|earlier| {
+            // The sections spell a path with or without its leading `/`.
+            earlier.line == finding.line
+                && group_key(&earlier.path) == key
+                && *earlier
+                    == RedactionFinding {
+                        path: earlier.path.clone(),
+                        ..finding.clone()
+                    }
+        })
+    };
     found
         .into_iter()
-        .filter(|finding| origin.line.is_none() || !recorded.contains(finding))
+        .filter(|finding| !is_recorded(finding))
         .collect()
 }
 
@@ -2474,6 +2573,22 @@ fn scan_and_redact_field(
     registry: &mut CounterRegistry,
 ) -> Vec<RedactionFinding> {
     scan_and_redact_scrubbed_field(content, source, registry, &[])
+}
+
+/// [`scan_and_redact_field`] over the value a collector read from the
+/// setting `key` (`Description=`). It is read with its key before it, as in
+/// its file, where a value that opens with `#` is no comment. `key` names no
+/// credential, so what is replaced is in the value.
+fn scan_and_redact_setting(
+    value: &mut String,
+    key: &str,
+    source: Source<'_>,
+    registry: &mut CounterRegistry,
+) -> Vec<RedactionFinding> {
+    let mut line = format!("{key}{value}");
+    let findings = scan_and_redact_field(&mut line, source, registry);
+    *value = line.strip_prefix(key).unwrap_or(&line).to_owned();
+    findings
 }
 
 /// [`scan_and_redact_field`] over a field a dedicated scrubber has
@@ -3082,11 +3197,13 @@ fn redact_url_credentials(content: &mut String, source: Source<'_>) -> Vec<Redac
 /// credentials ([`url_credential_edits`]) and replace its bearer tokens,
 /// what the patterns that read any host text find
 /// ([`Reach::AnyHostText`]), and return their findings. For a field
-/// whose format the keyed patterns would misread (a manifest, a mount
-/// option list, a proxy line, an `/etc/hosts` line), or which a
-/// dedicated pass has already scrubbed for them. A bearer token is a
-/// whole credential wherever it sits, and its pattern replaces the
-/// token's own bytes only, so the field keeps its syntax. Both kinds of
+/// whose format the keyed patterns would misread (a manifest, where
+/// `"token"` can be a dependency, or a mount option list, where a value ends
+/// at a comma), or which a dedicated pass has already scrubbed for them.
+/// Never for a field whose file the configuration section holds: that copy
+/// takes every pattern, and the field would keep what it lost. A bearer
+/// token is a whole credential wherever it sits, and its pattern replaces
+/// the token's own bytes only, so the field keeps its syntax. Both kinds of
 /// edit are read off the original text and merged as
 /// [`scan_and_redact_field`] merges them.
 fn redact_urls_and_tokens(
@@ -3454,6 +3571,8 @@ pub fn redact(snapshot: &mut InspectionSnapshot, _opts: &RedactOptions) {
     // From the text as read: the files these extracts are lines of.
     let sudo_rule_origins = sudo_rule_origins(snapshot);
     let proxy_origins = proxy_origins(snapshot);
+    let hosts_origins = hosts_origins(snapshot);
+    let direct_rule_origins = direct_rule_origins(snapshot);
     let timer_origins: Vec<(Origin, Origin)> = snapshot
         .scheduled_tasks
         .iter()
@@ -3672,15 +3791,12 @@ pub fn redact(snapshot: &mut InspectionSnapshot, _opts: &RedactOptions) {
         // which exempts comment lines, as it does for every config file.
     }
 
-    // Scan proxy lines for embedded credentials: the URL pass, NOT the
-    // generic one, so a password and a user name are both masked
-    // and the line keeps its form.
+    // Each of these fields but the zone's own text is a line or an element
+    // of a file the configuration section holds too, so it takes the pass
+    // the file takes, and a value is gone from both.
     if let Some(ref mut network) = snapshot.network {
         for (entry, origin) in network.proxy.iter_mut().zip(&proxy_origins) {
-            let source = origin.source();
-            let found = redact_urls_and(&mut entry.line, source, &mut registry, &[], |pat| {
-                pat.reads_any_host_text()
-            });
+            let found = scan_and_redact_field(&mut entry.line, origin.source(), &mut registry);
             all_findings.extend(not_yet_recorded(found, origin, &all_findings));
         }
 
@@ -3692,21 +3808,31 @@ pub fn redact(snapshot: &mut InspectionSnapshot, _opts: &RedactOptions) {
             let found =
                 scan_and_redact_field(&mut zone.content, Source::File(&zone.path), &mut registry);
             all_findings.extend(copies.not_yet_found(&zone.path, &read, found));
-            for rule in &mut zone.rich_rules {
-                all_findings.extend(redact_urls_and_tokens(rule, &zone.path, &mut registry));
+            let origins = origins_in_order(
+                &zone.path,
+                elements(&read, &RICH_RULE),
+                zone.rich_rules.iter().map(String::as_str),
+            );
+            for (rule, origin) in zone.rich_rules.iter_mut().zip(&origins) {
+                let found = scan_and_redact_field(rule, origin.source(), &mut registry);
+                all_findings.extend(not_yet_recorded(found, origin, &all_findings));
             }
         }
         // A direct rule's arguments can carry a `--comment`.
-        for rule in &mut network.firewall_direct_rules {
-            all_findings.extend(redact_urls_and_tokens(
+        let rules = network.firewall_direct_rules.iter_mut();
+        for (rule, origin) in rules.zip(&direct_rule_origins) {
+            let found = scan_and_redact_setting(
                 &mut rule.args,
-                FIREWALL_DIRECT_PATH,
+                PASSTHROUGH_TAG,
+                origin.source(),
                 &mut registry,
-            ));
+            );
+            all_findings.extend(not_yet_recorded(found, origin, &all_findings));
         }
         // An `/etc/hosts` line can end in a comment.
-        for line in &mut network.hosts_additions {
-            all_findings.extend(redact_urls_and_tokens(line, HOSTS_PATH, &mut registry));
+        for (line, origin) in network.hosts_additions.iter_mut().zip(&hosts_origins) {
+            let found = scan_and_redact_field(line, origin.source(), &mut registry);
+            all_findings.extend(not_yet_recorded(found, origin, &all_findings));
         }
     }
 
@@ -3799,11 +3925,11 @@ pub fn redact(snapshot: &mut InspectionSnapshot, _opts: &RedactOptions) {
         // is the line in it that carries free text, and it reaches the
         // snapshot JSON and the audit report's table.
         for (timer, (description, command)) in sched.systemd_timers.iter_mut().zip(&timer_origins) {
-            for (text, origin) in [
-                (&mut timer.exec_start, command),
-                (&mut timer.description, description),
+            for (key, value, origin) in [
+                ("ExecStart=", &mut timer.exec_start, command),
+                ("Description=", &mut timer.description, description),
             ] {
-                let found = scan_and_redact_field(text, origin.source(), &mut registry);
+                let found = scan_and_redact_setting(value, key, origin.source(), &mut registry);
                 let found = not_yet_recorded(found, origin, &all_findings);
                 all_findings.extend(found);
             }

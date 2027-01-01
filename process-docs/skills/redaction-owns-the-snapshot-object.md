@@ -69,9 +69,8 @@ for `.env` and compose files. A field the pattern pass would misread,
 or that a dedicated pass has already scrubbed for patterns, takes the
 URL pass (`redact_urls_and_tokens`): the URL maskers plus the bearer
 token patterns (`Reach::AnyHostText`), which replace a token's own bytes
-and so keep any syntax. That covers mount sources and options, proxy
-lines, manifests after their key scrubbers, dependency versions,
-firewall rich and direct rules, `/etc/hosts` lines, Flatpak remote URLs
+and so keep any syntax. That covers mount sources and options, manifests
+after their key scrubbers, dependency versions, Flatpak remote URLs
 and SELinux file context operands (an unplaced `file_contexts.local`
 line takes the content pass). With the maskers alone, a
 `"github_pat": "ghp_..."` in a `package.json` and a token in an
@@ -269,6 +268,32 @@ pieces on either side are replaced. The options between still go, so
 record, never the scrubbed text, as "Content parsed after redaction is
 unknown" below requires.
 
+## A field copied out of a file takes the file's pass
+
+Collectors copy lines and values out of files that the configuration
+section also holds whole: proxy lines, `/etc/hosts` additions, firewalld
+rules, a timer's description and command. These fields once took the URL
+pass alone, on the reasoning that the keyed patterns would misread them.
+The same text went through those patterns in the file's configuration copy,
+so nothing was protected, and `# password=...` after a host name was
+replaced there, listed as replaced, and printed in the Containerfile.
+
+- Such a field takes `scan_and_redact_field` under the file's path. The URL
+  pass is only for a field no configuration copy answers for, or whose own
+  format rules it out.
+- A value read from a setting takes `scan_and_redact_setting`, with its key
+  put back before it. `Description=# password=...` is data in the unit file,
+  and a comment once the key is cut off.
+- Find the line with `origins_in_order` or `setting_origin` before the
+  config pass changes the text, and drop what is already recorded there
+  with `not_yet_recorded`, so that a value has one row.
+
+`file_extracts_redaction_test` in `crates/cli/tests` holds the rule. It runs
+every collector over a table of host files and fails when a planted value is
+in any field or exported file after redaction. Add a line there for a new
+file or setting. A new field that copies a line already in the table fails
+it with no change.
+
 ## Search forward from the key, never from the start of the line
 
 This was the single defect behind eight separate credential leaks
@@ -452,7 +477,7 @@ keeps some text apart from its file: a sudo rule, a timer's command, an
 fstab field, an environment line. A line counted in such a text is line 1
 of nothing, and `secrets-review.md` sent people to it. So each pass takes a
 `Source`, not a path: `File` when the text is the whole file at the path,
-`Line` when it is one known line of it, and `Extract` for anything else,
+`From` when it starts in a known line of it, and `Extract` for anything else,
 which gets no line. A scrubber that drops a line break makes the rest an
 extract too (`Source::rewritten`). Name the file the value is in: a
 timer's `ExecStart=` is in the service, and a sudo rule can be in any file
