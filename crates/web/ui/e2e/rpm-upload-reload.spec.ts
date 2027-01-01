@@ -104,16 +104,25 @@ const EXCLUDED_VIEW = path.join(
 
 test("an upload under From excluded repos is removed from the keyboard", async ({ page }) => {
   let uploaded = true;
+  // The view after the removal waits for the test. In it, the host's own
+  // RPM, which the upload had displaced, is back.
+  let answerView = () => {};
+  const viewHeld = new Promise<void>((resolve) => {
+    answerView = resolve;
+  });
   await applyMockApi(page, "single-host");
-  await page.route("**/api/view", (route) => {
+  await page.route("**/api/view", async (route) => {
     const body = JSON.parse(fs.readFileSync(EXCLUDED_VIEW, "utf-8")) as {
       generation: number;
       packages: ViewPackage[];
     };
-    if (!uploaded) body.generation += 1;
+    if (!uploaded) {
+      body.generation += 1;
+      await viewHeld;
+    }
     const entry = body.packages.find((p) => p.entry.name === "tool-a")!.entry;
     entry.repoless_annotation = "No repo source: upload the RPM";
-    entry.repoless_cached = uploaded;
+    entry.repoless_cached = true;
     entry.uploaded = uploaded;
     return route.fulfill({ json: body });
   });
@@ -144,9 +153,16 @@ test("an upload under From excluded repos is removed from the keyboard", async (
   await remove.focus();
   await page.keyboard.press("Enter");
   await expect(row).toContainText("RPM needed");
-  await expect(
-    row.getByRole("button", { name: "Upload RPM for tool-a.x86_64" }),
-  ).toBeFocused();
+  await expect(row).toBeFocused();
+  await expect(page.getByTestId("page-announcement")).toHaveText(
+    "RPM removed for tool-a.x86_64",
+  );
+
+  answerView();
+  await expect(row).toContainText("RPM from host cache");
+  await expect(row).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(row.getByRole("checkbox")).toBeFocused();
   await clearMocks(page);
 });
 

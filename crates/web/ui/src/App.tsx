@@ -31,6 +31,7 @@ import {
 } from "./components/AutosaveAlert";
 import type { MutationKind } from "./hooks/useMutation";
 import { useFocusReturn } from "./hooks/useFocusReturn";
+import { useLiveAnnouncement } from "./hooks/useLiveAnnouncement";
 import { usePendingGuard } from "./hooks/usePendingGuard";
 import type { PackageIdentity } from "./hooks/useRpmUpload";
 import { useGroups } from "./hooks/useGroups";
@@ -608,25 +609,30 @@ function SingleHostApp({
     [view.publish, reportOpFailure],
   );
 
-  // A removal takes its button away: its row in the list, or the Upload
-  // button of a row under "From excluded repos", gets the focus.
+  // A removal takes its button away, and the view after it may replace the
+  // Upload button with a checkbox: the row itself stays, so it gets the focus.
   const [removal, setRemoval] = useState({ nameArch: "", pending: false });
   const removalSent = useFocusReturn(removal.pending, () =>
-    findPackageRow(removal.nameArch)?.focusTarget.focus(),
+    findPackageRow(removal.nameArch)?.row.focus(),
   );
+  // Says only what is known before that view: the host's own RPM may be back.
+  const [announcement, announce] = useLiveAnnouncement();
   const handleRemoveRpmUpload = useCallback(
     (pkg: PackageIdentity) => {
       const nameArch = `${pkg.name}.${pkg.arch}`;
       setRemoval({ nameArch, pending: true });
       removalSent();
       removeUpload(pkg)
-        .catch((err: unknown) => {
-          console.error("Failed to remove uploaded RPM:", err);
-          reportOpFailure(err);
-        })
+        .then(
+          () => announce(`RPM removed for ${nameArch}`),
+          (err: unknown) => {
+            console.error("Failed to remove uploaded RPM:", err);
+            reportOpFailure(err);
+          },
+        )
         .finally(() => setRemoval({ nameArch, pending: false }));
     },
-    [removalSent, removeUpload, reportOpFailure],
+    [removalSent, removeUpload, announce, reportOpFailure],
   );
 
   function getItemTestIdFromEntry(
@@ -1105,6 +1111,9 @@ function SingleHostApp({
         )}
       </AppShell>
       {announcer}
+      <div className="inspectah-sr-only" role="status" data-testid="page-announcement">
+        <span key={announcement.id}>{announcement.text}</span>
+      </div>
 
       {rpmUploads.dialogs}
     </>

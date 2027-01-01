@@ -808,7 +808,7 @@ function PackageRow({
   useEffect(() => {
     const prev = prevRowStateRef.current;
     prevRowStateRef.current = rowState;
-    // A fleet's page announces its own uploads and removals.
+    // A fleet's page announces its own uploads, and each page its removals.
     if (mode !== "single") return;
 
     if (
@@ -824,7 +824,8 @@ function PackageRow({
       (prev === "uploaded_excluded" || prev === "uploaded_included") &&
       rowState === "needs_upload"
     ) {
-      setLiveAnnouncement(`RPM removed for ${pkg.name}, upload required`);
+      // So that another upload's message is new text, and read again.
+      setLiveAnnouncement("");
     }
   }, [rowState, pkg.name, mode]);
 

@@ -78,6 +78,12 @@ const HOST_CACHED = {
   cache_path: "/var/cache/dnf/tool-a-1.0-1.el9.x86_64.rpm",
 };
 
+/** The single host's two lists: the recording that has tool-a there, and its row. */
+const LISTS = [
+  ["the main list", "repos.view", "package-row-tool-a.x86_64"],
+  ["From excluded repos", "repos-excluded.view", "excluded-package-row-tool-a.x86_64"],
+] as const;
+
 let routes: Record<string, unknown>;
 const deletes: string[] = [];
 
@@ -195,10 +201,7 @@ describe("an RPM uploaded before the page loaded", () => {
 
   // The main list and "From excluded repos" share the label, its Remove
   // button and what a removal does with the focus the button held.
-  it.each([
-    ["the main list", "repos.view", "package-row-tool-a.x86_64", "row"],
-    ["From excluded repos", "repos-excluded.view", "excluded-package-row-tool-a.x86_64", "button"],
-  ])("removes an upload in %s from the keyboard, and keeps the focus there", async (_, recording, testId, focused) => {
+  it.each(LISTS)("removes an upload in %s from the keyboard, and keeps the focus there", async (_, recording, testId) => {
     serve(viewWith(UPLOADED, 0, recording), viewWith(NOT_UPLOADED, 1, recording));
     render(<App />);
 
@@ -213,13 +216,11 @@ describe("an RPM uploaded before the page loaded", () => {
     expect(deletes).toEqual(["/api/upload-rpm/tool-a/x86_64"]);
     expect(checked).toBe((checkbox as HTMLInputElement).checked);
 
-    const upload = await within(screen.getByTestId(testId)).findByRole("button", {
+    await within(screen.getByTestId(testId)).findByRole("button", {
       name: "Upload RPM for tool-a.x86_64",
     });
     expect(screen.getByTestId(testId)).toHaveTextContent("RPM needed");
-    await waitFor(() =>
-      expect(focused === "row" ? screen.getByTestId(testId) : upload).toHaveFocus(),
-    );
+    await waitFor(() => expect(screen.getByTestId(testId)).toHaveFocus());
   });
 
   // The page's own state can only say "no upload". The host-cache RPM the
@@ -502,5 +503,84 @@ describe("a view requested before an RPM change answers after it", () => {
         name: "Upload RPM for tool-a.x86_64",
       }),
     ).toBeNull();
+  });
+});
+
+// Until the view after a removal arrives, the row offers an upload. The
+// view puts the checkbox back when the host's own RPM is there again.
+describe.each(LISTS)("a removal in %s, before the view after it", (_, recording, testId) => {
+  const row = () => screen.getByTestId(testId);
+  const removeButton = () =>
+    within(row()).findByRole("button", { name: "Remove uploaded RPM for tool-a.x86_64" });
+  /** The live regions that say something of tool-a. */
+  const said = () =>
+    [...document.querySelectorAll('[role="status"], [aria-live="polite"]')]
+      .map((el) => el.textContent ?? "")
+      .filter((text) => text.includes("tool-a"));
+
+  async function removeWithViewHeld(): Promise<HeldView> {
+    const held = serveHeld(viewWith(UPLOADED, 0, recording), { upload: 9, remove: 1 });
+    render(<App />);
+    await screen.findByTestId(testId);
+    (await removeButton()).focus();
+    await userEvent.keyboard("{Enter}");
+    await waitFor(() => expect(held).toHaveLength(1));
+    expect(row()).toHaveTextContent("RPM needed");
+    return held[0];
+  }
+
+  it("keeps the focus on the row when the host's own RPM is back", async () => {
+    const next = await removeWithViewHeld();
+    await waitFor(() => expect(row()).toHaveFocus());
+    await act(async () => next.answer(viewWith(HOST_CACHED, 1, recording)));
+
+    expect(row()).toHaveTextContent("RPM from host cache");
+    expect(within(row()).getByRole("checkbox")).toBeInTheDocument();
+    expect(row()).toHaveFocus();
+  });
+
+  it("leaves the focus where the operator moved it", async () => {
+    const next = await removeWithViewHeld();
+    await waitFor(() => expect(row()).toHaveFocus());
+    const elsewhere = screen.getByTestId(testId.replace("tool-a", "tool-b"));
+    elsewhere.focus();
+    await act(async () => next.answer(viewWith(HOST_CACHED, 1, recording)));
+
+    expect(row()).toHaveTextContent("RPM from host cache");
+    expect(elsewhere).toHaveFocus();
+  });
+
+  it.each([
+    ["the host's own RPM is back", HOST_CACHED],
+    ["the package has no RPM", NOT_UPLOADED],
+  ])("is announced once when %s", async (_case, after) => {
+    const next = await removeWithViewHeld();
+    await waitFor(() => expect(said()).toEqual(["RPM removed for tool-a.x86_64"]));
+    await act(async () => next.answer(viewWith(after, 1, recording)));
+    expect(said()).toEqual(["RPM removed for tool-a.x86_64"]);
+  });
+
+  it("is announced as an error when the server refuses it", async () => {
+    serve(viewWith(UPLOADED, 0, recording), null);
+    const answer = vi.mocked(fetch).getMockImplementation()!;
+    vi.mocked(fetch).mockImplementation(async (url, init) =>
+      init?.method === "DELETE"
+        ? ({
+            ok: false,
+            status: 500,
+            json: async () => ({ error: "disk full" }),
+          } as Response)
+        : answer(url, init),
+    );
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    render(<App />);
+    await screen.findByTestId(testId);
+    const remove = await removeButton();
+    remove.focus();
+    await userEvent.keyboard("{Enter}");
+
+    expect(await screen.findByText(/disk full/)).toBeInTheDocument();
+    expect(screen.queryByText(/RPM removed/)).toBeNull();
+    expect(remove).toHaveFocus();
   });
 });

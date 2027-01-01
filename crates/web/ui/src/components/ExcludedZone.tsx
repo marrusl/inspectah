@@ -222,8 +222,8 @@ export function ExcludedZone({
                   : `${pkg.repo}/${pkg.name}`
               }
               data-testid={`${EXCLUDED_PACKAGE_ROW_TESTID_PREFIX}${pkg.name}`}
-              // Focusable only with no control to take a reveal's focus.
-              tabIndex={!isBlocked && pkg.disposition.kind !== "decided" ? -1 : undefined}
+              // Takes the focus when its control goes, or when it has none.
+              tabIndex={-1}
               style={{
                 display: "inline-flex",
                 // The shared control's notes take a line of their own.

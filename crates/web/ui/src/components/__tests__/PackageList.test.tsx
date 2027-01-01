@@ -2245,22 +2245,24 @@ describe("PackageList", () => {
       expect(liveRegion.textContent).toMatch(/RPM provided for custom-agent/);
     });
 
-    // --- Upload removal: focus and announcement ---
+    // --- Upload removal ---
 
-    it("announces RPM removal and returns to blocked state", async () => {
+    it("leaves a removal's announcement to the page and returns to blocked state", async () => {
       const onRemoveUpload = vi.fn();
       const pkgs = [makePkg("custom-agent", "none", false)];
-      const { rerender } = render(
+      const list = (state: RpmUploadRowState) => (
         <PackageList
           mode="single"
           packages={pkgs}
           repoGroups={allRepos}
           onToggle={vi.fn()}
           onRepoToggle={vi.fn()}
-          rpmRowStates={rpmStates("custom-agent", "uploaded_excluded")}
+          rpmRowStates={rpmStates("custom-agent", state)}
           onRemoveRpmUpload={onRemoveUpload}
-        />,
+        />
       );
+      const { rerender } = render(list("needs_upload"));
+      rerender(list("uploaded_excluded"));
       const user = userEvent.setup();
       // Click the remove button on the "RPM provided" label
       const removeBtn = screen.getByLabelText(
@@ -2270,22 +2272,11 @@ describe("PackageList", () => {
       expect(onRemoveUpload).toHaveBeenCalledWith({ name: "custom-agent", arch: RECORDED_ARCH });
 
       // Simulate state reverting to needs_upload
-      rerender(
-        <PackageList
-          mode="single"
-          packages={pkgs}
-          repoGroups={allRepos}
-          onToggle={vi.fn()}
-          onRepoToggle={vi.fn()}
-          rpmRowStates={rpmStates("custom-agent", "needs_upload")}
-          onRemoveRpmUpload={onRemoveUpload}
-        />,
-      );
+      rerender(list("needs_upload"));
       const row = screen.getByTestId("package-row-custom-agent");
-      const liveRegion = within(row).getByRole("status");
-      expect(liveRegion.textContent).toMatch(
-        /RPM removed for custom-agent.*upload required/,
-      );
+      // The page announces the removal. The row's own message goes, so that
+      // it is new text, and read again, after another upload.
+      expect(within(row).getByRole("status")).toBeEmptyDOMElement();
       // Checkbox should be hidden again, upload icon back
       expect(within(row).queryByRole("checkbox")).not.toBeInTheDocument();
       expect(
