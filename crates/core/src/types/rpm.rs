@@ -4,6 +4,7 @@ use super::repo::{RepoAttribution, RepoId};
 use super::warnings::{WARNING_CODE_KEY, Warning};
 use crate::traits::executor::ExecResult;
 use serde::{Deserialize, Serialize};
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
@@ -357,6 +358,19 @@ pub struct VersionLockEntry {
     #[serde(default)]
     pub disposition: Disposition,
     pub aggregate: Option<AggregatePrevalence>,
+}
+
+impl VersionLockEntry {
+    /// What names the lock in a fleet merge and in refine: `<name>.<arch>`,
+    /// or the line itself when no package name was read from it or
+    /// redaction changed it.
+    pub fn key(&self) -> Cow<'_, str> {
+        if self.name.is_empty() {
+            Cow::Borrowed(&self.raw_pattern)
+        } else {
+            Cow::Owned(format!("{}.{}", self.name, self.arch))
+        }
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]

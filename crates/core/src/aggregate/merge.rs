@@ -381,7 +381,7 @@ impl AggregateMergeable for VersionLockEntry {
     }
 
     fn identity_key(&self) -> Cow<'_, str> {
-        Cow::Owned(format!("{}.{}", self.name, self.arch))
+        self.key()
     }
 
     fn aggregate_mut(&mut self) -> &mut Option<AggregatePrevalence> {

@@ -991,8 +991,8 @@ fn module_streams<'a>(
         .filter(move |m| format!("{}:{}", m.module_name, m.stream) == module_stream)
 }
 
-/// The version locks `name_arch` (`<name>.<arch>`, the fleet merge's key)
-/// names.
+/// The version locks `name_arch` ([`VersionLockEntry::key`], the fleet
+/// merge's key) names.
 fn version_locks<'a>(
     snapshot: &'a InspectionSnapshot,
     name_arch: &'a str,
@@ -1001,7 +1001,7 @@ fn version_locks<'a>(
         .rpm
         .iter()
         .flat_map(|r| &r.version_locks)
-        .filter(move |l| format!("{}.{}", l.name, l.arch) == name_arch)
+        .filter(move |l| l.key() == name_arch)
 }
 
 /// The repo index in force at each point of a replay of the timeline: the
@@ -4352,7 +4352,7 @@ impl RefineSession {
                                     for lock in rpm
                                         .version_locks
                                         .iter_mut()
-                                        .filter(|l| format!("{}.{}", l.name, l.arch) == *name_arch)
+                                        .filter(|l| l.key() == *name_arch)
                                     {
                                         edit_include(&mut lock.disposition, *include);
                                     }

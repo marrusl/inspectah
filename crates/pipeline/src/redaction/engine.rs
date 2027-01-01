@@ -3797,7 +3797,8 @@ pub fn redact(snapshot: &mut InspectionSnapshot, _opts: &RedactOptions) {
         }
 
         // A lock is a line of a versionlock list. One that changed is no
-        // package spec, so the parts read from it go too.
+        // package spec, so the parts read from it go too, and its line is
+        // its key (`VersionLockEntry::key`).
         for (lock, origin) in rpm.version_locks.iter_mut().zip(&version_lock_origins) {
             let mut line = lock.raw_pattern.clone();
             let found = scan_and_redact_field(&mut line, origin.source(), &mut registry);

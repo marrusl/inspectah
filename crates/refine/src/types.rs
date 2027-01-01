@@ -53,6 +53,7 @@ pub enum ItemId {
     ModuleStream {
         module_stream: String,
     },
+    /// By its `VersionLockEntry::key`.
     VersionLock {
         name_arch: String,
     },

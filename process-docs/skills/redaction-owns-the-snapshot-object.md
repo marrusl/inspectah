@@ -294,6 +294,10 @@ replaced there, listed as replaced, and printed in the Containerfile.
 - A mount source comes from `findmnt` or `/etc/fstab`, and its `What=` line
   from a unit. `redact_mount_source` gives it the unit's pass only when it is
   a URL or has a `=`: in `token:/export` the `:` ends a host name.
+- When a changed field is the source of an identity, give the row another.
+  A version lock that redaction changed has no name or architecture, so
+  `VersionLockEntry::key` falls back to its line. Without that, every such
+  lock is one row in a fleet and one switch in refine.
 - Language manifests are the exception. `"token": "1.2"` and `token==1.0`
   are packages, so the keyed patterns stay off them, and a keyed value in a
   manifest under `/etc` stays in `manifest_files` while its configuration

@@ -15,7 +15,9 @@ use inspectah_collect::inspectors::{
 use inspectah_core::aggregate::merge_snapshots;
 use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::traits::inspector::Inspector;
+use inspectah_core::types::rpm::VersionLockEntry;
 use inspectah_pipeline::staging::StagingDir;
+use inspectah_refine::types::{ItemId, RefinementOp};
 
 /// A config file with two secrets the image carries.
 const APP_CONF: &str = "/etc/app/app.conf";
@@ -812,4 +814,55 @@ fn a_file_held_twice_that_differs_across_hosts_is_scrubbed_and_listed() {
     // A fleet's raw list has its files one heading level lower.
     let md = read(&render_export(&raw), "secrets-review.md");
     listed(&md.replace("\n### ", "\n## "));
+}
+
+/// A version lock that redaction changed has no package name left. Each
+/// stays a row of its own in a fleet, and refine changes the one it names.
+#[test]
+fn version_locks_without_a_package_name_stay_apart() {
+    const LOCKS: &str = "/etc/dnf/plugins/versionlock.list";
+    let host = |name: &str| {
+        let lines = "bash-0:5.1.8-9.el9.* # password=canary-v-1\n\
+                     curl-0:7.76.1-26.el9.* # password=canary-v-2\n\
+                     sed-0:4.8-9.el9.*\n\
+                     tar-1.34*\n\
+                     zip-3.0*\n";
+        let host = SysctlHost::new()
+            .file("/etc/hostname", name)
+            .file(LOCKS, lines);
+        reload(&scan_with(host, rpm_and_config()))
+    };
+    let bash = "bash-0:5.1.8-9.el9.* # password=REDACTED_PASSWORD_1";
+    let curl = "curl-0:7.76.1-26.el9.* # password=REDACTED_PASSWORD_1";
+    let one = host("host-a");
+    let fleet = fleet_of(vec![one.clone(), host("host-b")]);
+    for snap in [one, fleet] {
+        let rows = |snap: &InspectionSnapshot| -> Vec<(String, bool)> {
+            let locks = &snap.rpm.as_ref().unwrap().version_locks;
+            let row = |lock: &VersionLockEntry| {
+                (lock.raw_pattern.clone(), lock.disposition.is_included())
+            };
+            let mut rows: Vec<_> = locks.iter().map(row).collect();
+            rows.sort();
+            rows
+        };
+        // The last two are in no form that gives a package name either.
+        let [sed, tar, zip] = ["sed-0:4.8-9.el9.*", "tar-1.34*", "zip-3.0*"];
+        let all = [bash, curl, sed, tar, zip].map(|lock| (lock.to_owned(), true));
+        assert_eq!(rows(&snap), all);
+
+        let mut session = session(&snap);
+        session
+            .apply(RefinementOp::SetInclude {
+                item_id: ItemId::VersionLock {
+                    name_arch: bash.into(),
+                },
+                include: false,
+                acknowledged: false,
+            })
+            .expect("the lock is a target");
+        let want = [bash, curl, sed, tar, zip].map(|lock| (lock, lock != bash));
+        let want = want.map(|(lock, included)| (lock.to_owned(), included));
+        assert_eq!(rows(&session.snapshot_projected()), want);
+    }
 }
