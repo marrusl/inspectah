@@ -269,6 +269,34 @@ fn is_compose_variable(value: &str) -> bool {
         })
 }
 
+/// The end of an upper-case variable name whose value is a login, as in
+/// `QUEUE_AUTH=user:password`, unless it is a setting ([`is_auth_setting`]).
+pub const AUTH_SUFFIX: &str = "_AUTH";
+
+/// The values of a name that ends in [`AUTH_SUFFIX`] that are no
+/// credential: a switch, or the name of a way to authenticate.
+const AUTH_SETTINGS: &[&str] = &[
+    "true", "false", "yes", "no", "on", "off", "0", "1", "basic", "digest", "plain", "login",
+    "cram-md5", "ntlm", "gssapi", "kerberos", "ldap", "pam", "oauth2", "none",
+];
+
+/// Whether `value`, given to a name that ends in [`AUTH_SUFFIX`], is a
+/// setting (`SMTP_AUTH=login`) and no credential: one of [`AUTH_SETTINGS`],
+/// in any case, and nothing else but the quotes around it, what closes a
+/// list after it and a comment.
+pub fn is_auth_setting(value: &str) -> bool {
+    let word = match value.split_once([' ', '\t']) {
+        Some((word, rest)) if rest.trim_start().starts_with('#') => word,
+        _ => value,
+    };
+    let word = word
+        .trim_start_matches(['\\', '"', '\''])
+        .trim_end_matches(['\\', '"', '\'', ',', ';', ')', ']', '}']);
+    AUTH_SETTINGS
+        .iter()
+        .any(|setting| setting.eq_ignore_ascii_case(word))
+}
+
 /// Scrubs secret-like values from compose YAML content.
 ///
 /// Targets two categories of secrets:
@@ -277,7 +305,8 @@ fn is_compose_variable(value: &str) -> bool {
 /// 2. **URL-embedded credentials:** Values containing `://user:pass@host`
 ///    DSN patterns (DATABASE_URL, REDIS_URL, etc.).
 ///
-/// A value that is only a variable holds no secret and stays.
+/// A value that is only a variable holds no secret and stays, as does a
+/// setting under a name that ends in [`AUTH_SUFFIX`].
 ///
 /// Preserves compose YAML structure: top-level `secrets:` blocks and
 /// `file:` references are NOT redacted (they are compose structure, not
@@ -421,13 +450,18 @@ pub fn scrub_compose_secrets(content: &str) -> String {
 
         let value = &body[span.clone()];
         let key_with_sep = &body[..span.start];
+        let is_setting = key_with_sep
+            .trim_end()
+            .trim_end_matches(['=', ':'])
+            .ends_with(AUTH_SUFFIX)
+            && is_auth_setting(value);
 
         // A secret-like key name redacts the whole value. Any key at all
         // redacts credentials embedded in a URL, which is how a
         // `DATABASE_URL` with no secret-like word in its name is caught.
         let replacement = if has_url_credentials(value) {
             Some(scrub_url_credentials(value))
-        } else if matches_pattern && !is_compose_variable(value) {
+        } else if matches_pattern && !is_setting && !is_compose_variable(value) {
             Some("<REDACTED>".to_string())
         } else {
             None

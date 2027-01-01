@@ -7943,14 +7943,14 @@ subid:      sss {include if "with-subid"}
                 withheld: Vec::new(),
                 files: vec![ConfigFileEntry {
                     path: path.into(),
-                    content: "    environment:\n      WEB_AUTH: orchid92\n".into(),
+                    content: "    environment:\n      WEB_AUTHN: orchid92\n".into(),
                     ..Default::default()
                 }],
             });
             redact(&mut snapshot, &RedactOptions::default());
             assert_eq!(
                 snapshot.config.unwrap().files[0].content,
-                "    environment:\n      WEB_AUTH: <REDACTED>\n"
+                "    environment:\n      WEB_AUTHN: <REDACTED>\n"
             );
             assert_eq!(snapshot.redactions.len(), 1, "{:?}", snapshot.redactions);
             assert_eq!(snapshot.redactions[0].line, Some(2));

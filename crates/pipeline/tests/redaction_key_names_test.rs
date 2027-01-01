@@ -42,6 +42,7 @@ const KEYS: &[&str] = &[
     "DB_PASS",
     "passphrase",
     "wpa_passphrase",
+    "QUEUE_AUTH",
 ];
 
 /// A path and the text of a line in it, `KEY` for the key's name, with an

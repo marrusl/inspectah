@@ -2,7 +2,7 @@ use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use inspectah_collect::password_hash::{Detection, hash_alternation, is_password_hash};
 use inspectah_core::machine_state::rpm_backup_base;
-use inspectah_core::redaction::{CredentialStore, SCHEME_SEPARATORS};
+use inspectah_core::redaction::{AUTH_SUFFIX, CredentialStore, SCHEME_SEPARATORS, is_auth_setting};
 use inspectah_core::types::account_name::AccountName;
 use inspectah_core::types::redaction::{
     Confidence, DetectionMethod, FindingKind, RedactionFinding, RedactionKind,
@@ -160,11 +160,15 @@ macro_rules! credential_keys {
 ///   `ClientSecret`, `accessKey`), read by their capitals, so the `passwd`
 ///   of `chpasswd` is none. `Credential` is not one of them: systemd's
 ///   `LoadCredential=` and `ImportCredential=` name a file or a credential
-///   held elsewhere. A match of this kind is in [`CAMEL_CASE_GROUP`].
+///   held elsewhere. A match of this kind is in [`CAMEL_CASE_GROUP`];
+/// - a variable's name in upper case that ends in [`AUTH_SUFFIX`]
+///   (`QUEUE_AUTH`). A lower-case `require_auth` or `proxy_auth` is a
+///   service's directive, and a placeholder there breaks the service. What
+///   such a name holds can be a setting too ([`is_auth_setting`]).
 macro_rules! credential_key {
     () => {
         concat!(
-            r"(?:(?:^|\b|_)(?:",
+            r"(?:(?-i:\b[A-Z0-9_]*_AUTH)|(?:^|\b|_)(?:",
             credential_keys!(),
             r"|(?-i:(?:api|access|secret|auth|private|encryption|signing|master|service)Key)",
             r")|_pass",
@@ -1522,7 +1526,8 @@ static SWITCH_VALUE: LazyLock<Regex> = LazyLock::new(|| {
 /// nor text known to be no credential: a `:` alone, which is markup
 /// (`with-custom-passwd::`), the quote that closes a prompt
 /// ([`closes_a_prompt`]), [`OPENSSL_CHALLENGE`], the value of
-/// [`ASK_PASSPHRASE`], or under a camelCase name a switch's
+/// [`ASK_PASSPHRASE`], a setting under a name that ends in [`AUTH_SUFFIX`]
+/// (`SMTP_AUTH=login`), or under a camelCase name a switch's
 /// (`usePassword: true`) or a Secret's name ([`SECRET_NAME_KEYS`]). It reads
 /// no further than the key, the match and the prompt, so a line of many keys
 /// is not read again for each.
@@ -1556,7 +1561,8 @@ fn is_no_other_value(content: &str, caps: &Captures<'_>) -> bool {
                 rest.is_empty() || rest.starts_with(['\r', '\n'])
             });
     let is_setting = caps.name(CAMEL_CASE_GROUP).is_some()
-        && (SECRET_NAME_KEYS.contains(&name) || SWITCH_VALUE.is_match(value.as_str()));
+        && (SECRET_NAME_KEYS.contains(&name) || SWITCH_VALUE.is_match(value.as_str()))
+        || name.ends_with(AUTH_SUFFIX) && is_auth_setting(value.as_str());
     let is_markup = value.as_str() == ":" || closes_a_prompt(content, whole.start(), value.start());
     !is_wireguard_key && !is_prompt && !is_setting && !is_markup && name != ASK_PASSPHRASE
 }

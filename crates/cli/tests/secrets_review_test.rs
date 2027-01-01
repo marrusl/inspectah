@@ -773,7 +773,7 @@ fn a_file_held_twice_that_differs_across_hosts_is_scrubbed_and_listed() {
                 COMPOSE,
                 &format!(
                     "{comment}services:\n  app:\n    environment:\n      \
-                     DB_PASSWORD: canary-v-both-{name}\n      WEB_AUTH: canary-v-compose-{name}\n"
+                     DB_PASSWORD: canary-v-both-{name}\n      WEB_AUTHN: canary-v-compose-{name}\n"
                 ),
             )
     };

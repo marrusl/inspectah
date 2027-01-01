@@ -906,6 +906,11 @@ files have camelCase switches (`automountServiceAccountToken: false`) and
 names of Secrets (`existingSecret: redis-auth`), where a placeholder breaks
 the manifest. `is_no_other_value` leaves all of these but the first, so
 every pattern built on `credential_key!` must have it in its `accept`.
+A name that ends in `_AUTH` is a key in upper case only, since a service's
+own directives have the word in lower case (`require_auth`, `proxy_auth`).
+Its switches and method names (`SMTP_AUTH=login`) stay by one list in core,
+`is_auth_setting`, which the compose scrubber asks too, so that the two
+passes leave the same lines of a compose file.
 WireGuard's `PrivateKey` is a camelCase name too, and the generic pattern
 wins ties, so that match gives way, with a comment after the key or not, or
 the finding loses its name and the line its comment. A name
