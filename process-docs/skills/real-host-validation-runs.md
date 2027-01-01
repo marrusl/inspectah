@@ -201,8 +201,9 @@ build it `FROM` a real `rhel-bootc` base with podman, then check the
 users, groups and homes in the image. The last one builds the authselect
 section instead. At `38d5f6329` it passed on RHEL 9 and failed on RHEL 10,
 in a case that needed `user-nsswitch.conf`, which RHEL 10 does not read.
-That case is gone, and the corrected test has not run yet. They need podman,
-a `registry.redhat.io` login, and for the two `httpd` cases,
+That case is gone. At `8d9446c8e` all three cases pass on 9.9 and 10.3
+(2027-01-01), so authselect 1.2.6 on RHEL 9 reads `{if not "..."}` too. They
+need podman, a `registry.redhat.io` login, and for the two `httpd` cases,
 `b1_missing_name_occupied_gid` and `b1_same_name_different_gid`, a base
 whose builds can install `httpd`.
 
