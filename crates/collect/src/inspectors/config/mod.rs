@@ -425,6 +425,7 @@ impl Inspector for ConfigInspector {
             Some(directory_link_warning(link, Some(carried)))
         }));
         warnings.extend(default_certificate_warning(exec, &collector));
+        warnings.extend(nsswitch_warning(exec, &collector));
 
         let (section, degraded_reasons) = collector.into_parts();
         let hints = kernel_key_hints::kernel_key_hints(&section.files);
@@ -769,6 +770,80 @@ fn default_certificate_warning(
         message: format!("{DEFAULT_HTTPD_CERTIFICATE} {DEFAULT_CERTIFICATE_LEFT_OUT}"),
         ..Default::default()
     })
+}
+
+/// The name service switch configuration.
+const NSSWITCH_CONF: &str = "/etc/nsswitch.conf";
+
+/// The NSS source that reads `/usr/lib/passwd` and `/usr/lib/group`, where
+/// the bootc bases keep most of their accounts.
+const ALTFILES: &str = "altfiles";
+
+/// The databases whose accounts the bases keep there.
+const ALTFILES_DATABASES: [&str; 2] = ["passwd", "group"];
+
+/// How to keep the image's accounts visible, in both warnings about
+/// [`NSSWITCH_CONF`].
+const ALTFILES_FIX: &str = "for example passwd: files altfiles systemd. Without it, the image \
+     does not find the accounts its base keeps in /usr/lib/passwd and /usr/lib/group, and the \
+     build or a service can fail";
+
+/// The scan warning for an [`NSSWITCH_CONF`] kept outside authselect:
+/// carried without `altfiles`, or not carried at all. On RHEL 9 glibc owns
+/// the file and `rpm -V` does not report a change to it, so no branch
+/// collects it, and the scan cannot tell whether it was changed. None when
+/// the file is a link, as authselect makes it, or when a profile is
+/// selected: [`authselect_edit_advisories`] covers a hand edit there.
+fn nsswitch_warning(exec: &dyn Executor, collector: &ConfigCollector<'_>) -> Option<Warning> {
+    use inspectah_core::types::config::AUTHSELECT_CONF_PATH;
+
+    if !matches!(
+        exec.file_kind(Path::new(NSSWITCH_CONF)),
+        Ok(FileKind::Regular)
+    ) || exec.file_exists(Path::new(AUTHSELECT_CONF_PATH))
+    {
+        return None;
+    }
+    let message = match collector.files().iter().find(|f| f.path == NSSWITCH_CONF) {
+        Some(entry) if entry.disposition.is_included() && entry.content_captured() => {
+            let lacking: Vec<String> = ALTFILES_DATABASES
+                .iter()
+                .filter(|database| !reads_altfiles(&entry.content, database))
+                .map(|database| format!("{database}:"))
+                .collect();
+            if lacking.is_empty() {
+                return None;
+            }
+            format!(
+                "{NSSWITCH_CONF} is carried as it is on the host, and it has no {ALTFILES} for \
+                 {}. Add {ALTFILES} after files there before you build the image, {ALTFILES_FIX}.",
+                lacking.join(" and ")
+            )
+        }
+        Some(_) => return None,
+        None => format!(
+            "{NSSWITCH_CONF} is not carried, and the image uses its own. On this host authselect \
+             does not manage the file, so it can hold changes made by hand, which the scan cannot \
+             check. To keep such changes, add the file to the image yourself, with {ALTFILES} \
+             after files for passwd: and group:, {ALTFILES_FIX}."
+        ),
+    };
+    Some(Warning {
+        inspector: "config".into(),
+        message,
+        ..Default::default()
+    })
+}
+
+/// Whether an `nsswitch.conf` names `altfiles` as a source of `database`.
+/// A database with no line reads only glibc's default sources.
+fn reads_altfiles(content: &str, database: &str) -> bool {
+    content
+        .lines()
+        .filter_map(|line| line.split('#').next()?.split_once(':'))
+        .any(|(name, sources)| {
+            name.trim() == database && sources.split_whitespace().any(|s| s == ALTFILES)
+        })
 }
 
 /// Where the readLink flag `L` sits in an `rpm -Va` flags field

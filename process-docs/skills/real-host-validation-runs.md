@@ -3214,7 +3214,8 @@ The redaction, compose and runtime-file fixes were checked again at
   it, `getent group sssd` finds nothing in the image, and the build stopped at
   `chown root:sssd`. On RHEL 9 the same edit is not carried, and no report
   names it: the file is `glibc`'s there, and `rpm -V glibc` does not show the
-  edit.
+  edit. Later builds have a scan warning for each case, and still carry the
+  file unedited on RHEL 10 only.
 - **Update podman's companions with it on RHEL 10.** `dnf install podman`
   brought 6.1.4 and left netavark 1.17.2, and every `podman network create`
   failed with `unrecognized subcommand 'create'`. `dnf upgrade netavark

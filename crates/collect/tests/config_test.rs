@@ -2572,3 +2572,118 @@ fn no_certificate_warning_without_the_default_certificate() {
         "{warnings:?}"
     );
 }
+
+/// The warnings about `/etc/nsswitch.conf` and whether the section
+/// carries it, on a host where `owner` lists the file.
+fn nsswitch_outcome(exec: MockExecutor, owner: NsswitchOwner) -> (bool, Vec<String>) {
+    let ghosts = match owner {
+        NsswitchOwner::AuthselectGhost => "authselect-libs g '/etc/nsswitch.conf'\n",
+        NsswitchOwner::Glibc => "glibc cn '/etc/nsswitch.conf'\n",
+    };
+    let exec = exec.with_command(GHOST_QUERY, ok_stdout(ghosts));
+    let rpm_state = RpmState {
+        owned_paths: [PathBuf::from("/etc/nsswitch.conf")].into_iter().collect(),
+        ..Default::default()
+    };
+    let (section, warnings) = inspect_host(&exec, &rpm_state);
+    (
+        section
+            .files
+            .iter()
+            .any(|f| f.path == "/etc/nsswitch.conf" && f.disposition.is_included()),
+        warnings
+            .into_iter()
+            .map(|w| w.message)
+            .filter(|m| m.contains("nsswitch.conf"))
+            .collect(),
+    )
+}
+
+/// RHEL 10 lists the file as an authselect ghost, RHEL 9 as glibc's.
+#[derive(Debug, Clone, Copy)]
+enum NsswitchOwner {
+    AuthselectGhost,
+    Glibc,
+}
+
+/// The bases keep most accounts in `/usr/lib/passwd` and `/usr/lib/group`,
+/// which only `altfiles` reads. A carried file that lacks it on either
+/// line gets a warning that names the line, and its content stays.
+#[test]
+fn a_carried_nsswitch_conf_without_altfiles_is_named() {
+    for (content, named) in [
+        (
+            "passwd: files systemd\ngroup: files systemd\n",
+            Some("passwd: and group:"),
+        ),
+        (
+            "passwd: files altfiles systemd\ngroup: files # altfiles\n",
+            Some("group:"),
+        ),
+        // glibc reads only files for a database with no line.
+        ("group: files altfiles\n", Some("passwd:")),
+        (
+            "passwd: files altfiles systemd\n\
+             group:\tfiles [SUCCESS=merge] altfiles [SUCCESS=merge] systemd\n",
+            None,
+        ),
+    ] {
+        let exec = MockExecutor::new()
+            .with_dir("/etc", vec!["nsswitch.conf"])
+            .with_file("/etc/nsswitch.conf", content);
+        let (carried, warnings) = nsswitch_outcome(exec, NsswitchOwner::AuthselectGhost);
+        assert!(carried, "{content}");
+        match named {
+            None => assert_eq!(warnings, Vec::<String>::new(), "{content}"),
+            Some(lines) => {
+                assert_eq!(warnings.len(), 1, "{content}: {warnings:?}");
+                assert!(
+                    warnings[0].contains(&format!("no altfiles for {lines}")),
+                    "{content}: {warnings:?}"
+                );
+                assert!(warnings[0].contains("Add altfiles after files"));
+            }
+        }
+    }
+}
+
+/// On RHEL 9 glibc owns the file and rpm does not report a change to it,
+/// so it is not carried. The scan says so when it is a plain file and no
+/// authselect profile is selected.
+#[test]
+fn a_plain_nsswitch_conf_that_is_not_carried_is_named() {
+    let exec = MockExecutor::new()
+        .with_dir("/etc", vec!["nsswitch.conf"])
+        .with_file("/etc/nsswitch.conf", "passwd: files\ngroup: files\n");
+    let (carried, warnings) = nsswitch_outcome(exec, NsswitchOwner::Glibc);
+    assert!(!carried);
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    assert!(warnings[0].contains("is not carried"), "{warnings:?}");
+    assert!(warnings[0].contains("altfiles"), "{warnings:?}");
+}
+
+/// A host where authselect manages the file gets neither warning: the
+/// file is authselect's link, or a profile is selected and the hand edit
+/// check reports the file.
+#[test]
+fn an_nsswitch_conf_authselect_manages_gets_no_altfiles_warning() {
+    for owner in [NsswitchOwner::AuthselectGhost, NsswitchOwner::Glibc] {
+        let linked = MockExecutor::new()
+            .with_dir("/etc", vec!["nsswitch.conf", "authselect"])
+            .with_dir("/etc/authselect", vec!["nsswitch.conf"])
+            .with_link("/etc/nsswitch.conf", "/etc/authselect/nsswitch.conf")
+            .with_file("/etc/authselect/nsswitch.conf", "passwd: files\n");
+        let selected = MockExecutor::new()
+            .with_dir("/etc", vec!["nsswitch.conf", "authselect"])
+            .with_dir("/etc/authselect", vec!["authselect.conf"])
+            .with_file("/etc/authselect/authselect.conf", "sssd\n")
+            .with_file("/etc/nsswitch.conf", "passwd: files\n");
+        for exec in [linked, selected] {
+            let (_, warnings) = nsswitch_outcome(exec, owner);
+            assert!(
+                !warnings.iter().any(|m| m.contains("altfiles")),
+                "{owner:?}: {warnings:?}"
+            );
+        }
+    }
+}
