@@ -858,7 +858,13 @@ Compose files get two passes, in every copy the export holds. The compose scrubb
 - **Manifests**: a language-package manifest is searched for registry URLs,
   the vendor credentials in the table and credential flags, so the password
   in a `package.json` script is redacted. Its other keys, such as
-  `"password": "..."`, are left as written.
+  `"password": "..."`, and a `# password=...` comment in a `requirements.txt`
+  or `Gemfile` are left as written, because `token` can be the name of a
+  package there. Known limit: with `--scan-path /etc`, the export holds a
+  manifest under `/etc` twice. Such a value is replaced in the `config/` copy,
+  and `secrets-review.md` lists it as replaced, but it stays in the snapshot
+  and in the manifest under `language-packages/`. Check manifests under `/etc`
+  by hand.
 - **Mount options**: the values of `password=`, `pass=`, `password2=` and
   `pass2=` are redacted, and so is what follows `credentials=` when it is not
   an absolute path. This applies to `/etc/fstab` and a copy of it such as

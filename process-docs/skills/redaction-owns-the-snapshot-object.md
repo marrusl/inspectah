@@ -288,9 +288,16 @@ replaced there, listed as replaced, and printed in the Containerfile.
 - A value read from a setting takes `scan_and_redact_setting`, with its key
   put back before it. `Description=# password=...` is data in the unit file,
   and a comment once the key is cut off.
-- Find the line with `origins_in_order`, `setting_origin` or `setting_in` before the
-  config pass changes the text, and drop what is already recorded there
-  with `not_yet_recorded`, so that a value has one row.
+- Find the line with `origins_in_order`, `setting_origin` or `setting_in`
+  before the config pass changes the text, and drop what is already recorded
+  there with `not_yet_recorded`, so that a value has one row.
+
+- Language manifests are the exception. `"token": "1.2"` and `token==1.0`
+  are packages, so the keyed patterns stay off them, and a keyed value in a
+  manifest under `/etc` stays in `manifest_files` while its configuration
+  copy loses it. `docs/reference/inspector-coverage.md` names the limit.
+  Closing it takes a reader for each format that tells a setting from a
+  package name.
 
 `file_extracts_redaction_test` in `crates/cli/tests` holds the rule. It runs
 every collector over a table of host files and fails when a planted value is
