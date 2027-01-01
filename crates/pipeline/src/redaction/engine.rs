@@ -10,6 +10,7 @@ use inspectah_core::types::redaction::{
     Confidence, DetectionMethod, FindingKind, RedactionFinding, RedactionHint, RedactionKind,
     RedactionState,
 };
+use inspectah_core::types::rpm::VersionLockEntry;
 use inspectah_core::types::scheduled::{Crontab, SystemdTimer};
 use inspectah_core::types::selinux::FcontextRule;
 use inspectah_core::types::storage::StorageSection;
@@ -2341,17 +2342,95 @@ fn setting_origin(
     .next()
 }
 
-/// Where a timer's description and command are from. The command is from a
-/// service file beside the timer's: the one of the timer's name or, for an
-/// instance, perhaps its template's. When the snapshot does not say which,
-/// the origin is a label.
-fn timer_origins(snapshot: &InspectionSnapshot, timer: &SystemdTimer) -> (Origin, Origin) {
-    let file = timer_file(timer);
-    let description =
-        setting_origin(snapshot, &file, "Description", &timer.description).unwrap_or(Origin {
+/// Where the value of a setting in `text`, the file at `path` as read, is
+/// from: its first line that opens with `key` and holds `value`.
+fn setting_in(path: &str, text: &str, key: &str, value: &str) -> Origin {
+    let is_setting = |line: &str| {
+        let read = line.trim().strip_prefix(key);
+        read.is_some_and(|read| {
+            read.trim().trim_matches(['"', '\'']) == value.trim_matches(['"', '\''])
+        })
+    };
+    Origin {
+        path: path.to_owned(),
+        line: text.lines().position(is_setting).map(|index| index + 1),
+    }
+}
+
+/// The versionlock lists the RPM collector reads, in its order. An entry
+/// does not say which one it is from.
+const VERSIONLOCK_LISTS: [&str; 2] = [
+    "/etc/yum/pluginconf.d/versionlock.list",
+    "/etc/dnf/plugins/versionlock.list",
+];
+
+/// Where each of the RPM section's version locks is from.
+fn version_lock_origins(snapshot: &InspectionSnapshot) -> Vec<Origin> {
+    let locks = snapshot.rpm.iter().flat_map(|rpm| &rpm.version_locks);
+    locks
+        .map(|lock| {
+            config_lines(
+                snapshot,
+                |file| VERSIONLOCK_LISTS.contains(&file),
+                |line| line.trim() == lock.raw_pattern,
+            )
+            .next()
+            .unwrap_or(Origin {
+                path: VERSIONLOCK_LISTS[1].to_owned(),
+                line: None,
+            })
+        })
+        .collect()
+}
+
+/// Where the method and the type of each of the network section's
+/// NetworkManager connections are from.
+fn connection_origins(snapshot: &InspectionSnapshot) -> Vec<[Origin; 2]> {
+    let connections = snapshot.network.iter().flat_map(|n| &n.connections);
+    connections
+        .map(|connection| {
+            [
+                ("method", &connection.method),
+                ("type", &connection.conn_type),
+            ]
+            .map(|(key, value)| {
+                setting_origin(snapshot, &connection.path, key, value).unwrap_or(Origin {
+                    path: connection.path.clone(),
+                    line: None,
+                })
+            })
+        })
+        .collect()
+}
+
+/// Where the text a timer's row copies is from.
+struct TimerOrigins {
+    description: Origin,
+    on_calendar: Origin,
+    exec_start: Origin,
+}
+
+/// Where a timer's description, schedule and command are from. The first two
+/// are from the timer's own file.
+fn timer_origins(snapshot: &InspectionSnapshot, timer: &SystemdTimer) -> TimerOrigins {
+    let in_timer = |key, value| {
+        let file = timer_file(timer);
+        setting_origin(snapshot, &file, key, value).unwrap_or(Origin {
             path: file,
             line: None,
-        });
+        })
+    };
+    TimerOrigins {
+        description: in_timer("Description", &timer.description),
+        on_calendar: in_timer("OnCalendar", &timer.on_calendar),
+        exec_start: timer_command_origin(snapshot, timer),
+    }
+}
+
+/// Where a timer's command is from: a service file beside the timer's, the
+/// one of the timer's name or, for an instance, perhaps its template's. When
+/// the snapshot does not say which, the origin is a label.
+fn timer_command_origin(snapshot: &InspectionSnapshot, timer: &SystemdTimer) -> Origin {
     let label = || Origin {
         path: format!("timer:{}", timer.name),
         line: None,
@@ -2361,10 +2440,10 @@ fn timer_origins(snapshot: &InspectionSnapshot, timer: &SystemdTimer) -> (Origin
         .strip_suffix(".timer")
         .and_then(|path| path.rsplit_once('/'))
     else {
-        return (description, label());
+        return label();
     };
     let service = |name: &str| format!("{dir}/{name}.service");
-    let command = [service(&timer.name), service(stem)]
+    [service(&timer.name), service(stem)]
         .iter()
         .find_map(|path| setting_origin(snapshot, path, "ExecStart", &timer.exec_start))
         .unwrap_or_else(|| {
@@ -2376,8 +2455,7 @@ fn timer_origins(snapshot: &InspectionSnapshot, timer: &SystemdTimer) -> (Origin
             } else {
                 label()
             }
-        });
-    (description, command)
+        })
 }
 
 /// The findings of a text from `origin`, without those `recorded` has
@@ -3573,7 +3651,9 @@ pub fn redact(snapshot: &mut InspectionSnapshot, _opts: &RedactOptions) {
     let proxy_origins = proxy_origins(snapshot);
     let hosts_origins = hosts_origins(snapshot);
     let direct_rule_origins = direct_rule_origins(snapshot);
-    let timer_origins: Vec<(Origin, Origin)> = snapshot
+    let version_lock_origins = version_lock_origins(snapshot);
+    let connection_origins = connection_origins(snapshot);
+    let timer_origins: Vec<TimerOrigins> = snapshot
         .scheduled_tasks
         .iter()
         .flat_map(|sched| &sched.systemd_timers)
@@ -3674,6 +3754,22 @@ pub fn redact(snapshot: &mut InspectionSnapshot, _opts: &RedactOptions) {
                 &mut registry,
             );
             all_findings.extend(copies.not_yet_found(&gpg_key.path, &read, found));
+        }
+
+        // A lock is a line of a versionlock list. One that changed is no
+        // package spec, so the parts read from it go too.
+        for (lock, origin) in rpm.version_locks.iter_mut().zip(&version_lock_origins) {
+            let mut line = lock.raw_pattern.clone();
+            let found = scan_and_redact_field(&mut line, origin.source(), &mut registry);
+            if line != lock.raw_pattern {
+                *lock = VersionLockEntry {
+                    raw_pattern: line,
+                    disposition: lock.disposition.clone(),
+                    aggregate: lock.aggregate.take(),
+                    ..Default::default()
+                };
+            }
+            all_findings.extend(not_yet_recorded(found, origin, &all_findings));
         }
 
         // Command output no collector writes today; it would hold repo
@@ -3795,6 +3891,19 @@ pub fn redact(snapshot: &mut InspectionSnapshot, _opts: &RedactOptions) {
     // of a file the configuration section holds too, so it takes the pass
     // the file takes, and a value is gone from both.
     if let Some(ref mut network) = snapshot.network {
+        // The path and name are identifiers. The other two are the rest of a
+        // `method=` and a `type=` line.
+        for (connection, [method, conn_type]) in
+            network.connections.iter_mut().zip(&connection_origins)
+        {
+            for (key, value, origin) in [
+                ("method=", &mut connection.method, method),
+                ("type=", &mut connection.conn_type, conn_type),
+            ] {
+                let found = scan_and_redact_setting(value, key, origin.source(), &mut registry);
+                all_findings.extend(not_yet_recorded(found, origin, &all_findings));
+            }
+        }
         for (entry, origin) in network.proxy.iter_mut().zip(&proxy_origins) {
             let found = scan_and_redact_field(&mut entry.line, origin.source(), &mut registry);
             all_findings.extend(not_yet_recorded(found, origin, &all_findings));
@@ -3869,6 +3978,16 @@ pub fn redact(snapshot: &mut InspectionSnapshot, _opts: &RedactOptions) {
             let found =
                 scan_and_redact_field(&mut unit.content, Source::File(&source_path), &mut registry);
             all_findings.extend(copies.not_yet_found(&source_path, &read, found));
+
+            // What the row copies out of that text.
+            let image = std::iter::once(("Image=", &mut unit.image));
+            let ports = unit.ports.iter_mut().map(|port| ("PublishPort=", port));
+            let volumes = unit.volumes.iter_mut().map(|volume| ("Volume=", volume));
+            for (key, value) in image.chain(ports).chain(volumes) {
+                let origin = setting_in(&source_path, &read, key, value);
+                let found = scan_and_redact_setting(value, key, origin.source(), &mut registry);
+                all_findings.extend(not_yet_recorded(found, &origin, &all_findings));
+            }
         }
 
         // Compose file content: see `redact_snapshot_text`.
@@ -3880,6 +3999,14 @@ pub fn redact(snapshot: &mut InspectionSnapshot, _opts: &RedactOptions) {
             let found =
                 redact_snapshot_text(SnapshotText::ComposeFile, raw, &compose.path, &mut registry);
             all_findings.extend(copies.not_yet_found(&compose.path, &read, found));
+
+            for service in &mut compose.images {
+                let key = "image: ";
+                let origin = setting_in(&compose.path, &read, key, &service.image);
+                let image = &mut service.image;
+                let found = scan_and_redact_setting(image, key, origin.source(), &mut registry);
+                all_findings.extend(not_yet_recorded(found, &origin, &all_findings));
+            }
         }
 
         // A Flatpak remote's URL, which the generated provisioning
@@ -3920,14 +4047,16 @@ pub fn redact(snapshot: &mut InspectionSnapshot, _opts: &RedactOptions) {
             ));
         }
 
-        // A timer's command and description, each one line of a unit file.
+        // A timer's command, description and schedule, each one line of a
+        // unit file.
         // A `.timer` has no ExecStart= or Environment=, so `Description=`
         // is the line in it that carries free text, and it reaches the
         // snapshot JSON and the audit report's table.
-        for (timer, (description, command)) in sched.systemd_timers.iter_mut().zip(&timer_origins) {
+        for (timer, from) in sched.systemd_timers.iter_mut().zip(&timer_origins) {
             for (key, value, origin) in [
-                ("ExecStart=", &mut timer.exec_start, command),
-                ("Description=", &mut timer.description, description),
+                ("ExecStart=", &mut timer.exec_start, &from.exec_start),
+                ("Description=", &mut timer.description, &from.description),
+                ("OnCalendar=", &mut timer.on_calendar, &from.on_calendar),
             ] {
                 let found = scan_and_redact_setting(value, key, origin.source(), &mut registry);
                 let found = not_yet_recorded(found, origin, &all_findings);

@@ -272,8 +272,12 @@ unknown" below requires.
 
 Collectors copy lines and values out of files that the configuration
 section also holds whole: proxy lines, `/etc/hosts` additions, firewalld
-rules, a timer's description and command. These fields once took the URL
-pass alone, on the reasoning that the keyed patterns would misread them.
+rules, a timer's description, schedule and command, a quadlet's image,
+ports and volumes, a compose service's image, version locks, and a
+NetworkManager connection's method and type. Some of these once took the
+URL pass alone, on the reasoning that the keyed patterns would misread
+them, and some no pass, as identifiers. But a collector takes the rest of
+the line, so a trailing `# password=...` comes with an image reference.
 The same text went through those patterns in the file's configuration copy,
 so nothing was protected, and `# password=...` after a host name was
 replaced there, listed as replaced, and printed in the Containerfile.
@@ -284,7 +288,7 @@ replaced there, listed as replaced, and printed in the Containerfile.
 - A value read from a setting takes `scan_and_redact_setting`, with its key
   put back before it. `Description=# password=...` is data in the unit file,
   and a comment once the key is cut off.
-- Find the line with `origins_in_order` or `setting_origin` before the
+- Find the line with `origins_in_order`, `setting_origin` or `setting_in` before the
   config pass changes the text, and drop what is already recorded there
   with `not_yet_recorded`, so that a value has one row.
 

@@ -422,6 +422,47 @@ const COUNTED: &[(&str, &str, &[u32])] = &[
         "[main]\nproxy=http://proxy.example.com:3128\nproxy_password=canary-n-dnfpw\n",
         &[3],
     ),
+    // Each of these has lines that the snapshot holds once more, in a field.
+    (
+        "/etc/hosts",
+        "127.0.0.1 localhost\n192.0.2.1 app # password=canary-n-hosts\n",
+        &[2],
+    ),
+    (
+        "/etc/firewalld/zones/office.xml",
+        "<zone>\n<rule>\n<log prefix=\"password=canary-n-rule \"/>\n</rule>\n</zone>\n",
+        &[3],
+    ),
+    (
+        "/etc/firewalld/direct.xml",
+        "<direct>\n<passthrough ipv=\"ipv4\">-A INPUT --comment password=canary-n-direct </passthrough>\n</direct>\n",
+        &[2],
+    ),
+    (
+        "/etc/systemd/system/report.timer",
+        "[Unit]\nDescription=# password=canary-n-about\n[Timer]\nOnCalendar=daily # password=canary-n-when\n",
+        &[2, 4],
+    ),
+    (
+        "/etc/containers/systemd/note.container",
+        "[Container]\nImage=registry.example.com/note:1 # password=canary-n-image\nPublishPort=8080:80 # password=canary-n-port\nVolume=/srv:/srv # password=canary-n-volume\n",
+        &[2, 3, 4],
+    ),
+    (
+        "/etc/note/compose.yml",
+        "services:\n  note:\n    image: registry.example.com/note:1 # password=canary-n-service\n",
+        &[3],
+    ),
+    (
+        "/etc/dnf/plugins/versionlock.list",
+        "bash-0:5.1.8-9.el9.* # password=canary-n-lock\n",
+        &[1],
+    ),
+    (
+        "/etc/NetworkManager/system-connections/lan.nmconnection",
+        "[connection]\ntype=ethernet # password=canary-n-type\n[ipv4]\nmethod=manual # password=canary-n-method\n",
+        &[2, 4],
+    ),
     // Two values on one line are two rows.
     (
         "/etc/systemd/system/app.service.d/20-two.conf",
@@ -443,13 +484,11 @@ fn row_lines(section: &str) -> Vec<u32> {
 fn a_value_is_listed_and_counted_once() {
     let host = || {
         let host = SysctlHost::new()
-            .file(
-                "/etc/systemd/system/report.timer",
-                "[Timer]\nOnCalendar=daily\n",
-            )
-            // A packaged file is carried only when it was edited.
+            // A packaged file, as the two here, is carried only when edited.
             .rpm_owned("/etc/dnf/dnf.conf", "dnf-data")
             .rpm_va("S.5....T.", "/etc/dnf/dnf.conf")
+            .rpm_owned("/etc/dnf/plugins/versionlock.list", "dnf-data")
+            .rpm_va("S.5....T.", "/etc/dnf/plugins/versionlock.list")
             // What the users and units inspectors need to run at all.
             .file("/etc/passwd", "root:x:0:0:root:/root:/bin/bash\n")
             .file("/etc/group", "root:x:0:\n")

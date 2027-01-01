@@ -538,7 +538,7 @@ mod tests {
         let SystemdTimer {
             exec_start: _, // scrubbed
             name: _,
-            on_calendar: _, // schedule expression
+            on_calendar: _, // scrubbed: the rest of its line, as it was read
             description: _, // scrubbed: the one free-text line a .timer has
             source: _,
             path: _,
@@ -562,8 +562,7 @@ mod tests {
             content: _, // scrubbed (Finding 8) — reaches the built image
             path: _,
             name: _,
-            image: _, // image reference; a registry credential would be
-            // in the pull secret, not here
+            image: _, // scrubbed: the rest of its line, as `ports` and `volumes`
             disposition: _,
             variant_selection: _,
             aggregate: _,
@@ -576,7 +575,7 @@ mod tests {
         let ComposeFile {
             raw_content: _, // scrubbed (Finding 7)
             path: _,
-            images: _, // service/image names, parsed structure
+            images: _, // scrubbed: each `image`, the rest of its line
             disposition: _,
             variant_selection: _,
             aggregate: _,
@@ -600,7 +599,7 @@ mod tests {
 
         // `network`: the rest of the section.
         let NetworkSection {
-            connections: _,    // identifiers: path, id, method, type
+            connections: _,    // path and id are identifiers; method and type scrubbed
             firewall_zones: _, // classified above
             // classified below
             firewall_direct_rules: _,
@@ -861,7 +860,7 @@ mod tests {
             dep_alternatives: _,        // package identities
             unresolved_requirements: _, // capability names
             module_streams: _,          // module, stream and profile names
-            // package specs from the versionlock list, and their parts
+            // scrubbed: each line of the versionlock list, and its parts
             version_locks: _,
             module_stream_conflicts: _,    // module names
             baseline_module_streams: _,    // module and stream names

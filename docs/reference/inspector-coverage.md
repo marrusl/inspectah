@@ -663,7 +663,7 @@ rendering. It is not an inspector but operates on inspector output.
 | Non-RPM software | `.env` files, git remote URLs, and language-package manifests (`requirements.txt`, `package.json`, `package-lock.json`, `Gemfile`, `Gemfile.lock`), where registry URLs can carry credentials |
 | Users | Sudoers rules and shadow entries |
 
-What a section copies out of a configuration file, such as a proxy line or a timer's description, is redacted as the file is. A value replaced in the file is replaced in the copy too, and `secrets-review.md` lists it once.
+What a section copies out of a configuration file, such as a proxy line, a timer's description or a quadlet's image, is redacted as the file is. A value replaced in the file is replaced in the copy too, and `secrets-review.md` lists it once.
 
 Compose files get two passes, in every copy the export holds. The compose scrubber rewrites credentials by its own key list, in a URL of any scheme. The generic pattern pass then reports, and catches a connection string whose key name carries no secret-like word.
 

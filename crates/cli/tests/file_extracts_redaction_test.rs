@@ -121,6 +121,10 @@ const FILES: &[HostFile] = &[
                 "scheduled_tasks.systemd_timers",
             ),
             ("[Timer]", ""),
+            (
+                "OnCalendar=daily # password=@@",
+                "scheduled_tasks.systemd_timers",
+            ),
         ],
     ),
     (
@@ -145,6 +149,15 @@ const FILES: &[HostFile] = &[
         "/etc/containers/systemd/app.container",
         &[
             ("[Container]", ""),
+            (
+                "Image=quay.example/app:1 # password=@@",
+                "containers.quadlet_units",
+            ),
+            (
+                "PublishPort=8080:80 # password=@@",
+                "containers.quadlet_units",
+            ),
+            ("Volume=/srv:/srv # password=@@", "containers.quadlet_units"),
             ("Environment=DB_PASSWORD=@@", "containers.quadlet_units"),
         ],
     ),
@@ -153,6 +166,10 @@ const FILES: &[HostFile] = &[
         &[
             ("services:", ""),
             ("  web:", ""),
+            (
+                "    image: quay.example/app:1 # password=@@",
+                "containers.compose_files",
+            ),
             ("    environment:", ""),
             ("      WEB_AUTH: @@", "containers.compose_files"),
         ],
@@ -170,11 +187,24 @@ const FILES: &[HostFile] = &[
         ],
     ),
     (
+        "/etc/dnf/plugins/versionlock.list",
+        &[("bash-0:5.1.8-9.el9.* # password=@@", "rpm.version_locks")],
+    ),
+    (
         "/etc/sysctl.d/90-app.conf",
         &[(
             "kernel.core_pattern = |/usr/bin/dump --password=@@",
             "kernel_boot.sysctl",
         )],
+    ),
+    (
+        "/etc/NetworkManager/system-connections/lan.nmconnection",
+        &[
+            ("[connection]", ""),
+            ("type=ethernet # password=@@", "network.connections"),
+            ("[ipv4]", ""),
+            ("method=manual # password=@@", "network.connections"),
+        ],
     ),
     (
         "/etc/cron.d/app",
@@ -248,11 +278,11 @@ fn collected() -> InspectionSnapshot {
             host = host.file("/proc/cmdline", &arguments.replace('"', ""));
         }
     }
-    // The configuration walk leaves this one out unless a package owns it
-    // and it is changed.
-    host = host
-        .rpm_owned("/etc/dnf/dnf.conf", "dnf")
-        .rpm_va("S.5....T.", "/etc/dnf/dnf.conf");
+    // The configuration walk leaves these out unless a package owns them
+    // and they are changed.
+    for path in ["/etc/dnf/dnf.conf", "/etc/dnf/plugins/versionlock.list"] {
+        host = host.rpm_owned(path, "dnf").rpm_va("S.5....T.", path);
+    }
     let inspectors: Vec<Box<dyn Inspector>> = vec![
         Box::new(RpmInspector::new()),
         Box::new(UnitsInspector::new()),

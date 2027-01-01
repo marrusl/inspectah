@@ -3,6 +3,9 @@
 
 use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::types::config::{ConfigFileEntry, ConfigSection};
+use inspectah_core::types::containers::{
+    ComposeFile, ComposeService, ContainerSection, QuadletUnit,
+};
 use inspectah_core::types::network::{
     FirewallDirectRule, FirewallZone, NetworkSection, ProxyEntry,
 };
@@ -320,9 +323,30 @@ fn an_ordinary_line_copied_out_of_a_file_stays_as_written() {
         }],
         ..Default::default()
     });
+    let image = "registry.example/token-service:1.2";
+    snapshot.containers = Some(ContainerSection {
+        quadlet_units: vec![QuadletUnit {
+            path: "/etc/containers/systemd/a.container".into(),
+            image: image.into(),
+            ports: vec!["8080:80/tcp".into()],
+            volumes: vec!["/srv/secrets:/run/secrets:ro".into()],
+            ..Default::default()
+        }],
+        compose_files: vec![ComposeFile {
+            path: "/etc/app/compose.yml".into(),
+            images: vec![ComposeService {
+                service: "a".into(),
+                image: image.into(),
+            }],
+            raw_content: Some(String::new()),
+            ..Default::default()
+        }],
+        ..Default::default()
+    });
     let read = snapshot.clone();
     redact(&mut snapshot, &RedactOptions::default());
     assert_eq!(snapshot.redactions, []);
+    assert_eq!(snapshot.containers, read.containers);
     assert_eq!(snapshot.network, read.network);
     assert_eq!(snapshot.scheduled_tasks, read.scheduled_tasks);
 }
