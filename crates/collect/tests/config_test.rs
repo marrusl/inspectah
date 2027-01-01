@@ -1702,7 +1702,7 @@ fn files_the_running_system_writes_are_no_config_entries() {
         .files
         .iter()
         .map(|f| f.path.as_str())
-        .filter(|path| path.starts_with("/etc/audit") || path.starts_with(NETWORKS))
+        .filter(|path| path.starts_with("/etc/audit") || path.starts_with("/etc/containers"))
         .collect();
     paths.sort_unstable();
     assert_eq!(
@@ -1712,6 +1712,7 @@ fn files_the_running_system_writes_are_no_config_entries() {
             "/etc/containers/networks/byhand.json",
             "/etc/containers/networks/systemd-app.conf",
             "/etc/containers/networks/systemd-old/app.json",
+            "/etc/containers/systemd/app.network",
         ]
     );
 }

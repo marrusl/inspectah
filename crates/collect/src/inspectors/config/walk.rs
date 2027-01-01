@@ -257,8 +257,9 @@ pub(super) fn is_rpm_backup_copy(path: &str) -> bool {
 /// of it stays. Not a glob of [`UNOWNED_EXCLUDE_GLOBS`], whose `*` also
 /// matches a `/`.
 ///
-/// Known limit: a unit with `NetworkName=` writes the file under that name,
-/// which nothing here tells from one made by hand.
+/// Known limits: only the name is read. A unit with `NetworkName=` writes the
+/// file under that name, which reads as one made by hand, and a network made
+/// by hand as `systemd-office`, or one whose unit is gone, reads as a unit's.
 fn is_quadlet_network_store(path: &str) -> bool {
     path.strip_prefix("/etc/containers/networks/systemd-")
         .and_then(|rest| rest.strip_suffix(".json"))

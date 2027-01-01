@@ -150,6 +150,11 @@ impl IntoResponse for AppError {
                 StatusCode::UNPROCESSABLE_ENTITY,
                 format!("inventory finding is not toggleable: {t}"),
             ),
+            // The row's own include still works, so the answer is about
+            // its version alone and says where to choose it.
+            RefineError::VersionChosenInConfiguration(_) => {
+                (StatusCode::UNPROCESSABLE_ENTITY, self.0.to_string())
+            }
             // A group (and, by the same § 3.7 rule, a repo) op whose
             // effective members already hold the requested state, or whose
             // effective set is empty, is refused rather than silently

@@ -58,7 +58,9 @@ the entries that had come in on a claim that RHEL 10 ships them unowned:
 
 A `*` in these lists also matches a `/`. For files directly in one directory,
 test the name, as `is_quadlet_network_store` does for
-`/etc/containers/networks/systemd-<unit>.json`.
+`/etc/containers/networks/systemd-<unit>.json`. It reads the name only, so a
+network made by hand under such a name is dropped as well, which
+`docs/reference/inspector-coverage.md` lists as a limit.
 
 `/etc/systemd/sleep.conf.d/*` was removed in the same change. It came in
 as noise seen on one live run, which names no generator, and what it

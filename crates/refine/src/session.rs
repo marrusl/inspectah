@@ -2134,7 +2134,7 @@ impl RefineSession {
         } = &op
             && variant_ops::compose_version_decided_in_config(&self.original, path)
         {
-            return Err(RefineError::InventoryNotToggleable(path.clone()));
+            return Err(RefineError::VersionChosenInConfiguration(path.clone()));
         }
 
         // An op that starts a `warn` row shipping, or changes what an

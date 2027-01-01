@@ -636,9 +636,13 @@ an operator sees them.
   `check_saved_version` refuses it on resume, for every kind. A compose
   file under `/etc` is a config row too, spelled with a leading `/` that the
   containers section leaves out, so compare the paths without it
-  (`compose_config_row`). The config row decides the version: the compose row
-  carries `version_note`, offers no picker, and a saved choice on it has no
-  effect. The diff sends
+  (`compose_config_row`). When the hosts' versions in the two rows are the
+  same set of texts, the config row decides the version: the compose row
+  carries `version_note`, offers no picker, answers a choice with 422 and
+  where to make it, and a saved choice on it has no effect. When either row
+  lacks a text, each keeps its picker. An operator's edit has no `aggregate`
+  and is left out of the comparison, so the projection and the original give
+  one answer. The diff sends
   `compose_content`, the text the export ships, never `raw_content`.
 - `section_metadata` and `variant_payload` are tagged on `kind`
   (`language_env`, `unmanaged_file`, and `values` for the default target
@@ -1002,7 +1006,7 @@ Who counts what:
   line for the section on screen (`variants_without_picker_here`) and one
   for the rest (`variants_without_picker_elsewhere`), each only when not
   zero. Such rows are in Configuration Files, and in Containers for a compose
-  file with a configuration row.
+  file whose configuration row holds the same versions.
 - The in-list rollups count the rows of their own list with `bucketOf`:
   `UnmanagedFileList`'s group header and totals, `MachineStateGroup`'s
   toggle text and the Export dialog's machine-state "left out" count

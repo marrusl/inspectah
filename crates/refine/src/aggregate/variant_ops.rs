@@ -1691,26 +1691,28 @@ fn materialize_compose_variants(
 
 /// The path of the configuration row that decides which version of the
 /// compose file at `path` ships, `rows` being its versions: the row of the
-/// same file, when it holds the text of each version. The containers
-/// section writes a path without its leading `/`. A row that lacks a text,
-/// such as one withheld for a private key, decides nothing here.
+/// same file, when the hosts' versions in it are the same set of texts. The
+/// containers section writes a path without its leading `/`. Where either
+/// lacks a text, such as one too large for the configuration to hold, a
+/// choice in one can name a version the other has not, so each keeps its
+/// own. A version an operator's edit made is no host's and has no
+/// prevalence, so an edit changes nothing here.
 fn compose_config_row<'a>(
     config: Option<&'a ConfigSection>,
-    mut rows: impl Iterator<Item = &'a ComposeFile>,
+    rows: impl Iterator<Item = &'a ComposeFile>,
     path: &str,
 ) -> Option<&'a str> {
     let path = path.trim_start_matches('/');
     let copies: Vec<&ConfigFileEntry> = config?
         .files
         .iter()
-        .filter(|e| e.path.trim_start_matches('/') == path)
+        .filter(|e| e.path.trim_start_matches('/') == path && e.aggregate.is_some())
         .collect();
     let first = copies.first()?;
-    rows.all(|row| {
-        let text = row.raw_content.as_ref();
-        copies.iter().any(|copy| Some(&copy.content) == text)
-    })
-    .then_some(first.path.as_str())
+    let in_config: BTreeSet<Option<&str>> =
+        copies.iter().map(|e| Some(e.content.as_str())).collect();
+    let in_containers: BTreeSet<Option<&str>> = rows.map(|e| e.raw_content.as_deref()).collect();
+    (in_config == in_containers).then_some(first.path.as_str())
 }
 
 /// Whether the compose file at `path` has more than one version and a

@@ -3169,8 +3169,9 @@ later run needs to know:
   `/etc/containers/networks/systemd-<name>.json`. At this commit both
   showed as configuration files, on both releases. The scan has left them
   out since. A network made with `podman network create` is stored in the
-  same directory and has no other source, so it stays, and so does the file
-  of a `.network` unit with `NetworkName=`, which has that name.
+  same directory and has no other source, so it stays unless it is named
+  `systemd-<name>`, and so does the file of a `.network` unit with
+  `NetworkName=`, which has that name.
 - **Unit pairs that name each other in `Also=`.** No order of `enable` and
   `disable` gives one on and one off. `systemctl add-wants
   multi-user.target <unit>` does, on systemd 252 and 257.

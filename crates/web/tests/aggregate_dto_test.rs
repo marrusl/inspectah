@@ -1187,6 +1187,96 @@ async fn a_compose_file_in_the_configuration_has_one_choice() {
     let choice = json!({"item_id": compose["item_id"], "target": options[1]["hash"]});
     let (status, answer) = op(&app, "SelectVariant", choice).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{answer}");
+    assert_eq!(
+        answer["error"],
+        "etc/app/compose.yml ships the version chosen in Configuration Files: choose it there"
+    );
+
+    // The review counts the file once, and as chosen until a reset.
+    let reviewed = |view: &Value| -> Vec<(String, bool)> {
+        let items = view["summary"]["actionable_variant_items"].as_array();
+        let items = items.expect("items").iter();
+        items
+            .filter(|item| item["item_id"]["key"]["path"].to_string().contains("etc/"))
+            .map(|item| {
+                let kind = item["item_id"]["kind"].as_str().expect("a kind");
+                (kind.to_owned(), item["picked"] == json!(true))
+            })
+            .collect()
+    };
+    let once = |picked: bool| vec![("Config".to_owned(), picked)];
+    assert_eq!(reviewed(&view), once(false));
+    let (_, chosen) = send(&app, "GET", "/api/aggregate/view", Value::Null).await;
+    assert_eq!(reviewed(&chosen), once(true));
+
+    // An edit adds no host's version, so the row still follows.
+    let edit = json!({
+        "item_id": config["item_id"],
+        "content": "services: {}\n",
+        "based_on": options[1]["hash"],
+    });
+    let (status, answer) = op(&app, "EditVariant", edit).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    let (_, edited) = send(&app, "GET", "/api/aggregate/view", Value::Null).await;
+    let row_now = row(&edited, "containers", "Compose", key("etc/app/compose.yml"));
+    assert_eq!(row_now["version_note"], compose["version_note"]);
+    assert_eq!(reviewed(&edited), once(true));
+
+    let (status, answer) = send(&app, "POST", "/api/reset", json!({})).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    let (_, after) = send(&app, "GET", "/api/aggregate/view", Value::Null).await;
+    assert_eq!(reviewed(&after), once(false));
+}
+
+/// Where one host's configuration has a version the containers section
+/// lacks, both rows offer a choice, both are counted, and neither says that
+/// it follows.
+#[tokio::test]
+async fn a_compose_file_with_more_versions_in_the_configuration_keeps_its_choice() {
+    use inspectah_core::types::config::{ConfigFileEntry, ConfigSection};
+    let hosts = [("host-a", 1), ("host-b", 2), ("host-c", 3)].map(|(name, level)| {
+        let text = format!("environment:\n  LEVEL: {level}\n");
+        let mut h = port_and_compose_host(name);
+        let files = &mut h.containers.as_mut().expect("containers").compose_files;
+        files[0].path = "etc/app/compose.yml".into();
+        files[0].raw_content = Some(text.clone());
+        if level == 3 {
+            files.clear();
+        }
+        h.config = Some(ConfigSection {
+            files: vec![ConfigFileEntry {
+                path: "/etc/app/compose.yml".into(),
+                content: text,
+                disposition: Disposition::included(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        });
+        h
+    });
+    let app = served(fleet(hosts.to_vec()));
+    let (_, view) = send(&app, "GET", "/api/aggregate/view", Value::Null).await;
+    let compose = row(
+        &view,
+        "containers",
+        "Compose",
+        json!({"path": "etc/app/compose.yml"}),
+    );
+    assert!(compose.get("version_note").is_none(), "{compose}");
+    assert_eq!(compose["variants"]["count"], 2);
+    let items = view["summary"]["actionable_variant_items"].as_array();
+    let mut kinds: Vec<&str> = items
+        .expect("items")
+        .iter()
+        .filter_map(|item| item["item_id"]["kind"].as_str())
+        .filter(|kind| matches!(*kind, "Config" | "Compose"))
+        .collect();
+    kinds.sort_unstable();
+    assert_eq!(kinds, ["Compose", "Config"]);
+    let hash = &compose["variants"]["options"][1]["hash"];
+    let choice = json!({"item_id": compose["item_id"], "target": hash});
+    let (status, answer) = op(&app, "SelectVariant", choice).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
 }
 
 /// The diff's text is what the export ships of each version, so a secret a

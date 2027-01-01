@@ -761,6 +761,10 @@ pub enum RefineError {
     NotFound(String),
     #[error("inventory item is not toggleable: {0}")]
     InventoryNotToggleable(String),
+    /// A version chosen on a compose row that ships the one its
+    /// configuration row does. Nothing is recorded.
+    #[error("{0} ships the version chosen in Configuration Files: choose it there")]
+    VersionChosenInConfiguration(String),
     #[error("advisory item is not toggleable: {0}")]
     AdvisoryNotToggleable(String),
     #[error("nothing to change: {0}")]

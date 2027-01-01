@@ -2307,6 +2307,18 @@ fn a_compose_file_follows_its_configuration_row() {
         })
         .unwrap();
     assert_eq!(shipped_texts(&session), [edited, b]);
+    // The edit is no host's version, so the two still go together.
+    let on_compose = select_version(
+        ItemId::Compose {
+            path: "etc/app/compose.yml".into(),
+        },
+        ContentHash::from_content(a.as_bytes()),
+    );
+    let refused = session.apply(on_compose);
+    assert!(
+        matches!(refused, Err(RefineError::VersionChosenInConfiguration(_))),
+        "{refused:?}"
+    );
     session.reset().unwrap();
     assert_eq!(shipped_texts(&session), [a, a]);
 }
@@ -2325,7 +2337,7 @@ fn a_choice_on_the_compose_row_does_not_split_the_two() {
     let snap = compose_with_config_row();
     let refused = RefineSession::new(snap.clone()).apply(choice.clone());
     assert!(
-        matches!(refused, Err(RefineError::InventoryNotToggleable(_))),
+        matches!(refused, Err(RefineError::VersionChosenInConfiguration(_))),
         "{refused:?}"
     );
 
@@ -2339,23 +2351,87 @@ fn a_choice_on_the_compose_row_does_not_split_the_two() {
     assert_eq!(shipped_texts(&resumed), [a, a]);
 }
 
-/// A configuration row without the text of each version decides nothing, so
-/// the compose row keeps its choice.
+/// Where either row lacks a version the other has, each keeps its own
+/// choice.
 #[test]
-fn a_compose_file_with_another_text_in_the_configuration_keeps_its_choice() {
+fn a_compose_file_with_other_versions_in_the_configuration_keeps_its_choice() {
     let [a, b] = COMPOSE_TEXTS;
-    let mut snap = compose_with_config_row();
-    snap.config.as_mut().unwrap().files.pop();
-    let mut session = RefineSession::new(snap);
-    session
-        .apply(select_version(
-            ItemId::Compose {
-                path: "etc/app/compose.yml".into(),
-            },
-            ContentHash::from_content(b.as_bytes()),
-        ))
-        .unwrap();
+    let c = "ports: [\"6060:80\"]\n";
+    let select = |item_id: ItemId, text: &str| {
+        select_version(item_id, ContentHash::from_content(text.as_bytes()))
+    };
+    let on_compose = ItemId::Compose {
+        path: "etc/app/compose.yml".into(),
+    };
+    let on_config = ItemId::Config {
+        path: "/etc/app/compose.yml".into(),
+    };
+
+    let mut lacks_one = compose_with_config_row();
+    lacks_one.config.as_mut().unwrap().files.pop();
+    let mut session = RefineSession::new(lacks_one);
+    session.apply(select(on_compose.clone(), b)).unwrap();
     assert_eq!(shipped_texts(&session), [a, b]);
+
+    let mut has_one_more = compose_with_config_row();
+    let files = &mut has_one_more.config.as_mut().unwrap().files;
+    let mut third = files[1].clone();
+    third.content = c.into();
+    files.push(third);
+    let mut session = RefineSession::new(has_one_more);
+    session.apply(select(on_config.clone(), c)).unwrap();
+    assert_eq!(shipped_texts(&session), [c, a]);
+    // Nor does it follow to a version that both have.
+    session.apply(select(on_config, b)).unwrap();
+    assert_eq!(shipped_texts(&session), [b, a]);
+    assert_eq!(session.pending_changes().variants_changed, 2);
+    session.apply(select(on_compose, b)).unwrap();
+    assert_eq!(shipped_texts(&session), [b, b]);
+    assert_eq!(session.pending_changes().variants_changed, 4);
+}
+
+/// Each row keeps its own include, and one that is left out does not keep
+/// the other from the version chosen.
+#[test]
+fn a_compose_file_follows_its_configuration_row_with_either_left_out() {
+    let [_, b] = COMPOSE_TEXTS;
+    let on_config = ItemId::Config {
+        path: "/etc/app/compose.yml".into(),
+    };
+    let on_compose = ItemId::Compose {
+        path: "etc/app/compose.yml".into(),
+    };
+    for (left_out, want) in [
+        (&on_config, [None, Some(b)]),
+        (&on_compose, [Some(b), None]),
+    ] {
+        let mut session = RefineSession::new(compose_with_config_row());
+        session
+            .apply(RefinementOp::SetInclude {
+                item_id: left_out.clone(),
+                include: false,
+                acknowledged: false,
+            })
+            .unwrap();
+        let second = ContentHash::from_content(b.as_bytes());
+        session
+            .apply(select_version(on_config.clone(), second))
+            .unwrap();
+        let snap = session.snapshot_projected();
+        let config = &snap.config.as_ref().unwrap().files;
+        let compose = &snap.containers.as_ref().unwrap().compose_files;
+        let shipped = [
+            config
+                .iter()
+                .find(|e| e.disposition.is_included())
+                .map(|e| e.content.as_str()),
+            compose
+                .iter()
+                .find(|e| e.disposition.is_included())
+                .and_then(|e| e.raw_content.as_deref()),
+        ];
+        assert_eq!(shipped, want, "{left_out:?}");
+    }
 }
 
 /// Every kind with versions refuses a saved choice, or a saved discard,
