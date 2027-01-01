@@ -826,7 +826,7 @@ fn withheld_link_warning(path: &str, target: &str) -> Warning {
 const AUTHSELECT_EDITED_RATIONALE: &str = "This file differs from what authselect generates for the \
      selected profile, so it was changed outside authselect. The image runs authselect select, \
      which writes it again from the profile, so the change is not carried. To keep it, put it in a \
-     custom profile (authselect create-profile), or for nsswitch, in \
+     custom profile (authselect create-profile) or, for nsswitch on RHEL 9, in \
      /etc/authselect/user-nsswitch.conf.";
 
 /// The scan warning when `authselect check` reports a changed
