@@ -142,6 +142,19 @@ export function filterMachineStateRows(
   return rows.filter((row) => machineStateSearchText(row).includes(q));
 }
 
+/**
+ * The sentence for the default `httpd` certificate the scan left out, which
+ * is no class row: null when it was not, or when `query` does not match it.
+ */
+export function defaultCertificateNote(
+  leftOut: boolean | undefined,
+  query: string,
+): string | null {
+  if (!leftOut) return null;
+  const text = catalogSentence({ kind: "default_certificate_left_out" });
+  return text.toLowerCase().includes(query.trim().toLowerCase()) ? text : null;
+}
+
 function plural(n: number, one: string, many: string): string {
   return `${n} ${n === 1 ? one : many}`;
 }
@@ -407,6 +420,8 @@ export interface MachineStateGroupProps {
   rows: MachineStateRowDto[];
   /** `machine_state_steps.length`. */
   stepCount: number;
+  /** The view's `default_certificate_left_out`, said beside the keys. */
+  defaultCertificateLeftOut?: boolean;
   /** The section search query. While set, only matching rows show. */
   filterText?: string;
   /**
@@ -444,6 +459,7 @@ export interface MachineStateGroupProps {
 export function MachineStateGroup({
   rows,
   stepCount,
+  defaultCertificateLeftOut,
   filterText = "",
   onSetInclude,
   pendingKeys = NO_PENDING,
@@ -529,9 +545,10 @@ export function MachineStateGroup({
     for (const key of failures.keys()) requested.current.delete(key);
   }, [failures]);
 
-  if (rows.length === 0) return null;
+  if (rows.length === 0 && !defaultCertificateLeftOut) return null;
 
   const shown = filterMachineStateRows(rows, filterText);
+  const certificateNote = defaultCertificateNote(defaultCertificateLeftOut, filterText);
 
   const send = (
     row: MachineStateRowDto,
@@ -564,7 +581,8 @@ export function MachineStateGroup({
         </p>
         {SUBLISTS.map(({ reason, heading, help }) => {
           const members = shown.filter((r) => sublistOf(r) === reason);
-          if (members.length === 0) return null;
+          const note = reason === "host_credential" ? certificateNote : null;
+          if (members.length === 0 && note === null) return null;
           return (
             <div
               key={reason}
@@ -586,6 +604,14 @@ export function MachineStateGroup({
                   />
                 ))}
               </ul>
+              {note !== null && (
+                <p
+                  className="inspectah-unit-note inspectah-machine-state__row"
+                  data-testid="default-certificate-note"
+                >
+                  {note}
+                </p>
+              )}
             </div>
           );
         })}

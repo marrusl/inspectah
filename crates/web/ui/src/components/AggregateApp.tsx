@@ -1351,6 +1351,7 @@ export function AggregateApp({
                       <MachineStateGroup
                         rows={aggregateView.machine_state}
                         stepCount={aggregateView.machine_state_steps.length}
+                        defaultCertificateLeftOut={aggregateView.default_certificate_left_out}
                         filterText={filterText}
                         onSetInclude={handleMachineStateInclude}
                         pendingKeys={machineStatePending}

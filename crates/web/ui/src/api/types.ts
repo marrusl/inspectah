@@ -1611,6 +1611,11 @@ export interface ViewResponse extends RefinedView {
    */
   tmpfiles_missing_owners?: TmpfilesMissingOwner[];
   /**
+   * The scan left out the certificate at mod_ssl's default path, whose key
+   * is never carried. Absent when false.
+   */
+  default_certificate_left_out?: boolean;
+  /**
    * One row per machine-state class row, sorted by path. Class rows are in
    * no other list. Always present.
    */
@@ -2451,6 +2456,8 @@ export interface AggregateViewResponse {
   not_carried_notice: ExportWarning | null;
   /** As the single-host view sends them. Absent when there are none. */
   tmpfiles_missing_owners?: TmpfilesMissingOwner[];
+  /** As the single-host view sends it, when any host's scan left it out. */
+  default_certificate_left_out?: boolean;
 }
 
 /** Rust: `FleetAccountDto`, an account whose ids differ across a fleet. */

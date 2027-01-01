@@ -10,6 +10,7 @@ import { cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MachineStateGroup } from "../MachineStateGroup";
 import type { MachineStateRowDto, ViewResponse } from "../../api/types";
+import { catalogSentence } from "../../catalog/catalog";
 
 const FIXTURES = import.meta.glob<{ default: ViewResponse }>(
   "../../__tests__/fixtures/system-tuning/machine-state*.view.json",
@@ -66,6 +67,38 @@ describe("MachineStateGroup", () => {
       <MachineStateGroup rows={[]} stepCount={0} onSetInclude={vi.fn()} />,
     );
     expect(container).toBeEmptyDOMElement();
+  });
+
+  it("says beside the keys that the default certificate was left out", async () => {
+    const note = () => screen.queryByTestId("default-certificate-note");
+    await renderExpanded();
+    expect(note()).toBeNull();
+    cleanup();
+
+    const text = catalogSentence({ kind: "default_certificate_left_out" });
+    // A host can have the certificate and no class row.
+    for (const rows of [VIEW.machine_state, []]) {
+      const group = (filterText: string) => (
+        <MachineStateGroup
+          rows={rows}
+          stepCount={0}
+          defaultCertificateLeftOut
+          filterText={filterText}
+          onSetInclude={vi.fn()}
+        />
+      );
+      const { rerender } = render(group("LOCALHOST.crt"));
+      expect(
+        within(screen.getByTestId("machine-state-sublist-host_credential")).getByTestId(
+          "default-certificate-note",
+        ),
+      ).toHaveTextContent(text);
+      rerender(group("keytab"));
+      expect(note()).toBeNull();
+      rerender(group(""));
+      expect(note()).toHaveTextContent(text);
+      cleanup();
+    }
   });
 
   it("states the counts in the collapsed toggle", () => {

@@ -7,6 +7,7 @@
 //! [`LockReason`](crate::defaults::reasons::LockReason),
 //! [`ReportAdvisoryType`](crate::types::advisory::ReportAdvisoryType) and
 //! [`CarryAdvisory`](crate::types::advisory::CarryAdvisory),
+//! [`ConfigWarning`](crate::types::config::ConfigWarning),
 //! [`InputWarning`](crate::aggregate::validate::InputWarning),
 //! [`ScanRefusal`](crate::baseline::ScanRefusal),
 //! [`DnfMetadataWarning`](crate::types::rpm::DnfMetadataWarning),

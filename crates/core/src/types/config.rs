@@ -2,6 +2,7 @@ use super::advisory::ReportAdvisory;
 use super::aggregate::{AggregatePrevalence, VariantSelection};
 use super::destination::Destination;
 use super::units::UnitName;
+use super::warnings::Warning;
 use super::{AdvisoryType, Disposition};
 use serde::{Deserialize, Serialize};
 
@@ -10,6 +11,31 @@ use serde::{Deserialize, Serialize};
 /// export carries a config entry at this path as an `authselect select`
 /// line, never as a copied file.
 pub const AUTHSELECT_CONF_PATH: &str = "/etc/authselect/authselect.conf";
+
+/// A snapshot warning of the config inspector that refine shows too, with
+/// its sentence in the catalog under its wire name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum ConfigWarning {
+    /// The scan left out the certificate at `mod_ssl`'s default path. The
+    /// path alone cannot tell the one `httpd` generates from a site's own,
+    /// so the sentence covers both.
+    DefaultCertificateLeftOut,
+}
+
+impl ConfigWarning {
+    /// The snapshot warning: the catalog sentence as its message, its wire
+    /// name as its code.
+    pub fn into_warning(self) -> Warning {
+        super::rpm::coded_warning("config", &self)
+    }
+
+    /// Whether `warnings` holds this one, by its code.
+    pub fn is_in(self, warnings: &[Warning]) -> bool {
+        let own = self.into_warning();
+        warnings.iter().any(|w| w.code() == own.code())
+    }
+}
 
 /// The directory `systemctl --global enable` writes user unit links in,
 /// with its trailing slash. An administrator's user unit files live

@@ -2608,24 +2608,29 @@ enum NsswitchOwner {
 
 /// The bases keep most accounts in `/usr/lib/passwd` and `/usr/lib/group`,
 /// which only `altfiles` reads. A carried file that lacks it on either
-/// line gets a warning that names the line, and its content stays.
+/// line gets a warning that names the line, and its content stays. The
+/// remedy keeps the line's other sources, and the one line to paste ends
+/// the message with nothing after it.
 #[test]
 fn a_carried_nsswitch_conf_without_altfiles_is_named() {
+    let lacking = |lines: &str| format!("This file has no altfiles source for {lines}, ");
     for (content, named) in [
         (
-            "passwd: files systemd\ngroup: files systemd\n",
-            Some("passwd: and group:"),
+            "passwd: files sss systemd\ngroup: compat\n",
+            vec![lacking("passwd and group")],
         ),
         (
             "passwd: files altfiles systemd\ngroup: files # altfiles\n",
-            Some("group:"),
+            vec![lacking("group")],
         ),
-        // glibc reads only files for a database with no line.
-        ("group: files altfiles\n", Some("passwd:")),
+        (
+            "passwd: sss\n",
+            vec![lacking("passwd"), "This file has no group line, ".into()],
+        ),
         (
             "passwd: files altfiles systemd\n\
              group:\tfiles [SUCCESS=merge] altfiles [SUCCESS=merge] systemd\n",
-            None,
+            vec![],
         ),
     ] {
         let exec = MockExecutor::new()
@@ -2633,36 +2638,33 @@ fn a_carried_nsswitch_conf_without_altfiles_is_named() {
             .with_file("/etc/nsswitch.conf", content);
         let (carried, warnings) = nsswitch_outcome(exec, NsswitchOwner::AuthselectGhost);
         assert!(carried, "{content}");
-        match named {
-            None => assert_eq!(warnings, Vec::<String>::new(), "{content}"),
-            Some(lines) => {
-                assert_eq!(warnings.len(), 1, "{content}: {warnings:?}");
-                assert!(
-                    warnings[0].contains(&format!("no altfiles for {lines}")),
-                    "{content}: {warnings:?}"
-                );
-                assert!(warnings[0].contains("Add altfiles after files"));
+        assert_eq!(warnings.len(), named.len(), "{content}: {warnings:?}");
+        for (warning, start) in warnings.iter().zip(&named) {
+            let start = format!("/etc/nsswitch.conf is carried as it is on the host. {start}");
+            assert!(warning.starts_with(&start), "{content}: {warning}");
+            if start.ends_with(" line, ") {
+                assert!(warning.ends_with("Add this line: group: files altfiles"));
+            } else {
+                assert!(warning.contains("keep the other sources"), "{warning}");
             }
         }
     }
 }
 
 /// On RHEL 9 glibc owns the file and rpm does not report a change to it,
-/// so it is not carried. The scan says so when it is a plain file and no
-/// authselect profile is selected.
+/// so it is not carried, and an untouched host looks the same as an edited
+/// one. The scan gives no warning.
 #[test]
-fn a_plain_nsswitch_conf_that_is_not_carried_is_named() {
+fn a_plain_nsswitch_conf_that_is_not_carried_gets_no_warning() {
     let exec = MockExecutor::new()
         .with_dir("/etc", vec!["nsswitch.conf"])
         .with_file("/etc/nsswitch.conf", "passwd: files\ngroup: files\n");
     let (carried, warnings) = nsswitch_outcome(exec, NsswitchOwner::Glibc);
     assert!(!carried);
-    assert_eq!(warnings.len(), 1, "{warnings:?}");
-    assert!(warnings[0].contains("is not carried"), "{warnings:?}");
-    assert!(warnings[0].contains("altfiles"), "{warnings:?}");
+    assert_eq!(warnings, Vec::<String>::new());
 }
 
-/// A host where authselect manages the file gets neither warning: the
+/// A host where authselect manages the file gets no warning: the
 /// file is authselect's link, or a profile is selected and the hand edit
 /// check reports the file.
 #[test]

@@ -2661,6 +2661,36 @@
         "kind": "tmp_mount_replaced"
       },
       "sentence": "The image mounts /tmp from this file instead of its own unit. Exclude the file unless you need its settings."
+    },
+    {
+      "message": {
+        "key": "nsswitch_without_altfiles",
+        "databases": [
+          "passwd",
+          "group"
+        ]
+      },
+      "sentence": "This file has no altfiles source for passwd and group, so the image does not find the accounts that its base keeps in /usr/lib/passwd and /usr/lib/group, and the build or a service can fail. Add altfiles to the sources on each such line, directly after files, and keep the other sources. If files has [SUCCESS=merge] after it, add altfiles [SUCCESS=merge] after that. If the line has no files, add altfiles as the first source."
+    },
+    {
+      "message": {
+        "key": "nsswitch_line_missing",
+        "database": "passwd"
+      },
+      "sentence": "This file has no passwd line, so the image does not find the accounts that its base keeps in /usr/lib/passwd, and the build or a service can fail. Add this line: passwd: files altfiles"
+    },
+    {
+      "message": {
+        "key": "nsswitch_line_missing",
+        "database": "group"
+      },
+      "sentence": "This file has no group line, so the image does not find the accounts that its base keeps in /usr/lib/group, and the build or a service can fail. Add this line: group: files altfiles"
+    },
+    {
+      "message": {
+        "kind": "default_certificate_left_out"
+      },
+      "sentence": "/etc/pki/tls/certs/localhost.crt is not carried. If httpd made this certificate itself, do nothing: the image makes a new certificate and key when httpd first starts. If you put your own certificate there, deliver it together with its private key when you deploy a machine, because the scan does not carry the key either."
     }
   ],
   "lists": [

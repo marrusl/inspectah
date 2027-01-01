@@ -172,7 +172,8 @@ Packages not installed on either host, read from their RPMs with `rpm
 `/etc/unbound/unbound_{control,server}.{key,pem}` (`g`) on both
 releases; the `.pem` certificates are `Generated` beside their keys, as
 `sscg`'s `localhost.crt` is. That one is on the unowned walk's list,
-since `sscg` 4.0.3 owns it no longer. `libreswan` has no ghost under `/etc`.
+since `sscg` 4.0.3 owns it no longer; a package's own regular file there
+is still carried when changed. `libreswan` has no ghost under `/etc`.
 
 **Not covered by this branch:** on RHEL 9.8 `/etc/chrony.keys` is a
 plain `%config(noreplace)` file (`cn`, 540 bytes stock). An admin who

@@ -18,12 +18,13 @@ use crate::defaults::reasons::{
 use crate::snapshot::SnapshotRefusalKind;
 use crate::types::account_name::AccountName;
 use crate::types::advisory::{
-    CarryAdvisory, IdHosts, ModeHosts, OwnerHosts, ReportAdvisoryType, SourceHosts,
+    CarryAdvisory, IdHosts, ModeHosts, NssDatabase, OwnerHosts, ReportAdvisoryType, SourceHosts,
 };
 use crate::types::aggregate::{
     ComparisonNote, FleetCounts, VariantDetail, VariantsWithoutPicker, VersionNote, VersionReview,
     WithheldCause,
 };
+use crate::types::config::ConfigWarning;
 use crate::types::declined::{
     AlsoSwitch, DeclinedAction, DeclinedReason, DeclinedWarning, ExcludeFile, IncludeFile,
 };
@@ -267,6 +268,8 @@ fn carry_advisory_variant(a: &CarryAdvisory) -> (&'static str, &'static [&'stati
             AccountIdVaries,
             AccountSourceDiffers,
             AccountNotPinned,
+            NsswitchWithoutAltfiles,
+            NsswitchLineMissing,
         }
     )
 }
@@ -398,6 +401,12 @@ fn input_warning_variant(w: &InputWarning) -> (&'static str, &'static [&'static 
             RedactionStateDiffers
         }
     )
+}
+
+fn config_warnings() -> Vec<ConfigWarning> {
+    every_unit_variant!(ConfigWarning {
+        DefaultCertificateLeftOut
+    })
 }
 
 fn account_change_variant(c: &AccountChange) -> (&'static str, &'static [&'static str]) {
@@ -1643,6 +1652,15 @@ fn carry_advisory_examples() -> Vec<CarryAdvisory> {
             },
         ],
     });
+    let databases = every_unit_variant!(NssDatabase { Passwd, Group });
+    out.push(CarryAdvisory::NsswitchWithoutAltfiles {
+        databases: databases.clone(),
+    });
+    out.extend(
+        databases
+            .into_iter()
+            .map(|database| CarryAdvisory::NsswitchLineMissing { database }),
+    );
     out
 }
 
@@ -1655,6 +1673,7 @@ fn every_message() -> Vec<Value> {
     out.extend(lock_reason_examples().iter().map(json));
     out.extend(carry_advisory_examples().iter().map(json));
     out.extend(input_warning_examples().iter().map(json));
+    out.extend(config_warnings().iter().map(json));
     out.extend(input_refusal_examples().iter().map(json));
     out.extend(scan_refusal_examples().iter().map(json));
     out.extend(snapshot_refusal_examples().iter().map(json));
@@ -1840,6 +1859,7 @@ fn every_wire_name() -> BTreeSet<String> {
         seen.insert(("FindingReason", variant, all));
         names.push(wire_name(&r));
     }
+    names.extend(config_warnings().iter().map(wire_name));
     for (set, _, all) in &seen {
         for variant in *all {
             assert!(
@@ -2081,6 +2101,7 @@ fn catalog_render_examples_match_fixture_messages() {
             || serde_json::from_value::<LockReason>(message.clone()).is_ok()
             || serde_json::from_value::<CarryAdvisory>(message.clone()).is_ok()
             || serde_json::from_value::<InputWarning>(message.clone()).is_ok()
+            || serde_json::from_value::<ConfigWarning>(message.clone()).is_ok()
             || serde_json::from_value::<InputRefusal>(message.clone()).is_ok()
             || serde_json::from_value::<ScanRefusal>(message.clone()).is_ok()
             || serde_json::from_value::<SnapshotRefusalKind>(message.clone()).is_ok()

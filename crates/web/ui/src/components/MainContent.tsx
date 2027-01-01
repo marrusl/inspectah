@@ -62,6 +62,7 @@ import { SystemTuningSection } from "./SystemTuningSection";
 import { NotCarriedGroup } from "./NotCarriedGroup";
 import {
   MachineStateGroup,
+  defaultCertificateNote,
   filterMachineStateRows,
   machineStateItemId,
 } from "./MachineStateGroup";
@@ -1102,7 +1103,8 @@ export function MainContent({
     const hasFilter = filterText.trim().length > 0;
     const machineStateRows = viewData?.machine_state ?? [];
     const machineStateMatches = hasFilter
-      ? filterMachineStateRows(machineStateRows, filterText).length
+      ? filterMachineStateRows(machineStateRows, filterText).length +
+        (defaultCertificateNote(viewData?.default_certificate_left_out, filterText) ? 1 : 0)
       : machineStateRows.length;
     // "All excluded" is a statement about decisions the user made, so only
     // actionable entries can produce it. Advisories are not excluded — they
@@ -1190,6 +1192,7 @@ export function MainContent({
         <MachineStateGroup
           rows={machineStateRows}
           stepCount={viewData?.machine_state_steps.length ?? 0}
+          defaultCertificateLeftOut={viewData?.default_certificate_left_out}
           filterText={filterText}
           onSetInclude={handleMachineStateSetInclude}
           pendingKeys={machineStateGuard.pendingKeys}

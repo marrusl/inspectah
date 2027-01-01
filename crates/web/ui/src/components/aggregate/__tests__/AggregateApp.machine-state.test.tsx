@@ -110,6 +110,16 @@ function sentOps(): RefinementOp[] {
   return vi.mocked(applyOp).mock.calls.map(([op]) => op as RefinementOp);
 }
 
+it("says that a host's default certificate was left out", async () => {
+  const group = await openMachineState({
+    ...machineStateView,
+    default_certificate_left_out: true,
+  });
+  expect(within(group).getByTestId("default-certificate-note")).toHaveTextContent(
+    "/etc/pki/tls/certs/localhost.crt is not carried.",
+  );
+});
+
 describe("the confirmation of a fleet row that names the machine", () => {
   it("names the hosts sharing the value, the unread copy apart, and the host without the file", async () => {
     const row = rowOf(machineStateView, ISCSI);

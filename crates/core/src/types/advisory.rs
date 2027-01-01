@@ -116,6 +116,20 @@ pub enum CarryAdvisory {
         name: AccountName,
         ids: Vec<IdHosts>,
     },
+    /// The carried `/etc/nsswitch.conf` has a line for each of `databases`
+    /// with no `altfiles` source ([`crate::nsswitch`]).
+    NsswitchWithoutAltfiles { databases: Vec<NssDatabase> },
+    /// The carried `/etc/nsswitch.conf` has no line for `database`.
+    NsswitchLineMissing { database: NssDatabase },
+}
+
+/// A name service database whose accounts the bases keep under `/usr/lib`,
+/// in a file with the database's name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NssDatabase {
+    Passwd,
+    Group,
 }
 
 /// An owner and group, and the hosts that recorded them.

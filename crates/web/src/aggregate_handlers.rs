@@ -15,6 +15,7 @@ use inspectah_core::types::aggregate::{
     AggregatePrevalence, ComparisonNote, PrevalenceZone, ReasonHosts, ValueEntry, VariantDetail,
     VariantSelection, VersionNote, WithheldCause,
 };
+use inspectah_core::types::config::ConfigWarning;
 use inspectah_core::types::destination::Destination;
 use inspectah_core::types::finding::{Bucket, bucket};
 use inspectah_core::types::kernelboot::{
@@ -96,6 +97,10 @@ pub struct AggregateViewResponse {
     pub machine_state_steps: Vec<crate::web_types::ProvisioningStepDto>,
     /// The class entries the next export's `x-export-warnings` carries.
     pub machine_state_notices: Vec<inspectah_pipeline::export_warning::ExportWarning>,
+    /// As the single-host view sends it, when any host's scan left the
+    /// certificate out. Absent when false.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub default_certificate_left_out: bool,
     /// The accounts whose ids differ across the hosts (spec § 9.2,
     /// "Accounts"), users then groups, each by name. Empty when there is
     /// none; then the view sends no `users_groups` section.
@@ -1183,6 +1188,8 @@ fn build_aggregate_view_response(
         users_groups,
         machine_state_steps: crate::adapter::machine_state_steps(&snap),
         machine_state_notices: inspectah_pipeline::render::machine_state::export_notices(&snap),
+        default_certificate_left_out: ConfigWarning::DefaultCertificateLeftOut
+            .is_in(&snap.warnings),
         not_carried_packages: session.decisions().not_carried.clone(),
         not_carried_notice: session.decisions().not_carried_notice.clone(),
         tmpfiles_missing_owners: session.decisions().tmpfiles_missing_owners.clone(),
@@ -1736,7 +1743,7 @@ fn build_aggregate_sections_with(
                         item_id,
                         &cfg.entry.disposition,
                         advisories.row(
-                            Vec::new(),
+                            crate::adapter::config_row_advisories(&config.files, &cfg.entry.path),
                             RowKind::ConfigFile,
                             &cfg.entry,
                             Some(&cfg.entry.path),

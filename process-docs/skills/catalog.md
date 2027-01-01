@@ -23,7 +23,9 @@ Edit the core file, then copy it over the UI one:
 ## Adding a key
 
 A new variant of `DefaultReason`, `LockReason`, `ReportAdvisoryType`,
-`CarryAdvisory`, `InputWarning`, `ScanRefusal`
+`CarryAdvisory`, `ConfigWarning`
+(`crates/core/src/types/config.rs`, a config scan warning refine shows
+too), `InputWarning`, `ScanRefusal`
 (`crates/core/src/baseline.rs`, why the scan stops before collecting),
 `AccountChange`
 (`crates/core/src/types/users.rs`, each system account edit the audit

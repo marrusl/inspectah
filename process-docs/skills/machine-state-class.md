@@ -733,7 +733,10 @@ The UI (`MachineStateGroup.tsx`) takes a row's control from `override`
 alone, never from its path, member or reason: `never` shows the text
 "Not carried" and no control, `plain` an include switch, `warn` the same
 switch, whose include waits on a confirm dialog, and `locked` the lock
-with its reason and no switch. The block sits at the foot of
+with its reason and no switch. The default `httpd` certificate is no
+class row: both views send `default_certificate_left_out`, read from the
+scan warning's code, and the block says it below the credentials, outside
+the toggle's counts. The block sits at the foot of
 Configuration in both modes; on a fleet a withheld row is `never`, a
 carried one is at its disposition's fleet level, and an identity lock is
 `locked`, its hosts' values behind a read-only disclosure; the fleet

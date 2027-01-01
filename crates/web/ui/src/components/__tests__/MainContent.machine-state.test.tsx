@@ -180,6 +180,16 @@ describe("MainContent: the machine-state block", () => {
     ).toBeInTheDocument();
   });
 
+  it("finds the default certificate the scan left out by its path", async () => {
+    const user = userEvent.setup();
+    render(
+      <Harness initial={{ ...VIEW, default_certificate_left_out: true }} sectionSearchOpen />,
+    );
+    await user.type(screen.getByLabelText("Filter section items"), "localhost.crt");
+    expect(screen.getByTestId("default-certificate-note")).toBeVisible();
+    expect(screen.getByText("1 match")).toBeInTheDocument();
+  });
+
   it("keeps the block expanded when the last config is excluded", async () => {
     const user = userEvent.setup();
     render(<Harness initial={VIEW} />);

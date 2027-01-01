@@ -383,7 +383,8 @@ pub struct ConfigFileDto {
     pub row: RefinedConfig,
     /// `Disposition::level(false)` of `entry.disposition`.
     pub level: OverrideLevel,
-    /// The row's carry advisories; a single-host config row has none.
+    /// The row's carry advisories: a carried `nsswitch.conf`'s, which is the
+    /// one single-host config row that can have any.
     pub advisories: Vec<CarryAdvisory>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub withheld: Option<WithheldView>,
@@ -956,6 +957,10 @@ pub struct ViewResponse {
     pub machine_state_steps: Vec<ProvisioningStepDto>,
     /// The class entries the next export's `x-export-warnings` carries.
     pub machine_state_notices: Vec<ExportWarning>,
+    /// The scan left out the certificate at `mod_ssl`'s default path, whose
+    /// key is never carried. Absent when false.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub default_certificate_left_out: bool,
     /// Every slug `POST /api/batch-toggle/{slug}` accepts (each group with
     /// actionable sections and each triage section of one), with the
     /// number of rows its "Exclude all" would exclude. The sidebar offers

@@ -12,9 +12,11 @@ use std::path::Path;
 
 use inspectah_core::defaults::reasons::DefaultReason;
 use inspectah_core::locale::{LocaleOutcome, LocaleSettings};
+use inspectah_core::nsswitch::{NSSWITCH_CONF, nsswitch_advisories};
 use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::timezone::TimezoneOutcome;
 use inspectah_core::types::advisory::CarryAdvisory;
+use inspectah_core::types::config::{ConfigFileEntry, ConfigWarning};
 use inspectah_core::types::group_render::{DegradationReason, GroupRenderState};
 use inspectah_core::types::kernelboot::{ArgumentValue, argument_text, value_writable};
 use inspectah_core::types::network::IFCFG_DEPRECATION_NOTE;
@@ -621,6 +623,8 @@ pub fn build_web_view(session: &RefineSession) -> ViewResponse {
         packages_named: _,
         generation,
     } = view;
+    let projected = session.snapshot_projected();
+    let config_rows = projected.config.as_ref().map_or(&[][..], |c| &c.files);
     // `config_withheld` holds one entry per included config row, found by
     // the row's own `path`, and its value depends on that path alone (the
     // stager decides by destination). So an included row takes the entry
@@ -643,13 +647,12 @@ pub fn build_web_view(session: &RefineSession) -> ViewResponse {
                 .flatten();
             ConfigFileDto {
                 level: row.entry.disposition.level(SINGLE_HOST),
-                advisories: Vec::new(),
+                advisories: config_row_advisories(config_rows, &row.entry.path),
                 row,
                 withheld,
             }
         })
         .collect();
-    let projected = session.snapshot_projected();
     let repos = session.install_repos(&projected);
     let packages = packages
         .into_iter()
@@ -736,6 +739,8 @@ pub fn build_web_view(session: &RefineSession) -> ViewResponse {
         machine_state_notices: inspectah_pipeline::render::machine_state::export_notices(
             &projected,
         ),
+        default_certificate_left_out: ConfigWarning::DefaultCertificateLeftOut
+            .is_in(&projected.warnings),
         batch_exclude_targets: crate::handlers::batch_exclude_targets(session),
     }
 }
@@ -872,6 +877,16 @@ fn argument_value_dto(name: &str, value: &ArgumentValue, typed: bool) -> Argumen
         typed: typed.then_some(ValueOrigin::TypedValue),
         unavailable: (!value_writable(name, value))
             .then_some(ValueUnavailable::UnwritableKernelArgument),
+    }
+}
+
+/// The carry advisories of the config row at `path`, one of `files`:
+/// `nsswitch.conf`'s, read from its current content.
+pub(crate) fn config_row_advisories(files: &[ConfigFileEntry], path: &str) -> Vec<CarryAdvisory> {
+    if path == NSSWITCH_CONF {
+        nsswitch_advisories(files)
+    } else {
+        Vec::new()
     }
 }
 

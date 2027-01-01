@@ -162,7 +162,7 @@ impl DnfMetadataWarning {
 /// catalog entry under each wire name: the catalog sentence as its
 /// message, its wire name as its code, and its typed fields beside the
 /// code.
-fn coded_warning<T: Serialize>(inspector: &str, message: &T) -> Warning {
+pub(super) fn coded_warning<T: Serialize>(inspector: &str, message: &T) -> Warning {
     let mut extra: std::collections::BTreeMap<String, serde_json::Value> =
         serde_json::to_value(message)
             .and_then(serde_json::from_value)

@@ -45,9 +45,10 @@ pub fn is_dev_artifact(path: &str) -> bool {
 /// The certificate `httpd-init.service` has `sscg` make, with its key at
 /// `/etc/pki/tls/private/localhost.key`, when `mod_ssl` first starts. The key
 /// is a machine-state member and never carried, and `httpd-init` fails when
-/// it finds the certificate alone, so neither is this file. An administrator
-/// can have put a site certificate here, so the scan warns when it leaves
-/// one out (`default_certificate_warning` in `mod.rs`).
+/// it finds the certificate alone, so neither is this file, unless a package
+/// owns it as a regular file and it was changed. An administrator can have
+/// put a site certificate here, so the scan warns when it leaves one out
+/// (`default_certificate_warning` in `mod.rs`).
 pub(super) const DEFAULT_HTTPD_CERTIFICATE: &str = "/etc/pki/tls/certs/localhost.crt";
 
 /// Exact paths that are system-generated and should not appear as "unowned".

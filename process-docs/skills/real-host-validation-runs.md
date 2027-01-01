@@ -3207,15 +3207,18 @@ The redaction, compose and runtime-file fixes were checked again at
   file, so the export carries it without its key. `httpd-init` then stops
   with `Missing certificate key!`, and `httpd` does not start on the image
   (seen on RHEL 9). `v0.9.1-beta.5` carries it too. Later builds leave the
-  certificate out under any ownership, with a scan warning.
+  certificate out, with a scan warning, when no package owns it or `sscg`
+  owns it as a `%ghost` file. Another package's own configuration file at
+  that path is still carried once it was changed.
 - **A plain `nsswitch.conf` needs `altfiles` in the image.** The bases keep
   most accounts in `/usr/lib/passwd` and `/usr/lib/group`. After `authselect
   opt-out`, a RHEL 10 host's file is carried as it is. With no `altfiles` in
   it, `getent group sssd` finds nothing in the image, and the build stopped at
   `chown root:sssd`. On RHEL 9 the same edit is not carried, and no report
   names it: the file is `glibc`'s there, and `rpm -V glibc` does not show the
-  edit. Later builds have a scan warning for each case, and still carry the
-  file unedited on RHEL 10 only.
+  edit. Later builds still carry the file unedited on RHEL 10 only, with a
+  scan warning when it lacks `altfiles`. RHEL 9 gets no warning, since an
+  untouched 9.8 host looks the same.
 - **Update podman's companions with it on RHEL 10.** `dnf install podman`
   brought 6.1.4 and left netavark 1.17.2, and every `podman network create`
   failed with `unrecognized subcommand 'create'`. `dnf upgrade netavark

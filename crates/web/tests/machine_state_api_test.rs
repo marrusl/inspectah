@@ -341,3 +341,108 @@ async fn the_nvme_host_id_row_follows_the_target_base() {
         "{steps:?}"
     );
 }
+
+const NSSWITCH: &str = "/etc/nsswitch.conf";
+
+/// The keys of the carry advisories on a view's row for [`NSSWITCH`].
+fn nsswitch_advisories(view: &serde_json::Value) -> Vec<String> {
+    let row = match view["config_files"].as_array() {
+        Some(rows) => rows
+            .iter()
+            .find(|r| r["entry"]["path"] == NSSWITCH)
+            .cloned(),
+        None => crate::e2e_fixtures_test::aggregate_rows(view, "config")
+            .into_iter()
+            .find(|r| r["item_id"]["key"]["path"] == NSSWITCH)
+            .cloned(),
+    }
+    .expect("an nsswitch.conf row");
+    row["advisories"]
+        .as_array()
+        .expect("advisories")
+        .iter()
+        .map(|a| a["key"].as_str().expect("a key").to_string())
+        .filter(|key| key.starts_with("nsswitch_"))
+        .collect()
+}
+
+/// The row of a carried `nsswitch.conf` with no `altfiles` source says so,
+/// on a single host and in a fleet, while it is included, and no longer
+/// once the operator's version has the source.
+#[tokio::test]
+async fn an_nsswitch_conf_without_altfiles_is_named_on_its_row() {
+    let host = |name: &str| fleet_host(name, NSSWITCH, "passwd: files sss\n");
+    let named = ["nsswitch_without_altfiles", "nsswitch_line_missing"];
+    for (snap, path) in [
+        (host("web-01"), "/api/view"),
+        (
+            aggregate(vec![host("web-01"), host("web-02")]),
+            "/api/aggregate/view",
+        ),
+    ] {
+        let app = app(snap);
+        let view = || async { send(&app, "GET", path, None).await.1 };
+        assert_eq!(nsswitch_advisories(&view().await), named, "{path}");
+
+        for (include, want) in [(false, &[][..]), (true, &named[..])] {
+            let (status, json, ..) = post_op(&app, set_include(config(NSSWITCH), include)).await;
+            assert_eq!(status, StatusCode::OK, "{path}: {json}");
+            assert_eq!(nsswitch_advisories(&view().await), want, "{path} {include}");
+        }
+
+        let edit = RefinementOp::EditVariant {
+            item_id: config(NSSWITCH),
+            content: "passwd: files altfiles sss\ngroup: files altfiles\n".into(),
+            based_on: None,
+            acknowledged: false,
+        };
+        let (status, json, ..) = post_op(&app, edit).await;
+        assert_eq!(status, StatusCode::OK, "{path}: {json}");
+        assert!(nsswitch_advisories(&view().await).is_empty(), "{path}");
+    }
+}
+
+/// An included authselect selection writes `nsswitch.conf` in the image,
+/// so the copied file's content is not what the image has.
+#[tokio::test]
+async fn an_nsswitch_conf_authselect_writes_again_is_not_named() {
+    const SELECTION: &str = "/etc/authselect/authselect.conf";
+    let snap = reload(&scan_with(
+        SysctlHost::new()
+            .file(NSSWITCH, "passwd: files\n")
+            .file(SELECTION, "sssd\n"),
+        inspectors(),
+    ));
+    let app = app(snap);
+    let (_, view) = send(&app, "GET", "/api/view", None).await;
+    assert!(nsswitch_advisories(&view).is_empty());
+    let (status, json, ..) = post_op(&app, set_include(config(SELECTION), false)).await;
+    assert_eq!(status, StatusCode::OK, "{json}");
+    let (_, view) = send(&app, "GET", "/api/view", None).await;
+    assert_eq!(nsswitch_advisories(&view).len(), 2);
+}
+
+/// Both views say that the default `httpd` certificate was left out, and
+/// omit the field on a host without one.
+#[tokio::test]
+async fn the_views_say_the_default_certificate_was_left_out() {
+    const CERTIFICATE: &str = "/etc/pki/tls/certs/localhost.crt";
+    let with = || fleet_host("web-01", CERTIFICATE, "certificate\n");
+    let without = || fleet_host("web-02", "/etc/app.conf", "a=1\n");
+    for (snap, path, left_out) in [
+        (with(), "/api/view", true),
+        (without(), "/api/view", false),
+        (
+            aggregate(vec![with(), without()]),
+            "/api/aggregate/view",
+            true,
+        ),
+    ] {
+        let (_, view) = send(&app(snap), "GET", path, None).await;
+        assert_eq!(
+            view.get("default_certificate_left_out"),
+            left_out.then_some(&serde_json::Value::Bool(true)),
+            "{path}"
+        );
+    }
+}
