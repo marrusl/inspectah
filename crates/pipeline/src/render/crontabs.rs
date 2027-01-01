@@ -10,10 +10,12 @@ use std::io::Write;
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::Path;
 
+use inspectah_core::defaults::reasons::DefaultReason;
 use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::types::finding::Disposition;
 use inspectah_core::types::scheduled::{CarriableCrontab, CronJob, CrontabProblem, CrontabRefusal};
 
+use super::advisory::catalog_label;
 use super::language_packages::sanitize_for_comment;
 
 /// Where the image holds the crontabs, each named for its user.
@@ -56,8 +58,11 @@ pub fn crontab_fate(job: &CronJob) -> Option<CrontabFate<'_>> {
 pub(super) struct CrontabPlan<'a> {
     /// The text of each crontab the image gets.
     carried: BTreeMap<String, &'a str>,
+    /// The default that leaves out each one the image could get, as when
+    /// not every host of a fleet has it.
+    left_out: BTreeMap<&'a str, &'a DefaultReason>,
     /// Why each one that cannot be carried is left out. One the operator
-    /// switched off is in neither.
+    /// switched off is in none of the three.
     refused: BTreeMap<&'a str, CrontabRefusal>,
 }
 
@@ -65,6 +70,7 @@ impl<'a> CrontabPlan<'a> {
     pub(super) fn of(snap: &'a InspectionSnapshot) -> Self {
         let mut plan = Self {
             carried: BTreeMap::new(),
+            left_out: BTreeMap::new(),
             refused: BTreeMap::new(),
         };
         for job in snap.scheduled_tasks.iter().flat_map(|s| &s.cron_jobs) {
@@ -79,7 +85,17 @@ impl<'a> CrontabPlan<'a> {
                 CrontabFate::Refused(refusal) if !switched_off(&job.disposition) => {
                     plan.refused.insert(user, refusal);
                 }
-                CrontabFate::Refused(_) | CrontabFate::Off => {}
+                CrontabFate::Off => {
+                    if let Disposition::Decided {
+                        reason: Some(reason),
+                        edited: false,
+                        ..
+                    } = &job.disposition
+                    {
+                        plan.left_out.insert(user, reason);
+                    }
+                }
+                CrontabFate::Refused(_) => {}
             }
         }
         plan
@@ -104,6 +120,21 @@ impl<'a> CrontabPlan<'a> {
                 .rsplit_once('/')
                 .expect("TMPFILES_CONF is an absolute file path");
             lines.push(format!("COPY config{TMPFILES_CONF} {dir}/"));
+        }
+        if !self.left_out.is_empty() {
+            let names: Vec<String> = self
+                .left_out
+                .iter()
+                .map(|(user, reason)| {
+                    let reason = catalog_label(reason).to_lowercase();
+                    format!("{} ({reason})", sanitize_for_comment(user))
+                })
+                .collect();
+            lines.push(format!(
+                "# Personal crontabs not carried ({}): {}",
+                names.len(),
+                names.join(", ")
+            ));
         }
         for (user, refusal) in &self.refused {
             lines.push(format!(

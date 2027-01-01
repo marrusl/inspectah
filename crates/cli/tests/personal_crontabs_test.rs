@@ -218,6 +218,47 @@ fn a_fleet_carries_only_a_crontab_its_hosts_agree_on() {
     }
 }
 
+/// A crontab only one host has is left out by default, and the
+/// Containerfile names it, as it names a local timer that is left out.
+#[test]
+fn a_fleet_names_a_crontab_only_one_host_has() {
+    let named = |name: &str, crontabs: &[(&str, &str)]| {
+        let mut snap = scan_exec(&host(crontabs, &[]), inspectors());
+        snap.meta.insert("hostname".into(), name.into());
+        snap
+    };
+    let bob = ("bob", "@daily /usr/bin/true\n");
+    let hosts = vec![
+        named(
+            "a",
+            &[
+                bob,
+                ("alice", "@daily /opt/a\n"),
+                ("root", "@daily /opt/r\n"),
+            ],
+        ),
+        named("b", &[bob]),
+    ];
+    let (facts, _) = merge_snapshots(hosts, None, None).expect("the hosts merge");
+    for (name, tree) in exports(&decide_fleet(facts)) {
+        let containerfile = text(&tree, "Containerfile");
+        assert!(
+            containerfile.contains(
+                "COPY config/usr/lib/tmpfiles.d/inspectah-crontabs.conf /usr/lib/tmpfiles.d/\n\
+                 # Personal crontabs not carried (2): alice (not on every host), root (not on every \
+                 host)\n"
+            ),
+            "{name}: {containerfile}"
+        );
+        for user in ["alice", "root"] {
+            assert!(
+                !tree.contains_key(&format!("{CRONTABS_DIR}/{user}")),
+                "{name}"
+            );
+        }
+    }
+}
+
 /// The words a redacted scan may not hold anywhere.
 const SECRETS: [&str; 5] = [
     "alphaword",

@@ -210,7 +210,9 @@ have it.
 
 A personal crontab is the exception, since its jobs would run on every machine
 built from the image. It is carried only when every host that has one for the
-user has the same text. Otherwise none is, and the Containerfile says why.
+user has the same text. Otherwise none is, and the Containerfile says why. One
+that not every host has is left out by default, like any other row, and the
+Containerfile names it under "Personal crontabs not carried".
 
 ### Values: the default target and the tuned profile
 
