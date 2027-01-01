@@ -11,7 +11,7 @@ use inspectah_core::types::network::{
 };
 use inspectah_core::types::rpm::{RepoFile, RpmSection};
 use inspectah_core::types::scheduled::{AtJob, ScheduledTaskSection, SystemdTimer};
-use inspectah_core::types::storage::{FstabEntry, StorageSection};
+use inspectah_core::types::storage::{FstabEntry, MountPoint, StorageSection};
 use inspectah_core::types::users::UserGroupSection;
 use inspectah_pipeline::redaction::engine::{RedactOptions, redact};
 use inspectah_pipeline::render::secrets::render_secrets_review;
@@ -349,6 +349,73 @@ fn an_ordinary_line_copied_out_of_a_file_stays_as_written() {
     assert_eq!(snapshot.containers, read.containers);
     assert_eq!(snapshot.network, read.network);
     assert_eq!(snapshot.scheduled_tasks, read.scheduled_tasks);
+}
+
+/// The storage section of a host that mounts each of `sources`, as
+/// `/etc/fstab` and as the mount table have it.
+fn mounted(sources: &[&str]) -> StorageSection {
+    StorageSection {
+        fstab_entries: sources
+            .iter()
+            .map(|source| FstabEntry {
+                device: source.to_string(),
+                ..Default::default()
+            })
+            .collect(),
+        mount_points: sources
+            .iter()
+            .map(|source| MountPoint {
+                source: source.to_string(),
+                ..Default::default()
+            })
+            .collect(),
+        ..Default::default()
+    }
+}
+
+/// A credential in a mount source goes from `/etc/fstab`'s field and the
+/// mount table's. A source a `.mount` unit names is listed at its line there.
+#[test]
+fn a_credential_in_a_mount_source_is_redacted_and_located() {
+    let source = format!("https://files.example/share?token={SECRET}");
+    let unit = format!("[Mount]\nWhat={source}\nWhere=/mnt/share\n");
+    let mut snapshot = with_files(&[("/etc/systemd/system/mnt-share.mount", unit)]);
+    snapshot.storage = Some(mounted(&[&source]));
+    let want = [
+        at("/etc/fstab", None),
+        at("/etc/systemd/system/mnt-share.mount", 2),
+    ];
+    assert_eq!(locations(&mut snapshot), want);
+
+    let mut snapshot = InspectionSnapshot::new();
+    snapshot.storage = Some(mounted(&[&source]));
+    redact(&mut snapshot, &RedactOptions::default());
+    let storage = snapshot.storage.as_ref().unwrap();
+    let want = "https://files.example/share?token=REDACTED_PASSWORD_1";
+    assert_eq!(storage.fstab_entries[0].device, want);
+    assert_eq!(storage.mount_points[0].source, want);
+}
+
+#[test]
+fn an_ordinary_mount_source_stays_as_written() {
+    let storage = mounted(&[
+        "/dev/mapper/rhel-root",
+        "/dev/mapper/rhel-root[/home]",
+        "UUID=0b1c2d3e-4f50-6172-8394-a5b6c7d8e9f0",
+        "PARTLABEL=token",
+        "server:/export",
+        "token:/export",
+        "[fd00::1]:/secret",
+        "//server/share",
+        "//token/secret",
+        "tmpfs",
+        "https://files.example/share",
+    ]);
+    let mut snapshot = InspectionSnapshot::new();
+    snapshot.storage = Some(storage.clone());
+    redact(&mut snapshot, &RedactOptions::default());
+    assert_eq!(snapshot.redactions, []);
+    assert_eq!(snapshot.storage, Some(storage));
 }
 
 /// Text the snapshot keeps out of its file has no line to name.

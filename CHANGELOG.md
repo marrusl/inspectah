@@ -71,6 +71,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 - **What a report copies from a configuration file is redacted as the file is**: a password or token in an `/etc/hosts` comment, a proxy line, a firewalld rule, a version lock, or a timer, quadlet, compose or NetworkManager setting could be replaced in the file but stay in the snapshot, the Containerfile, the kickstart file or the audit reports, though `secrets-review.md` listed it as replaced. Re-scan, and change any credential an earlier scan exported.
+- **A credential in a mounted URL is redacted**: `?token=...` in a mount's source stayed in the snapshot. From `/etc/fstab` it was also in the audit reports, and for an NFS or CIFS mount in the kickstart file. Re-scan, and change any credential an earlier scan exported.
 - **A compose file under `/etc` is redacted in the image too**: a value under a key such as `WEB_AUTH` or `APP_CREDENTIAL` was replaced in the export's `compose/` copy, but shipped as written in the `config/` copy, the image and the snapshot, though `secrets-review.md` listed it as replaced. Both copies are now redacted. Re-scan, and change any credential an earlier scan exported.
 
 ## [0.9.1-beta.5] - 2026-12-30

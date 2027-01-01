@@ -655,7 +655,7 @@ rendering. It is not an inspector but operates on inspector output.
 | Configuration Files | File content, including drop-ins, `.env` files and repo files. A plain systemd credential, a file directly in `/etc/credstore/`, is replaced whole. |
 | RPM | Repo file content and GPG key content |
 | Services | Drop-in and full-shadow unit content |
-| Storage | Mount options, in `/etc/fstab` and the mount table (see "Mount options" below), and references to credentials files |
+| Storage | Mount sources and options, in `/etc/fstab` and the mount table (see "Mount options" below), and references to credentials files |
 | Kernel/Boot | The kernel command line, and the sysctl section: file content, link targets and running values. A running value with a match is removed, not scrubbed, and a changed file or a removed value leaves the host's sysctl values and drift unstated. |
 | Network | Proxy lines, firewalld zones and their rich rules, direct rules, and added `/etc/hosts` lines |
 | Containers | Container environment variables, Quadlet unit content, and compose file content |

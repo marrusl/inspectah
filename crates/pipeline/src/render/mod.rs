@@ -625,7 +625,7 @@ mod tests {
 
         // `storage`.
         let FstabEntry {
-            device: _,      // scrubbed: the URL pass; a source can be a URL
+            device: _,      // scrubbed: the mount source rule; a source can be a URL
             options: _,     // scrubbed: `password=` rule and the URL pass
             mount_point: _, // identifier: a path
             fstype: _,
@@ -634,7 +634,7 @@ mod tests {
             aggregate: _,
         } = FstabEntry::default();
         let MountPoint {
-            source: _,  // scrubbed: the URL pass
+            source: _,  // scrubbed: the mount source rule
             options: _, // scrubbed: `password=` rule and the URL pass
             target: _,  // identifier: a path
             fstype: _,

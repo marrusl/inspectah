@@ -2403,6 +2403,29 @@ fn connection_origins(snapshot: &InspectionSnapshot) -> Vec<[Origin; 2]> {
         .collect()
 }
 
+/// Where each source in the mount table is from: a `What=` in a `.mount`
+/// unit or a drop-in of one, or the table itself.
+fn mount_origins(snapshot: &InspectionSnapshot) -> Vec<Origin> {
+    let mounts = snapshot.storage.iter().flat_map(|s| &s.mount_points);
+    mounts
+        .map(|mount| {
+            config_lines(
+                snapshot,
+                |file| file.ends_with(".mount") || file.contains(".mount.d/"),
+                |line| {
+                    let source = line.trim().strip_prefix("What=");
+                    source.is_some_and(|source| source.trim() == mount.source)
+                },
+            )
+            .next()
+            .unwrap_or(Origin {
+                path: MOUNT_TABLE_PATH.to_owned(),
+                line: None,
+            })
+        })
+        .collect()
+}
+
 /// Where the text a timer's row copies is from.
 struct TimerOrigins {
     description: Origin,
@@ -2667,6 +2690,22 @@ fn scan_and_redact_setting(
     let findings = scan_and_redact_field(&mut line, source, registry);
     *value = line.strip_prefix(key).unwrap_or(&line).to_owned();
     findings
+}
+
+/// Redact a mount source as its `What=` line in a `.mount` unit is, when it
+/// is a URL or has a `=` in it (`https://h/share?token=...`). In any other
+/// source a `:` ends a host name, so the keyed patterns would take the path
+/// of `token:/export` for a token: those take the URL and token pass.
+fn redact_mount_source(
+    mount_source: &mut String,
+    source: Source<'_>,
+    registry: &mut CounterRegistry,
+) -> Vec<RedactionFinding> {
+    if mount_source.contains("://") || mount_source.contains('=') {
+        scan_and_redact_setting(mount_source, "What=", source, registry)
+    } else {
+        redact_urls_and_tokens(mount_source, source.path(), registry)
+    }
 }
 
 /// [`scan_and_redact_field`] over a field a dedicated scrubber has
@@ -3653,6 +3692,7 @@ pub fn redact(snapshot: &mut InspectionSnapshot, _opts: &RedactOptions) {
     let direct_rule_origins = direct_rule_origins(snapshot);
     let version_lock_origins = version_lock_origins(snapshot);
     let connection_origins = connection_origins(snapshot);
+    let mount_origins = mount_origins(snapshot);
     let timer_origins: Vec<TimerOrigins> = snapshot
         .scheduled_tasks
         .iter()
@@ -3815,9 +3855,9 @@ pub fn redact(snapshot: &mut InspectionSnapshot, _opts: &RedactOptions) {
             // A mount source can be a URL (`https://u:pw@host/share` for
             // davfs, `curlftpfs#ftp://u:pw@host/`), and an option can
             // hold one; the option rule above reads credential options only.
-            all_findings.extend(redact_urls_and_tokens(
+            all_findings.extend(redact_mount_source(
                 &mut entry.device,
-                FSTAB_PATH,
+                Source::Extract(FSTAB_PATH),
                 &mut registry,
             ));
             all_findings.extend(redact_urls_and_tokens(
@@ -3830,18 +3870,15 @@ pub fn redact(snapshot: &mut InspectionSnapshot, _opts: &RedactOptions) {
         // The option rule runs on its options too: what the table
         // shows depends on the filesystem, and the snapshot's protection
         // must not.
-        for mount in &mut storage.mount_points {
+        for (mount, origin) in storage.mount_points.iter_mut().zip(&mount_origins) {
             all_findings.extend(redact_mount_option_secrets(
                 &mut mount.options,
                 MOUNT_TABLE_PATH,
                 &mount.target,
                 &mut registry,
             ));
-            all_findings.extend(redact_urls_and_tokens(
-                &mut mount.source,
-                MOUNT_TABLE_PATH,
-                &mut registry,
-            ));
+            let found = redact_mount_source(&mut mount.source, origin.source(), &mut registry);
+            all_findings.extend(not_yet_recorded(found, origin, &all_findings));
             all_findings.extend(redact_urls_and_tokens(
                 &mut mount.options,
                 MOUNT_TABLE_PATH,

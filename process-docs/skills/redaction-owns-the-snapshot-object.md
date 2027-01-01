@@ -69,7 +69,7 @@ for `.env` and compose files. A field the pattern pass would misread,
 or that a dedicated pass has already scrubbed for patterns, takes the
 URL pass (`redact_urls_and_tokens`): the URL maskers plus the bearer
 token patterns (`Reach::AnyHostText`), which replace a token's own bytes
-and so keep any syntax. That covers mount sources and options, manifests
+and so keep any syntax. That covers mount options, manifests
 after their key scrubbers, dependency versions, Flatpak remote URLs
 and SELinux file context operands (an unplaced `file_contexts.local`
 line takes the content pass). With the maskers alone, a
@@ -291,7 +291,9 @@ replaced there, listed as replaced, and printed in the Containerfile.
 - Find the line with `origins_in_order`, `setting_origin` or `setting_in`
   before the config pass changes the text, and drop what is already recorded
   there with `not_yet_recorded`, so that a value has one row.
-
+- A mount source comes from `findmnt` or `/etc/fstab`, and its `What=` line
+  from a unit. `redact_mount_source` gives it the unit's pass only when it is
+  a URL or has a `=`: in `token:/export` the `:` ends a host name.
 - Language manifests are the exception. `"token": "1.2"` and `token==1.0`
   are packages, so the keyed patterns stay off them, and a keyed value in a
   manifest under `/etc` stays in `manifest_files` while its configuration

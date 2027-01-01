@@ -218,6 +218,18 @@ const FILES: &[HostFile] = &[
         )],
     ),
     (
+        "/etc/systemd/system/mnt-share.mount",
+        &[
+            ("[Mount]", ""),
+            (
+                "What=https://files.example/share?token=@@",
+                "storage.mount_points",
+            ),
+            ("Where=/mnt/share", ""),
+            ("Type=davfs", ""),
+        ],
+    ),
+    (
         "/etc/modprobe.d/app.conf",
         &[("options app password=@@", "")],
     ),
@@ -251,7 +263,6 @@ fn collected() -> InspectionSnapshot {
         .file("/etc/passwd", "root:x:0:0:root:/root:/bin/bash\n")
         .file("/etc/group", "root:x:0:\n")
         .file("/etc/fstab", "/dev/vda1 / xfs defaults 0 0\n")
-        .command("findmnt --json", 0, r#"{"filesystems":[]}"#, "")
         .packaged(
             "systemd",
             "/usr/lib/systemd/system-preset/90-default.preset",
@@ -273,6 +284,13 @@ fn collected() -> InspectionSnapshot {
         // The running kernel has what these files set.
         if path.starts_with("/etc/sysctl.d/") {
             host = host.sysctl_a(&text);
+        }
+        if let Some(source) = text.lines().find_map(|line| line.strip_prefix("What=")) {
+            let mount = serde_json::json!({
+                "target": "/mnt/share", "source": source, "fstype": "fuse", "options": "rw",
+            });
+            let table = serde_json::json!({ "filesystems": [mount] });
+            host = host.command("findmnt --json", 0, &table.to_string(), "");
         }
         if let Some(arguments) = text.strip_prefix("GRUB_CMDLINE_LINUX=") {
             host = host.file("/proc/cmdline", &arguments.replace('"', ""));
