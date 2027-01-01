@@ -87,6 +87,8 @@ pub(crate) const UNOWNED_EXCLUDE_EXACT: &[&str] = &[
     "/etc/kernel/cmdline",
     // systemd standard targets
     "/etc/systemd/system/ctrl-alt-del.target",
+    // `augenrules --load` keeps the rules it replaced here
+    "/etc/audit/audit.rules.prev",
     // OpenSSL configs (not RPM-owned on RHEL 10)
     "/etc/pki/tls/ct_log_list.cnf",
     "/etc/pki/tls/fips_local.cnf",
@@ -248,9 +250,25 @@ pub(super) fn is_rpm_backup_copy(path: &str) -> bool {
         .any(|suffix| path.ends_with(suffix))
 }
 
+/// Whether `path` is where podman stores the network of a quadlet
+/// `.network` unit: `systemd-<unit>.json`, which the unit's start writes
+/// (`podman network create`). The unit is carried and makes the file again.
+/// A network made by hand is stored only in the same directory, so the rest
+/// of it stays. Not a glob of [`UNOWNED_EXCLUDE_GLOBS`], whose `*` also
+/// matches a `/`.
+///
+/// Known limit: a unit with `NetworkName=` writes the file under that name,
+/// which nothing here tells from one made by hand.
+fn is_quadlet_network_store(path: &str) -> bool {
+    path.strip_prefix("/etc/containers/networks/systemd-")
+        .and_then(|rest| rest.strip_suffix(".json"))
+        .is_some_and(|unit| !unit.contains('/'))
+}
+
 /// The part of [`is_excluded_unowned`] decided by the path alone that
 /// also decides what a link may be read through: the exact, glob, unit
-/// dependency and subtree exclusion lists.
+/// dependency and subtree exclusion lists, and podman's copy of a quadlet
+/// network.
 pub(super) fn is_excluded_unowned_path(path: &str) -> bool {
     UNOWNED_EXCLUDE_EXACT.contains(&path)
         || UNOWNED_EXCLUDE_GLOBS
@@ -263,6 +281,7 @@ pub(super) fn is_excluded_unowned_path(path: &str) -> bool {
         || UNOWNED_EXCLUDE_PREFIX
             .iter()
             .any(|prefix| path.starts_with(prefix))
+        || is_quadlet_network_store(path)
 }
 
 /// Returns `true` if the path is unit state rather than a unit file: a

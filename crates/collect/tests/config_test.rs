@@ -1651,6 +1651,71 @@ fn unowned_admin_files_the_exclusion_lists_used_to_drop_are_config_entries() {
     }
 }
 
+/// The running system writes two kinds of file under `/etc` that are no
+/// configuration: the rules `augenrules` replaced, and the network podman
+/// stores when a quadlet `.network` unit starts, which that unit makes again.
+/// A network made by hand has no other source, and neither has a file below
+/// that directory or with another suffix.
+#[test]
+fn files_the_running_system_writes_are_no_config_entries() {
+    const NETWORKS: &str = "/etc/containers/networks";
+    let exec = MockExecutor::new()
+        .with_dir("/etc", vec!["audit", "containers"])
+        .with_dir("/etc/audit", vec!["audit.rules.prev", "site.rules.prev"])
+        .with_dir("/etc/containers", vec!["networks", "systemd"])
+        .with_dir("/etc/containers/systemd", vec!["app.network"])
+        .with_dir(
+            NETWORKS,
+            vec![
+                "systemd-app.json",
+                "byhand.json",
+                "systemd-app.conf",
+                "systemd-old",
+            ],
+        )
+        .with_dir("/etc/containers/networks/systemd-old", vec!["app.json"])
+        .with_file("/etc/audit/audit.rules.prev", "-D\n")
+        .with_file("/etc/audit/site.rules.prev", "-D\n")
+        .with_file("/etc/containers/systemd/app.network", "[Network]\n")
+        .with_file("/etc/containers/networks/systemd-app.json", "{}\n")
+        .with_file("/etc/containers/networks/byhand.json", "{}\n")
+        .with_file("/etc/containers/networks/systemd-app.conf", "x\n")
+        .with_file("/etc/containers/networks/systemd-old/app.json", "{}\n");
+
+    let source = pkg_source();
+    let rpm_state = RpmState::default();
+    let ctx = InspectionContext {
+        source_system: &source,
+        executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
+        rpm_state: Some(&rpm_state),
+        baseline_data: &inspectah_core::test_support::test_base(),
+        accounts: &inspectah_core::accounts::HostAccounts::empty(),
+        ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
+    };
+    let output = ConfigInspector::new()
+        .inspect(&ctx, &NullProgress)
+        .expect("inspector should succeed");
+    let SectionData::Config(section) = &output.section else {
+        panic!("expected SectionData::Config, got {:?}", output.section);
+    };
+    let mut paths: Vec<&str> = section
+        .files
+        .iter()
+        .map(|f| f.path.as_str())
+        .filter(|path| path.starts_with("/etc/audit") || path.starts_with(NETWORKS))
+        .collect();
+    paths.sort_unstable();
+    assert_eq!(
+        paths,
+        [
+            "/etc/audit/site.rules.prev",
+            "/etc/containers/networks/byhand.json",
+            "/etc/containers/networks/systemd-app.conf",
+            "/etc/containers/networks/systemd-old/app.json",
+        ]
+    );
+}
+
 /// § 5.1's RPM-owned mask rule. RPM verifies a non-regular file through
 /// the readLink column only, so `rpm -Va` reports a package symlink an
 /// admin re-pointed to `/dev/null` as `....L....` and nothing else. Such a

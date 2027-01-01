@@ -56,6 +56,10 @@ the entries that had come in on a claim that RHEL 10 ships them unowned:
 | `/etc/sysconfig/network-scripts/readme-*` and the exact `readme-ifcfg-rh.txt` | `readme-ifcfg-rh.txt` only, on RHEL 9, a regular NetworkManager file | removed |
 | `/etc/dconf/db/distro.d/*` and `locks/*` | on RHEL 10, `20-authselect`, an unowned link to `/etc/authselect/dconf-db` that authselect writes | kept, authselect named beside it |
 
+A `*` in these lists also matches a `/`. For files directly in one directory,
+test the name, as `is_quadlet_network_store` does for
+`/etc/containers/networks/systemd-<unit>.json`.
+
 `/etc/systemd/sleep.conf.d/*` was removed in the same change. It came in
 as noise seen on one live run, which names no generator, and what it
 dropped was an admin's `[Sleep]` drop-in such as `AllowSuspend=no`, so
