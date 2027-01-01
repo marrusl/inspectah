@@ -3146,6 +3146,45 @@ and then standard drift. What a later run needs to know:
   the scan on both guests: the scan printed the new name and the snapshot
   recorded the old one.
 
+### Measured, 2026-12-31: the 0.9.2 release check
+
+At `b272eea1f` on the RHEL 9.8 and 10.2 guests, each reverted. What a
+later run needs to know:
+
+- **Check name lookups before you time a scan.** On these guests each
+  lookup took 5 s, and a scan of a drifted host took 72 on RHEL 9 and 115
+  on RHEL 10 instead of 28 and 24. The previous release was as slow on the
+  same host. `getent ahosts cdn.redhat.com` shows it: 5 s, where an A or an
+  AAAA question sent alone is answered in under 10 ms. Adding `options
+  single-request-reopen` to the guest's `/etc/resolv.conf` brings it to
+  12 ms. NetworkManager writes that file again on each boot.
+- **Run the users build tests without drift's proxy.** Standard drift writes
+  `/etc/profile.d/proxy.sh` with a made-up proxy, and podman passes the
+  login shell's proxy variables into the container, so the two `httpd` cases
+  stop at `dnf`. Unset `http_proxy`, `https_proxy`, `no_proxy` and their
+  capital forms first. All six cases pass on 9.9 and 10.3.
+- **A second host for a fleet needs a reboot between the scans.** It brings
+  out files that the running system writes: `augenrules` leaves
+  `/etc/audit/audit.rules.prev`, and a quadlet `.network` unit leaves
+  `/etc/containers/networks/systemd-<name>.json`. At this commit both still
+  show as configuration files, on both releases. A network made with `podman
+  network create` is stored in the same directory and has no other source.
+- **Unit pairs that name each other in `Also=`.** No order of `enable` and
+  `disable` gives one on and one off. `systemctl add-wants
+  multi-user.target <unit>` does, on systemd 252 and 257.
+- **An alias link may point at a name with no file beside it.** `ln -s --
+  chronyd.service /etc/systemd/system/<alias>.service` reaches the unit in
+  `/usr/lib/systemd/system` on both versions, for status, start and stop,
+  and after `daemon-reload`.
+- **A missing device and `RequiredBy=local-fs.target`.** With `nofail` the
+  RHEL 10 image boots. Without it, it stops in emergency mode.
+- **Give a test mount unit the name of its path.** One whose `Where=` did
+  not match its file name failed `local-fs.target`, `/tmp` was not mounted,
+  and the RHEL 9 guest came up with no network.
+- **One slow EPEL mirror can hold a build for more than 10 minutes.** `dnf` in the
+  build prints nothing meanwhile. Its `dnf.librepo.log`, read through
+  `/proc/<pid>/root/var/log/`, names the mirror.
+
 ## A redaction test that checks for the secret proves nothing about the file
 
 The auth scrubber doubled the quotes around every URL it rewrote, so a

@@ -215,3 +215,16 @@ rows. How to take a time and what each row needs is in
 | 2026-12-29 | `8a7e7163f` | release, aarch64 musl | RHEL 10.2, aarch64, 4 vCPU, 9 GB | `podman build` | 67 | That export with one account's ids edited, as root. The unchanged export stopped at `verify-base.sh` after 32. |
 | 2026-12-29 | `8a7e7163f` | release, aarch64 musl | RHEL 9.8, aarch64, 4 vCPU, 9 GB | `to-existing-root` | 41 | `bootc install to-existing-root` of that image. |
 | 2026-12-29 | `8a7e7163f` | release, aarch64 musl | RHEL 10.2, aarch64, 4 vCPU, 9 GB | `to-existing-root` | 23 | Same. |
+| 2026-12-31 | `b272eea1f` | release, aarch64 musl | RHEL 9.8, aarch64, 4 vCPU, 9 GB | `scan` | 28 | driftify `standard` and a few hand plants, base in root's storage. Printed `Inspected in 14s`. Three runs, all 28; `v0.9.1-beta.5` took 27 on the same host. Before a resolver setting was fixed on the guest, both took 72 to 73, see [the 0.9.2 release check](skills/real-host-validation-runs.md#measured-2026-12-31-the-092-release-check). |
+| 2026-12-31 | `b272eea1f` | release, aarch64 musl | RHEL 10.2, aarch64, 4 vCPU, 9 GB | `scan` | 24 | Same. Printed `Inspected in 11s`. Runs took 24 and 23; `v0.9.1-beta.5` took 24. Before the resolver setting, 114 to 115. |
+| 2026-12-31 | `b272eea1f` | release, aarch64 musl | RHEL 9.8, aarch64, 4 vCPU, 9 GB | `refine startup` | 0.20 | The drifted scan, on the guest as the login user, `--fresh`, to the first `200` from `/api/view`. |
+| 2026-12-31 | `b272eea1f` | release, aarch64 musl | RHEL 10.2, aarch64, 4 vCPU, 9 GB | `refine startup` | 0.20 | Same. |
+| 2026-12-31 | `b272eea1f` | release, aarch64 musl | RHEL 9.8, aarch64, 4 vCPU, 9 GB | `export download` | 0.21 | Untouched export of the drifted scan, `x-ack-sensitive: true`. |
+| 2026-12-31 | `b272eea1f` | release, aarch64 musl | RHEL 10.2, aarch64, 4 vCPU, 9 GB | `export download` | 0.20 | Same. |
+| 2026-12-31 | `b272eea1f` | release, aarch64 musl | RHEL 9.8, aarch64, 4 vCPU, 9 GB | `aggregate` | 0.37 | 2 hosts: one drifted guest, scanned before and after a reboot and a few changes. 3 hosts took 0.42. |
+| 2026-12-31 | `b272eea1f` | release, aarch64 musl | RHEL 10.2, aarch64, 4 vCPU, 9 GB | `aggregate` | 0.32 | Same, 2 hosts. |
+| 2026-12-31 | `b272eea1f` | release, aarch64 musl | RHEL 9.8, aarch64, 4 vCPU, 9 GB | `podman build` | 259 | Export of the 3-host aggregate with one uploaded RPM, as root. |
+| 2026-12-31 | `b272eea1f` | release, aarch64 musl | RHEL 9.8, aarch64, 4 vCPU, 9 GB | `podman build` | 997 | Export of the drifted scan with user delivery set to Image, as root. About 12 minutes of it waited on a stalled EPEL mirror, so do not compare it. |
+| 2026-12-31 | `b272eea1f` | release, aarch64 musl | RHEL 10.2, aarch64, 4 vCPU, 9 GB | `podman build` | 230 | Untouched export of the drifted scan with one account's ids edited, as root. The unchanged export stopped at `verify-base.sh` after 62. |
+| 2026-12-31 | `b272eea1f` | release, aarch64 musl | RHEL 9.8, aarch64, 4 vCPU, 9 GB | `to-existing-root` | 70 | `bootc install to-existing-root` of the image with user delivery set to Image. |
+| 2026-12-31 | `b272eea1f` | release, aarch64 musl | RHEL 10.2, aarch64, 4 vCPU, 9 GB | `to-existing-root` | 39 | Same. |
