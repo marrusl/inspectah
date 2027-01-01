@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 
 use super::account_name::AccountName;
 use super::ownership::{AccountRef, AccountSource, Mode};
-use super::units::{UnitAction, UnitName};
+use super::units::UnitAction;
 
 /// A finding with nothing to carry. Stored in the snapshot, inside
 /// `Disposition::Informational`. `rationale` is stored English text, as
@@ -63,24 +63,21 @@ pub enum ReportAdvisoryType {
 pub enum CarryAdvisory {
     /// The file replaces a vendor unit of the same name.
     FullShadow,
-    /// The unit's /etc files add links its package's unit does not make.
+    /// The unit's /etc files add links its package's unit does not make,
+    /// and the image enables it.
     AddsLinks,
     /// A unit it enables through `Also=` is not enabled.
     AlsoMemberOff,
     /// The plan refuses this command (§ 10.3 of the units spec).
     TargetNeedsUnit { action: UnitAction },
-    /// inspectah does not know what this instance reads.
+    /// The image enables this instance, and inspectah does not know what it
+    /// reads.
     InstanceReadsUnknown,
-    /// The planned instance enable is carried on its unit file alone.
-    InstanceCarriedAlone,
     /// A configuration path the instance reads was staged from a scan
     /// with no redaction, or holds a value redaction flagged and kept.
     InstanceConfigUnchecked { path: String },
     /// Enabling may start the instance before its data under /var exists.
-    /// Names the instance: the Containerfile's `# Advisory:` line renders
-    /// this sentence ahead of the `RUN` lines, apart from the instance's
-    /// own command.
-    InstanceDataUnderVar { unit: UnitName, paths: Vec<String> },
+    InstanceDataUnderVar { paths: Vec<String> },
     /// Redaction flagged a value in the row's text and could not resolve it.
     UnresolvedRedactionHint,
     /// The winning variant is tied with `tied_count` others.

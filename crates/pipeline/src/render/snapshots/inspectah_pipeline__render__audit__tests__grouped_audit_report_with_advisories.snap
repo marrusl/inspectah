@@ -37,7 +37,7 @@ Sysctl explanation unavailable: (empty). Sysctl files are still carried as Confi
 
 ### Advisories
 
-- ℹ **Full shadow:** `/etc/systemd/system/httpd.service.d/override.conf`. This unit file in /etc/systemd/system replaces the vendor unit of the same name, so base image updates to that unit will not take effect. The image carries this file.
+- ℹ **Full shadow:** `/etc/systemd/system/httpd.service.d/override.conf`. This file replaces the package's unit, so updates to that unit will not take effect. To get them, move your changes to a drop-in. The image carries this file.
 
 ## Storage
 

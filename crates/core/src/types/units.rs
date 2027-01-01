@@ -1017,9 +1017,8 @@ pub struct UnitStateChange {
     pub adds_links: bool,
     /// An enabled instance of a template on no list of § 7.5 whose unit
     /// file names no path under `/etc` or `/var` for it: inspectah does not
-    /// know what it reads. Recorded only: the `instance_reads_unknown`
-    /// advisory is computed from it, and the plan reads it to say the
-    /// enable is carried on the unit file alone.
+    /// know what it reads. Recorded only: the plan gives a carried enable
+    /// the `instance_reads_unknown` advisory from it.
     #[serde(default, skip_serializing_if = "crate::is_false")]
     pub reads_unknown: bool,
     #[serde(default)]

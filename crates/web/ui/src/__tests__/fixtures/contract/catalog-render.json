@@ -117,7 +117,7 @@
       "message": {
         "kind": "runtime_updater"
       },
-      "sentence": "This unit updates packages in place. An image-based host gets its updates from a new image instead."
+      "sentence": "Left out by default: an image-based host gets updates from a new image, not package by package. Nothing is needed."
     },
     {
       "message": {
@@ -323,7 +323,7 @@
       "message": {
         "kind": "incompatible_service"
       },
-      "sentence": "This service does not work on an image-based host."
+      "sentence": "Not carried: it manages packages on a running host, which an image-based host does not do. Nothing is needed."
     },
     {
       "message": {
@@ -397,13 +397,13 @@
       "message": {
         "key": "full_shadow"
       },
-      "sentence": "This unit file in /etc/systemd/system replaces the vendor unit of the same name, so base image updates to that unit will not take effect."
+      "sentence": "This file replaces the package's unit, so updates to that unit will not take effect. To get them, move your changes to a drop-in."
     },
     {
       "message": {
         "key": "adds_links"
       },
-      "sentence": "Its /etc files add links the package's unit does not make."
+      "sentence": "The image also gets the links this host's own files add to the unit. Nothing is needed."
     },
     {
       "message": {
@@ -436,30 +436,23 @@
       "message": {
         "key": "instance_reads_unknown"
       },
-      "sentence": "inspectah does not know what this instance reads: its template is on no list, and its unit file names no path under /etc or /var for it."
-    },
-    {
-      "message": {
-        "key": "instance_carried_alone"
-      },
-      "sentence": "This instance's enable is carried on its unit file alone."
+      "sentence": "Enabled in the image, but inspectah could not tell which files it reads. Check its unit file for files the image must have."
     },
     {
       "message": {
         "key": "instance_config_unchecked",
         "path": "/etc/app/app.conf"
       },
-      "sentence": "The instance reads /etc/app/app.conf, which comes from a scan with no redaction or holds a value redaction flagged and kept. Check it before you build."
+      "sentence": "Enabled in the image, but /etc/app/app.conf may still hold a secret. Review that file before you build."
     },
     {
       "message": {
         "key": "instance_data_under_var",
         "paths": [
           "/var/lib/app"
-        ],
-        "unit": "app@main.service"
+        ]
       },
-      "sentence": "app@main.service keeps data under /var/lib/app, which the image does not carry. The carried enable may start the unit on first boot: put the data in place before that boot, or the unit starts without it."
+      "sentence": "Enabled in the image, but its data under /var/lib/app is not carried. Put the data in place before the first boot."
     },
     {
       "message": {
@@ -469,10 +462,9 @@
           "/var/cache/app",
           "/var/log/app",
           "/var/spool/app"
-        ],
-        "unit": "app@main.service"
+        ]
       },
-      "sentence": "app@main.service keeps data under /var/lib/app, /var/cache/app, /var/log/app and 1 more, which the image does not carry. The carried enable may start the unit on first boot: put the data in place before that boot, or the unit starts without it."
+      "sentence": "Enabled in the image, but its data under /var/lib/app, /var/cache/app, /var/log/app and 1 more is not carried. Put the data in place before the first boot."
     },
     {
       "message": {

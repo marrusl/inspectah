@@ -9729,10 +9729,7 @@ const T_TEMPLATE_PATH: &str = "/usr/lib/systemd/system/t@.service";
 
 /// The refine row's advisories for an instance of a template on no list
 /// whose unit file names nothing it reads, once its enable is planned.
-const UNKNOWN_CARRIED: [CarryAdvisory; 2] = [
-    CarryAdvisory::InstanceReadsUnknown,
-    CarryAdvisory::InstanceCarriedAlone,
-];
+const UNKNOWN_CARRIED: [CarryAdvisory; 1] = [CarryAdvisory::InstanceReadsUnknown];
 
 /// A template `t@.service` wanted by `multi-user.target`, with
 /// `DefaultInstance=` when given.
@@ -9966,12 +9963,11 @@ fn t27_an_enabled_instance_found_by_its_link_is_carried() {
     assert_instance_carried(&present, UNIT, "configuration present");
 }
 
-/// R3: the unknown-template advisory claims carriage only for an enable
-/// the plan carries. `worker@a.timer`'s template is on no list and names
-/// nothing it reads, so its row records `reads_unknown`; carried, refine
-/// adds that it is carried on its unit file alone. With its trigger's file
-/// excluded, the enable is declined as `TimerTriggerNotStaged` and the row
-/// keeps `instance_reads_unknown` with no carriage claim. With its unit
+/// R3: the unknown-template advisory says the image enables the unit, so
+/// only an enable the plan carries has it. `worker@a.timer`'s template is
+/// on no list and names nothing it reads, so its row records
+/// `reads_unknown`. With its trigger's file excluded, the enable is declined
+/// as `TimerTriggerNotStaged` and the row has no advisory. With its unit
 /// file excluded, likewise.
 #[test]
 fn the_unknown_template_note_claims_carriage_only_when_carried() {
@@ -10003,11 +9999,7 @@ fn the_unknown_template_note_claims_carriage_only_when_carried() {
             .find(|r| r.unit.as_str() == WORKER_INSTANCE_TIMER)
             .cloned()
             .expect("the row");
-        assert_eq!(
-            row.advisories,
-            [CarryAdvisory::InstanceReadsUnknown],
-            "{label}"
-        );
+        assert_eq!(row.advisories, [], "{label}");
     }
 }
 
@@ -12313,9 +12305,8 @@ const DIRSRV: &str = "[Unit]\nDescription=389 Directory Server %i.\n\n[Service]\
 const DIRSRV_EXAMPLE: &str = "dirsrv@example.service";
 const DIRSRV_DATA: &str = "/var/lib/dirsrv/slapd-example";
 
-/// § 10.8's data sentence for `dirsrv@example.service`, the catalog's
-/// `instance_data_under_var`.
-const DIRSRV_DATA_SENTENCE: &str = "dirsrv@example.service keeps data under \
+/// The Containerfile's § 10.8 data line for `dirsrv@example.service`.
+const DIRSRV_DATA_LINE: &str = "# Advisory: dirsrv@example.service keeps data under \
      /var/lib/dirsrv/slapd-example, which the image does not carry. The carried enable may \
      start the unit on first boot: put the data in place before that boot, or the unit starts \
      without it.";
@@ -12339,7 +12330,6 @@ fn t28_a_carried_instance_with_data_has_the_data_advisory() {
             host
         }
     };
-    let advisory = format!("# Advisory: {DIRSRV_DATA_SENTENCE}");
 
     let snap = scan(host(true));
     let row = change(&snap, DIRSRV_EXAMPLE);
@@ -12350,7 +12340,7 @@ fn t28_a_carried_instance_with_data_has_the_data_advisory() {
         let lines: Vec<&str> = containerfile.lines().collect();
         let at = lines
             .iter()
-            .position(|l| *l == advisory)
+            .position(|l| *l == DIRSRV_DATA_LINE)
             .unwrap_or_else(|| panic!("{route}: no data advisory:\n{containerfile}"));
         let run = lines
             .iter()
@@ -12358,7 +12348,7 @@ fn t28_a_carried_instance_with_data_has_the_data_advisory() {
             .unwrap_or_else(|| panic!("{route}: no RUN line:\n{containerfile}"));
         assert!(at < run, "{route}: the advisory precedes the RUN lines");
         assert_eq!(
-            count_lines(&containerfile, &advisory),
+            count_lines(&containerfile, DIRSRV_DATA_LINE),
             1,
             "{route}:\n{containerfile}"
         );
@@ -12367,13 +12357,15 @@ fn t28_a_carried_instance_with_data_has_the_data_advisory() {
     assert_eq!(
         view.advisories,
         [CarryAdvisory::InstanceDataUnderVar {
-            unit: name(DIRSRV_EXAMPLE),
             paths: vec![DIRSRV_DATA.into()],
         }]
     );
     assert_eq!(
         inspectah_core::catalog::sentence(&view.advisories[0]),
-        DIRSRV_DATA_SENTENCE
+        format!(
+            "Enabled in the image, but its data under {DIRSRV_DATA} is not carried. Put the data \
+             in place before the first boot."
+        )
     );
     assert_eq!(view.required_config, ["/etc/dirsrv/slapd-example"]);
     assert_eq!(view.data_paths, [DIRSRV_DATA]);

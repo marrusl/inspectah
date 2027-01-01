@@ -4735,7 +4735,6 @@ fn a_carried_instance_with_data_paths_has_one_data_advisory() {
         [(
             name.clone(),
             CarryAdvisory::InstanceDataUnderVar {
-                unit: name.clone(),
                 paths: vec!["/var/lib/w/a".into(), "/var/lib/w/b".into()],
             }
         )]
@@ -5534,20 +5533,24 @@ fn unit_advisories_from_facts() {
     let mut additive = change_with("a.service", vendor("a.service"), UnitState::Enabled);
     additive.adds_links = true;
     assert_eq!(
-        advisories(&units_snapshot(vec![additive], vec![]), "a.service"),
+        advisories(&units_snapshot(vec![additive.clone()], vec![]), "a.service"),
         [CarryAdvisory::AddsLinks],
         "adds_links"
+    );
+    // The image does not get the links of a row it does not enable.
+    additive.disposition = Disposition::decided(false, None);
+    assert_eq!(
+        advisories(&units_snapshot(vec![additive], vec![]), "a.service"),
+        [],
+        "adds_links, excluded"
     );
 
     let mut unknown = instance(&[], &[]);
     unknown.reads_unknown = true;
     assert_eq!(
         advisories(&units_snapshot(vec![unknown], vec![]), INSTANCE),
-        [
-            CarryAdvisory::InstanceReadsUnknown,
-            CarryAdvisory::InstanceCarriedAlone
-        ],
-        "instance_reads_unknown, and instance_carried_alone once the enable is planned"
+        [CarryAdvisory::InstanceReadsUnknown],
+        "instance_reads_unknown"
     );
 
     let mut member_off = owner(
@@ -5612,15 +5615,14 @@ fn unit_advisories_from_facts() {
     assert_eq!(
         advisories(&data, INSTANCE),
         [CarryAdvisory::InstanceDataUnderVar {
-            unit: INSTANCE.to_owned().try_into().unwrap(),
             paths: vec!["/var/lib/w/a".into()],
         }],
         "instance_data_under_var"
     );
 }
 
-/// The plan reads the `reads_unknown` fact, not a note's text, to say an
-/// unknown-template instance is carried on its unit file alone: the export
+/// The plan reads the `reads_unknown` fact, not a note's text, to say
+/// inspectah could not tell what a carried instance reads: the export
 /// plan is the one the same row with no fact gets, and only a planned
 /// enable gets the advisory.
 #[test]
@@ -5651,7 +5653,7 @@ fn plan_finds_unknown_template_from_fact() {
     let name: UnitName = INSTANCE.to_owned().try_into().unwrap();
     assert_eq!(
         plan.instance_advisories,
-        [(name.clone(), CarryAdvisory::InstanceCarriedAlone)]
+        [(name.clone(), CarryAdvisory::InstanceReadsUnknown)]
     );
     assert_eq!(bare.instance_advisories, []);
 
@@ -5666,13 +5668,10 @@ fn plan_finds_unknown_template_from_fact() {
     assert_eq!(declined_plan.instance_advisories, []);
 }
 
-/// The Containerfile's `# Advisory:` line for data under `/var` is the
-/// catalog's sentence for the same advisory the refine row shows, written
-/// before the `RUN` lines.
+/// The Containerfile's `# Advisory:` line for data under `/var` names its
+/// unit and is written before the `RUN` lines.
 #[test]
-fn var_data_containerfile_line_from_catalog() {
-    use inspectah_core::catalog;
-    use inspectah_core::types::advisory::CarryAdvisory;
+fn var_data_containerfile_line_names_its_unit() {
     const CONF: &str = "/etc/w/a.conf";
     const INSTANCE: &str = "w@a.service";
     let mut change = change_with(INSTANCE, vendor("w@.service"), UnitState::Enabled);
@@ -5680,17 +5679,10 @@ fn var_data_containerfile_line_from_catalog() {
     change.data_paths = vec!["/var/lib/w/a".into(), "/var/lib/w/b".into()];
     let snap = units_snapshot(vec![change], vec![(CONF, "x")]);
     let plan = plan_units(&snap, &staged_writes(&snap), &Default::default());
-    let advisory = CarryAdvisory::InstanceDataUnderVar {
-        unit: INSTANCE.to_owned().try_into().unwrap(),
-        paths: vec!["/var/lib/w/a".into(), "/var/lib/w/b".into()],
-    };
-    let expected = format!("# Advisory: {}", catalog::sentence(&advisory));
-    assert_eq!(
-        expected,
-        "# Advisory: w@a.service keeps data under /var/lib/w/a and /var/lib/w/b, which the \
-         image does not carry. The carried enable may start the unit on first boot: put the \
-         data in place before that boot, or the unit starts without it."
-    );
+    let expected = "# Advisory: w@a.service keeps data under /var/lib/w/a and /var/lib/w/b, \
+                    which the image does not carry. The carried enable may start the unit on \
+                    first boot: put the data in place before that boot, or the unit starts \
+                    without it.";
     let lines = unit_state_lines(&plan);
     let at = lines
         .iter()

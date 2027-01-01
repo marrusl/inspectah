@@ -107,24 +107,26 @@ one per entry with a `Flagged` finding. They go to
 7), and refine reads them through `unit_row_advisories`; they are not
 Containerfile lines. An instance with an empty `required_config` passes;
 when its template is on no § 7.5 list and `data_paths` is empty too, the
-collector sets the row's `reads_unknown` fact (core's `row_advisories`
-turns it into `instance_reads_unknown`), and a planned enable of such a
-row gets `instance_carried_alone` in `instance_advisories`. The plan reads
+collector sets the row's `reads_unknown` fact, and a planned enable of such
+a row gets `instance_reads_unknown` in `instance_advisories`, whose sentence
+says the image enables it. The plan reads
 the fact, the only trace of the lists the plan cannot read, never a
 sentence.
 
 **Data under `/var` (§ 10.8).** A carried instance `enable` (after rule
 7) whose row has a non-empty `data_paths` gets one
-`instance_data_under_var { unit, paths }` in
-`UnitPlan.instance_advisories`. Its catalog sentence names the unit
-because the line sits apart from the unit's own `RUN` line, and prints
-the paths through the catalog's list function. It says the enable *may*
+`instance_data_under_var { paths }` in
+`UnitPlan.instance_advisories`. Refine and the reports show its catalog
+sentence, which leaves the unit to the row. The Containerfile has its own
+text (`data_under_var_line`), which names the unit because the line sits
+apart from the unit's own `RUN` line; both print the paths through the
+catalog's list function. The Containerfile's line says the enable *may*
 start the unit on first boot: enabling makes the install links, and
 activation depends on the dependency graph and the unit's conditions (a
 provisional ruling for the owner, 2026-11-15; § 10.8 still quotes
-"starts"). `unit_state_lines` writes the catalog sentence as an
+"starts"). `unit_state_lines` writes it as an
 `# Advisory:` line after the `# Omitted:` lines and before the `RUN`
-lines, escaped, and refine shows the same advisory on the row. A declined enable, a `disable` or `mask`, and a row
+lines, escaped, and refine shows the advisory on the row. A declined enable, a `disable` or `mask`, and a row
 with no `data_paths` get none; the collector records `data_paths` only
 for an `Enabled` instance anyway.
 

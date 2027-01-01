@@ -318,7 +318,7 @@ describe("ServiceSection: what an instance needs", () => {
   const DATA = ["/var/lib/dirsrv/slapd-example"];
   /** The data advisory the server sends for a carried instance with data
    * (`unit_plan::instance_advisories`), and its catalog sentence. */
-  const DATA_ADVISORY = { key: "instance_data_under_var", unit: INSTANCE, paths: DATA };
+  const DATA_ADVISORY = { key: "instance_data_under_var", paths: DATA };
   const ADVISORY = catalogSentence(DATA_ADVISORY);
 
   it("shows an instance's data advisory once, then its template, configuration paths and data paths, tied to its toggle", () => {

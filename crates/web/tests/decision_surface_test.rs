@@ -1388,13 +1388,10 @@ mod unit_advisories {
                 vec![CarryAdvisory::AddsLinks],
             ),
             (
-                "instance_reads_unknown, then instance_carried_alone",
+                "instance_reads_unknown",
                 snapshot(vec![unknown], &[]),
                 INSTANCE,
-                vec![
-                    CarryAdvisory::InstanceReadsUnknown,
-                    CarryAdvisory::InstanceCarriedAlone,
-                ],
+                vec![CarryAdvisory::InstanceReadsUnknown],
             ),
             (
                 "also_member_off",
@@ -1443,7 +1440,6 @@ mod unit_advisories {
                 snapshot(vec![instance(&[CONF], &[DATA])], &[CONF]),
                 INSTANCE,
                 vec![CarryAdvisory::InstanceDataUnderVar {
-                    unit: name(INSTANCE),
                     paths: vec![DATA.into()],
                 }],
             ),

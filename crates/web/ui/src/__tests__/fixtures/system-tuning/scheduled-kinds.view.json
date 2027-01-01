@@ -3259,9 +3259,6 @@
       "advisories": [
         {
           "key": "instance_reads_unknown"
-        },
-        {
-          "key": "instance_carried_alone"
         }
       ],
       "current_state": "enabled",

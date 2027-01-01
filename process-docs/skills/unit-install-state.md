@@ -285,7 +285,9 @@ when the comparison applies (a `Vendor` or `Shadowed` fragment, an
 and `compare_install` compares link sets and `Also=` name sets, never
 text. `Same` does nothing, so an unchanged shadow is a no-op. `Additive`
 makes an `Enabled` row with the `adds_links` fact, which core's
-`units::row_advisories` turns into the `adds_links` advisory. `NotAdditive` makes one
+`units::row_advisories` turns into the `adds_links` advisory. Its sentence
+says the image gets the links, so `unit_plan::unit_row_advisories` keeps it
+only on a row whose enable the plan carries. `NotAdditive` makes one
 finding per difference, and a link the host has is never advised for
 removal. `VendorUndetermined` (the package's section has an `UpheldBy=`,
 a specifier and the rest) is handled as an effective-side `Undetermined`
@@ -349,12 +351,10 @@ read by its own name, so a bare template rule does not match it.
 
 **The unknown-template fact.** An `Enabled` instance of a template on no
 § 7.5 list (`instance::on_a_list`: the config and data tables and the
-device templates) with both lists empty gets `reads_unknown: true`, which
-core's `units::row_advisories` turns into `instance_reads_unknown`. The
-fact claims no carriage: the plan adds `instance_carried_alone` to
-`instance_advisories` only once that enable is planned, so an omitted
-instance keeps its other advisories with no carriage claim (a provisional
-ruling for the owner, 2026-11-15). The owner at its preset whose member
+device templates) with both lists empty gets `reads_unknown: true`. The
+fact claims no carriage: the plan adds `instance_reads_unknown`, whose
+sentence says the image enables the unit, to `instance_advisories` only
+once that enable is planned. The owner at its preset whose member
 is off and a command the target refuses need no fact: core computes
 `also_member_off` and `target_needs_unit { action }` from the row.
 

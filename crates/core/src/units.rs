@@ -5,8 +5,8 @@
 //! facts (`adds_links`, `reads_unknown`, the `Also=` members' links) and
 //! this module derives the advisories from them, so no stored note can
 //! disagree with the row. The advisories that depend on the export plan
-//! (`instance_carried_alone`, `instance_config_unchecked`,
-//! `instance_data_under_var`) are the pipeline's, which joins both lists
+//! (`instance_reads_unknown`, `instance_config_unchecked`,
+//! `instance_data_under_var`, and whether `adds_links` applies) are the pipeline's, which joins both lists
 //! for every surface.
 
 use crate::baseline::target_needs_unit;
@@ -17,8 +17,8 @@ use crate::types::units::{
 };
 
 /// The carry advisories of the unit state row for `unit` in `snapshot`,
-/// in this order: `adds_links`, `instance_reads_unknown`,
-/// `also_member_off`, `target_needs_unit { action }`. Empty when the
+/// in this order: `adds_links`, `also_member_off`,
+/// `target_needs_unit { action }`. Empty when the
 /// snapshot has no row for `unit`.
 pub fn row_advisories(snapshot: &InspectionSnapshot, unit: &str) -> Vec<CarryAdvisory> {
     snapshot
@@ -36,9 +36,6 @@ pub fn change_advisories(change: &UnitStateChange) -> Vec<CarryAdvisory> {
     let mut advisories = Vec::new();
     if change.adds_links {
         advisories.push(CarryAdvisory::AddsLinks);
-    }
-    if change.reads_unknown {
-        advisories.push(CarryAdvisory::InstanceReadsUnknown);
     }
     if is_owner_with_member_off(change) {
         advisories.push(CarryAdvisory::AlsoMemberOff);

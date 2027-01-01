@@ -252,7 +252,6 @@ fn carry_advisory_variant(a: &CarryAdvisory) -> (&'static str, &'static [&'stati
             AlsoMemberOff,
             TargetNeedsUnit,
             InstanceReadsUnknown,
-            InstanceCarriedAlone,
             InstanceConfigUnchecked,
             InstanceDataUnderVar,
             UnresolvedRedactionHint,
@@ -1323,22 +1322,13 @@ fn carry_advisory_examples() -> Vec<CarryAdvisory> {
     );
     out.extend([
         CarryAdvisory::InstanceReadsUnknown,
-        CarryAdvisory::InstanceCarriedAlone,
         CarryAdvisory::InstanceConfigUnchecked {
             path: "/etc/app/app.conf".into(),
         },
         CarryAdvisory::InstanceDataUnderVar {
-            unit: "app@main.service"
-                .to_owned()
-                .try_into()
-                .expect("a unit name"),
             paths: hosts(&["/var/lib/app"]),
         },
         CarryAdvisory::InstanceDataUnderVar {
-            unit: "app@main.service"
-                .to_owned()
-                .try_into()
-                .expect("a unit name"),
             paths: hosts(&[
                 "/var/lib/app",
                 "/var/cache/app",

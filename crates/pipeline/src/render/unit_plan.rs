@@ -961,7 +961,7 @@ pub struct UnitPlan {
     /// [`CarryAdvisory::InstanceConfigUnchecked`] per configuration path
     /// staged from a scan with no redaction or holding a value the
     /// redaction pass flagged and did not change;
-    /// [`CarryAdvisory::InstanceCarriedAlone`] for a row whose
+    /// [`CarryAdvisory::InstanceReadsUnknown`] for a row whose
     /// `reads_unknown` fact is set; and § 10.8's "Data under `/var`",
     /// [`CarryAdvisory::InstanceDataUnderVar`], for one whose `data_paths`
     /// is not empty. Refine shows each on its row
@@ -1336,19 +1336,17 @@ pub fn unit_state_lines(plan: &UnitPlan) -> Vec<String> {
             .iter()
             .map(|name| escape_comment_text(&excluded_updater_line(name).comment())),
     );
-    // § 10.8: a carried instance's data advisory precedes the `RUN` lines,
-    // in the catalog's sentence for the advisory refine shows on the row.
+    // § 10.8: a carried instance's data advisory precedes the `RUN` lines.
+    // It names the unit, which the refine row's sentence leaves to the row.
     // Its paths come from the snapshot, so each line is escaped.
     lines.extend(
         plan.instance_advisories
             .iter()
-            .filter(|(_, advisory)| matches!(advisory, CarryAdvisory::InstanceDataUnderVar { .. }))
-            .map(|(_, advisory)| {
-                escape_comment_text(&format!(
-                    "{}{}",
-                    DeclinedMarker::Advisory.prefix(),
-                    catalog::sentence(advisory)
-                ))
+            .filter_map(|(name, advisory)| match advisory {
+                CarryAdvisory::InstanceDataUnderVar { paths } => {
+                    Some(escape_comment_text(&data_under_var_line(name, paths)))
+                }
+                _ => None,
             }),
     );
     lines.extend(systemctl_lines(plan.default_target.as_ref(), &plan.planned));
@@ -1618,6 +1616,19 @@ pub(super) fn also_lines_to_add(
             LinesToAdd::default()
         }
     }
+}
+
+/// § 10.8's `# Advisory:` line for the carried instance `unit` with data
+/// under `/var`, unescaped.
+fn data_under_var_line(unit: &UnitName, paths: &[String]) -> String {
+    format!(
+        "{}{} keeps data under {}, which the image does not carry. The carried enable may start \
+         the unit on first boot: put the data in place before that boot, or the unit starts \
+         without it.",
+        DeclinedMarker::Advisory.prefix(),
+        unit.as_str(),
+        catalog::format_list(paths)
+    )
 }
 
 /// Rule 7's block for a declined command (§ 10.2), unescaped; empty for
@@ -3326,14 +3337,21 @@ impl<'a> Presence<'a> {
 /// Every carry advisory of the unit state row for `unit` (§ 3.4 rule 4
 /// of the aggregate contract convergence spec): the row's own, from its
 /// facts ([`inspectah_core::units::row_advisories`]), followed by the ones
-/// `plan` gives it ([`UnitPlan::instance_advisories`]). The single-host
+/// `plan` gives it ([`UnitPlan::instance_advisories`]). `adds_links` says
+/// the image gets the links, so only a row whose enable `plan` carries
+/// has it. The single-host
 /// projection and the aggregate handler both read a row's list here.
 pub fn unit_row_advisories(
     snapshot: &InspectionSnapshot,
     plan: &UnitPlan,
     unit: &str,
 ) -> Vec<CarryAdvisory> {
+    let enabled = plan
+        .planned
+        .iter()
+        .any(|p| p.name.as_str() == unit && p.action == UnitAction::Enable);
     let mut advisories = inspectah_core::units::row_advisories(snapshot, unit);
+    advisories.retain(|advisory| enabled || *advisory != CarryAdvisory::AddsLinks);
     advisories.extend(
         plan.instance_advisories
             .iter()
@@ -3517,18 +3535,16 @@ pub fn plan_units_with_parses(
                 );
                 let carried_instance =
                     planned.action == UnitAction::Enable && planned.name.instance().is_some();
-                // § 7.5, R3: an instance whose reads are unknown is said to
-                // be carried on its unit file alone only when the plan
-                // carries its enable.
+                // § 7.5, R3: the note on an instance whose reads are unknown
+                // says the image enables it, so only a carried enable has it.
                 if carried_instance && sc.reads_unknown {
                     plan.instance_advisories
-                        .push((planned.name.clone(), CarryAdvisory::InstanceCarriedAlone));
+                        .push((planned.name.clone(), CarryAdvisory::InstanceReadsUnknown));
                 }
                 if carried_instance && !sc.data_paths.is_empty() {
                     plan.instance_advisories.push((
                         planned.name.clone(),
                         CarryAdvisory::InstanceDataUnderVar {
-                            unit: planned.name.clone(),
                             paths: sc.data_paths.clone(),
                         },
                     ));
