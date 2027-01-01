@@ -5,7 +5,7 @@
  */
 import { decidedRow, lockedRow } from "../../test-utils/recordedRows";
 import { describe, it, expect } from "vitest";
-import type { DeclinedView, LinkRelation, ManualLinkCause, ServiceDecisionDto } from "../../api/types";
+import type { DeclinedView, FindingReason, LinkRelation, ManualLinkCause, ServiceDecisionDto } from "../../api/types";
 import {
   GROUP_ORDER,
   GROUP_TITLES,
@@ -51,6 +51,13 @@ function renamedMount(kind: "mount_enabled_renamed" | "mount_renamed_not_enabled
   return { kind: "mount_finding", data: { ...planted.mount_findings[0], note: { reason, commands: [] } } };
 }
 
+/** The planted mount finding, off on the source host. */
+function mountOff(reason: FindingReason): RecordOf<"mount_finding"> {
+  return { kind: "mount_finding", data: { ...planted.mount_findings[0], note: { reason, commands: [] } } };
+}
+const OFF_IN_EXPORT = mountOff({ kind: "mount_off", copied: true });
+const OFF_RENAMED = mountOff({ kind: "mount_renamed_off", unit: "var-srv.mount", link: "/srv" });
+
 describe("U1: a row's outcome (§ 6.1)", () => {
   const target = kitchenSink.default_target!;
   it.each<[string, UnitRecord, Outcome | null]>([
@@ -65,6 +72,9 @@ describe("U1: a row's outcome (§ 6.1)", () => {
     ["mount finding", { kind: "mount_finding", data: planted.mount_findings[0] }, "needs_follow_up"],
     ["mount unit enabled under a new name", renamedMount("mount_enabled_renamed"), "carried"],
     ["mount unit renamed and not enabled", renamedMount("mount_renamed_not_enabled"), "needs_follow_up"],
+    ["mount unit off on the host, in the export", OFF_IN_EXPORT, "carried"],
+    ["mount unit off on the host, in the export under a new name", OFF_RENAMED, "carried"],
+    ["mount unit off on the host, not in the export", mountOff({ kind: "mount_off", copied: false }), "needs_follow_up"],
     ["manual link", { kind: "manual_link", data: planted.manual_links[0] }, "needs_follow_up"],
     ["undetermined install", { kind: "undetermined_install", data: planted.undetermined_installs[0] }, "needs_follow_up"],
     ["drop-in", { kind: "dropin", data: planted.unit_dropins[0] }, null],
@@ -97,11 +107,15 @@ describe("U2: outcome counts (§ 6.4)", () => {
   });
 });
 
-describe("a mount unit enabled under a new name (§ 6.1)", () => {
-  it("counts as Carried in the bar and its group, and shows under that filter alone", () => {
+describe("a mount unit the image has as the source host does (§ 6.1)", () => {
+  it.each([
+    ["enabled under a new name", renamedMount("mount_enabled_renamed")],
+    ["off, and in the export", OFF_IN_EXPORT],
+    ["off, and in the export under a new name", OFF_RENAMED],
+  ])("counts as Carried in the bar and its group, and shows under that filter alone: %s", (_name, mount) => {
     const counts = (fields: UnitFields) => outcomeCounts(keyFields(fields));
     const before = counts(planted);
-    const fields = { ...planted, mount_findings: [renamedMount("mount_enabled_renamed").data] };
+    const fields = { ...planted, mount_findings: [mount.data] };
     expect(counts(fields)).toEqual({
       ...before,
       carried: before.carried + 1,

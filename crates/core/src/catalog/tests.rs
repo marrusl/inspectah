@@ -1100,7 +1100,8 @@ fn declined_warning_variant(w: &DeclinedWarning) -> (&'static str, &'static [&'s
         w,
         DeclinedWarning {
             AlsoSwitched,
-            AlsoNotListed
+            AlsoNotListed,
+            MountMergedFromHosts
         }
     )
 }
@@ -1112,7 +1113,10 @@ fn declined_warning_examples() -> Vec<DeclinedWarning> {
             switch,
             members: vec![UnitName::try_from("app.socket".to_owned()).expect("a unit name")],
         })
-        .chain([DeclinedWarning::AlsoNotListed])
+        .chain([
+            DeclinedWarning::AlsoNotListed,
+            DeclinedWarning::MountMergedFromHosts,
+        ])
         .collect()
 }
 
@@ -1145,6 +1149,7 @@ fn finding_reason_variant(r: &FindingReason) -> (&'static str, &'static [&'stati
             MountOff,
             MountNotMasked,
             MountMaskBlocked,
+            ManagedMountNotMasked,
             TmpMountNotMasked,
             TmpMountReplaced,
         }
@@ -1183,6 +1188,9 @@ fn finding_reason_examples() -> Vec<FindingReason> {
         },
         FindingReason::MountNotMasked,
         FindingReason::MountMaskBlocked,
+        FindingReason::ManagedMountNotMasked {
+            mount_point: "/var".to_owned(),
+        },
         FindingReason::TmpMountNotMasked,
         FindingReason::TmpMountReplaced,
     ];

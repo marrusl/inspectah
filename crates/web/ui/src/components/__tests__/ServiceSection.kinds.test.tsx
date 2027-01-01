@@ -514,7 +514,7 @@ describe("ServiceSection: mount findings", () => {
     expect(describedBy(row)).toEqual([text]);
   });
 
-  it("shows a finding's sentence, warning and commands in the element its row names", () => {
+  it("shows a finding's sentence, warnings and commands in the element its row names", () => {
     const commands = ["RUN mkdir -p -- /opt/data", "RUN systemctl enable -- opt-data.mount"];
     render(
       <ServiceSection
@@ -525,7 +525,10 @@ describe("ServiceSection: mount findings", () => {
             mount_point: "/opt/data",
             note: {
               reason: { kind: "mount_over_image", mount_point: "/opt/data", lacks_nofail: false },
-              warning: { kind: "also_switched", switch: "enable", members: ["data.automount"] },
+              warnings: [
+                { kind: "mount_merged_from_hosts" },
+                { kind: "also_switched", switch: "enable", members: ["data.automount"] },
+              ],
               commands,
             },
           }),
@@ -537,9 +540,13 @@ describe("ServiceSection: mount findings", () => {
     expect([...note.querySelectorAll("code")].map((c) => c.textContent)).toEqual(commands);
     const [described] = describedBy(row);
     expect(described).toBe(note.textContent);
-    const at = ["/opt/data must already exist", "also enables data.automount", ...commands].map((text) =>
-      described.indexOf(text),
-    );
+    const parts = [
+      "/opt/data must already exist",
+      "this describes one host's copy of the unit",
+      "also enables data.automount",
+      ...commands,
+    ];
+    const at = parts.map((text) => described.indexOf(text));
     expect(at[0]).toBeGreaterThan(0);
     expect([...at].sort((a, b) => a - b)).toEqual(at);
   });

@@ -202,11 +202,13 @@
       "mount_point": "/data/demo",
       "note": {
         "commands": [
+          "RUN mkdir -p -- /data/demo",
           "RUN systemctl enable -- data-demo.mount"
         ],
         "reason": {
-          "kind": "mount_not_enabled",
-          "lacks_nofail": false
+          "kind": "mount_over_image",
+          "lacks_nofail": false,
+          "mount_point": "/data/demo"
         }
       },
       "state": "enabled",
@@ -418,11 +420,13 @@
         "mount_point": "/data/demo",
         "note": {
           "commands": [
+            "RUN mkdir -p -- /data/demo",
             "RUN systemctl enable -- data-demo.mount"
           ],
           "reason": {
-            "kind": "mount_not_enabled",
-            "lacks_nofail": false
+            "kind": "mount_over_image",
+            "lacks_nofail": false,
+            "mount_point": "/data/demo"
           }
         },
         "state": "enabled",
@@ -443,9 +447,11 @@
             "kind": "install_settings_unknown",
             "trouble": "upheld_by"
           },
-          "warning": {
-            "kind": "also_not_listed"
-          }
+          "warnings": [
+            {
+              "kind": "also_not_listed"
+            }
+          ]
         },
         "reason": "upheld_by",
         "unit": "driftify-upheld.service"
@@ -462,9 +468,11 @@
             "kind": "install_settings_unknown",
             "trouble": "specifier"
           },
-          "warning": {
-            "kind": "also_not_listed"
-          }
+          "warnings": [
+            {
+              "kind": "also_not_listed"
+            }
+          ]
         },
         "reason": "specifier",
         "unit": "data-demo.mount"
@@ -481,9 +489,11 @@
             "kind": "install_settings_unknown",
             "trouble": "foreign_name"
           },
-          "warning": {
-            "kind": "also_not_listed"
-          }
+          "warnings": [
+            {
+              "kind": "also_not_listed"
+            }
+          ]
         },
         "reason": "foreign_name",
         "unit": "demo.service"
@@ -1591,9 +1601,11 @@
           "kind": "install_settings_unknown",
           "trouble": "upheld_by"
         },
-        "warning": {
-          "kind": "also_not_listed"
-        }
+        "warnings": [
+          {
+            "kind": "also_not_listed"
+          }
+        ]
       },
       "reason": "upheld_by",
       "unit": "driftify-upheld.service"
@@ -1610,9 +1622,11 @@
           "kind": "install_settings_unknown",
           "trouble": "specifier"
         },
-        "warning": {
-          "kind": "also_not_listed"
-        }
+        "warnings": [
+          {
+            "kind": "also_not_listed"
+          }
+        ]
       },
       "reason": "specifier",
       "unit": "data-demo.mount"
@@ -1629,9 +1643,11 @@
           "kind": "install_settings_unknown",
           "trouble": "foreign_name"
         },
-        "warning": {
-          "kind": "also_not_listed"
-        }
+        "warnings": [
+          {
+            "kind": "also_not_listed"
+          }
+        ]
       },
       "reason": "foreign_name",
       "unit": "demo.service"

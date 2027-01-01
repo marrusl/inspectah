@@ -350,9 +350,11 @@ expression: value
           "kind": "install_settings_unknown",
           "trouble": "upheld_by"
         },
-        "warning": {
-          "kind": "also_not_listed"
-        }
+        "warnings": [
+          {
+            "kind": "also_not_listed"
+          }
+        ]
       },
       "reason": "upheld_by",
       "unit": "driftify-upheld.service"

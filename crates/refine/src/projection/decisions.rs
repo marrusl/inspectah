@@ -428,7 +428,7 @@ fn config_withheld_views(
 fn finding_note_view(note: FindingNote) -> FindingNoteView {
     FindingNoteView {
         reason: note.reason,
-        warning: note.warning,
+        warnings: note.warnings,
         commands: note.commands,
     }
 }

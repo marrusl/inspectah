@@ -436,6 +436,14 @@ fn path_unit_name(path: &Destination, kind: StorageKind) -> Option<UnitName> {
     UnitName::try_from(name).ok()
 }
 
+/// As [`path_unit_name`], for `/` too, whose unit is named `-`.
+pub(super) fn mount_unit_name(path: &str, kind: StorageKind) -> Option<UnitName> {
+    if path == "/" {
+        return UnitName::try_from(format!("-.{}", UnitKind::Storage(kind).suffix())).ok();
+    }
+    path_unit_name(&Destination::new(path).ok()?, kind)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

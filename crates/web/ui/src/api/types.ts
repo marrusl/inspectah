@@ -927,7 +927,8 @@ export type DeclinedReason =
  */
 export type DeclinedWarning =
   | { kind: "also_switched"; switch: "enable" | "disable"; members: string[] }
-  | { kind: "also_not_listed" };
+  | { kind: "also_not_listed" }
+  | { kind: "mount_merged_from_hosts" };
 
 /**
  * A command the export does not write (Rust: `DeclinedView`): why, and the
@@ -1040,14 +1041,15 @@ export type FindingReason =
   | { kind: "mount_off"; copied: boolean }
   | { kind: "mount_not_masked" }
   | { kind: "mount_mask_blocked" }
+  | { kind: "managed_mount_not_masked"; mount_point: string }
   | { kind: "tmp_mount_not_masked" }
   | { kind: "tmp_mount_replaced" };
 
 /** What a row with no toggle says, and what to add by hand (Rust: `FindingNoteView`). */
 export interface FindingNoteView {
   reason: FindingReason;
-  /** What to know before running the commands; absent when there is nothing to say. */
-  warning?: DeclinedWarning;
+  /** What to know before following the sentence; absent when there is nothing to say. */
+  warnings?: DeclinedWarning[];
   /** The commands the sentence introduces, one line each; empty when it introduces none. */
   commands: string[];
 }

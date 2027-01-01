@@ -8,7 +8,8 @@
 //! [`mount_advisory_lines`](super::unit_plan::mount_advisory_lines)). This
 //! module gives each a [`FindingReason`], whose sentence is in the catalog,
 //! and its commands. Both read one rename decision, and a command both
-//! print is built once.
+//! print is built once. A mount unit's comment gives [`mount_note`]'s own
+//! commands.
 
 use inspectah_core::baseline::TMP_MOUNT;
 use inspectah_core::snapshot::InspectionSnapshot;
@@ -24,15 +25,13 @@ use inspectah_core::types::units::{
 
 use super::configtree::{Destination, StagedWrites, is_staged};
 use super::declined::include_file;
-use super::mount_rename::{KeptWhy, MountRename};
+use super::mount_rename::{KeptWhy, MountRename, mount_unit_name};
 use super::safety::shell_word;
-use super::selinux::{
-    BASE_IMAGE_DIRECTORIES, BASE_VAR_SYMLINKS, BOOTC_OWNED_MOUNT_POINTS, IMAGE_USR,
-};
+use super::selinux::{BASE_VAR_SYMLINKS, BOOTC_OWNED_MOUNT_POINTS, RUNTIME_WRITABLE_DIRECTORIES};
 use super::unit_plan::{
     Dependency, StagedRename, etc_link_path, etc_unit_path, is_or_is_under, lacks_nofail,
-    normal_mount_point, rename_conflict, run_add_dependency, run_remove_link, run_systemctl,
-    staged_rename,
+    merged_from_hosts, normal_mount_point, rename_conflict, run_add_dependency, run_remove_link,
+    run_systemctl, staged_rename,
 };
 
 /// The major release whose systemd (252) ignores `.upholds/` links and
@@ -43,6 +42,9 @@ const UPHOLDS_IGNORED_MAJOR: u32 = 9;
 /// Starts a systemd specifier in a unit file value.
 const SPECIFIER_START: char = '%';
 
+/// The directory `tmp.mount` mounts.
+const TMP_DIRECTORY: &str = "/tmp";
+
 /// Where a package puts unit files.
 const VENDOR_UNIT_DIR: &str = "/usr/lib/systemd/system";
 
@@ -50,8 +52,8 @@ const VENDOR_UNIT_DIR: &str = "/usr/lib/systemd/system";
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FindingNote {
     pub reason: FindingReason,
-    /// What to know before running the commands.
-    pub warning: Option<DeclinedWarning>,
+    /// What to know before following the sentence.
+    pub warnings: Vec<DeclinedWarning>,
     /// The commands the sentence introduces, one line each. Empty when the
     /// sentence gives the whole of what to do.
     pub commands: Vec<String>,
@@ -65,7 +67,7 @@ impl FindingNote {
     fn with(reason: FindingReason, commands: Vec<String>) -> Self {
         Self {
             reason,
-            warning: None,
+            warnings: Vec::new(),
             commands,
         }
     }
@@ -103,7 +105,7 @@ pub fn link_note(
     let depends = |dependency| {
         (
             FindingReason::LinkNotInImage { cause },
-            run_add_dependency(dependency, &link.parent, &link.unit),
+            Some(run_add_dependency(dependency, &link.parent, &link.unit)),
         )
     };
     let (reason, command) = match link.relation {
@@ -111,32 +113,31 @@ pub fn link_note(
         LinkRelation::Requires => depends(Dependency::Requires),
         LinkRelation::Alias => (
             FindingReason::AliasNotInImage { cause },
-            run_add_alias(&link.unit, &path, cause.may_be_in_image()),
+            Some(run_add_alias(&link.unit, &path, cause.may_be_in_image())),
         ),
-        LinkRelation::Upholds | LinkRelation::Also => {
-            return FindingNote::only(if source_ignores_upholds(snap) {
-                FindingReason::UpholdsLinkIgnored
-            } else {
-                FindingReason::UpholdsLinkNotInImage {
-                    cause,
-                    unit: link.unit.clone(),
-                    parent: link.parent.clone(),
-                }
-            });
+        LinkRelation::Upholds | LinkRelation::Also if source_ignores_upholds(snap) => {
+            return FindingNote::only(FindingReason::UpholdsLinkIgnored);
         }
+        LinkRelation::Upholds | LinkRelation::Also => (
+            FindingReason::UpholdsLinkNotInImage {
+                cause,
+                unit: link.unit.clone(),
+                parent: link.parent.clone(),
+            },
+            None,
+        ),
     };
     if let Some(path) = unit_file_left_out(snap, staged, &link.unit) {
         let include = include_file(snap, &path);
         return FindingNote::with(
             FindingReason::LinkUnitFileNotInExport { path, include },
-            include
-                .needs_command()
-                .then_some(command)
+            command
+                .filter(|_| include.needs_command())
                 .into_iter()
                 .collect(),
         );
     }
-    FindingNote::with(reason, vec![command])
+    FindingNote::with(reason, command.into_iter().collect())
 }
 
 /// What the row of a unit named in another's `Also=` by one side only says.
@@ -175,15 +176,31 @@ pub fn install_note(
     FindingNote {
         reason: FindingReason::InstallSettingsUnknown { trouble },
         // The record does not keep the names, and has no members to list.
-        warning: Some(DeclinedWarning::AlsoNotListed),
+        warnings: vec![DeclinedWarning::AlsoNotListed],
         commands: vec![run_systemctl(UnitAction::Enable, &record.unit)],
     }
 }
 
-/// What the row of a mount, automount or swap unit says. The order is that
-/// of what settles the rest: a mask, a rename, a place the image manages, a
-/// missing file, a link on the way, then the unit's state.
+/// What the row of a mount, automount or swap unit says. Its commands are
+/// the ones the Containerfile's comment gives too
+/// ([`mount_advisory_lines`](super::unit_plan::mount_advisory_lines)).
 pub fn mount_note(
+    snap: &InspectionSnapshot,
+    staged: &StagedWrites<'_>,
+    finding: &MountUnitFinding,
+) -> FindingNote {
+    let mut note = own_mount_note(snap, staged, finding);
+    if merged_from_hosts(finding) && carries_file(staged, finding.unit.name().as_unit_name()) {
+        note.warnings
+            .insert(0, DeclinedWarning::MountMergedFromHosts);
+    }
+    note
+}
+
+/// [`mount_note`] for the finding as recorded. The order is that of what
+/// settles the rest: a mount the image has itself, a mask, a rename, a
+/// missing file, a link on the way, then the unit's state.
+fn own_mount_note(
     snap: &InspectionSnapshot,
     staged: &StagedWrites<'_>,
     finding: &MountUnitFinding,
@@ -192,10 +209,27 @@ pub fn mount_note(
     let name = finding.unit.name();
     let unit = name.as_unit_name();
     let state = finding.state_change.map(|(state, _)| state);
+    let (enabled, masked) = (
+        state == Some(UnitState::Enabled),
+        state == Some(UnitState::Masked),
+    );
     let in_export = is_staged(staged, &etc_unit_path(unit));
     let is_tmp_mount = unit.as_str() == TMP_MOUNT;
-    if state == Some(UnitState::Masked) {
-        return if in_export {
+    if let Some(mount_point) = managed_mount_point(finding)
+        && (in_export || enabled || masked)
+    {
+        let mount_point = mount_point.to_owned();
+        return FindingNote::only(if masked && !in_export {
+            FindingReason::ManagedMountNotMasked { mount_point }
+        } else {
+            FindingReason::MountPointManaged {
+                mount_point,
+                in_export,
+            }
+        });
+    }
+    if masked {
+        return if carries_file(staged, unit) {
             FindingNote::only(FindingReason::MountMaskBlocked)
         } else if is_tmp_mount {
             FindingNote::only(FindingReason::TmpMountNotMasked)
@@ -206,7 +240,6 @@ pub fn mount_note(
             )
         };
     }
-    let enabled = state == Some(UnitState::Enabled);
     let rename = staged_rename(unit, staged);
     let pair = name.kind() == StorageKind::Automount
         || matches!(rename, Some(StagedRename::Kept(KeptWhy::AutomountPair)));
@@ -233,19 +266,16 @@ pub fn mount_note(
     if is_tmp_mount && in_export {
         return FindingNote::only(FindingReason::TmpMountReplaced);
     }
-    let mount_point = finding.mount_point.as_deref().and_then(plain_mount_point);
-    if let Some(mount_point) = &mount_point
-        && BOOTC_OWNED_MOUNT_POINTS.contains(&mount_point.as_str())
-        && (in_export || enabled)
-    {
-        return FindingNote::only(FindingReason::MountPointManaged {
-            mount_point: mount_point.clone(),
-            in_export,
-        });
-    }
-    let enable = || run_systemctl(UnitAction::Enable, unit);
     if !in_export {
-        return if enabled {
+        return FindingNote::only(if !enabled {
+            FindingReason::MountOff { copied: false }
+        } else if is_tmp_mount {
+            // The image starts its own.
+            FindingReason::MountPointManaged {
+                mount_point: TMP_DIRECTORY.to_owned(),
+                in_export,
+            }
+        } else {
             let path = match finding.unit.fragment() {
                 AdminStorageFragment::UnownedVendor => {
                     format!("{VENDOR_UNIT_DIR}/{}", unit.as_str())
@@ -256,24 +286,17 @@ pub fn mount_note(
                 | AdminStorageFragment::Unrecorded { .. } => etc_unit_path(unit),
             };
             let include = include_file(snap, &path);
-            let by_hand = include.needs_command();
-            FindingNote {
-                reason: FindingReason::MountFileNotInExport { path, include },
-                // The export has no file to read `Also=` from.
-                warning: by_hand.then_some(DeclinedWarning::AlsoNotListed),
-                commands: by_hand.then(enable).into_iter().collect(),
-            }
-        } else {
-            FindingNote::only(FindingReason::MountOff { copied: false })
-        };
+            FindingReason::MountFileNotInExport { path, include }
+        });
     }
-    let under = |tops: &[&'static str]| {
+    let mount_point = finding.mount_point.as_deref().and_then(plain_mount_point);
+    let top_of = |tops: &[&'static str]| {
         let mount_point = mount_point.as_deref()?;
         tops.iter()
             .find(|top| is_or_is_under(mount_point, top))
             .copied()
     };
-    if let Some(link) = under(BASE_VAR_SYMLINKS) {
+    if let Some(link) = top_of(BASE_VAR_SYMLINKS) {
         return FindingNote::only(FindingReason::MountNeedsRename {
             link: link.to_owned(),
             pair,
@@ -283,30 +306,55 @@ pub fn mount_note(
     if !enabled {
         return FindingNote::only(FindingReason::MountOff { copied: true });
     }
+    let made_at_boot = top_of(RUNTIME_WRITABLE_DIRECTORIES).is_some();
     let lacks_nofail = lacks_nofail(finding, drop_ins);
-    let in_image = under(&[IMAGE_USR])
-        .or_else(|| under(BASE_IMAGE_DIRECTORIES))
-        .and(mount_point.as_ref())
-        // systemd expands a specifier, and `mkdir` would not.
-        .filter(|path| !path.contains(SPECIFIER_START));
-    let (reason, commands) = match in_image {
-        Some(path) => (
-            FindingReason::MountOverImage {
-                mount_point: path.clone(),
-                lacks_nofail,
-            },
-            vec![format!("RUN mkdir -p -- {}", shell_word(path)), enable()],
-        ),
-        None => (
+    let enable = run_systemctl(UnitAction::Enable, unit);
+    let (reason, commands) = match mount_point {
+        Some(mount_point) if !made_at_boot => {
+            // systemd expands a specifier, and `mkdir` would not.
+            let mkdir = (!mount_point.contains(SPECIFIER_START))
+                .then(|| format!("RUN mkdir -p -- {}", shell_word(&mount_point)));
+            (
+                FindingReason::MountOverImage {
+                    mount_point,
+                    lacks_nofail,
+                },
+                mkdir.into_iter().chain([enable]).collect(),
+            )
+        }
+        _ => (
             FindingReason::MountNotEnabled { lacks_nofail },
-            vec![enable()],
+            vec![enable],
         ),
     };
     FindingNote {
         reason,
-        warning: also_enabled(staged, unit),
+        warnings: also_enabled(staged, unit).into_iter().collect(),
         commands,
     }
+}
+
+/// Whether the export has a file for the unit, under its own name or the
+/// one the stager gave it.
+fn carries_file(staged: &StagedWrites<'_>, unit: &UnitName) -> bool {
+    is_staged(staged, &etc_unit_path(unit))
+        || matches!(staged_rename(unit, staged), Some(StagedRename::Made(_)))
+}
+
+/// The mount point of the image's own ([`BOOTC_OWNED_MOUNT_POINTS`]) that a
+/// mount or automount unit is for, by its `Where=`, or by its name, which
+/// systemd ties to the path: a mask with no unit file has no `Where=`.
+fn managed_mount_point(finding: &MountUnitFinding) -> Option<&'static str> {
+    let name = finding.unit.name();
+    let kind = name.kind();
+    if kind == StorageKind::Swap {
+        return None;
+    }
+    let mount_point = finding.mount_point.as_deref().map(normal_mount_point);
+    BOOTC_OWNED_MOUNT_POINTS.iter().copied().find(|path| {
+        mount_point.as_deref() == Some(path)
+            || mount_unit_name(path, kind).as_ref() == Some(name.as_unit_name())
+    })
 }
 
 /// What the row of a mount unit the stager wrote under a new name says.
@@ -335,7 +383,7 @@ fn renamed_note(
         return FindingNote::only(FindingReason::MountEnabledRenamed { unit, link, step });
     }
     FindingNote {
-        warning: also_enabled(staged, &unit).or(Some(DeclinedWarning::AlsoNotListed)),
+        warnings: vec![also_enabled(staged, &unit).unwrap_or(DeclinedWarning::AlsoNotListed)],
         commands: vec![run_systemctl(UnitAction::Enable, &unit)],
         reason: FindingReason::MountRenamedNotEnabled { unit, link, step },
     }

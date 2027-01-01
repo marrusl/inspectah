@@ -3202,7 +3202,30 @@ condition, computed from `mount_point`:
 | `mount_point` is, or is under, `/opt` | `#   /opt is a directory of the read-only image in the RHEL bootc base image, not a link into /var. The unit keeps its name. The mount point must already exist in the image, and a mount there hides the image's own content under <path>.` |
 | The unit is `tmp.mount` and its file is in `staged_writes` | `#   The bootc base image starts tmp.mount from a link it ships, so this file replaces the unit that mounts /tmp on the target.` |
 | A mount or swap with `nofail` absent | `#   No nofail option. If the unit is started at boot and its device is missing, units that require it fail, and boot can stop in emergency mode.` |
-| The state is enabled or masked, and the unit is not a masked `tmp.mount` | `#   To carry it, add after the configuration COPY: RUN systemctl <verb> -- <unit>` |
+| The unit's refine row gives commands (below), once for each | `#   To carry it, add after the configuration COPY: <command>` |
+
+**One decision gives the commands.** `mount_note`
+(`crates/pipeline/src/render/unit_finding.rs`) picks the refine row's
+reason and its commands, and the comment prints those commands, so the page
+and the Containerfile offer the same ones or none:
+
+| Case | Commands |
+|---|---|
+| The unit is for `/`, `/boot`, `/boot/efi`, `/sysroot` or `/var`, by its `Where=` or by its name (a mask with no unit file has no `Where=`), mount or automount | none: the image needs its own |
+| `tmp.mount` | none: the image starts its own |
+| Masked, and its file is in the export | none: a mask cannot replace a file |
+| Masked otherwise | `RUN systemctl mask -- <unit>` |
+| Enabled, and its file is not in the export | none |
+| Enabled, and the export says to rename it, or could not | none |
+| Enabled, renamed, and its `[Install]` assigns `Also=` | `RUN systemctl enable -- <new>` |
+| Enabled, and the mount point is not under `/var`, `/etc`, `/run`, `/tmp`, `/dev`, `/proc` or `/sys` | `RUN mkdir -p -- <path>`, then `RUN systemctl enable -- <unit>` |
+| Enabled otherwise, a swap unit included | `RUN systemctl enable -- <unit>` |
+
+systemd creates a missing mount point, which it cannot do on the target's
+read-only root, hence the `mkdir`. `mkdir` does not expand a `%` specifier,
+so a path with one gets no `mkdir` line, and the row's sentence still says
+that the directory must exist. A unit whose mount point the scan could not
+read gets none either.
 
 **Layout claims are tied to a base.** The two symlink lists are named
 constants beside `VAR_SYMLINKED_TOPLEVELS`
@@ -3591,7 +3614,7 @@ view only; the fleet view is left as it is. (Mark Russell, 2026-11-14)**
 | `unit_states[]` | One per `UnitStateChange`, package-owned mount units, template instances and masked templates included: `unit`, `kind` (derived, lowercase), `instance_of` (the template name, derived, when the unit is an instance), `current_state`, `default_state`, `fragment` (`vendor`, `local`, `shadowed`, `absent`), `unit_file_path` when not vendor, `owning_package`, `also[]` (each `unit` and `links`) and `install_drop_ins[]` (each absent when empty), `required_config[]` and `data_paths[]`, always present and empty when the row has none (Mark Russell, 2026-11-16), `include`, `locked`, `triage`, `attention_reason`, and `declined` when the plan of § 10.2 does not write the unit's command: how it renders (`omitted`, `fixme` or `advisory`), the `OmissionReason` variant, and its `describe` text. A runtime package updater (§ 10.4) is an ordinary row with `include: false`. |
 | `unit_dropins[]` | As `service_dropins` today, with `kind` of the parent. A drop-in whose parent has no state change is still listed, since a unit at its preset has a drop-in and no parent row; the list shows such drop-ins under "Other drop-in overrides", with the note `These overrides have no unit-state decision row.` A full shadow carries its `shadow_type` and rationale here, which is where the "base image updates to this unit are ignored" explanation is shown. |
 | `default_target` | `target`, `include`, `locked`, `declined`, or absent. |
-| `mount_findings[]` | `unit`, `kind`, `state`, `mount_point`, `fragment` (`local`, `shadowed`, `vendor` for an unowned one, or `absent` for a mask with no unit file), `unit_file_path` (the config row that holds the unit file and its toggle), and `note`: a `reason` (a catalog key with its fields), an optional `warning`, and `commands[]`. Where § 10.6 prints a command too, the last of `commands[]` is that one. No `include`: these rows have no toggle. No mount source: the row links to the config entry, which holds the scrubbed file (§ 6.5). |
+| `mount_findings[]` | `unit`, `kind`, `state`, `mount_point`, `fragment` (`local`, `shadowed`, `vendor` for an unowned one, or `absent` for a mask with no unit file), `unit_file_path` (the config row that holds the unit file and its toggle), and `note`: a `reason` (a catalog key with its fields), optional `warnings[]` (the units an `Also=` enables too; that the finding was merged from several hosts, so the file in the export may be another host's), and `commands[]`, which are the ones § 10.6 prints. No `include`: these rows have no toggle. No mount source: the row links to the config entry, which holds the scrubbed file (§ 6.5). |
 | `manual_links[]` | `relation` (`also` included), `parent`, `unit`, `cause` (`host_install_only` and `vendor_install_only` included), and `note`, as on `mount_findings[]`, for § 10.9. No `include`. An install-difference row whose `install_files` are not all staged stays in the list, as a withheld file's row does, with `not_applied` holding the excluded paths and `note` naming the first of them and how to include it, so the operator sees why the advisory left the Containerfile and that re-including the file brings it back. `cause` for `undetermined` carries its `reason`, as its wire word (`unreadable` included). The flat list shows the rows through `note`; words of its own for a cause or a reason are the section design's (§ 11.2). |
 | `undetermined_installs[]` | One per `UndeterminedInstall`: `unit`, `reason`, `install_files[]`, and `note`, as on `mount_findings[]`. No `include`. While one of its `install_files` is excluded, `not_applied` holds the excluded paths and `note` names the first, as for `manual_links[]`. |
 | `scheduled_tasks` timers | Each collected timer row gains `unit` (`<name>.timer`) and `unit_row` (whether `unit_states` holds it), so the row can link to its control. No `include`: the timer's state is its unit row's. |

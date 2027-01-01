@@ -258,6 +258,7 @@ fn a_mount_under_a_base_link_into_var_is_renamed_and_enabled() {
             vec![
                 renamed_fact("data.mount", "enabled", UNCHANGED_FACT),
                 FILE_STAGED_LINE.into(),
+                "#   To carry it, add after the configuration COPY: RUN mkdir -p -- /data".into(),
                 "#   To carry it, add after the configuration COPY: RUN systemctl enable -- \
                  data.mount"
                     .into(),
@@ -666,6 +667,9 @@ fn a_renamed_unit_that_assigns_also_is_not_enabled() {
                      Also= and systemctl enable would enable the units it names too.",
                 ),
                 renamed_line("/srv", "var/srv", "var-srv.mount", "/var/srv"),
+                "#   To carry it, add after the configuration COPY: RUN systemctl enable -- \
+                 var-srv.mount"
+                    .into(),
             ],
             "{case}: unit state section"
         );

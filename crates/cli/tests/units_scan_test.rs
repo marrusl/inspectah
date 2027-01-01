@@ -2655,6 +2655,10 @@ fn carry_line(verb: &str, unit: &str) -> String {
     format!("#   To carry it, add after the configuration COPY: RUN systemctl {verb} -- {unit}")
 }
 
+fn mkdir_line(path: &str) -> String {
+    format!("#   To carry it, add after the configuration COPY: RUN mkdir -p -- {path}")
+}
+
 /// The advisory for `unit`: its `# Advisory:` line and the indented lines
 /// after it. Empty when there is none.
 fn advisory_for(containerfile: &str, unit: &str) -> Vec<String> {
@@ -2755,6 +2759,7 @@ fn t9_the_mount_advisory_text_through_the_scan() {
                 advisory_fact("opt-vendor.mount", "enabled"),
                 FILE_STAGED_LINE.to_owned(),
                 opt_line("/opt/vendor"),
+                mkdir_line("/opt/vendor"),
                 carry_line("enable", "opt-vendor.mount"),
             ],
         ),
@@ -2764,6 +2769,7 @@ fn t9_the_mount_advisory_text_through_the_scan() {
                 advisory_fact("usr-share-data.mount", "enabled"),
                 FILE_STAGED_LINE.to_owned(),
                 usr_line("/usr/share/data"),
+                mkdir_line("/usr/share/data"),
                 carry_line("enable", "usr-share-data.mount"),
             ],
         ),
@@ -2928,10 +2934,8 @@ fn t8_an_administrators_storage_unit_gets_the_advisory_and_no_instruction() {
         ),
         (
             "data-vendor.mount",
-            vec![
-                advisory_fact("data-vendor.mount", "enabled"),
-                carry_line("enable", "data-vendor.mount"),
-            ],
+            // Its file is not in the export, so there is nothing to enable.
+            vec![advisory_fact("data-vendor.mount", "enabled")],
         ),
     ];
     for (route, containerfile) in both_routes(&snap) {
@@ -3215,8 +3219,7 @@ fn t8_a_tmp_mount_copy_in_etc_gets_the_tmp_mount_line() {
 /// advisory has no layout line and no `nofail` line, though the vendor
 /// file's `Where=` is under `/srv` and it has no `Options=`. A masked
 /// `tmp.mount` gets no `To carry it` line, since § 10.3 refuses that mask,
-/// and an enabled unit under `/srv` none, since it is told to rename
-/// itself. Controls: the same mask over a package-owned file is a `mask` command
+/// and an enabled unit none, since the export has no file for it. Controls: the same mask over a package-owned file is a `mask` command
 /// and has no advisory; the same unowned unit enabled gets the layout line
 /// and, for a mount or swap, the `nofail` line.
 #[test]
@@ -3247,10 +3250,7 @@ fn t11_an_unowned_storage_mask_gets_the_advisory_and_no_instruction() {
         if has_options {
             expected.push(NOFAIL_LINE.to_owned());
         }
-        // A unit told to rename itself gets no recipe under its old name.
-        if !under_srv {
-            expected.push(carry_line("enable", unit));
-        }
+        // The export has no file for it, so there is nothing to enable.
         let containerfile = containerfile_in(&render_export(&enabled));
         assert_eq!(
             advisory_for(&containerfile, unit),
@@ -3722,7 +3722,7 @@ fn t18_a_case(package_hostname: &str, copy_hostname: &str) {
     let advisory = advisory_for(&containerfile, UNIT);
     assert_eq!(
         advisory,
-        [advisory_fact(UNIT, "enabled"), carry_line("enable", UNIT)],
+        [advisory_fact(UNIT, "enabled")],
         "{containerfile}"
     );
     assert!(
@@ -4023,7 +4023,7 @@ fn a_merged_mask_finding_beside_a_staged_file_gets_no_mask_recipe() {
 /// finding counted on both, and the aggregate's Containerfile shows its
 /// advisory once, on the scan and the refine route. No instruction names
 /// the unit. The advisory says, after its first line, that it describes
-/// one host's copy, and the refine view's row carries the same lines. The
+/// one host's copy, and the refine view's row warns of the same. The
 /// control, a single-host scan with no such line, is T9.
 #[test]
 fn an_aggregate_shows_a_shared_mount_advisory_once() {
@@ -4064,7 +4064,9 @@ fn an_aggregate_shows_a_shared_mount_advisory_once() {
         [
             "This unit cannot mount in the image: /srv is a link in the bootc base images, and \
              systemd will not mount through a link. Rename the unit and its Where= to the real \
-             path, then enable it."
+             path, then enable it.",
+            "Note: this describes one host's copy of the unit. The copy in the export may be \
+             another host's."
         ],
         "the refine view's row"
     );
@@ -4223,11 +4225,11 @@ fn row_sentence(declined: &inspectah_refine::projection::DeclinedView) -> String
     inspectah_core::catalog::sentence(&declined.reason)
 }
 
-/// What a row with no box shows: its sentence, its warning, if any, and
+/// What a row with no box shows: its sentence, its warnings, if any, and
 /// its commands.
 fn note_text(note: &inspectah_refine::projection::FindingNoteView) -> Vec<String> {
     std::iter::once(inspectah_core::catalog::sentence(&note.reason))
-        .chain(note.warning.as_ref().map(inspectah_core::catalog::sentence))
+        .chain(note.warnings.iter().map(inspectah_core::catalog::sentence))
         .chain(note.commands.iter().cloned())
         .collect()
 }

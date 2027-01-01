@@ -76,8 +76,8 @@ pub enum ExcludeFile {
     UnderConfigurationFiles,
 }
 
-/// What the operator must know before running a declined row's commands, and
-/// the reason does not say. Tagged `kind`, as a reason is.
+/// What the operator must know before following a row's advice, and the
+/// reason does not say. Tagged `kind`, as a reason is.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum DeclinedWarning {
@@ -90,6 +90,9 @@ pub enum DeclinedWarning {
     /// The unit's own `enable` also enables what its `Also=` names, which
     /// inspectah could not list.
     AlsoNotListed,
+    /// More than one host has the mount unit, and the export carries one
+    /// host's file, which may not be the one the row describes.
+    MountMergedFromHosts,
 }
 
 /// Why the export writes no command for a unit.

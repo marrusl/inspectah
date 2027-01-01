@@ -99,7 +99,7 @@ function makeLink(overrides: Partial<ManualLinkView> = {}): ManualLinkView {
 const NEED_DROP_IN = "/etc/systemd/system/need.service.d/10-reset.conf";
 const UNDETERMINED_NOTE: FindingNoteView = {
   reason: { kind: "install_settings_unknown", trouble: "upheld_by" },
-  warning: { kind: "also_not_listed" },
+  warnings: [{ kind: "also_not_listed" }],
   commands: ["RUN systemctl enable -- need.service"],
 };
 const UNDETERMINED_TEXT =

@@ -5,6 +5,7 @@
 use inspectah_core::baseline::BasePath;
 use inspectah_core::catalog;
 use inspectah_core::snapshot::InspectionSnapshot;
+use inspectah_core::types::aggregate::AggregatePrevalence;
 use inspectah_core::types::config::{ConfigFileEntry, ConfigSection};
 use inspectah_core::types::destination::Destination;
 use inspectah_core::types::finding::Disposition;
@@ -111,7 +112,7 @@ fn sentence(reason: &FindingReason) -> String {
 /// `note` as its sentence, its warning and its commands, one per line.
 fn page_text(note: &FindingNote) -> Vec<String> {
     std::iter::once(sentence(&note.reason))
-        .chain(note.warning.as_ref().map(catalog::sentence))
+        .chain(note.warnings.iter().map(catalog::sentence))
         .chain(note.commands.iter().cloned())
         .collect()
 }
@@ -157,9 +158,10 @@ fn variant(reason: &FindingReason) -> usize {
         R::MountMaskBlocked => 24,
         R::TmpMountNotMasked => 25,
         R::TmpMountReplaced => 26,
+        R::ManagedMountNotMasked { .. } => 27,
     }
 }
-const VARIANTS: usize = 27;
+const VARIANTS: usize = 28;
 
 /// What a case is about.
 enum Of {
@@ -208,7 +210,17 @@ fn every_reason_has_its_sentence_and_commands() {
          images, and systemd will not mount through a link.";
     let not_enabled = "Not enabled in the image: inspectah copies the mount and swap units you \
          wrote but leaves enabling them to you.";
-    let nofail = "Add nofail to Options= in its file, since a missing device could stop the boot.";
+    let needs_dir = |path: &str| {
+        format!(
+            "Not enabled in the image: {path} must already exist there, and the mount hides \
+             anything the image has in it."
+        )
+    };
+    let nofail = "If the host can run without this mount, add nofail to Options= in its file, \
+         since a missing device could stop the boot.";
+    let nofail_unit = "If the host can run without this unit, add nofail to Options= in its \
+         file, since a missing device could stop the boot.";
+    let mkdir_data = "RUN mkdir -p -- /data";
     let also_enables = |unit: &str| {
         format!(
             "Note: the enable command also enables {unit}, which the source host may have set up \
@@ -311,6 +323,21 @@ fn every_reason_has_its_sentence_and_commands() {
             vec![s("This link is not in the image: its unit's file, \
                  /etc/systemd/system/app.service, is not in the export. Include it under \
                  Configuration Files.")],
+        ),
+        (
+            with_file(host("10"), &app_file, "[Service]\n", false),
+            app_link(Upholds, C::NotInInstall),
+            vec![s("This link is not in the image: its unit's file, \
+                 /etc/systemd/system/app.service, is not in the export. Include it under \
+                 Configuration Files.")],
+        ),
+        (
+            with_file(host("9"), &app_file, "[Service]\n", false),
+            app_link(Upholds, C::NotInInstall),
+            vec![s(
+                "This link is not in the image. The source host's systemd ignores .upholds \
+                 links, so nothing is needed.",
+            )],
         ),
         (
             host("10"),
@@ -426,8 +453,8 @@ fn every_reason_has_its_sentence_and_commands() {
             on("srv.mount", "/srv", false),
             vec![s(
                 "Enabled in the image as var-srv.mount, because /srv is a link there. Its \
-                 drop-ins keep the old name and do not apply, so copy their settings into a \
-                 drop-in for the new one.",
+                 drop-ins keep the old name and do not apply, so copy their settings, except \
+                 Where=, into a drop-in for the new one.",
             )],
         ),
         (
@@ -461,7 +488,7 @@ fn every_reason_has_its_sentence_and_commands() {
             vec![s(
                 "This unit cannot mount in the image: /srv is a link there, so it would need \
                  the name var-srv.mount, which the source host gives another unit. To use this \
-                 mount, move its settings into that unit.",
+                 mount, move its settings, except Where=, into that unit.",
             )],
         ),
         (
@@ -496,10 +523,7 @@ fn every_reason_has_its_sentence_and_commands() {
             mount_file("opt-data.mount", "/opt/data"),
             on("opt-data.mount", "/opt/data", false),
             vec![
-                format!(
-                    "Not enabled in the image: /opt/data must already exist there, and the \
-                     mount hides anything the image has in it. {nofail} Then add:"
-                ),
+                format!("{} {nofail} To use it:", needs_dir("/opt/data")),
                 s("RUN mkdir -p -- /opt/data"),
                 s("RUN systemctl enable -- opt-data.mount"),
             ],
@@ -507,19 +531,35 @@ fn every_reason_has_its_sentence_and_commands() {
         (
             data(),
             on("data.mount", "/data", true),
-            vec![format!("{not_enabled} To enable it:"), s(enable_data)],
+            vec![
+                format!("{} To use it:", needs_dir("/data")),
+                s(mkdir_data),
+                s(enable_data),
+            ],
         ),
         (
-            data(),
-            on("data.mount", "/data", false),
-            vec![format!("{not_enabled} {nofail} Then add:"), s(enable_data)],
+            mount_file("var-lib-data.mount", "/var/lib/data"),
+            on("var-lib-data.mount", "/var/lib/data", true),
+            vec![
+                format!("{not_enabled} To enable it:"),
+                s("RUN systemctl enable -- var-lib-data.mount"),
+            ],
+        ),
+        (
+            file("dev-vdb1.swap", "[Swap]\nWhat=/dev/vdb1\n"),
+            on("dev-vdb1.swap", "", false),
+            vec![
+                format!("{not_enabled} {nofail_unit} To enable it:"),
+                s("RUN systemctl enable -- dev-vdb1.swap"),
+            ],
         ),
         (
             with_drop_in(data(), "data.mount", "[Install]\nAlso=data.automount\n"),
             on("data.mount", "/data", false),
             vec![
-                format!("{not_enabled} To enable it:"),
+                format!("{} To use it:", needs_dir("/data")),
                 also_enables("data.automount"),
+                s(mkdir_data),
                 s(enable_data),
             ],
         ),
@@ -539,14 +579,10 @@ fn every_reason_has_its_sentence_and_commands() {
         (
             host("10"),
             on("data.mount", "/data", true),
-            vec![
-                s(
-                    "Not enabled in the image: its unit file, /etc/systemd/system/data.mount, is \
-                   not in the export. Copy it from the source host, then add:",
-                ),
-                s(NOT_LISTED),
-                s(enable_data),
-            ],
+            vec![s(
+                "Not enabled in the image: its unit file, /etc/systemd/system/data.mount, is \
+                 not in the export. Copy it from the source host, then enable it.",
+            )],
         ),
         (
             data(),
@@ -580,6 +616,27 @@ fn every_reason_has_its_sentence_and_commands() {
                 "Not masked in the image: the export carries its file, and a mask cannot \
                  replace a file. Exclude that file under Configuration Files.",
             )],
+        ),
+        (
+            host("10"),
+            masked("var.mount"),
+            vec![s(
+                "Not masked in the image: the image needs its own mount at /var. Nothing is \
+                 needed.",
+            )],
+        ),
+        (
+            mount_file("var.mount", "/var"),
+            masked("var.mount"),
+            vec![s(
+                "The image manages /var itself, and the export carries a unit file for it. \
+                 Exclude that file under Configuration Files.",
+            )],
+        ),
+        (
+            host("10"),
+            on("tmp.mount", "/tmp", true),
+            vec![s("The image manages /tmp itself. Nothing is needed.")],
         ),
         (
             host("10"),
@@ -624,14 +681,13 @@ fn every_reason_has_its_sentence_and_commands() {
                 (install_note(snap, &record, &left_out), Vec::new())
             }
             Of::Mount(finding) => {
-                let drop_ins = &snap.units.as_ref().expect("units").drop_ins;
                 let note = mount_note(snap, &staged, finding);
                 assert_eq!(
                     matches!(note.reason, FindingReason::MountEnabledRenamed { .. }),
                     renamed_enable(finding, &staged).is_some(),
                     "case {n}: the row says enabled exactly when the plan enables it"
                 );
-                (note, mount_advisory_lines(finding, &staged, drop_ins))
+                (note, mount_advisory_lines(snap, &staged, finding))
             }
         };
         seen[variant(&note.reason)] = true;
@@ -641,16 +697,162 @@ fn every_reason_has_its_sentence_and_commands() {
             !note.commands.is_empty(),
             "case {n}: a colon introduces commands, and only then"
         );
-        if let (Some(printed), Some(shown)) = (
-            containerfile_commands(&comment).last(),
-            note.commands.last(),
-        ) {
+        let printed = containerfile_commands(&comment);
+        if matches!(of, Of::Mount(_)) {
+            assert_eq!(
+                printed, note.commands,
+                "case {n}: the page and the Containerfile"
+            );
+        } else if let (Some(printed), Some(shown)) = (printed.last(), note.commands.last()) {
             assert_eq!(printed, shown, "case {n}: the page and the Containerfile");
         }
     }
     for (index, seen) in seen.iter().enumerate() {
         assert!(seen, "no case for variant {index}");
     }
+}
+
+/// Where a mount point is, for what the image needs before a unit there can
+/// be enabled.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Place {
+    /// The image has its own unit for it.
+    Managed,
+    /// systemd makes the directory at boot.
+    MadeAtBoot,
+    /// In the read-only image.
+    InImage,
+    /// In the read-only image, by a path with a specifier.
+    InImageBySpecifier,
+    /// Under `/srv`, a link in the image.
+    ThroughLink,
+}
+
+/// Every state, kind and class of mount point, with the unit's file in the
+/// export and without it: the page and the Containerfile's comment offer
+/// the same commands, and these.
+#[test]
+fn the_page_and_the_containerfile_offer_the_same_commands() {
+    use Place::{InImage, InImageBySpecifier, MadeAtBoot, Managed, ThroughLink};
+    let places = [
+        ("-", "/", Managed),
+        ("boot", "/boot", Managed),
+        ("boot-efi", "/boot/efi", Managed),
+        ("sysroot", "/sysroot", Managed),
+        ("var", "/var", Managed),
+        ("var", "/var/", Managed),
+        ("tmp", "/tmp", MadeAtBoot),
+        ("var-lib-data", "/var/lib/data", MadeAtBoot),
+        ("etc-app", "/etc/app", MadeAtBoot),
+        ("run-app", "/run/app", MadeAtBoot),
+        ("tmp-app", "/tmp/app", MadeAtBoot),
+        ("dev-app", "/dev/app", MadeAtBoot),
+        ("proc-app", "/proc/app", MadeAtBoot),
+        ("sys-app", "/sys/app", MadeAtBoot),
+        ("data", "/data", InImage),
+        ("variable", "/variable", InImage),
+        ("usr-share-data", "/usr/share/data", InImage),
+        ("opt-data", "/opt/data", InImage),
+        ("data-host", "/data/%H", InImageBySpecifier),
+        ("srv", "/srv", ThroughLink),
+    ];
+    let states = [None, Some(UnitState::Enabled), Some(UnitState::Masked)];
+    let yes_no = [true, false];
+    let mut offered = 0;
+    for (stem, path, place) in places {
+        for kind in ["mount", "automount"] {
+            for state in states {
+                for (in_export, also) in yes_no
+                    .into_iter()
+                    .flat_map(|in_export| yes_no.map(|also| (in_export, also)))
+                {
+                    let unit = format!("{stem}.{kind}");
+                    let section = if kind == "mount" {
+                        "Mount"
+                    } else {
+                        "Automount"
+                    };
+                    let install = if also {
+                        "[Install]\nAlso=b.timer\n"
+                    } else {
+                        ""
+                    };
+                    let text = format!("[{section}]\nWhere={path}\n{install}");
+                    let snap = with_file(host("10"), &format!("{DIR}/{unit}"), &text, in_export);
+                    let masked = state == Some(UnitState::Masked);
+                    // A mask with no unit file has no mount point.
+                    let finding = mount(&unit, state, if masked { "" } else { path }, false);
+
+                    let enable = format!("RUN systemctl enable -- {unit}");
+                    let mkdir = format!("RUN mkdir -p -- {path}");
+                    let expected = match (state, place, in_export) {
+                        (_, Managed, _) | (None, _, _) => vec![],
+                        _ if unit == "tmp.mount" => vec![],
+                        (Some(UnitState::Masked), _, false) => {
+                            vec![format!("RUN systemctl mask -- {unit}")]
+                        }
+                        (Some(UnitState::Masked), _, true) | (_, _, false) => vec![],
+                        (_, MadeAtBoot | InImageBySpecifier, true) => vec![enable],
+                        (_, InImage, true) => vec![mkdir, enable],
+                        (_, ThroughLink, true) if also && kind == "mount" => {
+                            vec!["RUN systemctl enable -- var-srv.mount".to_owned()]
+                        }
+                        (_, ThroughLink, true) => vec![],
+                    };
+                    let case = format!("{unit} at {path}, {state:?}, in export {in_export}");
+                    let staged = staged_writes(&snap);
+                    let note = mount_note(&snap, &staged, &finding);
+                    let comment = mount_advisory_lines(&snap, &staged, &finding);
+                    assert_eq!(note.commands, expected, "{case}: the page");
+                    assert_eq!(
+                        containerfile_commands(&comment),
+                        expected,
+                        "{case}: the Containerfile"
+                    );
+                    assert_eq!(
+                        sentence(&note.reason).ends_with(':'),
+                        !expected.is_empty(),
+                        "{case}"
+                    );
+                    offered += expected.len();
+                }
+            }
+        }
+    }
+    assert!(offered > 0);
+}
+
+/// A finding more than one host recorded warns once, before any `Also=`
+/// warning, that the file in the export may be another host's. One host's
+/// finding, and one with no file in the export, have no other copy.
+#[test]
+fn a_merged_mount_finding_warns_about_the_copy_in_the_export() {
+    const MERGED: &str = "Note: this describes one host's copy of the unit. The copy in the \
+         export may be another host's.";
+    let warnings = |unit: &str, at: &str, install: &str, in_export, hosts| {
+        let text = format!("[Mount]\nWhere={at}\n{install}");
+        let snap = with_file(host("10"), &format!("{DIR}/{unit}"), &text, in_export);
+        let mut finding = mount(unit, Some(UnitState::Enabled), at, false);
+        finding.aggregate = Some(AggregatePrevalence {
+            count: hosts,
+            total: 2,
+            ..Default::default()
+        });
+        mount_note(&snap, &staged_writes(&snap), &finding)
+            .warnings
+            .iter()
+            .map(catalog::sentence)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(warnings("data.mount", "/data", "", true, 2), [MERGED]);
+    assert_eq!(warnings("srv.mount", "/srv", "", true, 2), [MERGED]);
+    assert_eq!(warnings("boot.mount", "/boot", "", true, 2), [MERGED]);
+    let both = warnings("data.mount", "/data", "[Install]\nAlso=b.timer\n", true, 2);
+    assert_eq!(both.len(), 2, "{both:?}");
+    assert_eq!(both[0], MERGED);
+    assert!(both[1].contains("b.timer"), "{both:?}");
+    assert!(warnings("data.mount", "/data", "", true, 1).is_empty());
+    assert!(warnings("data.mount", "/data", "", false, 2).is_empty());
 }
 
 /// Two copies of a unit file that differ, or a file under the path the

@@ -1,5 +1,6 @@
 import type { DeclinedView, FindingNoteView } from "../api/types";
 import { catalogSentence } from "../catalog/catalog";
+import { noteWarnings } from "./unitOutcome";
 
 /**
  * The catalog's sentence for the reason, then what to know before running
@@ -9,7 +10,11 @@ function NoteBody({ note }: { note: DeclinedView | FindingNoteView }) {
   return (
     <>
       {catalogSentence(note.reason)}
-      {note.warning && <div className="inspectah-unit-warning">{catalogSentence(note.warning)}</div>}
+      {noteWarnings(note).map((warning) => (
+        <div key={warning.kind} className="inspectah-unit-warning">
+          {catalogSentence(warning)}
+        </div>
+      ))}
       {note.commands.map((command, i) => (
         <div key={i} className="inspectah-unit-command">
           <code>{command}</code>

@@ -310,7 +310,7 @@ naming the excluded files, with those files in `not_applied`, and
 Refine shows none of those lines. `crates/pipeline/src/render/unit_finding.rs`
 gives each link, install record and mount finding a `FindingReason`
 (`crates/core/src/types/unit_finding.rs`), a catalog message, with its
-commands and an optional `DeclinedWarning`, which the view sends as `note`:
+commands and any `DeclinedWarning`s, which the view sends as `note`:
 
 - A command both surfaces print comes from one function: `run_systemctl`,
   `run_add_dependency` or `run_remove_link`. The table test in
@@ -322,6 +322,17 @@ commands and an optional `DeclinedWarning`, which the view sends as `note`:
 - A link that the package's own install may have made is "may not be in the
   image", and its alias command first tests for the link, since `ln -s`
   fails on one that is there.
+- A mount finding's comment prints `mount_note`'s own commands, so a rule
+  about what to offer goes in `mount_note` alone. It offers nothing for a
+  mount point in `BOOTC_OWNED_MOUNT_POINTS`, matched by `Where=` and by unit
+  name (a mask with no unit file has no `Where=`), for `tmp.mount`, or for an
+  enabled unit whose file is not staged. Masking a mount the image needs can
+  stop it from booting.
+- A mount point outside `RUNTIME_WRITABLE_DIRECTORIES` needs a `mkdir` in
+  the image: systemd cannot create it on the read-only root.
+- A merged finding (`merged_from_hosts`) warns that the staged file may be
+  another host's. Only `/api/view` sends it: the fleet page has no mount
+  rows.
 - On a RHEL 9 source, systemd ignores `.upholds/` links and `UpheldBy=`, so
   the note says nothing is needed and advises no `Upholds=`.
 - A rename is decided once (`staged_rename`): the note, the comment and the

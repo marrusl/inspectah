@@ -242,7 +242,7 @@ describe("U24: section search matching (§ 6.12)", () => {
     expect(rows[0].record.data.unit).toBe("driftify-upheld.service");
   });
 
-  it("searches a reported row's sentence, warning and commands", () => {
+  it("searches a reported row's sentence, warnings and commands", () => {
     const [link] = keyFields({
       ...kitchenSink,
       manual_links: [
@@ -250,14 +250,17 @@ describe("U24: section search matching (§ 6.12)", () => {
           ...FIELD_LINK,
           note: {
             reason: { kind: "link_file_not_in_export", path: "/etc/fieldnote", include: "on_this_page" },
-            warning: { kind: "also_switched", switch: "enable", members: ["fieldmember.socket"] },
+            warnings: [
+              { kind: "mount_merged_from_hosts" },
+              { kind: "also_switched", switch: "enable", members: ["fieldmember.socket"] },
+            ],
             commands: ["fieldcommand-one", "fieldcommand-two"],
           },
         },
       ],
     }).manualLinks;
     for (const text of [sectionSearchText(link), globalSearchText(link.record)]) {
-      for (const word of ["/etc/fieldnote", "fieldmember.socket", "fieldcommand-one", "fieldcommand-two"]) {
+      for (const word of ["/etc/fieldnote", "one host's copy", "fieldmember.socket", "fieldcommand-one", "fieldcommand-two"]) {
         expect(text).toContain(word);
       }
     }
@@ -476,6 +479,22 @@ describe("search finds the notes and labels a row shows, and no hidden one (§ 6
     for (const textOf of [sectionSearchText, (k: typeof labelled) => globalSearchText(k.record)]) {
       expect(textOf(labelled)).toContain(label);
       expect(textOf(plain)).not.toContain(label);
+    }
+  });
+
+  it("holds every left-out file a row shows, not only the one its note names", () => {
+    const SECOND = "/etc/systemd/system/a.service.d/20-second.conf";
+    const over = { note: LEFT_OUT, not_applied: [FILE, SECOND] };
+    const keyed = keyFields({
+      ...kitchenSink,
+      manual_links: [{ ...FIELD_LINK, ...over }],
+      undetermined_installs: [{ ...FIELD_INSTALL, ...over }],
+    });
+    for (const row of [keyed.manualLinks[0], keyed.undeterminedInstalls[0]]) {
+      for (const text of [sectionSearchText(row), globalSearchText(row.record)]) {
+        expect(text).toContain(FILE);
+        expect(text).toContain(SECOND);
+      }
     }
   });
 

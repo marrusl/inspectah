@@ -149,13 +149,14 @@ pub enum FindingReason {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         other: Option<String>,
     },
-    /// A mount point bootc and ostree manage. `in_export`: the export
-    /// carries a unit file for it.
+    /// A mount point the image manages. `in_export`: the export carries a
+    /// unit file for it.
     MountPointManaged {
         mount_point: String,
         in_export: bool,
     },
-    /// An enabled mount unit whose mount point is in the read-only image.
+    /// An enabled mount or automount unit whose mount point systemd cannot
+    /// create on the target, since it is in the read-only image.
     MountOverImage {
         mount_point: String,
         lacks_nofail: bool,
@@ -171,6 +172,8 @@ pub enum FindingReason {
     MountNotMasked,
     /// As [`Self::MountNotMasked`], where the export carries its file.
     MountMaskBlocked,
+    /// A masked unit of a mount point the image manages.
+    ManagedMountNotMasked { mount_point: String },
     /// A masked `tmp.mount`.
     TmpMountNotMasked,
     /// The administrator's `tmp.mount`, which the image starts.

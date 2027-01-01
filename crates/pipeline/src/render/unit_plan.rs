@@ -39,6 +39,7 @@ use super::safety::shell_word;
 use super::selinux::{
     BASE_IMAGE_DIRECTORIES, BASE_VAR_SYMLINKS, BOOTC_OWNED_MOUNT_POINTS, IMAGE_USR,
 };
+use super::unit_finding::mount_note;
 
 // ---------------------------------------------------------------------------
 // Package installability helpers (unchanged from prior tasks)
@@ -2398,19 +2399,14 @@ pub(super) fn normal_mount_point(mount_point: &str) -> String {
 ///   `Options=` from the unit file alone, by logical line: a drop-in may
 ///   set `nofail`, so a unit with any drop-in row whose `unit` is its
 ///   name gets no line.
-/// - The `To carry it` line, for an enabled or masked unit, except a
-///   masked `tmp.mount` (§ 10.3), and except where the advisory itself
-///   rules the recipe out: an enabled unit given a `/var` rename line
-///   (the two cannot both be followed; a renamed unit's enable is planned,
-///   [`renamed_enable`]), and a masked unit whose file is
-///   staged at its name (`systemctl mask` fails on the occupied path,
-///   § 10.2 rule 4). These two exceptions go beyond § 10.6's table, which
-///   conditions the line on the state alone.
+/// - A `To carry it` line for each command the unit's refine row gives
+///   ([`mount_note`]), which decides whether there is one.
 pub fn mount_advisory_lines(
-    finding: &MountUnitFinding,
+    snap: &InspectionSnapshot,
     staged: &StagedWrites<'_>,
-    drop_ins: &[SystemdDropIn],
+    finding: &MountUnitFinding,
 ) -> Vec<String> {
+    let drop_ins = snap.units.as_ref().map_or(&[][..], |u| &u.drop_ins);
     let name = finding.unit.name();
     let unit = name.as_unit_name();
     let state = finding.state_change.map(|(state, _)| state);
@@ -2437,7 +2433,7 @@ pub fn mount_advisory_lines(
     // `inspectah_core::aggregate::merge`); the unit file staged may be
     // another host's variant. A finding one host recorded, on a single
     // host or an aggregate, has no other copy to differ from.
-    if finding.aggregate.as_ref().is_some_and(|a| a.count > 1) {
+    if merged_from_hosts(finding) {
         lines.push(MOUNT_MERGED_FROM_HOSTS.to_owned());
     }
     let file_staged = is_staged(staged, &etc_unit_path(unit));
@@ -2449,7 +2445,6 @@ pub fn mount_advisory_lines(
         .as_deref()
         .filter(|_| !masked)
         .map(normal_mount_point);
-    let mut renamed = false;
     if let Some(path) = mount_point.as_deref() {
         if is_or_is_under(path, IMAGE_USR) {
             lines.push(format!(
@@ -2491,7 +2486,6 @@ pub fn mount_advisory_lines(
                 Some(StagedRename::Withheld(r)) => lines.push(withheld_line(r, staged)),
                 Some(StagedRename::Made(_) | StagedRename::NameTaken(_)) | None => {}
             }
-            renamed = true;
         }
         if let Some(top) = BASE_IMAGE_DIRECTORIES
             .iter()
@@ -2512,7 +2506,6 @@ pub fn mount_advisory_lines(
     };
     if let Some((r, made)) = decided {
         lines.push(rename_line(r, made));
-        renamed = true;
         if made && drop_ins.iter().any(|d| d.unit == unit.as_str()) {
             lines.push(format!(
                 "#   Drop-ins for {} keep that name and do not apply to {}.",
@@ -2528,18 +2521,21 @@ pub fn mount_advisory_lines(
     if !masked && lacks_nofail(finding, drop_ins) {
         lines.push(MOUNT_NO_NOFAIL.to_owned());
     }
-    // A recipe that its own advisory rules out is not given: a unit told
-    // to be renamed is not enabled under its old name, and a mask cannot
-    // be made where the export stages a unit file of that name.
-    let verb = match state {
-        Some(UnitState::Enabled) if !renamed => Some(UnitAction::Enable),
-        Some(UnitState::Masked) if !is_tmp_mount && !file_staged => Some(UnitAction::Mask),
-        Some(UnitState::Enabled | UnitState::Masked | UnitState::Disabled) | None => None,
-    };
-    if let Some(verb) = verb {
-        lines.push(format!("{CARRY_PREFIX} {}", run_systemctl(verb, unit)));
-    }
+    // The row's own commands, so the page and this comment offer the same
+    // ones or none.
+    lines.extend(
+        mount_note(snap, staged, finding)
+            .commands
+            .iter()
+            .map(|command| format!("{CARRY_PREFIX} {command}")),
+    );
     lines
+}
+
+/// Whether more than one host recorded the unit, so the finding is one
+/// host's and the unit file staged may be another's.
+pub(super) fn merged_from_hosts(finding: &MountUnitFinding) -> bool {
+    finding.aggregate.as_ref().is_some_and(|a| a.count > 1)
 }
 
 /// Whether the unit of `finding` is known to have no `nofail` option.
@@ -3706,7 +3702,7 @@ pub fn plan_units_with_parses(
     plan.mount_advisories = units
         .mount_findings
         .iter()
-        .map(|finding| mount_advisory_lines(finding, staged, &units.drop_ins))
+        .map(|finding| mount_advisory_lines(snap, staged, finding))
         .collect();
     plan.planned.extend(
         units

@@ -7,9 +7,11 @@
 import type {
   CarryAdvisory,
   DeclinedView,
+  DeclinedWarning,
   DefaultTargetView,
   DropInDecisionDto,
   FindingNoteView,
+  FindingReason,
   LinkRelation,
   MemberLinks,
   ManualLinkCause,
@@ -170,6 +172,22 @@ export function keyFields(fields: UnitFields): KeyedFields {
 
 export type Outcome = "needs_follow_up" | "carried" | "excluded";
 
+/**
+ * Whether the image has a mount unit as the source host does: enabled under
+ * the name the export gave its file, or off with its file in the export.
+ */
+function mountMatchesHost(reason: FindingReason): boolean {
+  switch (reason.kind) {
+    case "mount_enabled_renamed":
+    case "mount_renamed_off":
+      return true;
+    case "mount_off":
+      return reason.copied;
+    default:
+      return false;
+  }
+}
+
 /** A row's outcome; `null` for a drop-in, which follows its parent. */
 export function outcomeOf(record: UnitRecord): Outcome | null {
   switch (record.kind) {
@@ -183,8 +201,7 @@ export function outcomeOf(record: UnitRecord): Outcome | null {
     case "undetermined_install":
       return "needs_follow_up";
     case "mount_finding":
-      // The image enables the unit, under the name the export gave its file.
-      return record.data.note.reason.kind === "mount_enabled_renamed" ? "carried" : "needs_follow_up";
+      return mountMatchesHost(record.data.note.reason) ? "carried" : "needs_follow_up";
   }
 }
 
@@ -676,7 +693,7 @@ export interface ReportedRowLabels {
    * files (`null` when it has none), a mount finding's kind.
    */
   detail: string | null;
-  /** The label in the badge cell; `null` for a mount unit the image enables. */
+  /** The label in the badge cell; `null` for a mount unit the image has as the host does. */
   cause: string | null;
 }
 
@@ -750,11 +767,16 @@ function searchText(fields: (string | null | undefined)[]): string {
     .toLowerCase();
 }
 
-/** What a row's note shows: its sentence, its warning, then each command. */
+/** A note's warnings: a unit with a box has one at most, a reported row any number. */
+export function noteWarnings(note: DeclinedView | FindingNoteView): DeclinedWarning[] {
+  if ("renders" in note) return note.warning ? [note.warning] : [];
+  return note.warnings ?? [];
+}
+
+/** What a row's note shows: its sentence, its warnings, then each command. */
 function noteFields(note: DeclinedView | FindingNoteView | null | undefined): string[] {
   if (!note) return [];
-  const warning = note.warning ? [catalogSentence(note.warning)] : [];
-  return [catalogSentence(note.reason), ...warning, ...note.commands];
+  return [catalogSentence(note.reason), ...noteWarnings(note).map(catalogSentence), ...note.commands];
 }
 
 /** A unit row's fields of § 6.12, without its drop-ins' paths. */
@@ -802,6 +824,7 @@ function recordFields(record: UnitRecord): (string | null | undefined)[] {
         record.data.relation,
         RELATION_LABELS[record.data.relation],
         linkLabel(record.data),
+        ...(record.data.not_applied ?? []),
         ...noteFields(record.data.note),
       ];
     case "undetermined_install":
@@ -810,6 +833,7 @@ function recordFields(record: UnitRecord): (string | null | undefined)[] {
         INSTALL_FILES_PHRASE,
         ...record.data.install_files,
         undeterminedLabel(record.data),
+        ...(record.data.not_applied ?? []),
         ...noteFields(record.data.note),
       ];
     case "mount_finding":

@@ -2387,6 +2387,12 @@
     },
     {
       "message": {
+        "kind": "mount_merged_from_hosts"
+      },
+      "sentence": "Note: this describes one host's copy of the unit. The copy in the export may be another host's."
+    },
+    {
+      "message": {
         "kind": "flatpak_unit_name_taken",
         "unit": "flatpak-provision.service",
         "has_row": true
@@ -2531,7 +2537,7 @@
         "unit": "var-srv.mount",
         "link": "/srv"
       },
-      "sentence": "This unit cannot mount in the image: /srv is a link there, so it would need the name var-srv.mount, which the source host gives another unit. To use this mount, move its settings into that unit."
+      "sentence": "This unit cannot mount in the image: /srv is a link there, so it would need the name var-srv.mount, which the source host gives another unit. To use this mount, move its settings, except Where=, into that unit."
     },
     {
       "message": {
@@ -2595,7 +2601,7 @@
         "kind": "mount_not_enabled",
         "lacks_nofail": true
       },
-      "sentence": "Not enabled in the image: inspectah copies the mount and swap units you wrote but leaves enabling them to you. Add nofail to Options= in its file, since a missing device could stop the boot. Then add:"
+      "sentence": "Not enabled in the image: inspectah copies the mount and swap units you wrote but leaves enabling them to you. If the host can run without this unit, add nofail to Options= in its file, since a missing device could stop the boot. To enable it:"
     },
     {
       "message": {
@@ -2630,6 +2636,13 @@
         "kind": "mount_mask_blocked"
       },
       "sentence": "Not masked in the image: the export carries its file, and a mask cannot replace a file. Exclude that file under Configuration Files."
+    },
+    {
+      "message": {
+        "kind": "managed_mount_not_masked",
+        "mount_point": "/var"
+      },
+      "sentence": "Not masked in the image: the image needs its own mount at /var. Nothing is needed."
     },
     {
       "message": {

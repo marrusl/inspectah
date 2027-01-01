@@ -372,7 +372,7 @@ describe("a reported row's words (§ 6.6 item 12, § 6.7, strings 17 and 18)", (
     );
   });
 
-  it("gives a mount finding its kind, and Not carried unless the image enables it", () => {
+  it("gives a mount finding its kind, and Not carried unless the image matches the source host", () => {
     expect(reportedRowLabels({ kind: "mount_finding", data: mount })).toEqual({
       detail: mount.kind,
       cause: "Not carried",
@@ -383,6 +383,12 @@ describe("a reported row's words (§ 6.6 item 12, § 6.7, strings 17 and 18)", (
       detail: mount.kind,
       cause: null,
     });
+    const offCause = (copied: boolean) => {
+      const note = { reason: { kind: "mount_off", copied } as const, commands: [] };
+      return reportedRowLabels({ kind: "mount_finding", data: { ...mount, note } }).cause;
+    };
+    expect(offCause(true)).toBeNull();
+    expect(offCause(false)).toBe("Not carried");
   });
 
   it("names a link's cause by its wire word, undetermined for the object form", () => {

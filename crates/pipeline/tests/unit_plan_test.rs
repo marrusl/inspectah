@@ -2931,6 +2931,9 @@ const NOFAIL_LINE: &str = "#   No nofail option in the unit file. If the unit is
 fn carry_line(verb: &str, unit: &str) -> String {
     format!("#   To carry it, add after the configuration COPY: RUN systemctl {verb} -- {unit}")
 }
+fn mkdir_line(path: &str) -> String {
+    format!("#   To carry it, add after the configuration COPY: RUN mkdir -p -- {path}")
+}
 
 /// A finding for `unit` as the collector records one whose unit file it
 /// read, so `nofail` is known.
@@ -2960,9 +2963,10 @@ fn shadowed(unit: &str) -> UnitFragment {
 }
 
 /// § 10.6's table, row by row, over findings as the collector records
-/// them. The file line and the `tmp.mount` line follow `staged_writes`:
-/// each case is checked with the unit file staged by a config entry and
-/// without it. A masked finding gets no layout line and no `nofail` line, since a
+/// them. The file line, the `tmp.mount` line and the recipes follow
+/// `staged_writes`: each case is checked with the unit file staged by a
+/// config entry and without it. A mount point the image manages gets no
+/// recipe, and one systemd cannot create gets a `mkdir`. A masked finding gets no layout line and no `nofail` line, since a
 /// masked unit does not mount; a mount unit with no mount point (its file
 /// was not read) gets no `nofail` line. Layout lines match the mount point
 /// in its normal form. A finding told to rename its unit for `/var` gets
@@ -3014,6 +3018,7 @@ fn mount_advisory_lines_follow_the_table() {
             vec![
                 advisory_fact("opt-vendor.mount", "enabled"),
                 opt_line("/opt/vendor"),
+                mkdir_line("/opt/vendor"),
                 carry_line("enable", "opt-vendor.mount"),
             ],
         ),
@@ -3028,6 +3033,7 @@ fn mount_advisory_lines_follow_the_table() {
             vec![
                 advisory_fact("usr-share-data.mount", "enabled"),
                 usr_line("/usr/share/data"),
+                mkdir_line("/usr/share/data"),
                 carry_line("enable", "usr-share-data.mount"),
             ],
         ),
@@ -3042,6 +3048,7 @@ fn mount_advisory_lines_follow_the_table() {
             vec![
                 advisory_fact("usr-local.mount", "enabled"),
                 usr_line("/usr/local"),
+                mkdir_line("/usr/local"),
                 carry_line("enable", "usr-local.mount"),
             ],
         ),
@@ -3056,7 +3063,6 @@ fn mount_advisory_lines_follow_the_table() {
             vec![
                 advisory_fact("var.mount", "enabled"),
                 BOOTC_OWNED_LINE.into(),
-                carry_line("enable", "var.mount"),
             ],
         ),
         (
@@ -3097,6 +3103,7 @@ fn mount_advisory_lines_follow_the_table() {
             ),
             vec![
                 advisory_fact("srvdata.mount", "enabled"),
+                mkdir_line("/srvdata"),
                 carry_line("enable", "srvdata.mount"),
             ],
         ),
@@ -3242,10 +3249,7 @@ fn mount_advisory_lines_follow_the_table() {
                 Some("/var"),
                 false,
             ),
-            vec![
-                advisory_fact("var.mount", "masked"),
-                carry_line("mask", "var.mount"),
-            ],
+            vec![advisory_fact("var.mount", "masked")],
         ),
         (
             mount_finding(
@@ -3273,7 +3277,6 @@ fn mount_advisory_lines_follow_the_table() {
             vec![
                 advisory_fact("var.mount", "enabled"),
                 BOOTC_OWNED_LINE.into(),
-                carry_line("enable", "var.mount"),
             ],
         ),
         (
@@ -3287,16 +3290,11 @@ fn mount_advisory_lines_follow_the_table() {
             vec![
                 advisory_fact("boot-efi.mount", "enabled"),
                 BOOTC_OWNED_LINE.into(),
-                carry_line("enable", "boot-efi.mount"),
             ],
         ),
         (
             mount_finding("-.mount", local("-.mount"), Some(Enabled), Some("/"), true),
-            vec![
-                advisory_fact("-.mount", "enabled"),
-                BOOTC_OWNED_LINE.into(),
-                carry_line("enable", "-.mount"),
-            ],
+            vec![advisory_fact("-.mount", "enabled"), BOOTC_OWNED_LINE.into()],
         ),
         (
             mount_finding(
@@ -3322,6 +3320,7 @@ fn mount_advisory_lines_follow_the_table() {
             vec![
                 advisory_fact("usr-share-data.mount", "enabled"),
                 usr_line("/usr/share/data"),
+                mkdir_line("/usr/share/data"),
                 carry_line("enable", "usr-share-data.mount"),
             ],
         ),
@@ -3336,6 +3335,7 @@ fn mount_advisory_lines_follow_the_table() {
             vec![
                 advisory_fact("opt-vendor.mount", "enabled"),
                 opt_line("/opt/vendor"),
+                mkdir_line("/opt/vendor"),
                 carry_line("enable", "opt-vendor.mount"),
             ],
         ),
@@ -3366,6 +3366,7 @@ fn mount_advisory_lines_follow_the_table() {
             vec![
                 advisory_fact("data.mount", "enabled"),
                 NOFAIL_LINE.into(),
+                mkdir_line("/data"),
                 carry_line("enable", "data.mount"),
             ],
         ),
@@ -3394,24 +3395,42 @@ fn mount_advisory_lines_follow_the_table() {
                 Some("/tmp"),
                 true,
             ),
-            vec![
-                advisory_fact("tmp.mount", "enabled"),
-                carry_line("enable", "tmp.mount"),
-            ],
+            vec![advisory_fact("tmp.mount", "enabled")],
         ),
         (
             mount_finding("old.mount", local("old.mount"), Some(Disabled), None, true),
             vec![advisory_fact("old.mount", "disabled")],
         ),
     ];
+    // The table holds both recipes. An enable needs the unit's file in the
+    // export, and a mask needs that path free.
     let empty = InspectionSnapshot::new();
     let nothing_staged = staged_writes(&empty);
+    let without = |lines: &[String], recipes: &[&str]| -> Vec<String> {
+        lines
+            .iter()
+            .filter(|line| !recipes.iter().any(|recipe| line.contains(recipe)))
+            .cloned()
+            .collect()
+    };
     for (finding, expected) in &cases {
         let unit = finding.unit.name().as_unit_name().as_str();
         assert_eq!(
-            &mount_advisory_lines(finding, &nothing_staged, &[]),
-            expected,
+            mount_advisory_lines(&empty, &nothing_staged, finding),
+            without(expected, &["RUN systemctl enable", "RUN mkdir"]),
             "{unit}, file not staged"
+        );
+        if unit == "tmp.mount" {
+            continue;
+        }
+        let path = format!("/etc/systemd/system/{unit}");
+        let snap = units_snapshot(vec![], vec![(&path, "[Unit]\n")]);
+        let mut staged_lines = without(expected, &["RUN systemctl mask"]);
+        staged_lines.insert(1, FILE_STAGED_LINE.into());
+        assert_eq!(
+            mount_advisory_lines(&snap, &staged_writes(&snap), finding),
+            staged_lines,
+            "{unit}, file staged"
         );
     }
 
@@ -3434,7 +3453,7 @@ fn mount_advisory_lines_follow_the_table() {
     );
     let staged = staged_writes(&staged_snap);
     assert_eq!(
-        mount_advisory_lines(srv, &staged, &[]),
+        mount_advisory_lines(&staged_snap, &staged, srv),
         [
             advisory_fact("srv.mount", "enabled"),
             FILE_STAGED_LINE.into(),
@@ -3443,7 +3462,7 @@ fn mount_advisory_lines_follow_the_table() {
         ]
     );
     assert_eq!(
-        mount_advisory_lines(&tmp, &staged, &[]),
+        mount_advisory_lines(&staged_snap, &staged, &tmp),
         [
             advisory_fact("tmp.mount", "not enabled"),
             FILE_STAGED_LINE.into(),
@@ -3452,7 +3471,7 @@ fn mount_advisory_lines_follow_the_table() {
         ]
     );
     assert_eq!(
-        mount_advisory_lines(&tmp, &nothing_staged, &[]),
+        mount_advisory_lines(&empty, &nothing_staged, &tmp),
         [
             advisory_fact("tmp.mount", "not enabled"),
             NOFAIL_LINE.into(),
@@ -3480,7 +3499,7 @@ fn mount_advisory_lines_follow_the_table() {
         )],
     );
     assert_eq!(
-        mount_advisory_lines(&masked, &staged_writes(&data_staged), &[]),
+        mount_advisory_lines(&data_staged, &staged_writes(&data_staged), &masked),
         [
             advisory_fact("data.mount", "masked"),
             FILE_STAGED_LINE.into(),
@@ -3504,22 +3523,30 @@ fn mount_advisory_lines_follow_the_table() {
         disposition: Disposition::included(),
         ..Default::default()
     };
+    let lines_with = |drop_in: Option<SystemdDropIn>| {
+        let mut snap = units_snapshot(
+            vec![],
+            vec![("/etc/systemd/system/data.mount", "[Mount]\nWhere=/data\n")],
+        );
+        snap.units.as_mut().expect("a units section").drop_ins = drop_in.into_iter().collect();
+        mount_advisory_lines(&snap, &staged_writes(&snap), &data)
+    };
     assert_eq!(
-        mount_advisory_lines(&data, &nothing_staged, std::slice::from_ref(&drop_in)),
+        lines_with(Some(drop_in.clone())),
         [
             advisory_fact("data.mount", "enabled"),
+            FILE_STAGED_LINE.into(),
+            mkdir_line("/data"),
             carry_line("enable", "data.mount"),
         ]
     );
-    assert!(mount_advisory_lines(&data, &nothing_staged, &[]).contains(&NOFAIL_LINE.to_owned()));
+    assert!(lines_with(None).contains(&NOFAIL_LINE.to_owned()));
     // A drop-in row for another unit does not count.
     let other = SystemdDropIn {
         unit: "other.mount".into(),
-        ..drop_in.clone()
+        ..drop_in
     };
-    assert!(
-        mount_advisory_lines(&data, &nothing_staged, &[other]).contains(&NOFAIL_LINE.to_owned())
-    );
+    assert!(lines_with(Some(other)).contains(&NOFAIL_LINE.to_owned()));
 }
 
 /// A finding more than one host recorded says, directly after its first
@@ -3548,7 +3575,7 @@ fn a_finding_more_than_one_host_recorded_says_so() {
     let empty = InspectionSnapshot::new();
     let nothing_staged = staged_writes(&empty);
     assert_eq!(
-        mount_advisory_lines(&on_hosts(&["host-a", "host-b"]), &nothing_staged, &[]),
+        mount_advisory_lines(&empty, &nothing_staged, &on_hosts(&["host-a", "host-b"])),
         [
             advisory_fact("srv.mount", "enabled"),
             MERGED_LINE.into(),
@@ -3568,7 +3595,7 @@ fn a_finding_more_than_one_host_recorded_says_so() {
         ("one host of an aggregate", on_hosts(&["host-a"])),
     ] {
         assert_eq!(
-            mount_advisory_lines(&finding, &nothing_staged, &[]),
+            mount_advisory_lines(&empty, &nothing_staged, &finding),
             [
                 advisory_fact("srv.mount", "enabled"),
                 var_symlink_line("/srv"),

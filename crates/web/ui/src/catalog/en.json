@@ -1307,6 +1307,10 @@
     "label": "Switches other units",
     "sentence": "Note: the enable command also enables any units its Also= setting names, and inspectah could not list them. Read the unit's files first."
   },
+  "mount_merged_from_hosts": {
+    "label": "More than one host",
+    "sentence": "Note: this describes one host's copy of the unit. The copy in the export may be another host's."
+  },
   "flatpak_unit_name_taken": {
     "label": "Unit name taken",
     "sentence": "Flatpak applications are not installed on first boot: the scan found a unit named {unit}, and the export does not replace it. {has_row}",
@@ -1440,8 +1444,8 @@
     "variants": {
       "step": {
         "nothing": "Nothing is needed.",
-        "add_nofail": "Add nofail to Options= in its file, since a missing device could stop the boot.",
-        "move_drop_ins": "Its drop-ins keep the old name and do not apply, so copy their settings into a drop-in for the new one."
+        "add_nofail": "If the host can run without this mount, add nofail to Options= in its file, since a missing device could stop the boot.",
+        "move_drop_ins": "Its drop-ins keep the old name and do not apply, so copy their settings, except Where=, into a drop-in for the new one."
       }
     }
   },
@@ -1451,8 +1455,8 @@
     "variants": {
       "step": {
         "nothing": "To enable it:",
-        "add_nofail": "Add nofail to Options= in its file, since a missing device could stop the boot. Then add:",
-        "move_drop_ins": "Its drop-ins keep the old name and do not apply, so copy their settings into a drop-in for the new one. Then add:"
+        "add_nofail": "If the host can run without this mount, add nofail to Options= in its file, since a missing device could stop the boot. To enable it:",
+        "move_drop_ins": "Its drop-ins keep the old name and do not apply, so copy their settings, except Where=, into a drop-in for the new one. Then add:"
       }
     }
   },
@@ -1462,7 +1466,7 @@
   },
   "mount_name_taken": {
     "label": "New name taken",
-    "sentence": "This unit cannot mount in the image: {link} is a link there, so it would need the name {unit}, which the source host gives another unit. To use this mount, move its settings into that unit."
+    "sentence": "This unit cannot mount in the image: {link} is a link there, so it would need the name {unit}, which the source host gives another unit. To use this mount, move its settings, except Where=, into that unit."
   },
   "mount_needs_rename": {
     "label": "Needs a new name",
@@ -1496,11 +1500,11 @@
     }
   },
   "mount_over_image": {
-    "label": "Mounts over the image",
+    "label": "Directory needed",
     "sentence": "Not enabled in the image: {mount_point} must already exist there, and the mount hides anything the image has in it. {lacks_nofail}",
     "variants": {
       "lacks_nofail": {
-        "true": "Add nofail to Options= in its file, since a missing device could stop the boot. Then add:",
+        "true": "If the host can run without this mount, add nofail to Options= in its file, since a missing device could stop the boot. To use it:",
         "false": "To use it:"
       }
     }
@@ -1510,7 +1514,7 @@
     "sentence": "Not enabled in the image: inspectah copies the mount and swap units you wrote but leaves enabling them to you. {lacks_nofail}",
     "variants": {
       "lacks_nofail": {
-        "true": "Add nofail to Options= in its file, since a missing device could stop the boot. Then add:",
+        "true": "If the host can run without this unit, add nofail to Options= in its file, since a missing device could stop the boot. To enable it:",
         "false": "To enable it:"
       }
     }
@@ -1524,8 +1528,8 @@
         "under_configuration_files": "Include it under Configuration Files.",
         "row_here_says_why": "Its row on this page says why.",
         "configuration_row_says_why": "Its row under Configuration Files says why.",
-        "copy_file": "Copy it from the source host, then add:",
-        "copy_settings": "Copy it to /etc/systemd/system in the image, then add:"
+        "copy_file": "Copy it from the source host, then enable it.",
+        "copy_settings": "Copy it to /etc/systemd/system in the image, then enable it."
       }
     }
   },
@@ -1546,6 +1550,10 @@
   "mount_mask_blocked": {
     "label": "Mask blocked by a file",
     "sentence": "Not masked in the image: the export carries its file, and a mask cannot replace a file. Exclude that file under Configuration Files."
+  },
+  "managed_mount_not_masked": {
+    "label": "Image needs the mount",
+    "sentence": "Not masked in the image: the image needs its own mount at {mount_point}. Nothing is needed."
   },
   "tmp_mount_not_masked": {
     "label": "Image mounts /tmp",

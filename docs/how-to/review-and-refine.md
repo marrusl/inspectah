@@ -204,7 +204,9 @@ exclude it. The groups and rows work as follows:
   files. The note under the row gives the cause. A mount unit's row shows its
   kind, a link to its file, its note and "Not carried". One that the image
   enables under a new name, because its directory is a link there, counts
-  as Carried and has no label.
+  as Carried and has no label. So does one that is off on the source host
+  and whose file is in the export. For a mount the image has itself, such
+  as `/var` or `/boot`, there is no line to add.
 - **Drop-ins and files.** A full unit file that replaces the vendor's
   shows "Replaces vendor unit", and a drop-in with an `[Install]` section
   shows "Changes what starts it". A drop-in's badge reads "Unit excluded"

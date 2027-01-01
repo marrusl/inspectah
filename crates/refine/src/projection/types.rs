@@ -339,10 +339,10 @@ pub struct FindingNoteView {
     /// The reason as a wire key and typed fields; its sentence is the
     /// catalog's.
     pub reason: FindingReason,
-    /// What to know before running the commands. Absent when there is
+    /// What to know before following the sentence. Absent when there is
     /// nothing to say.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub warning: Option<DeclinedWarning>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub warnings: Vec<DeclinedWarning>,
     /// The commands the sentence introduces, one line each. Empty when it
     /// introduces none.
     pub commands: Vec<String>,

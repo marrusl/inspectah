@@ -7114,7 +7114,7 @@ async fn the_view_serves_undetermined_installs_and_their_omission() {
         *note_of(row),
         serde_json::json!({
             "reason": {"kind": "install_settings_unknown", "trouble": "upheld_by_ignored"},
-            "warning": {"kind": "also_not_listed"},
+            "warnings": [{"kind": "also_not_listed"}],
             "commands": ["RUN systemctl enable -- need.service"],
         })
     );
