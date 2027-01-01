@@ -6565,12 +6565,18 @@ async fn the_view_serves_unit_kinds_reasons_and_mount_findings() {
     assert_eq!(finding["mount_point"], "/srv/data");
     assert_eq!(finding["fragment"], "local");
     assert_eq!(finding["unit_file_path"], MOUNT_UNIT_PATH);
-    let advisories = finding["advisories"].as_array().expect("advisories");
-    assert!(!advisories.is_empty(), "{finding}");
-    for line in advisories {
-        let line = line.as_str().expect("a string");
-        assert!(preview.contains(line), "{line}\n{preview}");
-    }
+    assert_eq!(
+        *note_of(finding),
+        serde_json::json!({
+            "reason": {
+                "kind": "mount_needs_rename",
+                "link": "/srv",
+                "pair": false,
+                "enabled": true,
+            },
+            "commands": [],
+        })
+    );
     // Presence of a toggle key on the unit rows first, then its absence.
     assert!(socket.get("disposition").is_some());
     for row in json["mount_findings"].as_array().expect("an array") {
@@ -6579,7 +6585,7 @@ async fn the_view_serves_unit_kinds_reasons_and_mount_findings() {
 }
 
 /// T10 on the wire: the finding row exists with its mount point and
-/// advisories, and the planted mount source is nowhere in `/api/view`.
+/// note, and the planted mount source is nowhere in `/api/view`.
 #[tokio::test]
 async fn the_mount_source_is_nowhere_in_the_view_response() {
     let app = app(every_kind_state());
@@ -6587,12 +6593,7 @@ async fn the_mount_source_is_nowhere_in_the_view_response() {
     assert_eq!(status, StatusCode::OK);
     let finding = row_by(&json["mount_findings"], "unit", MOUNT_UNIT);
     assert_eq!(finding["mount_point"], "/srv/data");
-    assert!(
-        !finding["advisories"]
-            .as_array()
-            .expect("advisories")
-            .is_empty()
-    );
+    assert!(note_of(finding)["reason"]["link"].is_string());
     let body = json.to_string();
     assert!(body.contains(MOUNT_UNIT_PATH), "presence first");
     assert!(!body.contains(MOUNT_TOKEN), "the mount source leaked");
@@ -6877,27 +6878,27 @@ fn row_where<'a>(rows: &'a serde_json::Value, by: &[(&str, &str)]) -> &'a serde_
     found[0]
 }
 
-/// Each of `row`'s `advisories`, which must be lines of `preview`.
-fn advisories_in_preview(row: &serde_json::Value, preview: &str) -> Vec<String> {
-    let lines: Vec<String> = row["advisories"]
-        .as_array()
-        .expect("advisories")
-        .iter()
-        .map(|l| l.as_str().expect("a string").to_owned())
-        .collect();
-    assert!(!lines.is_empty(), "{row}");
-    for line in &lines {
-        assert!(
-            preview.lines().any(|l| l == line),
-            "{line}\nis not a line of\n{preview}"
-        );
-    }
-    lines
+/// `row`'s note: a reason with its kind, and the commands, with no comment
+/// text in either.
+fn note_of(row: &serde_json::Value) -> &serde_json::Value {
+    let note = &row["note"];
+    assert!(note["reason"]["kind"].is_string(), "{row}");
+    assert!(note["commands"].is_array(), "{row}");
+    assert!(row.get("advisories").is_none(), "{row}");
+    assert!(!note.to_string().contains('#'), "{row}");
+    note
+}
+
+/// Whether the preview's comment of `prefix` gives `command`.
+fn commented(preview: &str, prefix: &str, command: &serde_json::Value) -> bool {
+    let command = command.as_str().expect("a command");
+    let line = format!("#   {prefix}, add after the configuration COPY: {command}");
+    preview.lines().any(|l| l == line)
 }
 
 /// A `.wants` link to a unit with no `[Install]` is a `manual_links[]`
-/// row with its relation, parent, the bare-string cause, the
-/// Containerfile's lines and no `include` key, while the unit row beside
+/// row with its relation, parent, the bare-string cause, its note, whose
+/// command is the Containerfile's, and no `include` key, while the unit row beside
 /// it has one. A link of an `UpheldBy=` unit carries the object cause
 /// with its reason.
 #[tokio::test]
@@ -6919,10 +6920,17 @@ async fn the_view_serves_hand_made_links_with_no_toggle() {
     assert_eq!(link["relation"], "wants", "{link}");
     assert_eq!(link["parent"], "multi-user.target", "{link}");
     assert_eq!(link["cause"], "static_unit", "{link}");
-    let lines = advisories_in_preview(link, preview_of(&json));
+    let note = note_of(link);
+    assert_eq!(
+        *note,
+        serde_json::json!({
+            "reason": {"kind": "link_not_in_image", "cause": "static_unit"},
+            "commands": ["RUN systemctl add-wants -- multi-user.target backup.service"],
+        })
+    );
     assert!(
-        lines.iter().any(|l| l.contains("add-wants")),
-        "the command to carry it: {lines:?}"
+        commented(preview_of(&json), "To carry it", &note["commands"][0]),
+        "{link}"
     );
     assert!(link.get("not_applied").is_none(), "{link}");
     // Presence of a toggle key on the unit row first, then its absence.
@@ -6951,14 +6959,18 @@ async fn the_view_serves_hand_made_links_with_no_toggle() {
         serde_json::json!({"undetermined": {"reason": "upheld_by"}}),
         "{link}"
     );
-    advisories_in_preview(link, preview_of(&json));
+    assert_eq!(
+        note_of(link)["reason"],
+        serde_json::json!({"kind": "link_not_in_image", "cause": "upheld_by"})
+    );
 }
 
 /// The install-difference rows of Task 4.5b: `also` with
 /// `vendor_install_only`, and a `.wants` link each way (T41's host). With
 /// one install file excluded through `/api/op`, both link rows hold its
-/// path in `not_applied` and the unit's `# Omitted:` line, which is in the
-/// preview once; included again, `not_applied` goes and the blocks return.
+/// path in `not_applied` and a note naming it, and the unit's `# Omitted:`
+/// line is in the preview once; included again, `not_applied` goes and the
+/// notes and blocks return.
 #[tokio::test]
 async fn the_view_serves_install_difference_links_and_their_omission() {
     let vendor = "[Service]\nExecStart=/bin/true\n\n[Install]\nWantedBy=multi-user.target\n\
@@ -6978,13 +6990,11 @@ async fn the_view_serves_install_difference_links_and_their_omission() {
     assert_eq!(also["unit"], "helper.service", "{also}");
     assert_eq!(also["cause"], "vendor_install_only", "{also}");
     assert_eq!(
-        advisories_in_preview(also, preview_of(&json)),
-        [
-            "# Advisory: app.service's package unit names helper.service in Also=, and its \
-             files under /etc/systemd/system do not. The package install in the image acted \
-             on the package's list.",
-            "#   Check helper.service with systemctl is-enabled in the image.",
-        ]
+        *note_of(also),
+        serde_json::json!({
+            "reason": {"kind": "paired_only_by_package", "parent": "app.service"},
+            "commands": ["systemctl is-enabled -- helper.service"],
+        })
     );
 
     let reset = "/etc/systemd/system/app.service.d/10-reset.conf";
@@ -7016,8 +7026,18 @@ async fn the_view_serves_install_difference_links_and_their_omission() {
             ("cause", "vendor_install_only"),
         ],
     );
-    let host_only_lines = advisories_in_preview(host_only, &preview);
-    let vendor_only_lines = advisories_in_preview(vendor_only, &preview);
+    let (host_only_note, vendor_only_note) = (note_of(host_only), note_of(vendor_only));
+    assert!(commented(
+        &preview,
+        "To carry it",
+        &host_only_note["commands"][0]
+    ));
+    assert!(commented(
+        &preview,
+        "To remove it",
+        &vendor_only_note["commands"][0]
+    ));
+    let notes = [host_only_note.clone(), vendor_only_note.clone()];
     for row in [host_only, vendor_only] {
         assert_eq!(row["relation"], "wants", "{row}");
         assert!(row.get("not_applied").is_none(), "{row}");
@@ -7038,7 +7058,17 @@ async fn the_view_serves_install_difference_links_and_their_omission() {
     );
     for row in rows {
         assert_eq!(row["not_applied"], serde_json::json!([add]), "{row}");
-        assert_eq!(row["advisories"], serde_json::json!([omitted]), "{row}");
+        assert_eq!(
+            *note_of(row),
+            serde_json::json!({
+                "reason": {
+                    "kind": "link_file_not_in_export",
+                    "path": add,
+                    "include": "on_this_page",
+                },
+                "commands": [],
+            })
+        );
     }
     assert_eq!(
         preview.lines().filter(|l| *l == omitted).count(),
@@ -7050,20 +7080,18 @@ async fn the_view_serves_install_difference_links_and_their_omission() {
     let (status, body) = set_include(&app, drop_in(add), true).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     let (_, json) = get_json(&app, "/api/view").await;
-    for row in json["manual_links"].as_array().expect("manual_links") {
+    let rows = json["manual_links"].as_array().expect("manual_links");
+    for (row, note) in rows.iter().zip(&notes) {
         assert!(row.get("not_applied").is_none(), "{row}");
+        assert_eq!(note_of(row), note);
     }
     let preview = preview_of(&json);
-    for line in host_only_lines.iter().chain(&vendor_only_lines) {
-        assert!(preview.lines().any(|l| l == line), "{line}\n{preview}");
-    }
     assert!(!preview.contains(&omitted), "{preview}");
 }
 
 /// T40's `UpheldBy=` drop-in unit: an `undetermined_installs[]` row with
-/// its reason, its install file and the Containerfile's block, and no
-/// `include` key. With the drop-in excluded, `not_applied` holds it and
-/// `advisories` the unit's `# Omitted:` line, which the preview holds.
+/// its reason, its install file and its note, and no `include` key. With
+/// the drop-in excluded, `not_applied` holds it and the note names it.
 #[tokio::test]
 async fn the_view_serves_undetermined_installs_and_their_omission() {
     const DROP_IN: &str = "/etc/systemd/system/need.service.d/10-reset.conf";
@@ -7082,10 +7110,13 @@ async fn the_view_serves_undetermined_installs_and_their_omission() {
     let row = row_by(&json["undetermined_installs"], "unit", "need.service");
     assert_eq!(row["reason"], "upheld_by", "{row}");
     assert_eq!(row["install_files"], serde_json::json!([DROP_IN]), "{row}");
-    let block = advisories_in_preview(row, preview_of(&json));
-    assert!(
-        block[0].starts_with("# Advisory: need.service is not carried:"),
-        "{block:?}"
+    assert_eq!(
+        *note_of(row),
+        serde_json::json!({
+            "reason": {"kind": "install_settings_unknown", "trouble": "upheld_by_ignored"},
+            "warning": {"kind": "also_not_listed"},
+            "commands": ["RUN systemctl enable -- need.service"],
+        })
     );
     assert!(row.get("not_applied").is_none(), "{row}");
     // Presence of a toggle key on the drop-in row first, then its absence.
@@ -7106,10 +7137,8 @@ async fn the_view_serves_undetermined_installs_and_their_omission() {
     let (_, json) = get_json(&app, "/api/view").await;
     let row = row_by(&json["undetermined_installs"], "unit", "need.service");
     assert_eq!(row["not_applied"], serde_json::json!([DROP_IN]), "{row}");
-    let lines = advisories_in_preview(row, preview_of(&json));
-    assert_eq!(lines.len(), 1, "{lines:?}");
-    assert!(lines[0].starts_with("# Omitted: need.service"), "{lines:?}");
-    assert!(lines[0].contains(DROP_IN), "{lines:?}");
+    assert_eq!(note_of(row)["reason"]["kind"], "link_file_not_in_export");
+    assert_eq!(note_of(row)["reason"]["path"], DROP_IN);
 }
 
 /// A host whose base-image `systemd` ships `graphical.target`, with

@@ -7,6 +7,7 @@ import { ServiceSectionWithGuard as ServiceSection } from "../../test-utils/with
 import type {
   DefaultTargetView,
   DropInDecisionDto,
+  FindingNoteView,
   ManualLinkView,
   MountFindingDto,
   ServiceDecisionDto,
@@ -16,8 +17,8 @@ import type {
 import { emptyView } from "../../test-utils/emptyView";
 
 // Hand-made links, `UndeterminedInstall` records, `Also=` members and the
-// default target in the units list (spec § 11.1). Every advisory and
-// omission line is the server's: the list shows it as given.
+// default target in the units list (spec § 11.1). Each row's
+// note is the catalog's sentence for the server's reason, then its commands.
 
 const mockFetch = vi.fn();
 beforeEach(() => {
@@ -56,23 +57,33 @@ function makeDropin(overrides: Partial<DropInDecisionDto> = {}): DropInDecisionD
   };
 }
 
-const STATIC_LINES = [
-  "# Advisory: multi-user.target.wants/backup.service is a link on the source host that backup.service's [Install] section there does not make (it names no link: none, only Also=, or a list a drop-in reset to empty). Not carried.",
-  "#   To carry it, add after the configuration COPY: RUN systemctl add-wants -- multi-user.target backup.service",
-];
+const STATIC_NOTE: FindingNoteView = {
+  reason: { kind: "link_not_in_image", cause: "static_unit" },
+  commands: ["RUN systemctl add-wants -- multi-user.target backup.service"],
+};
+const STATIC_TEXT =
+  "This link is not in the image: the unit has no install settings that would make it. To add it:" +
+  STATIC_NOTE.commands[0];
 
-const STATIC_SHOWN = [
-  STATIC_LINES[0].replace("# Advisory: ", ""),
-  STATIC_LINES[1].replace("#   ", ""),
-];
-
-const ALSO_LINES = [
-  "# Advisory: app.service's package unit names helper.service in Also=, and its files under /etc/systemd/system do not. The package install in the image acted on the package's list.",
-  "#   Check helper.service with systemctl is-enabled in the image.",
-];
+const ALSO_NOTE: FindingNoteView = {
+  reason: { kind: "paired_only_by_package", parent: "app.service" },
+  commands: ["systemctl is-enabled -- helper.service"],
+};
+const ALSO_TEXT =
+  "This unit may be enabled in the image: the package pairs it with app.service, and this host's " +
+  "own files do not. Compare its links under /etc/systemd/system and its state on the host and in " +
+  "the image. To see its state:" +
+  ALSO_NOTE.commands[0];
 
 const ADD = "/etc/systemd/system/app.service.d/20-add.conf";
-const OMITTED_LINE = `# Omitted: app.service links (excluded from the export: ${ADD}; the [Install] the image reads is not the one recorded, so the source host's links for app.service are not reproduced, and links its package install made may remain in the image. Check them with systemctl is-enabled in the image.)`;
+const RESET = "/etc/systemd/system/app.service.d/10-reset.conf";
+
+function leftOutNote(path: string): FindingNoteView {
+  return { reason: { kind: "link_file_not_in_export", path, include: "on_this_page" }, commands: [] };
+}
+function leftOutText(path: string): string {
+  return `The image may have different links here than the source host: ${path} is not in the export. Include that file.`;
+}
 
 function makeLink(overrides: Partial<ManualLinkView> = {}): ManualLinkView {
   return {
@@ -80,16 +91,24 @@ function makeLink(overrides: Partial<ManualLinkView> = {}): ManualLinkView {
     parent: "multi-user.target",
     unit: "backup.service",
     cause: "static_unit",
-    advisories: STATIC_LINES,
+    note: STATIC_NOTE,
     ...overrides,
   };
 }
 
 const NEED_DROP_IN = "/etc/systemd/system/need.service.d/10-reset.conf";
-const UNDETERMINED_LINES = [
-  `# Advisory: need.service is not carried: its [Install] section on the source host cannot be relied on (UpheldBy=, which systemctl enable on systemd 254 or later turns into an .upholds link), and these files under /etc/systemd/system change it: ${NEED_DROP_IN}.`,
-  "#   The image's links for need.service can differ from the source host's, including links its package install made before these files are copied. Check them with systemctl is-enabled in the image.",
-];
+const UNDETERMINED_NOTE: FindingNoteView = {
+  reason: { kind: "install_settings_unknown", trouble: "upheld_by" },
+  warning: { kind: "also_not_listed" },
+  commands: ["RUN systemctl enable -- need.service"],
+};
+const UNDETERMINED_TEXT =
+  "The image may have different links for this unit: its install settings use UpheldBy=, which " +
+  "inspectah does not carry. If the source host has it enabled, add this line. Then compare its " +
+  "state and its links under /etc/systemd/system on the host and in the image:" +
+  "Note: the enable command also enables any units its Also= setting names, and inspectah could " +
+  "not list them. Read the unit's files first." +
+  UNDETERMINED_NOTE.commands[0];
 
 function makeUndetermined(
   overrides: Partial<UndeterminedInstallView> = {},
@@ -98,7 +117,7 @@ function makeUndetermined(
     unit: "need.service",
     reason: "upheld_by",
     install_files: [NEED_DROP_IN],
-    advisories: UNDETERMINED_LINES,
+    note: UNDETERMINED_NOTE,
     ...overrides,
   };
 }
@@ -140,7 +159,7 @@ function linkRow(link: ManualLinkView): HTMLElement {
 }
 
 describe("ServiceSection: hand-made links", () => {
-  it("renders a link as a row with its advisories and no toggle", () => {
+  it("renders a link as a row with its note and no toggle", () => {
     const link = makeLink();
     render(
       <ServiceSection {...baseProps} services={[makeUnit()]} manualLinks={[link]} />,
@@ -157,11 +176,8 @@ describe("ServiceSection: hand-made links", () => {
     expect(within(row).getByTestId("manual-link-parent")).toHaveTextContent(
       /^multi-user\.target$/,
     );
-    const lines = within(row)
-      .getAllByTestId("manual-link-advisory")
-      .map((l) => l.textContent);
-    expect(lines).toEqual(STATIC_SHOWN);
-    expect(describedBy(row)).toEqual([STATIC_SHOWN.join("")]);
+    expect(within(row).getByTestId("manual-link-note").textContent).toBe(STATIC_TEXT);
+    expect(describedBy(row)).toEqual([STATIC_TEXT]);
     expect(within(row).queryByTestId("manual-link-not-applied")).not.toBeInTheDocument();
   });
 
@@ -171,18 +187,16 @@ describe("ServiceSection: hand-made links", () => {
       parent: "app.service",
       unit: "helper.service",
       cause: "vendor_install_only",
-      advisories: ALSO_LINES,
+      note: ALSO_NOTE,
     });
     const hostOnly = makeLink({
       parent: "graphical.target",
       unit: "app.service",
       cause: "host_install_only",
-      advisories: ["# Advisory: graphical.target.wants/app.service is on the source host"],
     });
     const vendorOnly = makeLink({
       unit: "app.service",
       cause: "vendor_install_only",
-      advisories: ["# Advisory: multi-user.target.wants/app.service is not on the source host"],
     });
     render(<ServiceSection {...baseProps} manualLinks={[also, hostOnly, vendorOnly]} />);
 
@@ -194,11 +208,7 @@ describe("ServiceSection: hand-made links", () => {
     expect(within(alsoRow).getByTestId("manual-link-parent")).toHaveTextContent(
       /^app\.service$/,
     );
-    expect(
-      within(alsoRow)
-        .getAllByTestId("manual-link-advisory")
-        .map((l) => l.textContent),
-    ).toEqual([ALSO_LINES[0].replace("# Advisory: ", ""), ALSO_LINES[1].replace("#   ", "")]);
+    expect(within(alsoRow).getByTestId("manual-link-note").textContent).toBe(ALSO_TEXT);
     expect(linkRow(hostOnly)).toHaveAttribute("data-cause", "host_install_only");
     expect(linkRow(vendorOnly)).toHaveAttribute("data-cause", "vendor_install_only");
     for (const row of [alsoRow, linkRow(hostOnly), linkRow(vendorOnly)]) {
@@ -216,32 +226,25 @@ describe("ServiceSection: hand-made links", () => {
     render(<ServiceSection {...baseProps} manualLinks={[link]} />);
     const row = linkRow(link);
     expect(row).toHaveAttribute("data-cause", "undetermined");
-    expect(within(row).getAllByTestId("manual-link-advisory")).toHaveLength(2);
+    expect(within(row).getByTestId("manual-link-note").textContent).toBe(STATIC_TEXT);
   });
 
-  it("shows a not_applied row's excluded paths and the omission line", () => {
-    const link = makeLink({
+  it("names a left-out file in the note, and lists the paths only when there are several", () => {
+    const one = makeLink({
       parent: "graphical.target",
       unit: "app.service",
       cause: "host_install_only",
-      advisories: [OMITTED_LINE],
+      note: leftOutNote(ADD),
       not_applied: [ADD],
     });
-    render(<ServiceSection {...baseProps} manualLinks={[link]} />);
-    const row = linkRow(link);
-    const notApplied = within(row).getByTestId("manual-link-not-applied");
-    expect(
-      within(notApplied)
-        .getAllByTestId("not-applied-path")
-        .map((p) => p.textContent),
-    ).toEqual([ADD]);
-    expect(
-      within(row)
-        .getAllByTestId("manual-link-advisory")
-        .map((l) => l.textContent),
-    ).toEqual([OMITTED_LINE.replace("# Omitted: ", "")]);
-    const described = describedBy(row);
-    expect(described[0]).toBe(OMITTED_LINE.replace("# Omitted: ", ""));
+    const two = { ...one, parent: "basic.target", note: leftOutNote(RESET), not_applied: [RESET, ADD] };
+    render(<ServiceSection {...baseProps} manualLinks={[one, two]} />);
+    expect(describedBy(linkRow(one))).toEqual([leftOutText(ADD)]);
+    expect(within(linkRow(one)).queryByTestId("manual-link-not-applied")).not.toBeInTheDocument();
+    const listed = within(linkRow(two)).getAllByTestId("not-applied-path");
+    expect(listed.map((p) => p.textContent)).toEqual([RESET, ADD]);
+    const described = describedBy(linkRow(two));
+    expect(described[0]).toBe(leftOutText(RESET));
     expect(described[1]).toContain(ADD);
   });
 
@@ -251,13 +254,10 @@ describe("ServiceSection: hand-made links", () => {
       {
         relation: "alias",
         parent: "compat.service",
-        advisories: [
-          "# Advisory: compat.service, a link to app.service, is not on the source host: app.service's files under /etc/systemd/system do not name it, and the package's unit does. The image was linked from the package's unit, so it has this link.",
-          "#   The export copies a file to /etc/systemd/system/compat.service, which replaces this link in the image, so no line removes it.",
-        ],
+        note: { reason: { kind: "link_replaced_by_file" }, commands: [] },
       },
     ],
-    ["an install file is left out of the export", { advisories: [OMITTED_LINE], not_applied: [ADD] }],
+    ["an install file is left out of the export", { note: leftOutNote(ADD), not_applied: [ADD] }],
   ])("labels a vendor-only link by its cause, not by what the image has, when %s", (_case, overrides) => {
     const link = makeLink({ unit: "app.service", cause: "vendor_install_only", ...overrides });
     render(<ServiceSection {...baseProps} manualLinks={[link]} />);
@@ -290,7 +290,7 @@ describe("ServiceSection: hand-made links", () => {
 });
 
 describe("ServiceSection: undetermined installs", () => {
-  it("renders the record with its reason, files and block, and no toggle", () => {
+  it("renders the record with its files and note, and no toggle", () => {
     render(
       <ServiceSection
         {...baseProps}
@@ -310,14 +310,8 @@ describe("ServiceSection: undetermined installs", () => {
         .getAllByTestId("install-file")
         .map((f) => f.textContent),
     ).toEqual([NEED_DROP_IN]);
-    expect(
-      within(row)
-        .getAllByTestId("undetermined-install-advisory")
-        .map((l) => l.textContent),
-    ).toEqual([
-      UNDETERMINED_LINES[0].replace("# Advisory: ", ""),
-      UNDETERMINED_LINES[1].replace("#   ", ""),
-    ]);
+    expect(within(row).getByTestId("undetermined-install-note").textContent).toBe(UNDETERMINED_TEXT);
+    expect(describedBy(row)).toEqual([UNDETERMINED_TEXT]);
     expect(
       within(row).queryByTestId("undetermined-install-not-applied"),
     ).not.toBeInTheDocument();
@@ -334,31 +328,21 @@ describe("ServiceSection: undetermined installs", () => {
     const row = screen.getByTestId("undetermined-install-need.service");
     expect(within(row).queryByTestId("install-file")).not.toBeInTheDocument();
     expect(within(row).queryByTestId("undetermined-install-reason")).not.toBeInTheDocument();
-    expect(within(row).getAllByTestId("undetermined-install-advisory")).toHaveLength(2);
+    expect(within(row).getByTestId("undetermined-install-note").textContent).toBe(UNDETERMINED_TEXT);
   });
 
-  it("shows a not_applied record's excluded paths and its omission line", () => {
-    const line = `# Omitted: need.service links (excluded from the export: ${NEED_DROP_IN})`;
+  it("names a record's left-out file in the note", () => {
     render(
       <ServiceSection
         {...baseProps}
         undeterminedInstalls={[
-          makeUndetermined({ advisories: [line], not_applied: [NEED_DROP_IN] }),
+          makeUndetermined({ note: leftOutNote(NEED_DROP_IN), not_applied: [NEED_DROP_IN] }),
         ]}
       />,
     );
     const row = screen.getByTestId("undetermined-install-need.service");
-    const notApplied = within(row).getByTestId("undetermined-install-not-applied");
-    expect(
-      within(notApplied)
-        .getAllByTestId("not-applied-path")
-        .map((p) => p.textContent),
-    ).toEqual([NEED_DROP_IN]);
-    expect(
-      within(row)
-        .getAllByTestId("undetermined-install-advisory")
-        .map((l) => l.textContent),
-    ).toEqual([line.replace("# Omitted: ", "")]);
+    expect(describedBy(row)).toEqual([leftOutText(NEED_DROP_IN)]);
+    expect(within(row).queryByTestId("undetermined-install-not-applied")).not.toBeInTheDocument();
   });
 });
 
@@ -519,8 +503,8 @@ describe("ServiceSection: link and record text is text", () => {
     render(
       <ServiceSection
         {...baseProps}
-        manualLinks={[makeLink({ advisories: [hostile], not_applied: [hostile] })]}
-        undeterminedInstalls={[makeUndetermined({ advisories: [hostile] })]}
+        manualLinks={[makeLink({ note: leftOutNote(hostile), not_applied: [hostile] })]}
+        undeterminedInstalls={[makeUndetermined({ note: { ...UNDETERMINED_NOTE, commands: [hostile] } })]}
         defaultTarget={makeTarget({
           declined: {
             renders: "omitted",
@@ -531,8 +515,8 @@ describe("ServiceSection: link and record text is text", () => {
       />,
     );
     expect(screen.getByTestId("service-section").querySelector("b")).toBeNull();
-    expect(screen.getByTestId("manual-link-advisory").textContent).toBe(hostile);
-    expect(screen.getByTestId("undetermined-install-advisory").textContent).toBe(hostile);
+    expect(screen.getByTestId("manual-link-note").textContent).toBe(leftOutText(hostile));
+    expect(screen.getByTestId("undetermined-install-note").querySelector("code")!.textContent).toBe(hostile);
     expect(screen.getByTestId("declined-default-target").textContent).toContain(hostile);
   });
 });

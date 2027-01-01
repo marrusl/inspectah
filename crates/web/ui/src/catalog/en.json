@@ -1303,6 +1303,10 @@
       }
     }
   },
+  "also_not_listed": {
+    "label": "Switches other units",
+    "sentence": "Note: the enable command also enables any units its Also= setting names, and inspectah could not list them. Read the unit's files first."
+  },
   "flatpak_unit_name_taken": {
     "label": "Unit name taken",
     "sentence": "Flatpak applications are not installed on first boot: the scan found a unit named {unit}, and the export does not replace it. {has_row}",
@@ -1316,5 +1320,239 @@
   "flatpak_unit_file_blocked": {
     "label": "File blocked",
     "sentence": "Flatpak applications are not installed on first boot: another file in the export takes the place of {path}. Exclude that file under Configuration Files."
+  },
+  "link_not_in_image": {
+    "label": "Link not in the image",
+    "sentence": "{cause} To add it:",
+    "variants": {
+      "cause": {
+        "static_unit": "This link is not in the image: the unit has no install settings that would make it.",
+        "not_in_install": "This link is not in the image: it was made by hand on the source host.",
+        "partial_install": "This link may not be in the image: the source host has only some of the links this unit asks for, and inspectah adds none of them. Compare the unit's links under /etc/systemd/system on the host and in the image.",
+        "host_install_only": "This link is not in the image: this host's own files add it, and the package does not.",
+        "specifier": "This link may not be in the image: the unit's install settings use a % code inspectah does not expand. Compare the unit's links under /etc/systemd/system on the host and in the image.",
+        "foreign_name": "This link may not be in the image: the unit's install settings name a unit inspectah does not recognize. Compare the unit's links under /etc/systemd/system on the host and in the image.",
+        "upheld_by": "This link may not be in the image: the unit's install settings use UpheldBy=, which inspectah does not carry. Compare the unit's links under /etc/systemd/system on the host and in the image.",
+        "unreadable": "This link may not be in the image: the scan could not read all of the unit's install settings as text. Compare the unit's links under /etc/systemd/system on the host and in the image."
+      }
+    }
+  },
+  "alias_not_in_image": {
+    "label": "Other name not in the image",
+    "sentence": "{cause} To add it:",
+    "variants": {
+      "cause": {
+        "static_unit": "This other name is not in the image: the unit has no install settings that would make it.",
+        "not_in_install": "This other name is not in the image: it was made by hand on the source host.",
+        "partial_install": "This other name may not be in the image: the source host has only some of the links this unit asks for, and inspectah adds none of them. Compare the unit's links under /etc/systemd/system on the host and in the image.",
+        "host_install_only": "This other name is not in the image: this host's own files add it, and the package does not.",
+        "specifier": "This other name may not be in the image: the unit's install settings use a % code inspectah does not expand. Compare the unit's links under /etc/systemd/system on the host and in the image.",
+        "foreign_name": "This other name may not be in the image: the unit's install settings name a unit inspectah does not recognize. Compare the unit's links under /etc/systemd/system on the host and in the image.",
+        "upheld_by": "This other name may not be in the image: the unit's install settings use UpheldBy=, which inspectah does not carry. Compare the unit's links under /etc/systemd/system on the host and in the image.",
+        "unreadable": "This other name may not be in the image: the scan could not read all of the unit's install settings as text. Compare the unit's links under /etc/systemd/system on the host and in the image."
+      }
+    }
+  },
+  "upholds_link_not_in_image": {
+    "label": "Link not in the image",
+    "sentence": "{cause} To add it, put Upholds={unit} under [Unit] in a drop-in for {parent}.",
+    "variants": {
+      "cause": {
+        "static_unit": "This link is not in the image: the unit has no install settings that would make it.",
+        "not_in_install": "This link is not in the image: it was made by hand on the source host.",
+        "partial_install": "This link may not be in the image: the source host has only some of the links this unit asks for, and inspectah adds none of them. Compare the unit's links under /etc/systemd/system on the host and in the image.",
+        "host_install_only": "This link is not in the image: this host's own files add it, and the package does not.",
+        "specifier": "This link may not be in the image: the unit's install settings use a % code inspectah does not expand. Compare the unit's links under /etc/systemd/system on the host and in the image.",
+        "foreign_name": "This link may not be in the image: the unit's install settings name a unit inspectah does not recognize. Compare the unit's links under /etc/systemd/system on the host and in the image.",
+        "upheld_by": "This link may not be in the image: the unit's install settings use UpheldBy=, which inspectah does not carry. Compare the unit's links under /etc/systemd/system on the host and in the image.",
+        "unreadable": "This link may not be in the image: the scan could not read all of the unit's install settings as text. Compare the unit's links under /etc/systemd/system on the host and in the image."
+      }
+    }
+  },
+  "upholds_link_ignored": {
+    "label": "Link has no effect",
+    "sentence": "This link is not in the image. The source host's systemd ignores .upholds links, so nothing is needed."
+  },
+  "link_unit_file_not_in_export": {
+    "label": "Unit file left out",
+    "sentence": "This link is not in the image: its unit's file, {path}, is not in the export. {include}",
+    "variants": {
+      "include": {
+        "on_this_page": "Include that file.",
+        "under_configuration_files": "Include it under Configuration Files.",
+        "row_here_says_why": "Its row on this page says why.",
+        "configuration_row_says_why": "Its row under Configuration Files says why.",
+        "copy_file": "Copy it from the source host, then add:",
+        "copy_settings": "Copy it to /etc/systemd/system in the image, then add:"
+      }
+    }
+  },
+  "link_tied_to_device": {
+    "label": "Tied to a device",
+    "sentence": "This link is not in the image: the unit is tied to a device of the source host. Nothing is needed unless the deployed host has the same device."
+  },
+  "link_only_from_package": {
+    "label": "Extra link",
+    "sentence": "The image can have this link, and the source host does not: this host's own files drop it. To remove it:"
+  },
+  "link_replaced_by_file": {
+    "label": "Link replaced by a file",
+    "sentence": "The package's link is not in the image: the export's own file replaces it. Nothing is needed."
+  },
+  "paired_only_on_host": {
+    "label": "Switched together on the host",
+    "sentence": "This unit may not be enabled in the image: this host's own files pair it with {parent}, and the package does not. Compare its links under /etc/systemd/system and its state on the host and in the image. To see its state:"
+  },
+  "paired_only_by_package": {
+    "label": "Switched together by the package",
+    "sentence": "This unit may be enabled in the image: the package pairs it with {parent}, and this host's own files do not. Compare its links under /etc/systemd/system and its state on the host and in the image. To see its state:"
+  },
+  "link_file_not_in_export": {
+    "label": "File left out",
+    "sentence": "The image may have different links here than the source host: {path} is not in the export. {include}",
+    "variants": {
+      "include": {
+        "on_this_page": "Include that file.",
+        "under_configuration_files": "Include it under Configuration Files.",
+        "row_here_says_why": "Its row on this page says why.",
+        "configuration_row_says_why": "Its row under Configuration Files says why.",
+        "copy_file": "Copy it from the source host.",
+        "copy_settings": "Copy its settings into a drop-in under /etc."
+      }
+    }
+  },
+  "install_settings_unknown": {
+    "label": "Install settings not understood",
+    "sentence": "The image may have different links for this unit: {trouble}. If the source host has it enabled, add this line. Then compare its state and its links under /etc/systemd/system on the host and in the image:",
+    "variants": {
+      "trouble": {
+        "specifier": "its install settings use a % code inspectah does not expand",
+        "foreign_name": "its install settings name a unit inspectah does not recognize",
+        "upheld_by": "its install settings use UpheldBy=, which inspectah does not carry",
+        "upheld_by_ignored": "its install settings use UpheldBy=, which the source host's systemd ignores and a RHEL 10 image acts on. inspectah does not carry them",
+        "unreadable": "the scan could not read all of its install settings as text"
+      }
+    }
+  },
+  "mount_enabled_renamed": {
+    "label": "Enabled under a new name",
+    "sentence": "Enabled in the image as {unit}, because {link} is a link there. {step}",
+    "variants": {
+      "step": {
+        "nothing": "Nothing is needed.",
+        "add_nofail": "Add nofail to Options= in its file, since a missing device could stop the boot.",
+        "move_drop_ins": "Its drop-ins keep the old name and do not apply, so copy their settings into a drop-in for the new one."
+      }
+    }
+  },
+  "mount_renamed_not_enabled": {
+    "label": "Renamed, not enabled",
+    "sentence": "Not enabled in the image: it is copied as {unit}, because {link} is a link there, and its Also= setting enables other units too. {step}",
+    "variants": {
+      "step": {
+        "nothing": "To enable it:",
+        "add_nofail": "Add nofail to Options= in its file, since a missing device could stop the boot. Then add:",
+        "move_drop_ins": "Its drop-ins keep the old name and do not apply, so copy their settings into a drop-in for the new one. Then add:"
+      }
+    }
+  },
+  "mount_renamed_off": {
+    "label": "Renamed, not enabled",
+    "sentence": "Copied as {unit}, because {link} is a link there, and not enabled, as on the source host. Nothing is needed."
+  },
+  "mount_name_taken": {
+    "label": "New name taken",
+    "sentence": "This unit cannot mount in the image: {link} is a link there, so it would need the name {unit}, which the source host gives another unit. To use this mount, move its settings into that unit."
+  },
+  "mount_needs_rename": {
+    "label": "Needs a new name",
+    "sentence": "This unit cannot mount in the image: {link} is a link in the bootc base images, and systemd will not mount through a link. {pair}{enabled}",
+    "variants": {
+      "pair": {
+        "true": "Rename the mount unit and its automount unit together, with the real path in each Where=",
+        "false": "Rename the unit and its Where= to the real path"
+      },
+      "enabled": {
+        "true": ", then enable it.",
+        "false": "."
+      }
+    }
+  },
+  "mount_file_conflict": {
+    "label": "File conflict",
+    "sentence": "Not in the image: this unit needs the name {unit} there, and {other} is in the way of that file. Exclude one of the two under Configuration Files.",
+    "without": {
+      "other": "Not in the image: this unit needs the name {unit} there, and the included copies of its file differ. Keep one of them under Configuration Files."
+    }
+  },
+  "mount_point_managed": {
+    "label": "Managed by the image",
+    "sentence": "The image manages {mount_point} itself{in_export}",
+    "variants": {
+      "in_export": {
+        "true": ", and the export carries a unit file for it. Exclude that file under Configuration Files.",
+        "false": ". Nothing is needed."
+      }
+    }
+  },
+  "mount_over_image": {
+    "label": "Mounts over the image",
+    "sentence": "Not enabled in the image: {mount_point} must already exist there, and the mount hides anything the image has in it. {lacks_nofail}",
+    "variants": {
+      "lacks_nofail": {
+        "true": "Add nofail to Options= in its file, since a missing device could stop the boot. Then add:",
+        "false": "To use it:"
+      }
+    }
+  },
+  "mount_not_enabled": {
+    "label": "Not enabled",
+    "sentence": "Not enabled in the image: inspectah copies the mount and swap units you wrote but leaves enabling them to you. {lacks_nofail}",
+    "variants": {
+      "lacks_nofail": {
+        "true": "Add nofail to Options= in its file, since a missing device could stop the boot. Then add:",
+        "false": "To enable it:"
+      }
+    }
+  },
+  "mount_file_not_in_export": {
+    "label": "Unit file left out",
+    "sentence": "Not enabled in the image: its unit file, {path}, is not in the export. {include}",
+    "variants": {
+      "include": {
+        "on_this_page": "Include that file.",
+        "under_configuration_files": "Include it under Configuration Files.",
+        "row_here_says_why": "Its row on this page says why.",
+        "configuration_row_says_why": "Its row under Configuration Files says why.",
+        "copy_file": "Copy it from the source host, then add:",
+        "copy_settings": "Copy it to /etc/systemd/system in the image, then add:"
+      }
+    }
+  },
+  "mount_off": {
+    "label": "Not enabled on the host",
+    "sentence": "{copied}. Nothing is needed.",
+    "variants": {
+      "copied": {
+        "true": "Copied but not enabled, as on the source host",
+        "false": "Not in the export, and not enabled on the source host"
+      }
+    }
+  },
+  "mount_not_masked": {
+    "label": "Not masked",
+    "sentence": "Not masked in the image: inspectah leaves mount and swap units to you. To mask it:"
+  },
+  "mount_mask_blocked": {
+    "label": "Mask blocked by a file",
+    "sentence": "Not masked in the image: the export carries its file, and a mask cannot replace a file. Exclude that file under Configuration Files."
+  },
+  "tmp_mount_not_masked": {
+    "label": "Image mounts /tmp",
+    "sentence": "Not masked in the image: /tmp would be read-only. Nothing is needed."
+  },
+  "tmp_mount_replaced": {
+    "label": "Replaces the image's /tmp",
+    "sentence": "The image mounts /tmp from this file instead of its own unit. Exclude the file unless you need its settings."
   }
 }

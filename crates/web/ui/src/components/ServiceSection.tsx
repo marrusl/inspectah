@@ -18,7 +18,6 @@ import {
   GROUP_TITLES,
   QUIET_HOST_SENTENCES,
   causeName,
-  commentText,
   defaultTargetPresentation,
   dropinRowPresentation,
   followUpFlagText,
@@ -42,7 +41,7 @@ import {
 } from "./DispositionControl";
 import { UnitOutcomeFilter } from "./UnitOutcomeFilter";
 import { HostOwnership } from "./HostOwnership";
-import { DeclinedNote } from "./DeclinedNote";
+import { DeclinedNote, FindingNote } from "./DeclinedNote";
 import { RowNote } from "./RowNote";
 
 export interface ServiceSectionProps {
@@ -424,7 +423,7 @@ interface MountFindingRowProps {
 
 /**
  * An administrator's mount, automount or swap unit: what the host had and
- * the export's advisory lines. No toggle and no keyboard action:
+ * what the image does with it. No toggle and no keyboard action:
  * the export decides nothing here. The unit file is decided on its config
  * row, which `unit_file_path` names.
  */
@@ -436,7 +435,7 @@ function MountFindingRow({
   rowRef,
   tabIndex,
 }: MountFindingRowProps) {
-  const advisoriesId = ownId(`mount-finding-advisories-${f.unit}`, ordinal, useId());
+  const noteId = ownId(`mount-finding-note-${f.unit}`, ordinal, useId());
   const labels = reportedRowLabels({ kind: "mount_finding", data: f });
   const path = f.unit_file_path;
   return (
@@ -444,7 +443,7 @@ function MountFindingRow({
       ref={rowRef}
       role="row"
       aria-label={f.unit}
-      aria-describedby={describedBy(f.advisories.length > 0 && advisoriesId)}
+      aria-describedby={noteId}
       tabIndex={tabIndex}
       data-testid={`mount-finding-${f.unit}`}
       data-unit-key={unitKey}
@@ -496,22 +495,14 @@ function MountFindingRow({
           </div>
         )}
       </div>
-      {f.advisories.length > 0 && (
-        <div id={advisoriesId} className="inspectah-mount-finding__advisories">
-          {f.advisories.map((line, i) => (
-            <div key={i} data-testid="mount-finding-advisory">
-              {commentText(line)}
-            </div>
-          ))}
-        </div>
-      )}
+      <FindingNote id={noteId} testId="mount-finding-note" note={f.note} />
     </div>
   );
 }
 
 /**
- * Paths the export does not stage, which keep a row's advisory out of the
- * Containerfile. The row's `# Omitted:` line says why.
+ * Every path the export does not stage, for a row whose note names only
+ * the first of several.
  */
 function NotAppliedPaths({
   id,
@@ -587,30 +578,9 @@ function InstancePaths({
   );
 }
 
-/** The server's advisory lines for a row, one per line, without their comment prefix. */
-function AdvisoryLines({
-  id,
-  testId,
-  lines,
-}: {
-  id: string;
-  testId: string;
-  lines: string[];
-}) {
-  return (
-    <div id={id} className="inspectah-mount-finding__advisories">
-      {lines.map((line, i) => (
-        <div key={i} data-testid={testId}>
-          {commentText(line)}
-        </div>
-      ))}
-    </div>
-  );
-}
-
 /**
  * A link inspectah reports and does not carry, an `Also=` name included:
- * its relation, its parent and the export's lines. No toggle
+ * its relation, its parent and what to add by hand. No toggle
  * and no keyboard action: the export decides nothing here.
  */
 function ManualLinkRow({
@@ -625,7 +595,7 @@ function ManualLinkRow({
   tabIndex: number;
 }) {
   const baseId = useId();
-  const advisoriesId = `${baseId}-advisories`;
+  const noteId = `${baseId}-note`;
   const notAppliedId = `${baseId}-not-applied`;
   const notApplied = link.not_applied ?? [];
   const labels = reportedRowLabels({ kind: "manual_link", data: link });
@@ -635,8 +605,8 @@ function ManualLinkRow({
       role="row"
       aria-label={link.unit}
       aria-describedby={describedBy(
-        link.advisories.length > 0 && advisoriesId,
-        notApplied.length > 0 && notAppliedId,
+        noteId,
+        notApplied.length > 1 && notAppliedId,
       )}
       tabIndex={tabIndex}
       data-testid={`manual-link-${linkIdentity(link)}`}
@@ -656,14 +626,8 @@ function ManualLinkRow({
         </div>
         {labels.cause !== null && <CauseLabel text={labels.cause} />}
       </div>
-      {link.advisories.length > 0 && (
-        <AdvisoryLines
-          id={advisoriesId}
-          testId="manual-link-advisory"
-          lines={link.advisories}
-        />
-      )}
-      {notApplied.length > 0 && (
+      <FindingNote id={noteId} testId="manual-link-note" note={link.note} />
+      {notApplied.length > 1 && (
         <NotAppliedPaths
           id={notAppliedId}
           testId="manual-link-not-applied"
@@ -675,8 +639,8 @@ function ManualLinkRow({
 }
 
 /**
- * A unit whose `[Install]` cannot be relied on: its install files and the
- * export's block. No toggle and no keyboard action.
+ * A unit whose `[Install]` cannot be relied on: its install files and what
+ * to add by hand. No toggle and no keyboard action.
  */
 function UndeterminedInstallRow({
   record: r,
@@ -690,7 +654,7 @@ function UndeterminedInstallRow({
   tabIndex: number;
 }) {
   const baseId = useId();
-  const advisoriesId = `${baseId}-advisories`;
+  const noteId = `${baseId}-note`;
   const notAppliedId = `${baseId}-not-applied`;
   const notApplied = r.not_applied ?? [];
   const labels = reportedRowLabels({ kind: "undetermined_install", data: r });
@@ -700,8 +664,8 @@ function UndeterminedInstallRow({
       role="row"
       aria-label={r.unit}
       aria-describedby={describedBy(
-        r.advisories.length > 0 && advisoriesId,
-        notApplied.length > 0 && notAppliedId,
+        noteId,
+        notApplied.length > 1 && notAppliedId,
       )}
       tabIndex={tabIndex}
       data-testid={`undetermined-install-${r.unit}`}
@@ -725,14 +689,8 @@ function UndeterminedInstallRow({
         </div>
         {labels.cause !== null && <CauseLabel text={labels.cause} />}
       </div>
-      {r.advisories.length > 0 && (
-        <AdvisoryLines
-          id={advisoriesId}
-          testId="undetermined-install-advisory"
-          lines={r.advisories}
-        />
-      )}
-      {notApplied.length > 0 && (
+      <FindingNote id={noteId} testId="undetermined-install-note" note={r.note} />
+      {notApplied.length > 1 && (
         <NotAppliedPaths
           id={notAppliedId}
           testId="undetermined-install-not-applied"

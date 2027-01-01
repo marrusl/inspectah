@@ -4059,7 +4059,15 @@ fn an_aggregate_shows_a_shared_mount_advisory_once() {
         .iter()
         .find(|r| r.unit.as_str() == UNIT)
         .unwrap_or_else(|| panic!("no row for {UNIT}: {rows:?}"));
-    assert_eq!(row.advisories, expected, "the refine view's row");
+    assert_eq!(
+        note_text(&row.note),
+        [
+            "This unit cannot mount in the image: /srv is a link in the bootc base images, and \
+             systemd will not mount through a link. Rename the unit and its Where= to the real \
+             path, then enable it."
+        ],
+        "the refine view's row"
+    );
     for (route, containerfile) in both_routes(&merged) {
         assert_eq!(
             advisory_for(&containerfile, UNIT),
@@ -4215,6 +4223,72 @@ fn row_sentence(declined: &inspectah_refine::projection::DeclinedView) -> String
     inspectah_core::catalog::sentence(&declined.reason)
 }
 
+/// What a row with no box shows: its sentence, its warning, if any, and
+/// its commands.
+fn note_text(note: &inspectah_refine::projection::FindingNoteView) -> Vec<String> {
+    std::iter::once(inspectah_core::catalog::sentence(&note.reason))
+        .chain(note.warning.as_ref().map(inspectah_core::catalog::sentence))
+        .chain(note.commands.iter().cloned())
+        .collect()
+}
+
+/// What a row shows for a unit whose install settings use `UpheldBy=`, on
+/// the RHEL 9 source host these scans read.
+fn upheld_note(unit: &str) -> [String; 3] {
+    [
+        "The image may have different links for this unit: its install settings use UpheldBy=, \
+         which the source host's systemd ignores and a RHEL 10 image acts on. inspectah does not \
+         carry them. If the source host has it enabled, add this line. Then compare its state \
+         and its links under /etc/systemd/system on the host and in the image:"
+            .to_owned(),
+        ALSO_NOT_LISTED.to_owned(),
+        format!("RUN systemctl enable -- {}", shell_word(unit)),
+    ]
+}
+
+const ALSO_NOT_LISTED: &str = "Note: the enable command also enables any units its Also= \
+     setting names, and inspectah could not list them. Read the unit's files first.";
+
+/// What a link's row shows while the export leaves out the drop-in or
+/// replacement file at `path`.
+fn left_out_note(path: &str) -> String {
+    format!(
+        "The image may have different links here than the source host: {path} is not in the \
+         export. Include that file."
+    )
+}
+
+/// What the row of a link only this host's files make shows, for a
+/// `.wants` link.
+fn host_only_note(parent: &str, unit: &str) -> [String; 2] {
+    [
+        "This link is not in the image: this host's own files add it, and the package does not. \
+         To add it:"
+            .to_owned(),
+        format!(
+            "RUN systemctl add-wants -- {} {}",
+            shell_word(parent),
+            shell_word(unit)
+        ),
+    ]
+}
+
+/// What the row of a link only the package makes shows.
+fn vendor_only_note(path: &str) -> [String; 2] {
+    [
+        "The image can have this link, and the source host does not: this host's own files drop \
+         it. To remove it:"
+            .to_owned(),
+        remove_command(path),
+    ]
+}
+
+/// The line that removes the link at `path`, if it is there.
+fn remove_command(path: &str) -> String {
+    let path = shell_word(path);
+    format!("RUN if test -L {path}; then rm -- {path}; fi")
+}
+
 /// Asserts that `declined` is an omitted command whose reason is `kind`
 /// and whose sentence names `path`.
 fn assert_declined_for(
@@ -4244,7 +4318,7 @@ fn t10_the_mount_source_is_in_no_view_response() {
         .unwrap_or_else(|| panic!("no row for {MOUNT_UNIT}: {rows:?}"));
     assert_eq!(row.mount_point.as_deref(), Some("/srv/data"));
     assert_eq!(row.unit_file_path.as_deref(), Some(MOUNT_UNIT_PATH));
-    assert!(!row.advisories.is_empty());
+    assert!(!note_text(&row.note).is_empty());
     let view = serde_json::to_string(refine.view()).expect("the view serializes");
     let decisions = serde_json::to_string(refine.decisions()).expect("the projection serializes");
     assert!(decisions.contains(MOUNT_UNIT), "presence first");
@@ -7940,12 +8014,44 @@ fn a_partial_unit_reports_a_link_its_section_does_not_name_as_hand_made() {
     let refine = session(&snap);
     let rows = &refine.decisions().manual_links;
     assert_eq!(rows.len(), 3, "{rows:?}");
-    for (parent, expected) in &blocks {
+    let notes = std::collections::BTreeMap::from([
+        (
+            "multi-user.target",
+            (
+                "This link may not be in the image: the source host has only some of the links \
+                 this unit asks for, and inspectah adds none of them. Compare the unit's links \
+                 under /etc/systemd/system on the host and in the image. To add it:",
+                "RUN systemctl add-wants -- multi-user.target part.service",
+            ),
+        ),
+        (
+            "rescue.target",
+            (
+                "This link is not in the image: it was made by hand on the source host. To add \
+                 it:",
+                "RUN systemctl add-wants -- rescue.target part.service",
+            ),
+        ),
+        (
+            "part-alias.service",
+            (
+                "This other name is not in the image: it was made by hand on the source host. \
+                 To add it:",
+                "RUN ln -s -- part.service /etc/systemd/system/part-alias.service",
+            ),
+        ),
+    ]);
+    for (parent, _) in &blocks {
         let row = rows
             .iter()
             .find(|r| r.parent.as_str() == *parent)
             .unwrap_or_else(|| panic!("{parent}: a refine row: {rows:?}"));
-        assert_eq!(&row.advisories, expected, "{parent}: the refine row");
+        let (sentence, command) = notes[*parent];
+        assert_eq!(
+            note_text(&row.note),
+            [sentence, command],
+            "{parent}: the refine row"
+        );
     }
     for (route, containerfile) in both_routes(&snap) {
         for (parent, expected) in &blocks {
@@ -8008,7 +8114,15 @@ fn t23_a_link_to_a_unit_with_no_install_section_is_advised_with_its_command() {
          multi-user.target backup.service"
             .to_owned(),
     ];
-    assert_eq!(rows[0].advisories, expected, "the refine row");
+    assert_eq!(
+        note_text(&rows[0].note),
+        [
+            "This link is not in the image: the unit has no install settings that would make \
+             it. To add it:",
+            "RUN systemctl add-wants -- multi-user.target backup.service",
+        ],
+        "the refine row"
+    );
     assert!(
         !has_include(serde_json::to_value(&rows[0]).expect("the row serializes")),
         "the row has no toggle"
@@ -8642,7 +8756,17 @@ fn an_unreadable_unit_file_is_an_undetermined_record_through_both_exports() {
             .collect::<Vec<_>>(),
         [("need.service", InstallUnknown::Unreadable, 0)]
     );
-    assert_eq!(rows[0].advisories, expected);
+    let note = note_text(&rows[0].note);
+    assert_eq!(
+        note[0],
+        "The image may have different links for this unit: the scan could not read all of its \
+         install settings as text. If the source host has it enabled, add this line. Then \
+         compare its state and its links under /etc/systemd/system on the host and in the image:"
+    );
+    assert_eq!(
+        note[1..],
+        [ALSO_NOT_LISTED, "RUN systemctl enable -- need.service"]
+    );
     assert_eq!(
         links_of(&snap)
             .iter()
@@ -8688,7 +8812,7 @@ const T40_DROP_IN: &str = "/etc/systemd/system/need.service.d/10-reset.conf";
 /// T40 through the scan, the render and refine: the `RequiredBy=`-only
 /// vendor unit with a drop-in holding `UpheldBy=` and no link has its
 /// record, the block naming the unit, the reason and the drop-in on both
-/// routes, the refine row with the same block and no include field, and no
+/// routes, the refine row with its note and no include field, and no
 /// `systemctl` line for the unit. A drop-in holding an empty `RequiredBy=`
 /// resets the value, as an empty `WantedBy=` does (measured on RHEL 9 and
 /// 10, 2026-11-16): no record, and the link only the package install makes
@@ -8731,7 +8855,11 @@ fn t40_an_undetermined_section_with_an_etc_file_and_no_link() {
             ("need.service", reason, &vec![T40_DROP_IN.to_owned()]),
             "{reason:?}"
         );
-        assert_eq!(rows[0].advisories, expected, "{reason:?}");
+        assert_eq!(
+            note_text(&rows[0].note),
+            upheld_note("need.service"),
+            "{reason:?}"
+        );
         assert!(
             !has_include(serde_json::to_value(&rows[0]).expect("the row serializes")),
             "{reason:?}"
@@ -8958,7 +9086,7 @@ fn a_vendor_side_undetermined_section_has_its_record() {
             )],
             "{case}"
         );
-        assert_eq!(rows[0].advisories, expected, "{case}");
+        assert_eq!(note_text(&rows[0].note), upheld_note(DIFF_UNIT), "{case}");
 
         for (route, containerfile) in both_routes(&snap) {
             assert_eq!(
@@ -9132,9 +9260,8 @@ fn vendor_only_block(link: &str, unit: &str, path: &str) -> [String; 2] {
              linked from the package's unit, so it has this link."
         ),
         format!(
-            "#   To remove it, add after the configuration COPY: RUN test -L {path} && rm -- \
-             {path}",
-            path = shell_word(path)
+            "#   To remove it, add after the configuration COPY: {}",
+            remove_command(path)
         ),
     ]
 }
@@ -9258,8 +9385,8 @@ fn t31_added_links_are_enabled_after_the_copy() {
 /// host. The alias's `HostInstallOnly` block does not tell the operator to
 /// add an `Alias=` the copied shadow already holds: its second line says the
 /// export copies those files and gives the two ways to make the link in the
-/// image. The same block on both routes and in
-/// refine's row, and no `systemctl` instruction names the unit.
+/// image. The same block on both routes, refine's
+/// row with one command for the link, and no `systemctl` instruction names the unit.
 #[test]
 fn t32_a_host_only_alias_is_advised_without_adding_alias() {
     const ALIAS: &str = "app-alias.service";
@@ -9299,7 +9426,16 @@ fn t32_a_host_only_alias_is_advised_without_adding_alias() {
             )
         });
     assert_eq!(row.cause, ManualLinkCause::HostInstallOnly);
-    assert_eq!(row.advisories, expected, "the refine row");
+    assert_eq!(
+        note_text(&row.note),
+        [
+            "This other name is not in the image: this host's own files add it, and the package \
+             does not. To add it:"
+                .to_owned(),
+            format!("RUN ln -s -- {DIFF_UNIT} /etc/systemd/system/{ALIAS}"),
+        ],
+        "the refine row"
+    );
     for (route, containerfile) in both_routes(&snap) {
         assert_eq!(
             block_from(&containerfile, &expected[0]),
@@ -9321,11 +9457,11 @@ fn t32_a_host_only_alias_is_advised_without_adding_alias() {
 /// `graphical.target`: the `HostInstallOnly` block with its `add-wants`
 /// line and the `VendorInstallOnly` block with its quoted `rm` line on both
 /// routes, no `systemctl` instruction naming the unit, and two refine rows
-/// holding the same blocks with no include field and nothing not applied.
+/// with the same commands, no include field and nothing not applied.
 /// A unit named with `\x2d` keeps its backslashes inside the quotes. With
 /// the shadow excluded: no `rm` or `add-wants` line, no command for the
 /// unit, one `# Omitted:` line naming the unit and the shadow, and both
-/// rows `not_applied` with the shadow and that line; included again, both
+/// rows `not_applied` with the shadow and a note naming it; included again, both
 /// blocks return and the line goes.
 #[test]
 fn t32_a_replaced_link_is_advised_both_ways() {
@@ -9356,8 +9492,18 @@ fn t32_a_replaced_link_is_advised_both_ways() {
             ),
             "{unit}"
         );
-        assert_eq!(rows[0].advisories, host_only, "{unit}");
-        assert_eq!(rows[1].advisories, vendor_only, "{unit}");
+        assert_eq!(
+            note_text(&rows[0].note),
+            host_only_note("graphical.target", unit),
+            "{unit}"
+        );
+        assert_eq!(
+            note_text(&rows[1].note),
+            vendor_only_note(&format!(
+                "/etc/systemd/system/multi-user.target.wants/{unit}"
+            )),
+            "{unit}"
+        );
         for row in rows {
             let value = serde_json::to_value(row).expect("the row serializes");
             assert!(!has_include(value), "{unit}: the row has no toggle");
@@ -9387,10 +9533,7 @@ fn t32_a_replaced_link_is_advised_both_ways() {
         let excluded = session_after(&snap, &[(drop_in_item(&shadow), false)]);
         let line = install_omitted(unit, &[&shadow]);
         let containerfile = containerfile_in(&export_session(&excluded));
-        assert!(
-            !containerfile.contains("RUN rm --"),
-            "{unit}:\n{containerfile}"
-        );
+        assert!(!containerfile.contains("rm --"), "{unit}:\n{containerfile}");
         assert!(
             !containerfile.contains("add-wants"),
             "{unit}:\n{containerfile}"
@@ -9410,7 +9553,7 @@ fn t32_a_replaced_link_is_advised_both_ways() {
                 std::slice::from_ref(&shadow),
                 "{unit}"
             );
-            assert_eq!(row.advisories, std::slice::from_ref(&line), "{unit}");
+            assert_eq!(note_text(&row.note), [left_out_note(&shadow)], "{unit}");
         }
 
         let restored = containerfile_in(&exported_after(
@@ -9529,7 +9672,15 @@ fn t32_package_only_links_and_also_names_are_advised() {
     let refine = session(&snap);
     let rows = &refine.decisions().manual_links;
     assert_eq!(rows.len(), 1, "{rows:?}");
-    assert_eq!(rows[0].advisories, also);
+    assert_eq!(
+        note_text(&rows[0].note),
+        [
+            "This unit may be enabled in the image: the package pairs it with app.service, and \
+             this host's own files do not. Compare its links under /etc/systemd/system and its \
+             state on the host and in the image. To see its state:",
+            "systemctl is-enabled -- helper.service",
+        ]
+    );
     for (route, containerfile) in both_routes(&snap) {
         let block = block_from(&containerfile, &also[0]);
         assert_eq!(block, also, "(g) {route}:\n{containerfile}");
@@ -9589,7 +9740,13 @@ fn a_removal_line_never_deletes_a_staged_file() {
     let refine = session(&snap);
     let rows = &refine.decisions().manual_links;
     assert_eq!(rows.len(), 1, "{rows:?}");
-    assert_eq!(rows[0].advisories, expected);
+    assert_eq!(
+        note_text(&rows[0].note),
+        [
+            "The package's link is not in the image: the export's own file replaces it. Nothing is \
+         needed."
+        ]
+    );
     for (route, tree) in both_exports(&snap) {
         assert!(staged_at(&tree, COMPAT), "{route}: the file is copied");
         let containerfile = containerfile_in(&tree);
@@ -9611,7 +9768,7 @@ fn a_removal_line_never_deletes_a_staged_file() {
 /// With both files staged, the two blocks. With only `20-add.conf`
 /// excluded through refine: no `add-wants` or `rm` line, one `# Omitted:`
 /// line naming the unit and `20-add.conf` alone, and both rows
-/// `not_applied` with that path and the line. Included again, both blocks
+/// `not_applied` with that path and a note naming it. Included again, both blocks
 /// return and the line goes.
 #[test]
 fn t41_a_partly_excluded_set_of_install_files() {
@@ -9649,7 +9806,7 @@ fn t41_a_partly_excluded_set_of_install_files() {
     let line = install_omitted(DIFF_UNIT, &[&add]);
     let containerfile = containerfile_in(&export_session(&excluded));
     assert!(!containerfile.contains("add-wants"), "{containerfile}");
-    assert!(!containerfile.contains("RUN rm --"), "{containerfile}");
+    assert!(!containerfile.contains("rm --"), "{containerfile}");
     assert_eq!(count_lines(&containerfile, &line), 1, "{containerfile}");
     let rows = &excluded.decisions().manual_links;
     assert_eq!(rows.len(), 2, "{rows:?}");
@@ -9658,7 +9815,7 @@ fn t41_a_partly_excluded_set_of_install_files() {
             not_applied_of(serde_json::to_value(row).expect("the row serializes")),
             std::slice::from_ref(&add)
         );
-        assert_eq!(row.advisories, std::slice::from_ref(&line));
+        assert_eq!(note_text(&row.note), [left_out_note(&add)]);
     }
 
     let restored = containerfile_in(&exported_after(
@@ -9680,8 +9837,8 @@ fn t41_a_partly_excluded_set_of_install_files() {
 
 /// T40 with the drop-in excluded: the `UpheldBy=` drop-in unit's
 /// `# Omitted:` line naming it and the drop-in, in place of its block, and
-/// the `undetermined_installs[]` row `not_applied` with the path and that
-/// line. Control: with the drop-in staged, the block and no line.
+/// the `undetermined_installs[]` row `not_applied` with the path and a
+/// note naming it. Control: with the drop-in staged, the block and no line.
 #[test]
 fn t40_an_excluded_install_file_omits_the_undetermined_block() {
     let required = "[Service]\nExecStart=/bin/true\n\n[Install]\nRequiredBy=a.target\n";
@@ -9713,7 +9870,7 @@ fn t40_an_excluded_install_file_omits_the_undetermined_block() {
         not_applied_of(serde_json::to_value(&rows[0]).expect("the row serializes")),
         [T40_DROP_IN.to_owned()]
     );
-    assert_eq!(rows[0].advisories, [line]);
+    assert_eq!(note_text(&rows[0].note), [left_out_note(T40_DROP_IN)]);
 }
 
 // ---------------------------------------------------------------------

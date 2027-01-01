@@ -87,6 +87,9 @@ pub enum DeclinedWarning {
         switch: AlsoSwitch,
         members: Vec<UnitName>,
     },
+    /// The unit's own `enable` also enables what its `Also=` names, which
+    /// inspectah could not list.
+    AlsoNotListed,
 }
 
 /// Why the export writes no command for a unit.

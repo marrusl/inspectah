@@ -191,16 +191,18 @@ exclude it. The groups and rows work as follows:
 - **Other links and mounts.** The last group lists what inspectah reports
   and leaves to you: links a unit's `[Install]` section does not make,
   units whose `[Install]` cannot be relied on, and the administrator's
-  mount, automount and swap units. Rows have no box. Each shows the
-  Containerfile's comment lines for it, rows for one unit sit together,
-  and a mount unit's row links to its unit file's Configuration Files
-  row.
+  mount, automount and swap units. Rows have no box. Each says what the
+  image has instead, why, and what to do. A line that starts with `RUN`
+  goes in the Containerfile after the configuration `COPY`. Run any other
+  on the source host and in the image, and compare. Rows for one unit sit
+  together, and a mount unit's row links to its unit file's Configuration
+  Files row.
   A link row reads, for example, "wanted by" or "upheld by" its parent,
   and shows "Not carried", or "Only the vendor unit names it" when the
   source host's files for the unit leave that link out. A unit whose
   `[Install]` cannot be relied on reads "install settings in" and its
-  files. The lines under the row give the cause. A mount unit's row shows its
-  kind, a link to its file and its comment lines, and no label.
+  files. The note under the row gives the cause. A mount unit's row shows its
+  kind, a link to its file and its note, and no label.
 - **Drop-ins and files.** A full unit file that replaces the vendor's
   shows "Replaces vendor unit", and a drop-in with an `[Install]` section
   shows "Changes what starts it". A drop-in's badge reads "Unit excluded"

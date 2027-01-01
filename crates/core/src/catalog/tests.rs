@@ -36,6 +36,7 @@ use crate::types::rpm::{
 use crate::types::task_outcome::{
     AtJobOutcome, CronFileOutcome, CrontabNotCarriedReason, LocalTimerOutcome,
 };
+use crate::types::unit_finding::{FindingReason, InstallTrouble, LinkCause, RenamedMountStep};
 use crate::types::units::{UnitAction, UnitName, UnitState};
 use crate::types::users::{AccountChange, AccountField, UserField};
 
@@ -1095,7 +1096,13 @@ fn declined_reason_examples() -> Vec<DeclinedReason> {
 }
 
 fn declined_warning_variant(w: &DeclinedWarning) -> (&'static str, &'static [&'static str]) {
-    variant_names!(w, DeclinedWarning { AlsoSwitched })
+    variant_names!(
+        w,
+        DeclinedWarning {
+            AlsoSwitched,
+            AlsoNotListed
+        }
+    )
 }
 
 fn declined_warning_examples() -> Vec<DeclinedWarning> {
@@ -1105,7 +1112,175 @@ fn declined_warning_examples() -> Vec<DeclinedWarning> {
             switch,
             members: vec![UnitName::try_from("app.socket".to_owned()).expect("a unit name")],
         })
+        .chain([DeclinedWarning::AlsoNotListed])
         .collect()
+}
+
+fn finding_reason_variant(r: &FindingReason) -> (&'static str, &'static [&'static str]) {
+    variant_names!(
+        r,
+        FindingReason {
+            LinkNotInImage,
+            AliasNotInImage,
+            UpholdsLinkNotInImage,
+            UpholdsLinkIgnored,
+            LinkUnitFileNotInExport,
+            LinkTiedToDevice,
+            LinkOnlyFromPackage,
+            LinkReplacedByFile,
+            PairedOnlyOnHost,
+            PairedOnlyByPackage,
+            LinkFileNotInExport,
+            InstallSettingsUnknown,
+            MountEnabledRenamed,
+            MountRenamedNotEnabled,
+            MountRenamedOff,
+            MountNameTaken,
+            MountNeedsRename,
+            MountFileConflict,
+            MountPointManaged,
+            MountOverImage,
+            MountNotEnabled,
+            MountFileNotInExport,
+            MountOff,
+            MountNotMasked,
+            MountMaskBlocked,
+            TmpMountNotMasked,
+            TmpMountReplaced,
+        }
+    )
+}
+
+/// Every `FindingReason` variant, with every value of each field that has
+/// display text.
+fn finding_reason_examples() -> Vec<FindingReason> {
+    let unit = || UnitName::try_from("var-srv.mount".to_owned()).expect("a unit name");
+    let parent = || UnitName::try_from("app.target".to_owned()).expect("a unit name");
+    let path = || "/etc/systemd/system/app.service".to_owned();
+    let link = || "/srv".to_owned();
+    let mut out = vec![
+        FindingReason::UpholdsLinkIgnored,
+        FindingReason::LinkTiedToDevice,
+        FindingReason::LinkOnlyFromPackage,
+        FindingReason::LinkReplacedByFile,
+        FindingReason::PairedOnlyOnHost { parent: parent() },
+        FindingReason::PairedOnlyByPackage { parent: parent() },
+        FindingReason::MountRenamedOff {
+            unit: unit(),
+            link: link(),
+        },
+        FindingReason::MountNameTaken {
+            unit: unit(),
+            link: link(),
+        },
+        FindingReason::MountFileConflict {
+            unit: unit(),
+            other: None,
+        },
+        FindingReason::MountFileConflict {
+            unit: unit(),
+            other: Some(path()),
+        },
+        FindingReason::MountNotMasked,
+        FindingReason::MountMaskBlocked,
+        FindingReason::TmpMountNotMasked,
+        FindingReason::TmpMountReplaced,
+    ];
+    for cause in every_unit_variant!(LinkCause {
+        StaticUnit,
+        NotInInstall,
+        PartialInstall,
+        HostInstallOnly,
+        Specifier,
+        ForeignName,
+        UpheldBy,
+        Unreadable,
+    }) {
+        out.extend([
+            FindingReason::LinkNotInImage { cause },
+            FindingReason::AliasNotInImage { cause },
+            FindingReason::UpholdsLinkNotInImage {
+                cause,
+                unit: unit(),
+                parent: parent(),
+            },
+        ]);
+    }
+    for include in every_unit_variant!(IncludeFile {
+        OnThisPage,
+        UnderConfigurationFiles,
+        RowHereSaysWhy,
+        ConfigurationRowSaysWhy,
+        CopyFile,
+        CopySettings
+    }) {
+        out.extend([
+            FindingReason::LinkUnitFileNotInExport {
+                path: path(),
+                include,
+            },
+            FindingReason::LinkFileNotInExport {
+                path: path(),
+                include,
+            },
+            FindingReason::MountFileNotInExport {
+                path: path(),
+                include,
+            },
+        ]);
+    }
+    for trouble in every_unit_variant!(InstallTrouble {
+        Specifier,
+        ForeignName,
+        UpheldBy,
+        UpheldByIgnored,
+        Unreadable,
+    }) {
+        out.push(FindingReason::InstallSettingsUnknown { trouble });
+    }
+    for step in every_unit_variant!(RenamedMountStep {
+        Nothing,
+        AddNofail,
+        MoveDropIns,
+    }) {
+        out.extend([
+            FindingReason::MountEnabledRenamed {
+                unit: unit(),
+                link: link(),
+                step,
+            },
+            FindingReason::MountRenamedNotEnabled {
+                unit: unit(),
+                link: link(),
+                step,
+            },
+        ]);
+    }
+    for flag in [true, false] {
+        out.extend([
+            FindingReason::MountNeedsRename {
+                link: link(),
+                pair: flag,
+                enabled: true,
+            },
+            FindingReason::MountNeedsRename {
+                link: link(),
+                pair: flag,
+                enabled: false,
+            },
+            FindingReason::MountPointManaged {
+                mount_point: "/boot".to_owned(),
+                in_export: flag,
+            },
+            FindingReason::MountOverImage {
+                mount_point: "/opt/data".to_owned(),
+                lacks_nofail: flag,
+            },
+            FindingReason::MountNotEnabled { lacks_nofail: flag },
+            FindingReason::MountOff { copied: flag },
+        ]);
+    }
+    out
 }
 
 fn informational_rows_variant(r: &InformationalRows) -> (&'static str, &'static [&'static str]) {
@@ -1476,6 +1651,7 @@ fn every_message() -> Vec<Value> {
     out.extend(at_job_outcome_examples().iter().map(json));
     out.extend(declined_reason_examples().iter().map(json));
     out.extend(declined_warning_examples().iter().map(json));
+    out.extend(finding_reason_examples().iter().map(json));
     out.extend(outside_core_messages());
     out
 }
@@ -1630,6 +1806,11 @@ fn every_wire_name() -> BTreeSet<String> {
         let (variant, all) = declined_warning_variant(&w);
         seen.insert(("DeclinedWarning", variant, all));
         names.push(wire_name(&w));
+    }
+    for r in finding_reason_examples() {
+        let (variant, all) = finding_reason_variant(&r);
+        seen.insert(("FindingReason", variant, all));
+        names.push(wire_name(&r));
     }
     for (set, _, all) in &seen {
         for variant in *all {
@@ -1890,6 +2071,7 @@ fn catalog_render_examples_match_fixture_messages() {
             || serde_json::from_value::<AtJobOutcome>(message.clone()).is_ok()
             || serde_json::from_value::<DeclinedReason>(message.clone()).is_ok()
             || serde_json::from_value::<DeclinedWarning>(message.clone()).is_ok()
+            || serde_json::from_value::<FindingReason>(message.clone()).is_ok()
             || outside_core_messages().contains(&message)
             || message == serde_json::from_str::<Value>(TRIAGE_HINT_MESSAGE).unwrap();
         assert!(accepted, "{message} is not a reason or an advisory");

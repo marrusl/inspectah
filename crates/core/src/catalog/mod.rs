@@ -16,7 +16,8 @@
 //! [`VariantDetail`](crate::types::aggregate::VariantDetail),
 //! [`ComparisonNote`](crate::types::aggregate::ComparisonNote),
 //! [`DeclinedReason`](crate::types::declined::DeclinedReason),
-//! [`DeclinedWarning`](crate::types::declined::DeclinedWarning) and the
+//! [`DeclinedWarning`](crate::types::declined::DeclinedWarning),
+//! [`FindingReason`](crate::types::unit_finding::FindingReason) and the
 //! scheduled task outcomes ([`task_outcome`](crate::types::task_outcome)),
 //! one entry each. The one triage reason with a key,
 //! `inspectah_pipeline::classify::TriageReason::UnresolvedRedactionHint`,

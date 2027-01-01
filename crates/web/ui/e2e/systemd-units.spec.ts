@@ -243,8 +243,10 @@ test.describe("Systemd units section", () => {
       (await groupHeaders(page)).map((name) => name.replace(/ \d.*$/, "")),
     ).toEqual(["Services", "Other units", "Other links and mounts"]);
     await expect(live).toHaveText("Showing 9 rows that are not carried.");
-    // The Containerfile's lines, without its comment markup.
-    await expect(section.getByTestId("manual-link-advisory").first()).toHaveText(/^multi-user\.target\.wants\//);
+    // Sentences and commands, not the Containerfile's comments.
+    await expect(section.getByTestId("manual-link-note").first()).toHaveText(
+      /^This link is not in the image: .* To add it:RUN systemctl add-wants -- /,
+    );
     await expect(section).not.toContainText(/# (Advisory|FIXME|Omitted)/);
 
     await filterButtons(page).filter({ hasText: "All" }).click();

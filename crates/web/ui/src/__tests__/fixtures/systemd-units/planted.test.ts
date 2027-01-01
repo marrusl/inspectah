@@ -65,7 +65,7 @@ describe("planted.units.json (§ 10.1)", () => {
     expect(finding).toBeDefined();
     expect(finding!.kind).toBe("mount");
     expect(finding!.fragment).toBe("local");
-    expect(finding!.advisories.length).toBeGreaterThan(0);
+    expect(isCatalogKey(finding!.note.reason.kind)).toBe(true);
   });
 
   it("has a withheld drop-in", () => {

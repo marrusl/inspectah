@@ -2381,6 +2381,12 @@
     },
     {
       "message": {
+        "kind": "also_not_listed"
+      },
+      "sentence": "Note: the enable command also enables any units its Also= setting names, and inspectah could not list them. Read the unit's files first."
+    },
+    {
+      "message": {
         "kind": "flatpak_unit_name_taken",
         "unit": "flatpak-provision.service",
         "has_row": true
@@ -2401,6 +2407,241 @@
         "path": "/etc/systemd/system/flatpak-provision.service"
       },
       "sentence": "Flatpak applications are not installed on first boot: another file in the export takes the place of /etc/systemd/system/flatpak-provision.service. Exclude that file under Configuration Files."
+    },
+    {
+      "message": {
+        "kind": "link_not_in_image",
+        "cause": "static_unit"
+      },
+      "sentence": "This link is not in the image: the unit has no install settings that would make it. To add it:"
+    },
+    {
+      "message": {
+        "kind": "link_not_in_image",
+        "cause": "partial_install"
+      },
+      "sentence": "This link may not be in the image: the source host has only some of the links this unit asks for, and inspectah adds none of them. Compare the unit's links under /etc/systemd/system on the host and in the image. To add it:"
+    },
+    {
+      "message": {
+        "kind": "alias_not_in_image",
+        "cause": "host_install_only"
+      },
+      "sentence": "This other name is not in the image: this host's own files add it, and the package does not. To add it:"
+    },
+    {
+      "message": {
+        "kind": "upholds_link_not_in_image",
+        "cause": "not_in_install",
+        "unit": "app.service",
+        "parent": "multi-user.target"
+      },
+      "sentence": "This link is not in the image: it was made by hand on the source host. To add it, put Upholds=app.service under [Unit] in a drop-in for multi-user.target."
+    },
+    {
+      "message": {
+        "kind": "upholds_link_ignored"
+      },
+      "sentence": "This link is not in the image. The source host's systemd ignores .upholds links, so nothing is needed."
+    },
+    {
+      "message": {
+        "kind": "link_unit_file_not_in_export",
+        "path": "/etc/systemd/system/app.service",
+        "include": "under_configuration_files"
+      },
+      "sentence": "This link is not in the image: its unit's file, /etc/systemd/system/app.service, is not in the export. Include it under Configuration Files."
+    },
+    {
+      "message": {
+        "kind": "link_tied_to_device"
+      },
+      "sentence": "This link is not in the image: the unit is tied to a device of the source host. Nothing is needed unless the deployed host has the same device."
+    },
+    {
+      "message": {
+        "kind": "link_only_from_package"
+      },
+      "sentence": "The image can have this link, and the source host does not: this host's own files drop it. To remove it:"
+    },
+    {
+      "message": {
+        "kind": "link_replaced_by_file"
+      },
+      "sentence": "The package's link is not in the image: the export's own file replaces it. Nothing is needed."
+    },
+    {
+      "message": {
+        "kind": "paired_only_on_host",
+        "parent": "app.service"
+      },
+      "sentence": "This unit may not be enabled in the image: this host's own files pair it with app.service, and the package does not. Compare its links under /etc/systemd/system and its state on the host and in the image. To see its state:"
+    },
+    {
+      "message": {
+        "kind": "paired_only_by_package",
+        "parent": "app.service"
+      },
+      "sentence": "This unit may be enabled in the image: the package pairs it with app.service, and this host's own files do not. Compare its links under /etc/systemd/system and its state on the host and in the image. To see its state:"
+    },
+    {
+      "message": {
+        "kind": "link_file_not_in_export",
+        "path": "/etc/systemd/system/app.service.d/10.conf",
+        "include": "on_this_page"
+      },
+      "sentence": "The image may have different links here than the source host: /etc/systemd/system/app.service.d/10.conf is not in the export. Include that file."
+    },
+    {
+      "message": {
+        "kind": "install_settings_unknown",
+        "trouble": "upheld_by_ignored"
+      },
+      "sentence": "The image may have different links for this unit: its install settings use UpheldBy=, which the source host's systemd ignores and a RHEL 10 image acts on. inspectah does not carry them. If the source host has it enabled, add this line. Then compare its state and its links under /etc/systemd/system on the host and in the image:"
+    },
+    {
+      "message": {
+        "kind": "mount_enabled_renamed",
+        "unit": "var-srv.mount",
+        "link": "/srv",
+        "step": "nothing"
+      },
+      "sentence": "Enabled in the image as var-srv.mount, because /srv is a link there. Nothing is needed."
+    },
+    {
+      "message": {
+        "kind": "mount_renamed_not_enabled",
+        "unit": "var-srv.mount",
+        "link": "/srv",
+        "step": "nothing"
+      },
+      "sentence": "Not enabled in the image: it is copied as var-srv.mount, because /srv is a link there, and its Also= setting enables other units too. To enable it:"
+    },
+    {
+      "message": {
+        "kind": "mount_renamed_off",
+        "unit": "var-srv.mount",
+        "link": "/srv"
+      },
+      "sentence": "Copied as var-srv.mount, because /srv is a link there, and not enabled, as on the source host. Nothing is needed."
+    },
+    {
+      "message": {
+        "kind": "mount_name_taken",
+        "unit": "var-srv.mount",
+        "link": "/srv"
+      },
+      "sentence": "This unit cannot mount in the image: /srv is a link there, so it would need the name var-srv.mount, which the source host gives another unit. To use this mount, move its settings into that unit."
+    },
+    {
+      "message": {
+        "kind": "mount_needs_rename",
+        "link": "/srv",
+        "pair": false,
+        "enabled": true
+      },
+      "sentence": "This unit cannot mount in the image: /srv is a link in the bootc base images, and systemd will not mount through a link. Rename the unit and its Where= to the real path, then enable it."
+    },
+    {
+      "message": {
+        "kind": "mount_needs_rename",
+        "link": "/srv",
+        "pair": true,
+        "enabled": false
+      },
+      "sentence": "This unit cannot mount in the image: /srv is a link in the bootc base images, and systemd will not mount through a link. Rename the mount unit and its automount unit together, with the real path in each Where=."
+    },
+    {
+      "message": {
+        "kind": "mount_file_conflict",
+        "unit": "var-srv.mount",
+        "other": "/etc/systemd/system/app.service"
+      },
+      "sentence": "Not in the image: this unit needs the name var-srv.mount there, and /etc/systemd/system/app.service is in the way of that file. Exclude one of the two under Configuration Files."
+    },
+    {
+      "message": {
+        "kind": "mount_file_conflict",
+        "unit": "var-srv.mount"
+      },
+      "sentence": "Not in the image: this unit needs the name var-srv.mount there, and the included copies of its file differ. Keep one of them under Configuration Files."
+    },
+    {
+      "message": {
+        "kind": "mount_point_managed",
+        "mount_point": "/boot",
+        "in_export": true
+      },
+      "sentence": "The image manages /boot itself, and the export carries a unit file for it. Exclude that file under Configuration Files."
+    },
+    {
+      "message": {
+        "kind": "mount_point_managed",
+        "mount_point": "/boot",
+        "in_export": false
+      },
+      "sentence": "The image manages /boot itself. Nothing is needed."
+    },
+    {
+      "message": {
+        "kind": "mount_over_image",
+        "mount_point": "/opt/data",
+        "lacks_nofail": false
+      },
+      "sentence": "Not enabled in the image: /opt/data must already exist there, and the mount hides anything the image has in it. To use it:"
+    },
+    {
+      "message": {
+        "kind": "mount_not_enabled",
+        "lacks_nofail": true
+      },
+      "sentence": "Not enabled in the image: inspectah copies the mount and swap units you wrote but leaves enabling them to you. Add nofail to Options= in its file, since a missing device could stop the boot. Then add:"
+    },
+    {
+      "message": {
+        "kind": "mount_file_not_in_export",
+        "path": "/etc/systemd/system/data.mount",
+        "include": "under_configuration_files"
+      },
+      "sentence": "Not enabled in the image: its unit file, /etc/systemd/system/data.mount, is not in the export. Include it under Configuration Files."
+    },
+    {
+      "message": {
+        "kind": "mount_off",
+        "copied": true
+      },
+      "sentence": "Copied but not enabled, as on the source host. Nothing is needed."
+    },
+    {
+      "message": {
+        "kind": "mount_off",
+        "copied": false
+      },
+      "sentence": "Not in the export, and not enabled on the source host. Nothing is needed."
+    },
+    {
+      "message": {
+        "kind": "mount_not_masked"
+      },
+      "sentence": "Not masked in the image: inspectah leaves mount and swap units to you. To mask it:"
+    },
+    {
+      "message": {
+        "kind": "mount_mask_blocked"
+      },
+      "sentence": "Not masked in the image: the export carries its file, and a mask cannot replace a file. Exclude that file under Configuration Files."
+    },
+    {
+      "message": {
+        "kind": "tmp_mount_not_masked"
+      },
+      "sentence": "Not masked in the image: /tmp would be read-only. Nothing is needed."
+    },
+    {
+      "message": {
+        "kind": "tmp_mount_replaced"
+      },
+      "sentence": "The image mounts /tmp from this file instead of its own unit. Exclude the file unless you need its settings."
     }
   ],
   "lists": [

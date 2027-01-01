@@ -3424,18 +3424,15 @@ mod unit_rows {
                 "mount_point": "/srv",
                 "fragment": "local",
                 "unit_file_path": "/etc/systemd/system/srv.mount",
-                "advisories": [
-                    "# Advisory: srv.mount is enabled on the source host. inspectah does not \
-                     enable, disable or mask a mount, automount or swap unit the administrator \
-                     wrote.",
-                    "#   Its unit file is copied into the image. No enable line is written, but \
-                     the unit still starts if another unit requires it or names its mount point \
-                     in RequiresMountsFor=, and it replaces a unit of the same name that the \
-                     image ships.",
-                    "#   /srv is a symlink into /var in the RHEL bootc base image. The unit must \
-                     be renamed for the resolved path (for /srv: var-srv.mount with \
-                     Where=/var/srv)."
-                ]
+                "note": {
+                    "reason": {
+                        "kind": "mount_needs_rename",
+                        "link": "/srv",
+                        "pair": false,
+                        "enabled": true
+                    },
+                    "commands": []
+                }
             })
         );
         assert_eq!(json[1]["state"], serde_json::Value::Null);
@@ -3447,10 +3444,10 @@ mod unit_rows {
         for row in json.as_array().expect("an array") {
             assert!(row.get("include").is_none(), "{row}");
         }
-        let preview = &session.view().containerfile_preview;
-        for line in &rows[0].advisories {
-            assert!(preview.contains(line.as_str()), "{line}\n{preview}");
-        }
+        assert_eq!(
+            json[1]["note"]["reason"],
+            serde_json::json!({"kind": "mount_off", "copied": false})
+        );
     }
 
     /// § 11.1 `default_target`: the recorded target, its toggle and lock,

@@ -17,7 +17,7 @@ import { keyFields, rowKey, type UnitFields } from "../unitOutcome";
 import { loadUnitFields } from "../../__tests__/fixtures/systemd-units/load";
 
 const STRING_6 =
-  "These rows have no box. The lines under each row are the comments the Containerfile has for it.";
+  "These rows have no box. Each one says what to add, if anything.";
 const STRING_11 = "The target the source host boots to. Included, the image boots to it too.";
 const STRING_12 = "No other unit differs from its preset, and no drop-in was found.";
 const STRING_13 = "No unit differs from its preset, and no drop-in was found.";

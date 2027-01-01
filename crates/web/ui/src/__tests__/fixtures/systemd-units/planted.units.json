@@ -23,23 +23,33 @@
   },
   "manual_links": [
     {
-      "advisories": [
-        "# Advisory: multi-user.target.wants/driftify-static.service is a link on the source host that driftify-static.service's [Install] section there does not make (it names no link: none, only Also=, or a list a drop-in reset to empty). Not carried.",
-        "#   To carry it, add after the configuration COPY: RUN systemctl add-wants -- multi-user.target driftify-static.service"
-      ],
       "cause": "static_unit",
+      "note": {
+        "commands": [
+          "RUN systemctl add-wants -- multi-user.target driftify-static.service"
+        ],
+        "reason": {
+          "cause": "static_unit",
+          "kind": "link_not_in_image"
+        }
+      },
       "parent": "multi-user.target",
       "relation": "wants",
       "unit": "driftify-static.service"
     },
     {
-      "advisories": [
-        "# Advisory: multi-user.target.upholds/driftify-upheld.service is not carried: the unit's [Install] section cannot be relied on (UpheldBy=, which systemctl enable on systemd 254 or later turns into an .upholds link).",
-        "#   An .upholds link starts driftify-upheld.service while multi-user.target is active and restarts it whenever it stops, so adding it for a unit that becomes inactive after it exits, such as a oneshot service without RemainAfterExit=yes, produces a restart loop. To add it, put Upholds=driftify-upheld.service in a drop-in for multi-user.target."
-      ],
       "cause": {
         "undetermined": {
           "reason": "upheld_by"
+        }
+      },
+      "note": {
+        "commands": [],
+        "reason": {
+          "cause": "upheld_by",
+          "kind": "upholds_link_not_in_image",
+          "parent": "multi-user.target",
+          "unit": "driftify-upheld.service"
         }
       },
       "parent": "multi-user.target",
@@ -47,13 +57,18 @@
       "unit": "driftify-upheld.service"
     },
     {
-      "advisories": [
-        "# Advisory: multi-user.target.wants/data-demo.mount is not carried: the unit's [Install] section cannot be relied on (a specifier inspectah does not expand).",
-        "#   To carry it, add after the configuration COPY: RUN systemctl add-wants -- multi-user.target data-demo.mount"
-      ],
       "cause": {
         "undetermined": {
           "reason": "specifier"
+        }
+      },
+      "note": {
+        "commands": [
+          "RUN systemctl add-wants -- multi-user.target data-demo.mount"
+        ],
+        "reason": {
+          "cause": "specifier",
+          "kind": "link_not_in_image"
         }
       },
       "parent": "multi-user.target",
@@ -61,81 +76,120 @@
       "unit": "data-demo.mount"
     },
     {
-      "advisories": [
-        "# Advisory: alias-demo.service, a link to aliased-demo.service, is on the source host because aliased-demo.service's files under /etc/systemd/system name it, and the package's unit does not. The image was linked from the package's unit, so it lacks this link. Not carried.",
-        "#   The export copies those files. To carry it, make the link in the Containerfile after the configuration COPY, or run systemctl enable on aliased-demo.service after that COPY, which also makes every other link its [Install] section and Also= name: check those first."
-      ],
       "cause": "host_install_only",
+      "note": {
+        "commands": [
+          "RUN ln -s -- aliased-demo.service /etc/systemd/system/alias-demo.service"
+        ],
+        "reason": {
+          "cause": "host_install_only",
+          "kind": "alias_not_in_image"
+        }
+      },
       "parent": "alias-demo.service",
       "relation": "alias",
       "unit": "aliased-demo.service"
     },
     {
-      "advisories": [
-        "# Advisory: multi-user.target.wants/vendor-link-demo.service is not on the source host: vendor-link-demo.service's files under /etc/systemd/system do not name it, and the package's unit does. The image was linked from the package's unit, so it has this link.",
-        "#   To remove it, add after the configuration COPY: RUN test -L /etc/systemd/system/multi-user.target.wants/vendor-link-demo.service && rm -- /etc/systemd/system/multi-user.target.wants/vendor-link-demo.service"
-      ],
       "cause": "vendor_install_only",
+      "note": {
+        "commands": [
+          "RUN if test -L /etc/systemd/system/multi-user.target.wants/vendor-link-demo.service; then rm -- /etc/systemd/system/multi-user.target.wants/vendor-link-demo.service; fi"
+        ],
+        "reason": {
+          "kind": "link_only_from_package"
+        }
+      },
       "parent": "multi-user.target",
       "relation": "wants",
       "unit": "vendor-link-demo.service"
     },
     {
-      "advisories": [
-        "# Advisory: multi-user.target.wants/multi-link-demo.service is a link on the source host that multi-link-demo.service's [Install] section there does not make (it names no link: none, only Also=, or a list a drop-in reset to empty). Not carried.",
-        "#   To carry it, add after the configuration COPY: RUN systemctl add-wants -- multi-user.target multi-link-demo.service"
-      ],
       "cause": "static_unit",
+      "note": {
+        "commands": [
+          "RUN systemctl add-wants -- multi-user.target multi-link-demo.service"
+        ],
+        "reason": {
+          "cause": "static_unit",
+          "kind": "link_not_in_image"
+        }
+      },
       "parent": "multi-user.target",
       "relation": "wants",
       "unit": "multi-link-demo.service"
     },
     {
-      "advisories": [
-        "# Advisory: graphical.target.wants/multi-link-demo.service is a link on the source host that multi-link-demo.service's [Install] section there does not make (it names no link: none, only Also=, or a list a drop-in reset to empty). Not carried.",
-        "#   To carry it, add after the configuration COPY: RUN systemctl add-wants -- graphical.target multi-link-demo.service"
-      ],
       "cause": "static_unit",
+      "note": {
+        "commands": [
+          "RUN systemctl add-wants -- graphical.target multi-link-demo.service"
+        ],
+        "reason": {
+          "cause": "static_unit",
+          "kind": "link_not_in_image"
+        }
+      },
       "parent": "graphical.target",
       "relation": "wants",
       "unit": "multi-link-demo.service"
     },
     {
-      "advisories": [
-        "# Advisory: multi-user.target.requires/multi-link-demo.service is a link on the source host that multi-link-demo.service's [Install] section there does not make (it names no link: none, only Also=, or a list a drop-in reset to empty). Not carried.",
-        "#   To carry it, add after the configuration COPY: RUN systemctl add-requires -- multi-user.target multi-link-demo.service"
-      ],
       "cause": "static_unit",
+      "note": {
+        "commands": [
+          "RUN systemctl add-requires -- multi-user.target multi-link-demo.service"
+        ],
+        "reason": {
+          "cause": "static_unit",
+          "kind": "link_not_in_image"
+        }
+      },
       "parent": "multi-user.target",
       "relation": "requires",
       "unit": "multi-link-demo.service"
     },
     {
-      "advisories": [
-        "# Advisory: multi-user.target.wants/dup-link-demo.service is a link on the source host that dup-link-demo.service's [Install] section there does not make (it names no link: none, only Also=, or a list a drop-in reset to empty). Not carried.",
-        "#   To carry it, add after the configuration COPY: RUN systemctl add-wants -- multi-user.target dup-link-demo.service"
-      ],
       "cause": "static_unit",
+      "note": {
+        "commands": [
+          "RUN systemctl add-wants -- multi-user.target dup-link-demo.service"
+        ],
+        "reason": {
+          "cause": "static_unit",
+          "kind": "link_not_in_image"
+        }
+      },
       "parent": "multi-user.target",
       "relation": "wants",
       "unit": "dup-link-demo.service"
     },
     {
-      "advisories": [
-        "# Advisory: multi-user.target.wants/dup-link-demo.service is a link on the source host that dup-link-demo.service's [Install] section there does not make (it names no link: none, only Also=, or a list a drop-in reset to empty). Not carried.",
-        "#   To carry it, add after the configuration COPY: RUN systemctl add-wants -- multi-user.target dup-link-demo.service"
-      ],
       "cause": "static_unit",
+      "note": {
+        "commands": [
+          "RUN systemctl add-wants -- multi-user.target dup-link-demo.service"
+        ],
+        "reason": {
+          "cause": "static_unit",
+          "kind": "link_not_in_image"
+        }
+      },
       "parent": "multi-user.target",
       "relation": "wants",
       "unit": "dup-link-demo.service"
     },
     {
-      "advisories": [
-        "# Advisory: multi-user.target.wants/dup-link-demo-other.service is a link on the source host that dup-link-demo-other.service's [Install] section there does not make (it names no link: none, only Also=, or a list a drop-in reset to empty). Not carried.",
-        "#   To carry it, add after the configuration COPY: RUN systemctl add-wants -- multi-user.target dup-link-demo-other.service"
-      ],
       "cause": "static_unit",
+      "note": {
+        "commands": [
+          "RUN systemctl add-wants -- multi-user.target dup-link-demo-other.service"
+        ],
+        "reason": {
+          "cause": "static_unit",
+          "kind": "link_not_in_image"
+        }
+      },
       "parent": "multi-user.target",
       "relation": "wants",
       "unit": "dup-link-demo-other.service"
@@ -143,14 +197,18 @@
   ],
   "mount_findings": [
     {
-      "advisories": [
-        "# Advisory: data-demo.mount is enabled on the source host. inspectah does not enable, disable or mask a mount, automount or swap unit the administrator wrote.",
-        "#   Its unit file is copied into the image. No enable line is written, but the unit still starts if another unit requires it or names its mount point in RequiresMountsFor=, and it replaces a unit of the same name that the image ships.",
-        "#   To carry it, add after the configuration COPY: RUN systemctl enable -- data-demo.mount"
-      ],
       "fragment": "local",
       "kind": "mount",
       "mount_point": "/data/demo",
+      "note": {
+        "commands": [
+          "RUN systemctl enable -- data-demo.mount"
+        ],
+        "reason": {
+          "kind": "mount_not_enabled",
+          "lacks_nofail": false
+        }
+      },
       "state": "enabled",
       "unit": "data-demo.mount",
       "unit_file_path": "/etc/systemd/system/data-demo.mount"
@@ -181,23 +239,33 @@
     },
     "manual_links": [
       {
-        "advisories": [
-          "# Advisory: multi-user.target.wants/driftify-static.service is a link on the source host that driftify-static.service's [Install] section there does not make (it names no link: none, only Also=, or a list a drop-in reset to empty). Not carried.",
-          "#   To carry it, add after the configuration COPY: RUN systemctl add-wants -- multi-user.target driftify-static.service"
-        ],
         "cause": "static_unit",
+        "note": {
+          "commands": [
+            "RUN systemctl add-wants -- multi-user.target driftify-static.service"
+          ],
+          "reason": {
+            "cause": "static_unit",
+            "kind": "link_not_in_image"
+          }
+        },
         "parent": "multi-user.target",
         "relation": "wants",
         "unit": "driftify-static.service"
       },
       {
-        "advisories": [
-          "# Advisory: multi-user.target.upholds/driftify-upheld.service is not carried: the unit's [Install] section cannot be relied on (UpheldBy=, which systemctl enable on systemd 254 or later turns into an .upholds link).",
-          "#   An .upholds link starts driftify-upheld.service while multi-user.target is active and restarts it whenever it stops, so adding it for a unit that becomes inactive after it exits, such as a oneshot service without RemainAfterExit=yes, produces a restart loop. To add it, put Upholds=driftify-upheld.service in a drop-in for multi-user.target."
-        ],
         "cause": {
           "undetermined": {
             "reason": "upheld_by"
+          }
+        },
+        "note": {
+          "commands": [],
+          "reason": {
+            "cause": "upheld_by",
+            "kind": "upholds_link_not_in_image",
+            "parent": "multi-user.target",
+            "unit": "driftify-upheld.service"
           }
         },
         "parent": "multi-user.target",
@@ -205,13 +273,18 @@
         "unit": "driftify-upheld.service"
       },
       {
-        "advisories": [
-          "# Advisory: multi-user.target.wants/data-demo.mount is not carried: the unit's [Install] section cannot be relied on (a specifier inspectah does not expand).",
-          "#   To carry it, add after the configuration COPY: RUN systemctl add-wants -- multi-user.target data-demo.mount"
-        ],
         "cause": {
           "undetermined": {
             "reason": "specifier"
+          }
+        },
+        "note": {
+          "commands": [
+            "RUN systemctl add-wants -- multi-user.target data-demo.mount"
+          ],
+          "reason": {
+            "cause": "specifier",
+            "kind": "link_not_in_image"
           }
         },
         "parent": "multi-user.target",
@@ -219,81 +292,120 @@
         "unit": "data-demo.mount"
       },
       {
-        "advisories": [
-          "# Advisory: alias-demo.service, a link to aliased-demo.service, is on the source host because aliased-demo.service's files under /etc/systemd/system name it, and the package's unit does not. The image was linked from the package's unit, so it lacks this link. Not carried.",
-          "#   The export copies those files. To carry it, make the link in the Containerfile after the configuration COPY, or run systemctl enable on aliased-demo.service after that COPY, which also makes every other link its [Install] section and Also= name: check those first."
-        ],
         "cause": "host_install_only",
+        "note": {
+          "commands": [
+            "RUN ln -s -- aliased-demo.service /etc/systemd/system/alias-demo.service"
+          ],
+          "reason": {
+            "cause": "host_install_only",
+            "kind": "alias_not_in_image"
+          }
+        },
         "parent": "alias-demo.service",
         "relation": "alias",
         "unit": "aliased-demo.service"
       },
       {
-        "advisories": [
-          "# Advisory: multi-user.target.wants/vendor-link-demo.service is not on the source host: vendor-link-demo.service's files under /etc/systemd/system do not name it, and the package's unit does. The image was linked from the package's unit, so it has this link.",
-          "#   To remove it, add after the configuration COPY: RUN test -L /etc/systemd/system/multi-user.target.wants/vendor-link-demo.service && rm -- /etc/systemd/system/multi-user.target.wants/vendor-link-demo.service"
-        ],
         "cause": "vendor_install_only",
+        "note": {
+          "commands": [
+            "RUN if test -L /etc/systemd/system/multi-user.target.wants/vendor-link-demo.service; then rm -- /etc/systemd/system/multi-user.target.wants/vendor-link-demo.service; fi"
+          ],
+          "reason": {
+            "kind": "link_only_from_package"
+          }
+        },
         "parent": "multi-user.target",
         "relation": "wants",
         "unit": "vendor-link-demo.service"
       },
       {
-        "advisories": [
-          "# Advisory: multi-user.target.wants/multi-link-demo.service is a link on the source host that multi-link-demo.service's [Install] section there does not make (it names no link: none, only Also=, or a list a drop-in reset to empty). Not carried.",
-          "#   To carry it, add after the configuration COPY: RUN systemctl add-wants -- multi-user.target multi-link-demo.service"
-        ],
         "cause": "static_unit",
+        "note": {
+          "commands": [
+            "RUN systemctl add-wants -- multi-user.target multi-link-demo.service"
+          ],
+          "reason": {
+            "cause": "static_unit",
+            "kind": "link_not_in_image"
+          }
+        },
         "parent": "multi-user.target",
         "relation": "wants",
         "unit": "multi-link-demo.service"
       },
       {
-        "advisories": [
-          "# Advisory: graphical.target.wants/multi-link-demo.service is a link on the source host that multi-link-demo.service's [Install] section there does not make (it names no link: none, only Also=, or a list a drop-in reset to empty). Not carried.",
-          "#   To carry it, add after the configuration COPY: RUN systemctl add-wants -- graphical.target multi-link-demo.service"
-        ],
         "cause": "static_unit",
+        "note": {
+          "commands": [
+            "RUN systemctl add-wants -- graphical.target multi-link-demo.service"
+          ],
+          "reason": {
+            "cause": "static_unit",
+            "kind": "link_not_in_image"
+          }
+        },
         "parent": "graphical.target",
         "relation": "wants",
         "unit": "multi-link-demo.service"
       },
       {
-        "advisories": [
-          "# Advisory: multi-user.target.requires/multi-link-demo.service is a link on the source host that multi-link-demo.service's [Install] section there does not make (it names no link: none, only Also=, or a list a drop-in reset to empty). Not carried.",
-          "#   To carry it, add after the configuration COPY: RUN systemctl add-requires -- multi-user.target multi-link-demo.service"
-        ],
         "cause": "static_unit",
+        "note": {
+          "commands": [
+            "RUN systemctl add-requires -- multi-user.target multi-link-demo.service"
+          ],
+          "reason": {
+            "cause": "static_unit",
+            "kind": "link_not_in_image"
+          }
+        },
         "parent": "multi-user.target",
         "relation": "requires",
         "unit": "multi-link-demo.service"
       },
       {
-        "advisories": [
-          "# Advisory: multi-user.target.wants/dup-link-demo.service is a link on the source host that dup-link-demo.service's [Install] section there does not make (it names no link: none, only Also=, or a list a drop-in reset to empty). Not carried.",
-          "#   To carry it, add after the configuration COPY: RUN systemctl add-wants -- multi-user.target dup-link-demo.service"
-        ],
         "cause": "static_unit",
+        "note": {
+          "commands": [
+            "RUN systemctl add-wants -- multi-user.target dup-link-demo.service"
+          ],
+          "reason": {
+            "cause": "static_unit",
+            "kind": "link_not_in_image"
+          }
+        },
         "parent": "multi-user.target",
         "relation": "wants",
         "unit": "dup-link-demo.service"
       },
       {
-        "advisories": [
-          "# Advisory: multi-user.target.wants/dup-link-demo.service is a link on the source host that dup-link-demo.service's [Install] section there does not make (it names no link: none, only Also=, or a list a drop-in reset to empty). Not carried.",
-          "#   To carry it, add after the configuration COPY: RUN systemctl add-wants -- multi-user.target dup-link-demo.service"
-        ],
         "cause": "static_unit",
+        "note": {
+          "commands": [
+            "RUN systemctl add-wants -- multi-user.target dup-link-demo.service"
+          ],
+          "reason": {
+            "cause": "static_unit",
+            "kind": "link_not_in_image"
+          }
+        },
         "parent": "multi-user.target",
         "relation": "wants",
         "unit": "dup-link-demo.service"
       },
       {
-        "advisories": [
-          "# Advisory: multi-user.target.wants/dup-link-demo-other.service is a link on the source host that dup-link-demo-other.service's [Install] section there does not make (it names no link: none, only Also=, or a list a drop-in reset to empty). Not carried.",
-          "#   To carry it, add after the configuration COPY: RUN systemctl add-wants -- multi-user.target dup-link-demo-other.service"
-        ],
         "cause": "static_unit",
+        "note": {
+          "commands": [
+            "RUN systemctl add-wants -- multi-user.target dup-link-demo-other.service"
+          ],
+          "reason": {
+            "cause": "static_unit",
+            "kind": "link_not_in_image"
+          }
+        },
         "parent": "multi-user.target",
         "relation": "wants",
         "unit": "dup-link-demo-other.service"
@@ -301,14 +413,18 @@
     ],
     "mount_findings": [
       {
-        "advisories": [
-          "# Advisory: data-demo.mount is enabled on the source host. inspectah does not enable, disable or mask a mount, automount or swap unit the administrator wrote.",
-          "#   Its unit file is copied into the image. No enable line is written, but the unit still starts if another unit requires it or names its mount point in RequiresMountsFor=, and it replaces a unit of the same name that the image ships.",
-          "#   To carry it, add after the configuration COPY: RUN systemctl enable -- data-demo.mount"
-        ],
         "fragment": "local",
         "kind": "mount",
         "mount_point": "/data/demo",
+        "note": {
+          "commands": [
+            "RUN systemctl enable -- data-demo.mount"
+          ],
+          "reason": {
+            "kind": "mount_not_enabled",
+            "lacks_nofail": false
+          }
+        },
         "state": "enabled",
         "unit": "data-demo.mount",
         "unit_file_path": "/etc/systemd/system/data-demo.mount"
@@ -316,35 +432,59 @@
     ],
     "undetermined_installs": [
       {
-        "advisories": [
-          "# Advisory: driftify-upheld.service is not carried: its [Install] section on the source host cannot be relied on (UpheldBy=, which systemctl enable on systemd 254 or later turns into an .upholds link), and these files under /etc/systemd/system change it: /etc/systemd/system/driftify-upheld.service.",
-          "#   The image's links for driftify-upheld.service can differ from the source host's, including links its package install made before these files are copied. Check them with systemctl is-enabled in the image."
-        ],
         "install_files": [
           "/etc/systemd/system/driftify-upheld.service"
         ],
+        "note": {
+          "commands": [
+            "RUN systemctl enable -- driftify-upheld.service"
+          ],
+          "reason": {
+            "kind": "install_settings_unknown",
+            "trouble": "upheld_by"
+          },
+          "warning": {
+            "kind": "also_not_listed"
+          }
+        },
         "reason": "upheld_by",
         "unit": "driftify-upheld.service"
       },
       {
-        "advisories": [
-          "# Advisory: data-demo.mount is not carried: its [Install] section on the source host cannot be relied on (a specifier inspectah does not expand), and these files under /etc/systemd/system change it: /etc/systemd/system/data-demo.mount.",
-          "#   The image's links for data-demo.mount can differ from the source host's, including links its package install made before these files are copied. Check them with systemctl is-enabled in the image."
-        ],
         "install_files": [
           "/etc/systemd/system/data-demo.mount"
         ],
+        "note": {
+          "commands": [
+            "RUN systemctl enable -- data-demo.mount"
+          ],
+          "reason": {
+            "kind": "install_settings_unknown",
+            "trouble": "specifier"
+          },
+          "warning": {
+            "kind": "also_not_listed"
+          }
+        },
         "reason": "specifier",
         "unit": "data-demo.mount"
       },
       {
-        "advisories": [
-          "# Advisory: demo.service is not carried: its [Install] section on the source host cannot be relied on (a name this model does not admit), and these files under /etc/systemd/system change it: /etc/systemd/system/demo.service.",
-          "#   The image's links for demo.service can differ from the source host's, including links its package install made before these files are copied. Check them with systemctl is-enabled in the image."
-        ],
         "install_files": [
           "/etc/systemd/system/demo.service"
         ],
+        "note": {
+          "commands": [
+            "RUN systemctl enable -- demo.service"
+          ],
+          "reason": {
+            "kind": "install_settings_unknown",
+            "trouble": "foreign_name"
+          },
+          "warning": {
+            "kind": "also_not_listed"
+          }
+        },
         "reason": "foreign_name",
         "unit": "demo.service"
       }
@@ -1440,35 +1580,59 @@
   },
   "undetermined_installs": [
     {
-      "advisories": [
-        "# Advisory: driftify-upheld.service is not carried: its [Install] section on the source host cannot be relied on (UpheldBy=, which systemctl enable on systemd 254 or later turns into an .upholds link), and these files under /etc/systemd/system change it: /etc/systemd/system/driftify-upheld.service.",
-        "#   The image's links for driftify-upheld.service can differ from the source host's, including links its package install made before these files are copied. Check them with systemctl is-enabled in the image."
-      ],
       "install_files": [
         "/etc/systemd/system/driftify-upheld.service"
       ],
+      "note": {
+        "commands": [
+          "RUN systemctl enable -- driftify-upheld.service"
+        ],
+        "reason": {
+          "kind": "install_settings_unknown",
+          "trouble": "upheld_by"
+        },
+        "warning": {
+          "kind": "also_not_listed"
+        }
+      },
       "reason": "upheld_by",
       "unit": "driftify-upheld.service"
     },
     {
-      "advisories": [
-        "# Advisory: data-demo.mount is not carried: its [Install] section on the source host cannot be relied on (a specifier inspectah does not expand), and these files under /etc/systemd/system change it: /etc/systemd/system/data-demo.mount.",
-        "#   The image's links for data-demo.mount can differ from the source host's, including links its package install made before these files are copied. Check them with systemctl is-enabled in the image."
-      ],
       "install_files": [
         "/etc/systemd/system/data-demo.mount"
       ],
+      "note": {
+        "commands": [
+          "RUN systemctl enable -- data-demo.mount"
+        ],
+        "reason": {
+          "kind": "install_settings_unknown",
+          "trouble": "specifier"
+        },
+        "warning": {
+          "kind": "also_not_listed"
+        }
+      },
       "reason": "specifier",
       "unit": "data-demo.mount"
     },
     {
-      "advisories": [
-        "# Advisory: demo.service is not carried: its [Install] section on the source host cannot be relied on (a name this model does not admit), and these files under /etc/systemd/system change it: /etc/systemd/system/demo.service.",
-        "#   The image's links for demo.service can differ from the source host's, including links its package install made before these files are copied. Check them with systemctl is-enabled in the image."
-      ],
       "install_files": [
         "/etc/systemd/system/demo.service"
       ],
+      "note": {
+        "commands": [
+          "RUN systemctl enable -- demo.service"
+        ],
+        "reason": {
+          "kind": "install_settings_unknown",
+          "trouble": "foreign_name"
+        },
+        "warning": {
+          "kind": "also_not_listed"
+        }
+      },
       "reason": "foreign_name",
       "unit": "demo.service"
     }

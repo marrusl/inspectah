@@ -9,6 +9,7 @@ import { recordedView } from "../../__tests__/fixtures/recorded";
 import { describe, it, expect } from "vitest";
 import type {
   DropInDecisionDto,
+  FindingNoteView,
   ManualLinkView,
   MountFindingDto,
   ServiceDecisionDto,
@@ -58,19 +59,19 @@ const plantedGroups = groupUnits(plantedKeyed);
 
 const HTTPD_LIMITS = "/etc/systemd/system/httpd.service.d/limits.conf";
 
-/** Reported rows with no advisories, so each field must be searched itself. */
+/** Reported rows whose notes hold none of their fields, so each field must be searched itself. */
 const FIELD_LINK: ManualLinkView = {
   relation: "upholds",
   parent: "fieldparent.target",
   unit: "fieldlinkunit.service",
   cause: "not_in_install",
-  advisories: [],
+  note: { reason: { kind: "link_tied_to_device" }, commands: [] },
 };
 const FIELD_INSTALL: UndeterminedInstallView = {
   unit: "fieldinstallunit.service",
   reason: "upheld_by",
   install_files: ["/fieldinstall"],
-  advisories: [],
+  note: { reason: { kind: "install_settings_unknown", trouble: "upheld_by" }, commands: [] },
 };
 /** A drop-in whose unit is not a substring of its path. */
 const FIELD_DROPIN: DropInDecisionDto = {
@@ -83,7 +84,7 @@ const FIELD_MOUNT: MountFindingDto = {
   ...planted.mount_findings[0],
   unit: "data-demo.mount",
   kind: "fieldmountkind",
-  advisories: [],
+  note: { reason: { kind: "mount_off", copied: false }, commands: [] },
 };
 
 function state(over: Partial<ShowState> = {}): ShowState {
@@ -233,24 +234,32 @@ describe("U24: section search matching (§ 6.12)", () => {
     expect(globalSearchText({ kind: "unit_state", data: httpd })).not.toContain("incompatible");
   });
 
-  it("matches a reported row by an advisory line", () => {
-    const shown = showGroups(ksGroups, state({ query: "restart loop" }));
+  it("matches a reported row by its note", () => {
+    const shown = showGroups(ksGroups, state({ query: "put upholds=" }));
     expect(shown.map((g) => g.id)).toEqual(["reported"]);
     const rows = reportedRows(shown[0]);
     expect(rows.map((r) => r.record.kind)).toEqual(["manual_link"]);
     expect(rows[0].record.data.unit).toBe("driftify-upheld.service");
   });
 
-  it("searches a reported row's lines as the row shows them, with no comment prefix", () => {
+  it("searches a reported row's sentence, warning and commands", () => {
     const [link] = keyFields({
       ...kitchenSink,
-      manual_links: [{ ...FIELD_LINK, advisories: ["# Advisory: the first line.", "#   The second line."] }],
+      manual_links: [
+        {
+          ...FIELD_LINK,
+          note: {
+            reason: { kind: "link_file_not_in_export", path: "/etc/fieldnote", include: "on_this_page" },
+            warning: { kind: "also_switched", switch: "enable", members: ["fieldmember.socket"] },
+            commands: ["fieldcommand-one", "fieldcommand-two"],
+          },
+        },
+      ],
     }).manualLinks;
     for (const text of [sectionSearchText(link), globalSearchText(link.record)]) {
-      expect(text).toContain("the first line.");
-      expect(text).toContain("the second line.");
-      expect(text).not.toContain("#");
-      expect(text).not.toContain("advisory:");
+      for (const word of ["/etc/fieldnote", "fieldmember.socket", "fieldcommand-one", "fieldcommand-two"]) {
+        expect(text).toContain(word);
+      }
     }
   });
 
@@ -333,12 +342,12 @@ describe("U24: section search matching (§ 6.12)", () => {
     expect(orphan).toContain("/etc/systemd/system/sshd.service");
     expect(orphan).toContain("sshd.service");
     const link = sectionSearchText(ksKeyed.manualLinks[1]);
-    for (const word of ["driftify-upheld.service", "multi-user.target", "upholds", "restart loop"]) {
+    for (const word of ["driftify-upheld.service", "multi-user.target", "upholds", "put upholds="]) {
       expect(link).toContain(word);
     }
     const undetermined = sectionSearchText(ksKeyed.undeterminedInstalls[0]);
     expect(undetermined).toContain("/etc/systemd/system/driftify-upheld.service");
-    expect(undetermined).toContain("check them with systemctl is-enabled");
+    expect(undetermined).toContain("run systemctl enable -- driftify-upheld.service");
   });
 
   it("builds a reported row's text from each field, with no advisory to lean on", () => {
@@ -453,10 +462,13 @@ describe("search finds the notes and labels a row shows, and no hidden one (§ 6
   });
 
   const FILE = "/etc/systemd/system/a.service.d/10.conf";
-  const OMITTED = ["# Omitted: a.service links (excluded from the export)"];
+  const LEFT_OUT: FindingNoteView = {
+    reason: { kind: "link_file_not_in_export", path: FILE, include: "on_this_page" },
+    commands: [],
+  };
   it.each<[string, Partial<ManualLinkView>, string]>([
-    ["left out", { cause: "host_install_only", advisories: OMITTED, not_applied: [FILE] }, "not carried: only this host's files name it"],
-    ["left-out Also=", { cause: "host_install_only", relation: "also", advisories: OMITTED, not_applied: [FILE] }, "not carried: the vendor unit does not pair them"],
+    ["left out", { cause: "host_install_only", note: LEFT_OUT, not_applied: [FILE] }, "not carried: only this host's files name it"],
+    ["left-out Also=", { cause: "host_install_only", relation: "also", note: LEFT_OUT, not_applied: [FILE] }, "not carried: the vendor unit does not pair them"],
     ["vendor-only", { cause: "vendor_install_only" }, "only the vendor unit names it"],
     ["vendor-only Also=", { cause: "vendor_install_only", relation: "also" }, "vendor unit pairs them, the host's does not"],
   ])("holds a %s link's label, and not on a link without it", (_case, over, label) => {
@@ -471,7 +483,7 @@ describe("search finds the notes and labels a row shows, and no hidden one (§ 6
     const label = "not carried: install settings not understood";
     const [leftOut, whole] = keyFields({
       ...kitchenSink,
-      undetermined_installs: [{ ...FIELD_INSTALL, advisories: OMITTED, not_applied: [FILE] }, FIELD_INSTALL],
+      undetermined_installs: [{ ...FIELD_INSTALL, note: LEFT_OUT, not_applied: [FILE] }, FIELD_INSTALL],
     }).undeterminedInstalls;
     for (const textOf of [sectionSearchText, (k: typeof whole) => globalSearchText(k.record)]) {
       expect(textOf(leftOut)).toContain(label);
@@ -562,12 +574,12 @@ describe("U25: global search text (§ 6.12 table)", () => {
     expect(text).toContain("default target");
   });
 
-  it("holds an undetermined install's reason, from its line, and its name line's words, apart from the unit row's", () => {
+  it("holds an undetermined install's reason, from its note, and its name line's words, apart from the unit row's", () => {
     const install = plantedKeyed.undeterminedInstalls.find(
       (k) => k.record.data.unit === "data-demo.mount",
     )!.record;
-    expect(globalSearchText(install)).toContain("specifier");
-    expect(globalSearchText(unitRow("data-demo.mount"))).not.toContain("specifier");
+    expect(globalSearchText(install)).toContain("a % code");
+    expect(globalSearchText(unitRow("data-demo.mount"))).not.toContain("a % code");
     const foreign = plantedKeyed.undeterminedInstalls.find((k) => k.record.data.unit === "demo.service")!;
     expect(globalSearchText(foreign.record)).toContain("install settings in");
   });
@@ -595,7 +607,7 @@ describe("U25: global search text (§ 6.12 table)", () => {
     expect(globalSearchText(limits.record)).toContain(HTTPD_LIMITS);
     expect(globalSearchText(limits.record)).toContain("httpd.service");
     const mount = globalSearchText(plantedKeyed.mountFindings[0].record);
-    for (const word of ["data-demo.mount", "mount", "/data/demo", "is enabled on the source host"]) {
+    for (const word of ["data-demo.mount", "mount", "/data/demo", "run systemctl enable -- data-demo.mount"]) {
       expect(mount).toContain(word);
     }
     expect(globalSearchText({ kind: "mount_finding", data: FIELD_MOUNT })).toContain("fieldmountkind");
@@ -958,14 +970,14 @@ describe("shownRowOrder's first element: the first shown row in section order (�
   it("reaches an orphan drop-in and a reported row", () => {
     const orphan = sshdOrphan();
     expect(firstOf(showGroups(ksGroups, state({ query: "sshd" })), OPEN)).toBe(orphan.occurrenceKey);
-    const upheld = showGroups(ksGroups, state({ query: "restart loop" }));
+    const upheld = showGroups(ksGroups, state({ query: "put upholds=" }));
     expect(upheld.map((g) => g.id)).toEqual(["reported"]);
     expect(firstOf(upheld, OPEN)).toBe(upheld[0].reported[0].rows[0].occurrenceKey);
   });
 
   it("is absent when no row is shown, or every shown group is collapsed", () => {
     expect(firstOf([], OPEN)).toBeUndefined();
-    const shown = showGroups(ksGroups, state({ query: "restart loop" }));
+    const shown = showGroups(ksGroups, state({ query: "put upholds=" }));
     expect(firstOf(shown, { ...OPEN, reported: true })).toBeUndefined();
   });
 });

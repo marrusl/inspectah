@@ -50,6 +50,7 @@ pub mod report_data;
 
 pub mod language_packages;
 pub mod not_carried;
+pub mod unit_finding;
 pub mod unit_plan;
 
 pub mod repo_enabling;

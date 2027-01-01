@@ -19,7 +19,6 @@ import {
   GROUP_DESCRIPTIONS,
   QUIET_HOST_SENTENCES,
   causeName,
-  commentText,
   defaultTargetPresentation,
   dropinRowPresentation,
   keyFields,
@@ -324,34 +323,19 @@ describe("the default target (§ 6.5)", () => {
   });
 });
 
-describe("the pipeline's lines as the page shows them", () => {
-  it.each([
-    ["# Advisory: a.service is tied to a device.", "a.service is tied to a device."],
-    ["# FIXME: tmp.mount is masked.", "tmp.mount is masked."],
-    ["# Omitted: a.service links (x)", "a.service links (x)"],
-    ["#   To carry it, add this: RUN true", "To carry it, add this: RUN true"],
-    // Only the line's own prefix goes: the rest is the host's text.
-    ["# Advisory: a.service reads # Omitted: b", "a.service reads # Omitted: b"],
-    ["#   See Advisory: x", "See Advisory: x"],
-    ["no comment prefix", "no comment prefix"],
-  ])("shows %j as %j", (line, shown) => {
-    expect(commentText(line)).toBe(shown);
-  });
-});
-
 describe("a reported row's words (§ 6.6 item 12, § 6.7, strings 17 and 18)", () => {
   const link: ManualLinkView = {
     unit: "a.service",
     relation: "upholds",
     parent: "b.target",
     cause: "static_unit",
-    advisories: [],
+    note: { reason: { kind: "link_tied_to_device" }, commands: [] },
   };
   const undetermined: UndeterminedInstallView = {
     unit: "c.service",
     reason: "upheld_by",
     install_files: [],
-    advisories: [],
+    note: { reason: { kind: "install_settings_unknown", trouble: "upheld_by" }, commands: [] },
   } as UndeterminedInstallView;
   const mount = planted.mount_findings[0] as MountFindingDto;
 
@@ -380,7 +364,7 @@ describe("a reported row's words (§ 6.6 item 12, § 6.7, strings 17 and 18)", (
     });
   });
 
-  it("keeps the cause in the label when an install file is left out, since the line does not give it", () => {
+  it("keeps the cause in the label when an install file is left out, since the note does not give it", () => {
     const file = "/etc/systemd/system/c.service";
     const data = { ...undetermined, install_files: [file], not_applied: [file] };
     expect(reportedRowLabels({ kind: "undetermined_install", data }).cause).toBe(
@@ -405,7 +389,7 @@ describe("group descriptions and quiet-host sentences (§ 6.7, § 6.9 rows 1 and
   it("describes Other links and mounts, and no other group", () => {
     expect(GROUP_DESCRIPTIONS).toEqual({
       reported:
-        "These rows have no box. The lines under each row are the comments the Containerfile has for it.",
+        "These rows have no box. Each one says what to add, if anything.",
     });
   });
 

@@ -325,7 +325,7 @@ describe("U20: reported rows rendered (§ 6.6 items 11, 12, strings 17, 18)", ()
         relation: "wants",
         parent: "multi-user.target",
         cause,
-        advisories: [],
+        note: { reason: { kind: "link_tied_to_device" }, commands: [] },
       };
       renderUnits({ ...planted, manual_links: [...planted.manual_links, link] });
       const [row] = linkRows(link);

@@ -232,7 +232,8 @@ site check closes one site, the type closes the class.
 refusal at the site.** `systemctl_lines` in `render/unit_plan.rs` writes
 one `RUN systemctl <verb> -- \` per verb, each operand on its own
 continuation line as `shell_word(name)`, and every advisory that shows a
-`systemctl` command, or the `test -L <path> && rm -- <path>` line, goes
+`systemctl` command, or the `if test -L <path>; then rm -- <path>; fi`
+line, goes
 through the same function. The generated Containerfile should read like
 something a person would write, and quoting a name that does not need it
 suggests it does (Mark Russell, 2026-11-18). The operand is a `UnitName`,

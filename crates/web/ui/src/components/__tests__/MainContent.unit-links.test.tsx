@@ -40,7 +40,7 @@ describe("MainContent: units section links, records and default target", () => {
               parent: "multi-user.target",
               unit: "backup.service",
               cause: "static_unit",
-              advisories: ["# Advisory: a link"],
+              note: { reason: { kind: "link_not_in_image", cause: "static_unit" }, commands: [] },
             },
           ],
           undetermined_installs: [
@@ -48,7 +48,7 @@ describe("MainContent: units section links, records and default target", () => {
               unit: "need.service",
               reason: "upheld_by",
               install_files: [],
-              advisories: ["# Advisory: a record"],
+              note: { reason: { kind: "install_settings_unknown", trouble: "upheld_by" }, commands: [] },
             },
           ],
           default_target: {

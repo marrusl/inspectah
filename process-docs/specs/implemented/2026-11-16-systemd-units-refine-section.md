@@ -557,8 +557,7 @@ elements of the section share an id. Each occurrence's
 ### 6.7 Other links and mounts
 
 The last group, open, with a one-line description under its header:
-"These rows have no box. The lines under each row are the comments the
-Containerfile has for it." It holds the rows of § 6.6 item 11. It is drawn under "All" and "Not carried" and
+"These rows have no box. Each one says what to add, if anything." It holds the rows of § 6.6 item 11. It is drawn under "All" and "Not carried" and
 counts toward "Not carried". A mount finding keeps its link to its
 unit file's Configuration Files row.
 
@@ -842,11 +841,11 @@ it and the words the row shows (§ 2 item 10), lowercased:
 - an orphan drop-in: `path` and `unit`;
 - a manual link: `unit`, `parent`, `relation` (the wire word), its
   relation phrase (string 17, such as "required by"), its label
-  (string 18) and its advisory lines;
+  (string 18) and its note;
 - an undetermined install: `unit`, "install settings in" (which the row
   shows before its files when it has any), `install_files`, its label
-  (string 18) and its advisory lines;
-- a mount finding: `unit`, `kind`, `mount_point` and its advisory lines.
+  (string 18) and its note;
+- a mount finding: `unit`, `kind`, `mount_point` and its note.
 
 Global search indexes the same text for each row (table below, whose
 only differences are a unit row's drop-in paths and the default
@@ -1138,9 +1137,13 @@ For a declined row, the reason and each command are single-sourced in the
 pipeline crate's unit plan, so the page and the Containerfile cannot
 disagree on either. The words are not: the page shows the catalog's
 sentence for `declined.reason`, which says what was not done, why, and
-what to do, and the Containerfile keeps its own comment. `withheld.text`,
-`shadow_rationale`, `advisories[]` and `not_applied` stay the pipeline's
-text, shown as given. Also referenced are `attention_reason` and the
+what to do, and the Containerfile keeps its own comment. A reported row's
+`note` has the same parts (a reason, an optional warning and commands)
+and follows the same rule, and a command both surfaces print is built by
+one function. `withheld.text`, `shadow_rationale` and the paths in
+`not_applied` stay the pipeline's text, shown as given. A row's note names
+the first path of `not_applied`, and the row lists them all only when
+there are several. Also referenced are `attention_reason` and the
 labels "Other drop-ins", "The units these belong
 to have no row in this group.", "Switched together with:", "Needs
 configuration:", "Keeps data in:", "Not in the export:", "Instance of",
@@ -1154,7 +1157,7 @@ package").
 | 3 | `Services` / `Sockets` / `Timers` / `Paths` | Kind group titles |
 | 4 | `Other units` | Group title |
 | 5 | `Other links and mounts` | Group title |
-| 6 | `These rows have no box. The lines under each row are the comments the Containerfile has for it.` | Description under the Other links and mounts header |
+| 6 | `These rows have no box. Each one says what to add, if anything.` | Description under the Other links and mounts header |
 | 7 | `Show` | Filter bar label and the `ToggleGroup`'s `aria-label` |
 | 8 | `All` / `Not carried` / `Carried` / `Excluded` | Filter values, each followed by its count badge |
 | 9 | `Not carried: the image may not match the source host here. The exported Containerfile has a comment for each of these rows.` | Hint under the filter bar |
@@ -1166,7 +1169,7 @@ package").
 | 15 | `Not carried` | Outcome label, whatever `declined.renders` is |
 | 16 | `preset: {default_state}` | State against preset (was `(preset: {default_state})`) |
 | 17 | `wanted by` / `required by` / `upheld by` / `also named` / `switched together with` | A link's relation, by `relation` |
-| 18 | `Not carried`; `Only the vendor unit names it` for a link with cause `vendor_install_only`, since an exported file can replace that link in the image, and `Vendor unit pairs them, the host's does not` for that cause with relation `also`. While `not_applied` holds a path, the row's one line does not give the cause, so `host_install_only` reads `Not carried: only this host's files name it`, or `Not carried: the vendor unit does not pair them` with relation `also`, and an undetermined install `Not carried: install settings not understood`. A mount finding has none | A reported row's label |
+| 18 | `Not carried`; `Only the vendor unit names it` for a link with cause `vendor_install_only`, since an exported file can replace that link in the image, and `Vendor unit pairs them, the host's does not` for that cause with relation `also`. While `not_applied` holds a path, the row's note is about that file and does not give the cause, so `host_install_only` reads `Not carried: only this host's files name it`, or `Not carried: the vendor unit does not pair them` with relation `also`, and an undetermined install `Not carried: install settings not understood`. A mount finding has none | A reported row's label |
 | 19 | `Showing all {n} rows.` | Live region, filter All (`row` when n = 1). In strings 19 to 22, n is the number of rows shown, orphan drop-ins included (§ 6.4 Announcement), so under All it can exceed the bar's All count |
 | 20 | `Showing {n} rows that are not carried.` (`1 row that is not carried` when n = 1) | Live region |
 | 21 | `Showing {n} carried rows.` (`1 carried row`) | Live region |
@@ -1178,8 +1181,8 @@ package").
 | 27 | `The Systemd units row for this same path carries the file into the image. Decide it there.` | The owner badge's explanation sentence on the same row, single-host mode (§ 6.14, § 6.15); was the same sentence naming `The Service Drop-ins row` |
 
 Strings 17 and 18 are short names for a wire word, like the triage labels
-in `attentionUtils.ts`; the sentence that explains each case stays the
-served advisory line under the row.
+in `attentionUtils.ts`; the sentence that explains each case is the
+catalog's, for the `note.reason` the row is served with.
 
 ## 8. Components
 
@@ -1532,7 +1535,7 @@ text, a known limit (§ 3.2).
 | U21 | Orphan drop-ins: `sshd.service`'s full shadow in Services under "Other drop-in overrides"; an orphan with no `kind` in Other units. |
 | U22 | "Unit excluded" on a drop-in whose parent is excluded. |
 | U23 | Empty states: `stock10` shows string 12 and no filter bar; `stock10` with the target excluded shows the bar with All 1 and Excluded 1, and with the target declined, the bar with All 1, Needs follow-up 1 and the hint, string 12 in both; an empty view shows string 13 and never "No service state changes detected."; a filter left empty shows string 14 and "Show all" resets it, handing its focus to the bar's "All" button, and leaving focus alone when it did not hold it. |
-| U24 | Section search: `/` opens it in units; matching on a `declined` sentence or command, drop-in path (parent shown with its drop-ins), reported advisory text; with `planted`, matching on the words a reported row shows (§ 6.12): `required by` shows the `requires` link and no `wants` link, `foreign name` (the reason `foreign_name` as the row shows it) shows `demo.service`'s undetermined-install row, and the administrator's mount finding is found by its `mount_point` (`/data/demo`), and its search text holds its `kind`; each search text is the one global search indexes for that row (§ 6.12 table); result count; no-match `EmptyState`, whose "Clear filter" hands its focus to the search box and leaves focus alone when it did not hold it; ArrowDown focuses the first shown row; search and filter combine. |
+| U24 | Section search: `/` opens it in units; matching on a `declined` sentence or command, drop-in path (parent shown with its drop-ins), a reported row's note; with `planted`, matching on the words a reported row shows (§ 6.12): `required by` shows the `requires` link and no `wants` link, `does not recognize` (the reason `foreign_name` as the row words it) shows `demo.service`'s undetermined-install row, and the administrator's mount finding is found by its `mount_point` (`/data/demo`), and its search text holds its `kind`; each search text is the one global search indexes for that row (§ 6.12 table); result count; no-match `EmptyState`, whose "Clear filter" hands its focus to the search box and leaves focus alone when it did not hold it; ArrowDown focuses the first shown row; search and filter combine. |
 | U25 | Global search, single-host: a `unit_states` row, a drop-in, the default target, a manual link, an undetermined install and a mount finding are each indexed under their row key (§ 6.11) and reach their row; no entry from the `units` reference section is indexed; an omitted unit is found by a word of its reason. With `planted`'s unit name shared by four row kinds: four results, each with its own search text (a word only in the undetermined install's reason finds that result and not the unit row's), and each result focuses its own row; a bare-name navigation to that unit focuses `service-item-<unit>`. Prefixed name: the unit row for `undetermined-install-demo.service` and the undetermined install for `demo.service` give two results with different item ids and different search text, the first focusing `service-item-undetermined-install-demo.service` and the second the undetermined-install row of `demo.service`; a bare-name navigation to `undetermined-install-demo.service` focuses the unit row. Several links for one unit: `planted`'s three manual links give three results; of those three, a search for `graphical` lists only the link under `graphical.target`, and `requires` and `required by` each list only the `requires` link, and each result focuses its own link row. True duplicates: a search for `dup-link-demo.service` gives two results with one item id, and selecting either focuses the first of its two link rows in section order; the same holds for `dup-state-demo.service`'s two unit rows. "Go to owner" on a shadowed config focuses its drop-in. |
 | U26 | Reveal into retained state, mounting `App` with the units section open (§ 6.11). Each case starts with the destination hidden and ends with it shown and focused: an `Also=` link whose member is hidden by the filter (filter set to All), in a collapsed group (group opened), and failing the section query (query cleared, search box still open); a query the member matches is kept; a global search result selected from within the section, with a filter selected and the destination's group collapsed; a global search result selected while a section query and a pin are in play, for a row only its pin showed, ends with the row shown and focused, again on a second selection, and a later toggle keeps the filter; a reveal for an id that names no row does not clear a query typed after it when a later view adds the row. |
 | U27 | Scheduled Tasks, reset on remount: in the units section, select a filter and collapse Timers; go to Scheduled Tasks, which unmounts the section; follow the timer row's link (`unit_row: true`). The section mounts with filter All and every group open, and the unit row is focused (extends `ScheduledTimer.unitLink.test.tsx`). |

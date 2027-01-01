@@ -1789,9 +1789,9 @@ const LINK_STATIC_UNIT: &str = "[Install] section there does not make (it names 
 const LINK_PARTIAL_INSTALL: &str = "has some of the links its [Install] section names and \
      not others, so neither enable nor disable reproduces the source host. Not carried. Present:";
 
-/// § 10.9's start of the command line, before the verb.
-const LINK_COMMAND_PREFIX: &str =
-    "#   To carry it, add after the configuration COPY: RUN systemctl";
+/// The start of the line that gives a command to carry a link or a mount
+/// unit's state (§ 10.6, § 10.9), before the command.
+const CARRY_PREFIX: &str = "#   To carry it, add after the configuration COPY:";
 
 /// § 10.9's unit-level block, the second line's text after the unit name
 /// (`The image's links for <unit>`).
@@ -1828,6 +1828,48 @@ pub fn install_unknown_words(reason: InstallUnknown) -> &'static str {
         }
         InstallUnknown::Unreadable => "a file of it inspectah could not read as text",
     }
+}
+
+/// The dependency `systemctl add-wants` or `add-requires` adds.
+#[derive(Clone, Copy)]
+pub(super) enum Dependency {
+    Wants,
+    Requires,
+}
+
+/// The line that makes `parent`'s link to `unit`. Neither verb reads
+/// `[Install]`, so it makes that one link and switches no `Also=` unit
+/// (measured on RHEL 9 and 10,
+/// `process-docs/skills/real-host-validation-runs.md`). It succeeds when
+/// the link is there.
+pub(super) fn run_add_dependency(
+    dependency: Dependency,
+    parent: &UnitName,
+    unit: &UnitName,
+) -> String {
+    let verb = match dependency {
+        Dependency::Wants => "add-wants",
+        Dependency::Requires => "add-requires",
+    };
+    format!(
+        "RUN systemctl {verb} -- {} {}",
+        shell_word(parent.as_str()),
+        shell_word(unit.as_str())
+    )
+}
+
+/// The line that removes the link at `path`. It never deletes a file, and
+/// it succeeds when the link is not there: the package may be left out of
+/// the image, and then there is nothing to remove.
+pub(super) fn run_remove_link(path: &str) -> String {
+    let path = shell_word(path);
+    format!("RUN if test -L {path}; then rm -- {path}; fi")
+}
+
+/// The path of `link` in the image; `None` for relation `Also`, which is
+/// not a link.
+pub(super) fn etc_link_path(link: &ManualLink) -> Option<String> {
+    LinkName::of(link).map(|name| name.etc_path())
 }
 
 /// How § 10.9 names a link: `<parent>.<relation>/<unit>` for a link in a
@@ -1918,10 +1960,8 @@ const LINK_VENDOR_INSTALL_ONLY_REST: &str = "files under /etc/systemd/system do 
      and the package's unit does. The image was linked from the package's unit, so it has this \
      link.";
 
-/// § 10.9's start of the removal line, before the path. The line
-/// tests that the path is a link before it removes it, so it never deletes
-/// a file.
-const LINK_REMOVE_PREFIX: &str = "#   To remove it, add after the configuration COPY: RUN test -L";
+/// § 10.9's start of the removal line, before [`run_remove_link`].
+const LINK_REMOVE_PREFIX: &str = "#   To remove it, add after the configuration COPY:";
 
 /// The line in place of the removal line when the export writes a file at
 /// the link's path, before the path: the copied file replaces the link, and
@@ -1998,29 +2038,27 @@ pub fn manual_link_lines(link: &ManualLink, staged: &StagedWrites<'_>) -> Vec<St
                     if is_staged(staged, &path) {
                         format!("{LINK_STAGED_FILE_PREFIX} {path}, {LINK_STAGED_FILE_REST}")
                     } else {
-                        let path = shell_word(&path);
-                        format!("{LINK_REMOVE_PREFIX} {path} && rm -- {path}")
+                        format!("{LINK_REMOVE_PREFIX} {}", run_remove_link(&path))
                     }
                 },
             ];
         }
     };
-    let command = |verb: &str| {
+    let command = |dependency| {
         format!(
-            "{LINK_COMMAND_PREFIX} {verb} -- {} {}",
-            shell_word(parent),
-            shell_word(unit)
+            "{CARRY_PREFIX} {}",
+            run_add_dependency(dependency, &link.parent, &link.unit)
         )
     };
     let second = match name {
         LinkName::Path {
             dir: DependencyDir::Wants,
             ..
-        } => command("add-wants"),
+        } => command(Dependency::Wants),
         LinkName::Path {
             dir: DependencyDir::Requires,
             ..
-        } => command("add-requires"),
+        } => command(Dependency::Requires),
         // No release caveat: a drop-in `Upholds=` works on systemd 252
         // (RHEL 9) and 257 (RHEL 10), measured; only the link does not.
         LinkName::Path {
@@ -2167,7 +2205,7 @@ const MOUNT_RENAMED_ASSIGNS_ALSO: &str = "No enable line is written for it, beca
 /// What the stager did with a mount finding's unit file whose mount point
 /// passes through a base link into `/var`, or may
 /// ([`StagedWrites::mount_renames`]).
-enum StagedRename<'s> {
+pub(super) enum StagedRename<'s> {
     /// The file is written under the rename's name, `Where=` rewritten.
     Made(&'s MountRename),
     /// The source host already has a unit of the rename's name, so the
@@ -2186,7 +2224,10 @@ enum StagedRename<'s> {
 /// The rename of `unit`'s file at `/etc/systemd/system/<unit>`, when the
 /// stager decided one. Only a renamed file among the stager's final writes
 /// is [`StagedRename::Made`], so only that one is enabled.
-fn staged_rename<'s>(unit: &UnitName, staged: &'s StagedWrites<'_>) -> Option<StagedRename<'s>> {
+pub(super) fn staged_rename<'s>(
+    unit: &UnitName,
+    staged: &'s StagedWrites<'_>,
+) -> Option<StagedRename<'s>> {
     let dest = Destination::new(&etc_unit_path(unit)).ok()?;
     match staged.mount_renames.get(&dest)? {
         MountDecision::Renamed(rename) if staged.writes.contains_key(&rename.destination) => {
@@ -2204,7 +2245,7 @@ fn staged_rename<'s>(unit: &UnitName, staged: &'s StagedWrites<'_>) -> Option<St
 /// `Also=`. The checks rule 7 makes of `Also=` members ([`rule_7_also`])
 /// read the source host's name, so an enable under the new name that
 /// would follow `Also=` is not written.
-fn renamed_enable(finding: &MountUnitFinding, staged: &StagedWrites<'_>) -> Option<UnitName> {
+pub fn renamed_enable(finding: &MountUnitFinding, staged: &StagedWrites<'_>) -> Option<UnitName> {
     if finding.state_change.map(|(state, _)| state) != Some(UnitState::Enabled) {
         return None;
     }
@@ -2234,16 +2275,24 @@ fn kept_line(why: &KeptWhy) -> String {
     format!("#   The export does not rename it: {reason}.")
 }
 
+/// The path the stager withheld `rename`'s file for: its own destination
+/// when the included copies differ.
+pub(super) fn rename_conflict<'s>(
+    rename: &MountRename,
+    staged: &'s StagedWrites<'_>,
+) -> Option<&'s Destination> {
+    staged.withheld.iter().find_map(|(dest, _, why)| match why {
+        WithheldWhy::Conflict { other } if *dest == rename.destination => Some(other),
+        _ => None,
+    })
+}
+
 /// The line saying why a [`StagedRename::Withheld`] unit is not carried,
 /// after the line saying it must be renamed: the conflict the stager
 /// withheld its renamed file for.
 fn withheld_line(rename: &MountRename, staged: &StagedWrites<'_>) -> String {
     let unit = rename.unit.as_str();
-    let other = staged.withheld.iter().find_map(|(dest, _, why)| match why {
-        WithheldWhy::Conflict { other } if *dest == rename.destination => Some(other),
-        _ => None,
-    });
-    let reason = match other {
+    let reason = match rename_conflict(rename, staged) {
         Some(other) if *other == rename.destination => {
             format!("the included copies of its renamed file, {unit}, differ")
         }
@@ -2283,7 +2332,7 @@ const MOUNT_NO_NOFAIL: &str = "#   No nofail option in the unit file. If the uni
      emergency mode.";
 
 /// Whether `path` is `top` or a path under it, by whole components.
-fn is_or_is_under(path: &str, top: &str) -> bool {
+pub(super) fn is_or_is_under(path: &str, top: &str) -> bool {
     path.strip_prefix(top)
         .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
 }
@@ -2293,7 +2342,7 @@ fn is_or_is_under(path: &str, top: &str) -> bool {
 /// `/srv/data`. An absolute path with no other component is `/`. A path
 /// `Destination` refuses for another reason (a `..` component, a control
 /// character) is returned as written.
-fn normal_mount_point(mount_point: &str) -> String {
+pub(super) fn normal_mount_point(mount_point: &str) -> String {
     match Destination::new(mount_point) {
         Ok(path) => path.as_str().to_owned(),
         Err(PathError::NoFileName) if mount_point.starts_with('/') => "/".to_owned(),
@@ -2476,19 +2525,7 @@ pub fn mount_advisory_lines(
     if is_tmp_mount && file_staged {
         lines.push(MOUNT_TMP_FILE_STAGED.to_owned());
     }
-    // The line is a statement about the unit file's `Options=`, so it needs
-    // them read (`Some(false)`). A mount unit with no mount point gets no
-    // line either, and an automount has no `Options=`.
-    let kind_allows_line = match name.kind() {
-        StorageKind::Mount => finding.mount_point.is_some(),
-        StorageKind::Swap => true,
-        StorageKind::Automount => false,
-    };
-    // The collector reads `Options=` from the unit file alone. With a
-    // drop-in row for the unit, a drop-in may set `nofail`, so the finding's
-    // settings are not known to be the effective ones.
-    let has_drop_ins = drop_ins.iter().any(|d| d.unit == unit.as_str());
-    if kind_allows_line && finding.nofail == Some(false) && !masked && !has_drop_ins {
+    if !masked && lacks_nofail(finding, drop_ins) {
         lines.push(MOUNT_NO_NOFAIL.to_owned());
     }
     // A recipe that its own advisory rules out is not given: a unit told
@@ -2500,12 +2537,27 @@ pub fn mount_advisory_lines(
         Some(UnitState::Enabled | UnitState::Masked | UnitState::Disabled) | None => None,
     };
     if let Some(verb) = verb {
-        lines.push(format!(
-            "#   To carry it, add after the configuration COPY: RUN systemctl {verb} -- {}",
-            shell_word(unit.as_str())
-        ));
+        lines.push(format!("{CARRY_PREFIX} {}", run_systemctl(verb, unit)));
     }
     lines
+}
+
+/// Whether the unit of `finding` is known to have no `nofail` option.
+pub(super) fn lacks_nofail(finding: &MountUnitFinding, drop_ins: &[SystemdDropIn]) -> bool {
+    // A statement about the unit file's `Options=`, so it needs them read
+    // (`Some(false)`), and a mount unit with a mount point. An automount
+    // has no `Options=`.
+    let name = finding.unit.name();
+    let has_options = match name.kind() {
+        StorageKind::Mount => finding.mount_point.is_some(),
+        StorageKind::Swap => true,
+        StorageKind::Automount => false,
+    };
+    // The collector reads `Options=` from the unit file alone. With a
+    // drop-in row for the unit, a drop-in may set `nofail`, so the finding's
+    // settings are not known to be the effective ones.
+    let unit = name.as_unit_name().as_str();
+    has_options && finding.nofail == Some(false) && !drop_ins.iter().any(|d| d.unit == unit)
 }
 
 // ---------------------------------------------------------------------------

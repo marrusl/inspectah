@@ -8,6 +8,7 @@ import { catalogSentence } from "../../catalog/catalog";
 import type {
   DeclinedView,
   DropInDecisionDto,
+  FindingNoteView,
   MountFindingDto,
   ServiceDecisionDto,
   TriageTag,
@@ -53,14 +54,12 @@ function makeDropin(overrides: Partial<DropInDecisionDto> = {}): DropInDecisionD
   };
 }
 
-// The lines the server writes for an enabled srv.mount whose unit file is
-// staged, with nofail set (`mount_advisory_lines`): no command to add by
-// hand, since the advisory says to rename the unit for /var.
-const ADVISORY_LINES = [
-  "# Advisory: srv.mount is enabled on the source host. inspectah does not enable, disable or mask a mount, automount or swap unit the administrator wrote.",
-  "#   Its unit file is copied into the image. No enable line is written, but the unit still starts if another unit requires it or names its mount point in RequiresMountsFor=, and it replaces a unit of the same name that the image ships.",
-  "#   /srv is a symlink into /var in the RHEL bootc base image. The unit must be renamed for the resolved path (for /srv: var-srv.mount with Where=/var/srv).",
-];
+// What the server sends for an enabled srv.mount whose unit file is staged
+// and not renamed (`mount_note`).
+const MOUNT_NOTE: FindingNoteView = {
+  reason: { kind: "mount_needs_rename", link: "/srv", pair: false, enabled: true },
+  commands: [],
+};
 
 function makeFinding(overrides: Partial<MountFindingDto> = {}): MountFindingDto {
   return {
@@ -70,7 +69,7 @@ function makeFinding(overrides: Partial<MountFindingDto> = {}): MountFindingDto 
     mount_point: "/srv",
     fragment: "local",
     unit_file_path: "/etc/systemd/system/srv.mount",
-    advisories: ADVISORY_LINES,
+    note: MOUNT_NOTE,
     ...overrides,
   };
 }
@@ -490,7 +489,7 @@ describe("ServiceSection: a drop-in's notes at a path with whitespace", () => {
 });
 
 describe("ServiceSection: mount findings", () => {
-  it("renders findings as rows with no toggle, their advisories line by line", () => {
+  it("renders findings as rows with no toggle, their note as text", () => {
     render(
       <ServiceSection
         {...baseProps}
@@ -508,15 +507,41 @@ describe("ServiceSection: mount findings", () => {
     expect(within(row).getByTestId("mount-finding-kind-srv.mount")).toHaveTextContent(
       /^mount$/,
     );
-    const lines = within(row)
-      .getAllByTestId("mount-finding-advisory")
-      .map((l) => l.textContent);
-    const shown = [
-      ADVISORY_LINES[0].replace("# Advisory: ", ""),
-      ...ADVISORY_LINES.slice(1).map((l) => l.replace("#   ", "")),
-    ];
-    expect(lines).toEqual(shown);
-    expect(describedBy(row)).toEqual([shown.join("")]);
+    const text =
+      "This unit cannot mount in the image: /srv is a link in the bootc base images, and systemd " +
+      "will not mount through a link. Rename the unit and its Where= to the real path, then enable it.";
+    expect(within(row).getByTestId("mount-finding-note").textContent).toBe(text);
+    expect(describedBy(row)).toEqual([text]);
+  });
+
+  it("shows a finding's sentence, warning and commands in the element its row names", () => {
+    const commands = ["RUN mkdir -p -- /opt/data", "RUN systemctl enable -- opt-data.mount"];
+    render(
+      <ServiceSection
+        {...baseProps}
+        mountFindings={[
+          makeFinding({
+            unit: "opt-data.mount",
+            mount_point: "/opt/data",
+            note: {
+              reason: { kind: "mount_over_image", mount_point: "/opt/data", lacks_nofail: false },
+              warning: { kind: "also_switched", switch: "enable", members: ["data.automount"] },
+              commands,
+            },
+          }),
+        ]}
+      />,
+    );
+    const row = screen.getByTestId("mount-finding-opt-data.mount");
+    const note = within(row).getByTestId("mount-finding-note");
+    expect([...note.querySelectorAll("code")].map((c) => c.textContent)).toEqual(commands);
+    const [described] = describedBy(row);
+    expect(described).toBe(note.textContent);
+    const at = ["/opt/data must already exist", "also enables data.automount", ...commands].map((text) =>
+      described.indexOf(text),
+    );
+    expect(at[0]).toBeGreaterThan(0);
+    expect([...at].sort((a, b) => a - b)).toEqual(at);
   });
 
   it("does not toggle a finding from the keyboard", async () => {
@@ -554,7 +579,7 @@ describe("ServiceSection: mount findings", () => {
             mount_point: null,
             fragment: "absent",
             unit_file_path: null,
-            advisories: [],
+            note: { reason: { kind: "mount_off", copied: false }, commands: [] },
           }),
         ]}
       />,
@@ -563,7 +588,9 @@ describe("ServiceSection: mount findings", () => {
     expect(within(row).queryByTestId("mount-finding-state-ghost.swap")).not.toBeInTheDocument();
     expect(within(row).queryByTestId("mount-finding-where-ghost.swap")).not.toBeInTheDocument();
     expect(within(row).queryByRole("link")).not.toBeInTheDocument();
-    expect(row).not.toHaveAttribute("aria-describedby");
+    expect(describedBy(row)).toEqual([
+      "Not in the export, and not enabled on the source host. Nothing is needed.",
+    ]);
     // Control: the section is not shown as empty.
     expect(screen.queryByText(/no service state changes/i)).not.toBeInTheDocument();
   });
@@ -596,7 +623,14 @@ describe("ServiceSection: server text is text", () => {
             withheld: { outcome: "refused", rule: "Traversal", text: hostile },
           }),
         ]}
-        mountFindings={[makeFinding({ advisories: [hostile] })]}
+        mountFindings={[
+          makeFinding({
+            note: {
+              reason: { kind: "mount_point_managed", mount_point: hostile, in_export: false },
+              commands: [hostile],
+            },
+          }),
+        ]}
       />,
     );
     const section = screen.getByTestId("service-section");
@@ -613,6 +647,8 @@ describe("ServiceSection: server text is text", () => {
       screen.getByTestId("withheld-dropin-/etc/systemd/system/httpd.service.d/override.conf")
         .textContent,
     ).toBe(hostile);
-    expect(screen.getByTestId("mount-finding-advisory").textContent).toBe(hostile);
+    expect(screen.getByTestId("mount-finding-note").textContent).toBe(
+      `The image manages ${hostile} itself. Nothing is needed.${hostile}`,
+    );
   });
 });

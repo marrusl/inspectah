@@ -925,7 +925,9 @@ export type DeclinedReason =
  * What to know before running a declined row's commands (Rust:
  * `DeclinedWarning`). `catalogSentence` gives its sentence.
  */
-export type DeclinedWarning = { kind: "also_switched"; switch: "enable" | "disable"; members: string[] };
+export type DeclinedWarning =
+  | { kind: "also_switched"; switch: "enable" | "disable"; members: string[] }
+  | { kind: "also_not_listed" };
 
 /**
  * A command the export does not write (Rust: `DeclinedView`): why, and the
@@ -997,6 +999,59 @@ export type WithheldView =
   | { outcome: "withheld"; why: string; text: string }
   | { outcome: "refused"; rule: string; text: string };
 
+/** Why a link is not in the image (Rust: `LinkCause`). */
+export type LinkCause =
+  | "static_unit"
+  | "not_in_install"
+  | "partial_install"
+  | "host_install_only"
+  | InstallUnknown;
+
+/** What is left to do for a renamed mount unit (Rust: `RenamedMountStep`). */
+export type RenamedMountStep = "nothing" | "add_nofail" | "move_drop_ins";
+
+/**
+ * What a row with no toggle says (Rust: `FindingReason`). Its sentence is
+ * `catalogSentence`'s.
+ */
+export type FindingReason =
+  | { kind: "link_not_in_image"; cause: LinkCause }
+  | { kind: "alias_not_in_image"; cause: LinkCause }
+  | { kind: "upholds_link_not_in_image"; cause: LinkCause; unit: string; parent: string }
+  | { kind: "upholds_link_ignored" }
+  | { kind: "link_unit_file_not_in_export"; path: string; include: IncludeFile }
+  | { kind: "link_tied_to_device" }
+  | { kind: "link_only_from_package" }
+  | { kind: "link_replaced_by_file" }
+  | { kind: "paired_only_on_host"; parent: string }
+  | { kind: "paired_only_by_package"; parent: string }
+  | { kind: "link_file_not_in_export"; path: string; include: IncludeFile }
+  | { kind: "install_settings_unknown"; trouble: InstallUnknown | "upheld_by_ignored" }
+  | { kind: "mount_enabled_renamed"; unit: string; link: string; step: RenamedMountStep }
+  | { kind: "mount_renamed_not_enabled"; unit: string; link: string; step: RenamedMountStep }
+  | { kind: "mount_renamed_off"; unit: string; link: string }
+  | { kind: "mount_name_taken"; unit: string; link: string }
+  | { kind: "mount_needs_rename"; link: string; pair: boolean; enabled: boolean }
+  | { kind: "mount_file_conflict"; unit: string; other?: string }
+  | { kind: "mount_point_managed"; mount_point: string; in_export: boolean }
+  | { kind: "mount_over_image"; mount_point: string; lacks_nofail: boolean }
+  | { kind: "mount_not_enabled"; lacks_nofail: boolean }
+  | { kind: "mount_file_not_in_export"; path: string; include: IncludeFile }
+  | { kind: "mount_off"; copied: boolean }
+  | { kind: "mount_not_masked" }
+  | { kind: "mount_mask_blocked" }
+  | { kind: "tmp_mount_not_masked" }
+  | { kind: "tmp_mount_replaced" };
+
+/** What a row with no toggle says, and what to add by hand (Rust: `FindingNoteView`). */
+export interface FindingNoteView {
+  reason: FindingReason;
+  /** What to know before running the commands; absent when there is nothing to say. */
+  warning?: DeclinedWarning;
+  /** The commands the sentence introduces, one line each; empty when it introduces none. */
+  commands: string[];
+}
+
 /**
  * An administrator's mount, automount or swap unit (Rust:
  * `MountFindingView`). No `include`: the row has no toggle.
@@ -1010,8 +1065,8 @@ export interface MountFindingDto {
   fragment: UnitFragment;
   /** The config row that holds the unit file and its toggle. */
   unit_file_path: string | null;
-  /** The Containerfile's advisory lines, one per line, `#` included. */
-  advisories: string[];
+  /** What the image does with the unit, and what to add by hand. */
+  note: FindingNoteView;
 }
 
 /** What the links on the source host say about an `Also=` member. */
@@ -1057,11 +1112,11 @@ export interface ManualLinkView {
   parent: string;
   unit: string;
   cause: ManualLinkCause;
-  /** The Containerfile's lines, one per line, `#` included. */
-  advisories: string[];
+  /** What the image has instead, and what to add by hand. */
+  note: FindingNoteView;
   /**
    * The unit's install files the export does not stage. While present,
-   * `advisories` holds the unit's `# Omitted:` line.
+   * `note` says that the first of them is left out.
    */
   not_applied?: string[];
 }
@@ -1075,8 +1130,8 @@ export interface UndeterminedInstallView {
   reason: InstallUnknown;
   /** The unit's install files under `/etc/systemd/system`. */
   install_files: string[];
-  /** The Containerfile's block, one per line, `#` included. */
-  advisories: string[];
+  /** What the image can have instead, and what to add by hand. */
+  note: FindingNoteView;
   /** As on `ManualLinkView`. */
   not_applied?: string[];
 }

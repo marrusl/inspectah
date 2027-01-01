@@ -493,7 +493,7 @@ fn also_declined(
 /// How the file at `path`, which the export does not carry, gets into it:
 /// by the row refine shows for it, a drop-in row before a config row, or
 /// by hand when it has none.
-fn include_file(snap: &InspectionSnapshot, path: &str) -> IncludeFile {
+pub(super) fn include_file(snap: &InspectionSnapshot, path: &str) -> IncludeFile {
     let dest = Destination::new(path).ok();
     let here = |p: &str| match &dest {
         Some(dest) => Destination::new(p).is_ok_and(|d| d == *dest),

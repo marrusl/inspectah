@@ -98,7 +98,7 @@ describe("duplicated rows keep their own ids (§ 6.6, § 6.12)", () => {
     [
       "link row",
       'manual-link-["wants","multi-user.target","dup-link-demo.service"]',
-      ["multi-user.target.wants/dup-link-demo.service"],
+      ["multi-user.target dup-link-demo.service"],
     ],
     [
       "mount finding row",

@@ -26,6 +26,7 @@ use inspectah_pipeline::render::configtree::{
 use inspectah_pipeline::render::declined::{
     Declined, declined_default_target, declined_generated, declined_unit,
 };
+use inspectah_pipeline::render::unit_finding::{FindingNote, install_note, link_note, mount_note};
 use inspectah_pipeline::render::unit_plan::{
     DeclinedMarker, DropInRole, GeneratedSource, OmissionReason, UnitPlan, declined_line,
     default_target_line, etc_unit_path, install_drop_in_role, plan_units_with_parses,
@@ -35,9 +36,9 @@ use inspectah_pipeline::render::unit_plan::{
 use super::scheduled::TaskExport;
 use super::types::{
     AlsoView, ConfigWithheldView, DecisionProjection, DeclinedGeneratedView, DeclinedRenders,
-    DeclinedView, DefaultTargetView, DropInView, FragmentView, GeneratedRowView, ManualLinkView,
-    MountFindingView, NotCarriedRow, QuadletWithheldView, RepoGroup, UndeterminedInstallView,
-    UnitStateView, UnmanagedWithheldView, WithheldView,
+    DeclinedView, DefaultTargetView, DropInView, FindingNoteView, FragmentView, GeneratedRowView,
+    ManualLinkView, MountFindingView, NotCarriedRow, QuadletWithheldView, RepoGroup,
+    UndeterminedInstallView, UnitStateView, UnmanagedWithheldView, WithheldView,
 };
 use crate::types::{RefinedDropIn, RefinedServiceState};
 
@@ -61,8 +62,8 @@ pub fn project_decisions(session: &RefineSession) -> DecisionProjection {
     let withheld = WithheldIndex::new(&staged);
     let unit_states = unit_state_views(&snap, states, &staged, &plan);
     let unit_dropins = drop_in_views(&snap, dropins, &withheld);
-    let mount_findings = mount_finding_views(&snap, &plan);
-    let (manual_links, undetermined_installs) = link_finding_views(&snap, &plan);
+    let mount_findings = mount_finding_views(&snap, &staged);
+    let (manual_links, undetermined_installs) = link_finding_views(&snap, &staged, &plan);
     let default_target = default_target_view(&snap, &staged, &plan);
     let config_withheld = config_withheld_views(&snap, &withheld);
     let declined_generated = declined_generated_views(&snap, &staged, &plan);
@@ -422,9 +423,21 @@ fn config_withheld_views(
         .collect()
 }
 
-/// One view per mount finding, with § 10.6's lines from the plan, which
-/// holds one block per finding in the section's order.
-fn mount_finding_views(snap: &InspectionSnapshot, plan: &UnitPlan) -> Vec<MountFindingView> {
+/// The note of a row with no toggle, as
+/// [`inspectah_pipeline::render::unit_finding`] gives it.
+fn finding_note_view(note: FindingNote) -> FindingNoteView {
+    FindingNoteView {
+        reason: note.reason,
+        warning: note.warning,
+        commands: note.commands,
+    }
+}
+
+/// One view per mount finding, in the section's order.
+fn mount_finding_views(
+    snap: &InspectionSnapshot,
+    staged: &StagedWrites<'_>,
+) -> Vec<MountFindingView> {
     let Some(units) = &snap.units else {
         return Vec::new();
     };
@@ -434,17 +447,10 @@ fn mount_finding_views(snap: &InspectionSnapshot, plan: &UnitPlan) -> Vec<MountF
         .flat_map(|config| &config.files)
         .filter_map(|file| Some((Destination::new(&file.path).ok()?, file.path.as_str())))
         .collect();
-    debug_assert_eq!(
-        units.mount_findings.len(),
-        plan.mount_advisories.len(),
-        "plan_units builds one advisory block per mount finding, in order, so the two zip \
-         positionally"
-    );
     units
         .mount_findings
         .iter()
-        .zip(&plan.mount_advisories)
-        .map(|(finding, advisories)| {
+        .map(|finding| {
             let name = finding.unit.name().as_unit_name();
             let fragment = match finding.unit.fragment() {
                 AdminStorageFragment::Local => FragmentView::Local,
@@ -469,18 +475,18 @@ fn mount_finding_views(snap: &InspectionSnapshot, plan: &UnitPlan) -> Vec<MountF
                 mount_point: finding.mount_point.clone(),
                 fragment,
                 unit_file_path,
-                advisories: advisories.clone(),
+                note: finding_note_view(mount_note(snap, staged, finding)),
             }
         })
         .collect()
 }
 
 /// One view per hand-made link and one per undetermined install record,
-/// each with § 10.9's lines and the install files the export does not
-/// stage, from the plan, which holds one per record in the section's
-/// order.
+/// each with the install files the export does not stage, from the plan,
+/// which holds one advisory per record in the section's order.
 fn link_finding_views(
     snap: &InspectionSnapshot,
+    staged: &StagedWrites<'_>,
     plan: &UnitPlan,
 ) -> (Vec<ManualLinkView>, Vec<UndeterminedInstallView>) {
     let Some(units) = &snap.units else {
@@ -504,7 +510,7 @@ fn link_finding_views(
             parent: link.parent.clone(),
             unit: link.unit.clone(),
             cause: link.cause,
-            advisories: advisory.lines.clone(),
+            note: finding_note_view(link_note(snap, staged, link, &advisory.not_applied)),
             not_applied: advisory.not_applied.clone(),
         })
         .collect();
@@ -516,7 +522,7 @@ fn link_finding_views(
             unit: record.unit.clone(),
             reason: record.reason,
             install_files: record.install_files.clone(),
-            advisories: advisory.lines.clone(),
+            note: finding_note_view(install_note(snap, record, &advisory.not_applied)),
             not_applied: advisory.not_applied.clone(),
         })
         .collect();

@@ -176,7 +176,7 @@ describe("U25: every units row is a result under its row key (§ 6.12)", () => {
     ],
     [
       "an undetermined install",
-      "does not admit",
+      "does not recognize",
       "demo.service (install settings)",
       JSON.stringify(["undetermined_install", "demo.service"]),
     ],
@@ -270,7 +270,7 @@ describe("U25: one unit name in four kinds (§ 6.12 Duplicates)", () => {
 
   it("finds the undetermined install, not the unit row, by a word only in its reason", async () => {
     await openUnits(planted);
-    const results = await globalSearch("specifier");
+    const results = await globalSearch("a % code");
     expect(titles(results)).toContain(`${SHARED} (install settings)`);
     expect(titles(results)).not.toContain(SHARED);
   });
@@ -284,7 +284,7 @@ describe("U25: a unit name that holds another kind's test id (§ 6.11)", () => {
     const install = only(both, "demo.service (install settings)");
     expect(unitRow.option).not.toBe(install.option);
 
-    expect(titles(await globalSearch("does not admit"))).not.toContain("undetermined-install-demo.service");
+    expect(titles(await globalSearch("does not recognize"))).not.toContain("undetermined-install-demo.service");
     expect(titles(await globalSearch("undetermined-install-demo"))).not.toContain("demo.service (install settings)");
 
     await selectAndExpectFocus(
@@ -364,13 +364,13 @@ describe("true duplicates that differ outside their identity (§ 6.12)", () => {
   const FIRST = "first-twin-sentinel";
   const SECOND = "second-twin-sentinel";
 
-  /** Planted, with each dup-link-demo.service link given its own advisory line. */
+  /** Planted, with each dup-link-demo.service link given its own command. */
   function twinsWithSentinels(): UnitFields {
     const fields = loadUnitFields("planted");
     const twins = fields.manual_links.filter((l) => l.unit === "dup-link-demo.service");
     expect(twins).toHaveLength(2);
-    twins[0].advisories = [...twins[0].advisories, `# ${FIRST}`];
-    twins[1].advisories = [...twins[1].advisories, `# ${SECOND}`];
+    twins[0].note.commands = [...twins[0].note.commands, FIRST];
+    twins[1].note.commands = [...twins[1].note.commands, SECOND];
     return fields;
   }
 
@@ -396,7 +396,7 @@ describe("selecting a units result leaves no pending focus behind", () => {
   it.each<[string, string, string, string]>([
     ["a drop-in", "limits-demo", LIMITS_DROPIN, JSON.stringify(["dropin", LIMITS_DROPIN])],
     ["a unit row", "wg-quick@wg0", "wg-quick@wg0.service", unitKey("wg-quick@wg0.service")],
-    ["a reported row", "does not admit", "demo.service (install settings)", JSON.stringify(["undetermined_install", "demo.service"])],
+    ["a reported row", "does not recognize", "demo.service (install settings)", JSON.stringify(["undetermined_install", "demo.service"])],
   ])("%s: a later section change focuses main content", async (_kind, query, title, key) => {
     serve(emptyView({ ...planted }));
     render(<App />);

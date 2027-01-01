@@ -297,14 +297,35 @@ Beside the commands, the plan renders the collector's link findings and
 undetermined install records (`link_advisories`,
 `undetermined_advisories`), each a `FindingAdvisory` built from
 `manual_link_lines` or `undetermined_install_lines`. A `VendorInstallOnly`
-link's removal line is `RUN test -L '<path>' && rm -- '<path>'`, so it
-removes only a link; when `staged_writes` writes a file at that path, the
+link's removal line is `RUN if test -L '<path>'; then rm -- '<path>'; fi`
+(`run_remove_link`), so it removes only a link and a link that is not
+there does not stop the build; when `staged_writes` writes a file at that path, the
 line is replaced by one saying the copied file replaces the link, so
 advice never deletes a carried file. While one of the
 unit's install files is not staged (`excluded_install_files`, per unit, by
 `Destination`), its advisories give way to one `install_omitted_line`
 naming the excluded files, with those files in `not_applied`, and
 `unit_state_lines` writes that line once per unit.
+
+Refine shows none of those lines. `crates/pipeline/src/render/unit_finding.rs`
+gives each link, install record and mount finding a `FindingReason`
+(`crates/core/src/types/unit_finding.rs`), a catalog message, with its
+commands and an optional `DeclinedWarning`, which the view sends as `note`:
+
+- A command both surfaces print comes from one function: `run_systemctl`,
+  `run_add_dependency` or `run_remove_link`. The table test in
+  `crates/pipeline/tests/unit_finding_test.rs` compares the two.
+- `add-wants` and `add-requires` do not read `[Install]`, so they carry no
+  `Also=` warning. `enable` does: a mount unit's warning lists the names in
+  the files the export writes for it, and where there is no list
+  `also_not_listed` says so.
+- A link that the package's own install may have made is "may not be in the
+  image", and its alias command first tests for the link, since `ln -s`
+  fails on one that is there.
+- On a RHEL 9 source, systemd ignores `.upholds/` links and `UpheldBy=`, so
+  the note says nothing is needed and advises no `Upholds=`.
+- A rename is decided once (`staged_rename`): the note, the comment and the
+  plan's `enable` under the new name (`renamed_enable`) all read it.
 
 The default target is planned by `plan_default_target`: rule 5's file
 half, then the package half for a `Vendor` target. `set-default` reads no

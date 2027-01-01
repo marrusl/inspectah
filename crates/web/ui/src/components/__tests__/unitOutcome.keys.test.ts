@@ -44,14 +44,14 @@ const link: ManualLinkView = {
   parent: "multi-user.target",
   unit: "driftify-static.service",
   cause: "static_unit",
-  advisories: [],
+  note: { reason: { kind: "link_tied_to_device" }, commands: [] },
 };
 
 const undetermined: UndeterminedInstallView = {
   unit: "driftify-upheld.service",
   reason: "upheld_by",
   install_files: [],
-  advisories: [],
+  note: { reason: { kind: "install_settings_unknown", trouble: "upheld_by" }, commands: [] },
 };
 
 const mount: MountFindingDto = {
@@ -61,7 +61,7 @@ const mount: MountFindingDto = {
   mount_point: null,
   fragment: "vendor",
   unit_file_path: null,
-  advisories: [],
+  note: { reason: { kind: "mount_off", copied: false }, commands: [] },
 };
 
 describe("§ 6.11 keys", () => {

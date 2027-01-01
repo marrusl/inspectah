@@ -40,7 +40,9 @@ banner's rows with versions and no picker, here or elsewhere),
 `VersionReview` (the same file, the fleet's review counter),
 `DeclinedReason` (`crates/core/src/types/declined.rs`, why the export writes
 no command for a unit), `DeclinedWarning` (the same file, what to know
-before running the commands), or a
+before running the commands), `FindingReason`
+(`crates/core/src/types/unit_finding.rs`, what a reported link, install
+record or mount unit says), or a
 new value of an enum one of
 them holds, needs:
 

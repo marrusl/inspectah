@@ -16,6 +16,7 @@ use inspectah_core::types::ownership::PathRecord;
 use inspectah_core::types::rpm::{VersionChange, VersionChangeDirection};
 use inspectah_core::types::scheduled::CronPeriod;
 use inspectah_core::types::task_outcome::{AtJobOutcome, CronFileOutcome, LocalTimerOutcome};
+use inspectah_core::types::unit_finding::FindingReason;
 use inspectah_core::types::units::{
     InstallUnknown, LinkRelation, ManualLinkCause, MemberLinks, PresetDefault, SystemdDropIn,
     UnitName, UnitState,
@@ -331,6 +332,22 @@ pub struct ConfigWithheldView {
     pub withheld: WithheldView,
 }
 
+/// What a row with no toggle says, and what to add by hand (§ 11.1): a
+/// link, install settings, or a mount, automount or swap unit.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FindingNoteView {
+    /// The reason as a wire key and typed fields; its sentence is the
+    /// catalog's.
+    pub reason: FindingReason,
+    /// What to know before running the commands. Absent when there is
+    /// nothing to say.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub warning: Option<DeclinedWarning>,
+    /// The commands the sentence introduces, one line each. Empty when it
+    /// introduces none.
+    pub commands: Vec<String>,
+}
+
 /// One administrator's mount, automount or swap unit (§ 11.1). No
 /// `include`: the row has no toggle. No mount source: `unit_file_path`
 /// names the config row that holds the scrubbed file.
@@ -349,9 +366,8 @@ pub struct MountFindingView {
     /// The path of the config row that holds the unit file and its toggle,
     /// when the snapshot has one.
     pub unit_file_path: Option<String>,
-    /// § 10.6's lines for the finding, as the Containerfile writes them
-    /// before escaping.
-    pub advisories: Vec<String>,
+    /// What the image does with the unit, and what to add by hand.
+    pub note: FindingNoteView,
 }
 
 /// A link inspectah reports and does not carry, as refine shows it
@@ -365,10 +381,9 @@ pub struct ManualLinkView {
     pub unit: UnitName,
     /// Why the link is not carried; `undetermined` carries its reason.
     pub cause: ManualLinkCause,
-    /// § 10.9's lines for the link, as the Containerfile writes them before
-    /// escaping; while `not_applied` holds a path, the unit's `# Omitted:`
-    /// line in their place.
-    pub advisories: Vec<String>,
+    /// What the image has instead, and what to add by hand; while
+    /// `not_applied` holds a path, that the export leaves the file out.
+    pub note: FindingNoteView,
     /// For an install difference, the unit's install files the export
     /// does not stage, which keep the advisory out of the Containerfile
     /// (§ 7.4). Absent while it applies.
@@ -384,10 +399,9 @@ pub struct UndeterminedInstallView {
     pub reason: InstallUnknown,
     /// The unit's install files under `/etc/systemd/system`.
     pub install_files: Vec<String>,
-    /// § 10.9's block for the unit, as the Containerfile writes it before
-    /// escaping; while `not_applied` holds a path, the unit's `# Omitted:`
-    /// line in its place.
-    pub advisories: Vec<String>,
+    /// What the image can have instead, and what to add by hand; while
+    /// `not_applied` holds a path, that the export leaves the file out.
+    pub note: FindingNoteView,
     /// The unit's install files the export does not stage, which keep the
     /// block out of the Containerfile (§ 7.4). Absent while it applies.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

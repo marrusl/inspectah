@@ -30,6 +30,7 @@ pub mod symlink_allowlist;
 pub mod sysctl;
 pub mod system;
 pub mod task_outcome;
+pub mod unit_finding;
 pub mod units;
 pub mod users;
 pub mod verified_upload;

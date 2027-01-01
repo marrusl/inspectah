@@ -232,6 +232,7 @@ hides an `/etc` drop-in of its file name.
 The advisory text for both is § 10.9's, built in
 `crates/pipeline/src/render/unit_plan.rs` (`manual_link_lines`,
 `undetermined_install_lines`, `install_omitted_line`) and nowhere else.
+Refine's words for both are in `unit_finding.rs` beside it.
 `UnitSection.manual_links` and `undetermined_installs` are required on
 load, so hand-built snapshot JSON needs both keys; `default_target` is
 skipped when `None`.

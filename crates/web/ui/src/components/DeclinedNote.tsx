@@ -1,10 +1,26 @@
-import type { DeclinedView } from "../api/types";
+import type { DeclinedView, FindingNoteView } from "../api/types";
 import { catalogSentence } from "../catalog/catalog";
 
 /**
- * Why the export writes no command for a unit, under its row: the
- * catalog's sentence for the reason, then what to know before running the
- * commands, if anything, then each command on its own line. The row's box
+ * The catalog's sentence for the reason, then what to know before running
+ * the commands, if anything, then each command on its own line.
+ */
+function NoteBody({ note }: { note: DeclinedView | FindingNoteView }) {
+  return (
+    <>
+      {catalogSentence(note.reason)}
+      {note.warning && <div className="inspectah-unit-warning">{catalogSentence(note.warning)}</div>}
+      {note.commands.map((command, i) => (
+        <div key={i} className="inspectah-unit-command">
+          <code>{command}</code>
+        </div>
+      ))}
+    </>
+  );
+}
+
+/**
+ * Why the export writes no command for a unit, under its row. The row's box
  * names `id` in `aria-describedby`, so all of it is in that one element.
  */
 export function DeclinedNote({
@@ -25,13 +41,24 @@ export function DeclinedNote({
       role={role}
       className={`inspectah-decision-row__helper-text inspectah-unit-note inspectah-unit-declined inspectah-unit-declined--${declined.renders}`}
     >
-      {catalogSentence(declined.reason)}
-      {declined.warning && <div className="inspectah-unit-warning">{catalogSentence(declined.warning)}</div>}
-      {declined.commands.map((command, i) => (
-        <div key={i} className="inspectah-unit-command">
-          <code>{command}</code>
-        </div>
-      ))}
+      <NoteBody note={declined} />
+    </div>
+  );
+}
+
+/**
+ * What a row with no box says, under it. The row names `id` in
+ * `aria-describedby`, so all of it is in that one element.
+ */
+export function FindingNote({ id, testId, note }: { id: string; testId: string; note: FindingNoteView }) {
+  return (
+    <div
+      id={id}
+      data-testid={testId}
+      role="gridcell"
+      className="inspectah-decision-row__helper-text inspectah-unit-note"
+    >
+      <NoteBody note={note} />
     </div>
   );
 }

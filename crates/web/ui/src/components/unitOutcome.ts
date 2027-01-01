@@ -9,6 +9,7 @@ import type {
   DeclinedView,
   DefaultTargetView,
   DropInDecisionDto,
+  FindingNoteView,
   LinkRelation,
   MemberLinks,
   ManualLinkCause,
@@ -382,9 +383,9 @@ function leavesOutFiles(row: { not_applied?: string[] }): boolean {
 }
 
 /**
- * § 7 string 18, a link row's label. The row's lines give the cause, so the
- * label gives the outcome. When an install file is left out, one line about
- * that file takes the place of the row's own, so the label keeps the cause.
+ * § 7 string 18, a link row's label. The row's note gives the cause, so the
+ * label gives the outcome. When an install file is left out, the note is
+ * about that file, so the label keeps the cause.
  *
  * A link only the vendor unit names always gets its cause: the image can have
  * the link, or an exported file in its place.
@@ -409,18 +410,6 @@ export function linkLabel(link: Pick<ManualLinkView, "cause" | "relation" | "not
 /** § 7 string 18, an undetermined-install row's label, by the same rule. */
 function undeterminedLabel(row: UndeterminedInstallView): string {
   return leavesOutFiles(row) ? `${NOT_CARRIED}: install settings not understood` : NOT_CARRIED;
-}
-
-/** A Containerfile comment's `#`, and the word that opens its first line. */
-const COMMENT_PREFIX = /^#\s*(?:(?:Advisory|FIXME|Omitted):\s*)?/;
-
-/**
- * One of the pipeline's lines as a row shows it. The server sends a reported
- * row the Containerfile's comment lines, `#` included, because both come from
- * one source; on the page the comment markup is noise. Only the prefix goes.
- */
-export function commentText(line: string): string {
-  return line.replace(COMMENT_PREFIX, "");
 }
 
 /** What the source host has for an `Also=` member, by the wire's word. */
@@ -460,7 +449,7 @@ export function groupHeader(title: string, count?: number, followUpText?: string
 /** § 7 string 6, the one line under a group's header; only the last group has one (§ 6.7). */
 export const GROUP_DESCRIPTIONS: Partial<Record<GroupId, string>> = {
   reported:
-    "These rows have no box. The lines under each row are the comments the Containerfile has for it.",
+    "These rows have no box. Each one says what to add, if anything.",
 };
 
 // --- What a row shows (§ 6.5, § 6.6, § 6.7, § 9.3) ---
@@ -759,11 +748,11 @@ function searchText(fields: (string | null | undefined)[]): string {
     .toLowerCase();
 }
 
-/** What a declined row's note shows: its sentence, its warning, then each command. */
-function declinedFields(declined: DeclinedView | null | undefined): string[] {
-  if (!declined) return [];
-  const warning = declined.warning ? [catalogSentence(declined.warning)] : [];
-  return [catalogSentence(declined.reason), ...warning, ...declined.commands];
+/** What a row's note shows: its sentence, its warning, then each command. */
+function noteFields(note: DeclinedView | FindingNoteView | null | undefined): string[] {
+  if (!note) return [];
+  const warning = note.warning ? [catalogSentence(note.warning)] : [];
+  return [catalogSentence(note.reason), ...warning, ...note.commands];
 }
 
 /** A unit row's fields of § 6.12, without its drop-ins' paths. */
@@ -775,7 +764,7 @@ function unitStateFields(row: ServiceDecisionDto): (string | null | undefined)[]
     row.current_state,
     row.default_state,
     row.instance_of,
-    ...declinedFields(row.declined),
+    ...noteFields(row.declined),
     outcomeLabel(row)?.text,
     // The words a locked row's badge shows (§ 6.12: the words it shows).
     lockLabelOf(row.disposition),
@@ -800,7 +789,7 @@ function recordFields(record: UnitRecord): (string | null | undefined)[] {
       return [
         record.data.target,
         outcomeLabel(record.data)?.text,
-        ...declinedFields(record.data.declined),
+        ...noteFields(record.data.declined),
       ];
     case "dropin":
       return [record.data.path, record.data.unit];
@@ -811,7 +800,7 @@ function recordFields(record: UnitRecord): (string | null | undefined)[] {
         record.data.relation,
         RELATION_LABELS[record.data.relation],
         linkLabel(record.data),
-        ...record.data.advisories.map(commentText),
+        ...noteFields(record.data.note),
       ];
     case "undetermined_install":
       return [
@@ -819,10 +808,10 @@ function recordFields(record: UnitRecord): (string | null | undefined)[] {
         INSTALL_FILES_PHRASE,
         ...record.data.install_files,
         undeterminedLabel(record.data),
-        ...record.data.advisories.map(commentText),
+        ...noteFields(record.data.note),
       ];
     case "mount_finding":
-      return [record.data.unit, record.data.kind, record.data.mount_point, ...record.data.advisories.map(commentText)];
+      return [record.data.unit, record.data.kind, record.data.mount_point, ...noteFields(record.data.note)];
   }
 }
 

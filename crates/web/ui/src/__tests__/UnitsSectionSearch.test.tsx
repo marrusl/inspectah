@@ -29,7 +29,7 @@ const STRING_14 = "No units match this filter.";
 /** A word of cups.service's reason, and of no other field of its row. */
 const DECLINED_WORD = "socket";
 /** Words of the upholds link's advisory line, and of no other row. */
-const ADVISORY_WORDS = "restart loop";
+const ADVISORY_WORDS = "put upholds=";
 /** sshd.service's orphan full shadow: its path, which no other row's text holds. */
 const SSHD_ORPHAN_PATH = "/etc/systemd/system/sshd.service";
 const SSHD_ORPHAN_KEY = JSON.stringify(["dropin", SSHD_ORPHAN_PATH]);
@@ -275,9 +275,9 @@ describe("U24: section search in the units section (§ 6.12, § 9.2)", () => {
     expect(keys.filter((k) => k.startsWith('["manual_link","wants"'))).toEqual([]);
   });
 
-  it("finds an undetermined install by its reason as its line words it", async () => {
+  it("finds an undetermined install by its reason as its note words it", async () => {
     await openUnits(planted);
-    await search("does not admit");
+    await search("does not recognize");
     expect(rowKeys()).toContain(FOREIGN_INSTALL_KEY);
   });
 
@@ -334,14 +334,14 @@ describe("U24: section search in the units section (§ 6.12, § 9.2)", () => {
     expect(followUp).toHaveFocus();
   });
 
-  it("finds each of two links on one row key by its own advisory sentinel (§ 6.12 true duplicates)", async () => {
+  it("finds each of two links on one row key by its own sentinel (§ 6.12 true duplicates)", async () => {
     const FIRST = "first-twin-sentinel";
     const SECOND = "second-twin-sentinel";
     const fields = loadUnitFields("planted");
     const twins = fields.manual_links.filter((l) => l.unit === "dup-link-demo.service");
     expect(twins).toHaveLength(2);
-    twins[0].advisories = [...twins[0].advisories, `# ${FIRST}`];
-    twins[1].advisories = [...twins[1].advisories, `# ${SECOND}`];
+    twins[0].note.commands = [...twins[0].note.commands, FIRST];
+    twins[1].note.commands = [...twins[1].note.commands, SECOND];
     const key = JSON.stringify(["manual_link", "wants", "multi-user.target", "dup-link-demo.service"]);
     await openUnits(fields);
     for (const [own, twin] of [
