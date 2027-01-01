@@ -562,8 +562,8 @@ file is dropped there, but nothing on that host loads it either.
   template linked with `--symlink-nsswitch` is carried as a file with the
   host's content, as the other links are, so it is edited too.
   `altfiles_gap` in core judges the line as authselect writes it for the
-  selected features. The check after the select line covers what it does
-  not judge. Shipped profiles get neither. What happens without the source:
+  selected features. The check after the select line, a lookup of
+  `bin`, decides what it does not judge. Shipped profiles get neither. What happens without the source:
   [bootc-base-groups-and-users](bootc-base-groups-and-users.md).
 
 ### Measured in rhel-bootc 9.8 and 10.2, 2026-11-21

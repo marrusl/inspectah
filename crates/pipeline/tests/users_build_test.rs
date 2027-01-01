@@ -45,8 +45,10 @@
 //!   keyless build of the same base, by warning name and the paths it
 //!   lists, not by exit status: lint reports a warning without failing
 //!   the build, so the exit status cannot show a new one.
+//! - `custom_profile_finds_the_base_accounts` builds the authselect
+//!   section, after a `COPY` of the config tree, instead of the users one.
 //!
-//! Each case gives its collector-built snapshot the base's groups as its
+//! Each other case gives its collector-built snapshot the base's groups as its
 //! baseline, as a scan records them, renders it with `render_all`, takes
 //! the Containerfile's users section, and builds it between `FROM <base>` (plus any earlier
 //! `RUN` the case names) and `RUN bootc container lint`, using the render
@@ -61,6 +63,8 @@ use std::process::{Command, Output};
 use inspectah_collect::executor::mock::MockExecutor;
 use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::traits::renderer::RenderContext;
+use inspectah_core::types::Disposition;
+use inspectah_core::types::config::{ConfigFileEntry, ConfigSection};
 use inspectah_core::types::users::LocalUserDelivery;
 
 use crate::users_render_test::{
@@ -72,6 +76,8 @@ const BASE_ENV: &str = "INSPECTAH_BUILD_TEST_BASE";
 
 /// The section headers this harness takes from the rendered Containerfile.
 const USERS_SECTION: &str = "# === Users and Groups ===";
+
+const AUTHSELECT_SECTION: &str = "# === Authentication Profile (authselect) ===";
 
 /// The earlier `RUN` of the package cases: `httpd` creates `apache`.
 const INSTALL_HTTPD: &str = "RUN dnf -y install httpd";
@@ -230,6 +236,11 @@ struct Build {
 /// Render `snap` and build its users section on the base, after the
 /// `earlier` lines.
 fn build(case: &str, snap: &InspectionSnapshot, earlier: &[&str]) -> Build {
+    build_section(case, snap, earlier, USERS_SECTION)
+}
+
+/// [`build`] for the section under `header`.
+fn build_section(case: &str, snap: &InspectionSnapshot, earlier: &[&str], header: &str) -> Build {
     let groups = base_groups();
     let groups: Vec<(&str, u32)> = groups.iter().map(|(n, g)| (n.as_str(), *g)).collect();
     let snap = with_base_groups(snap.clone(), &groups);
@@ -240,7 +251,7 @@ fn build(case: &str, snap: &InspectionSnapshot, earlier: &[&str]) -> Build {
 
     let mut lines = vec![format!("FROM {}", base())];
     lines.extend(earlier.iter().map(|l| l.to_string()));
-    lines.extend(section_of(&rendered, USERS_SECTION));
+    lines.extend(section_of(&rendered, header));
     lines.push("RUN bootc container lint".into());
     let containerfile = dir.path().join("Containerfile.users-build");
     std::fs::write(&containerfile, lines.join("\n") + "\n").expect("write");
@@ -574,6 +585,76 @@ fn keys_existing_file() {
         String::from_utf8_lossy(&out.stdout),
         String::from_utf8_lossy(&out.stderr)
     );
+}
+
+/// A custom profile whose `nsswitch.conf` has the host's sources and no
+/// `altfiles`: the rendered edit, the base's `authselect select` and the
+/// check work together, and the check stops the build when an action ends
+/// the lookup before the added source. The profile's other files are the
+/// base's own `sssd` ones. The template has the operators authselect's
+/// `sssd` template uses.
+#[test]
+#[ignore = "needs podman and INSPECTAH_BUILD_TEST_BASE; see the module docs"]
+fn custom_profile_finds_the_base_accounts() {
+    const EARLIER: [&str; 2] = [
+        "RUN authselect create-profile corp -b sssd",
+        "COPY config/etc/ /etc/",
+    ];
+    const SOURCES: &str = r#"{if "with-tlog":sss files|files sss} systemd"#;
+    for (case, passwd, features, user_file, finds) in [
+        ("plain", SOURCES, "with-faillock", "", true),
+        (
+            "custom-passwd",
+            SOURCES,
+            "with-custom-passwd",
+            "passwd: files altfiles\n",
+            true,
+        ),
+        (
+            "early-return",
+            "files [NOTFOUND=return] systemd",
+            "with-faillock",
+            "",
+            false,
+        ),
+    ] {
+        let template = format!(
+            "passwd:     {passwd}   {{exclude if \"with-custom-passwd\"}}\n\
+             group:      {SOURCES}   {{exclude if \"with-custom-group\"}}\n"
+        );
+        let file = |path: &str, content: &str| ConfigFileEntry {
+            path: format!("/etc/authselect/{path}"),
+            content: content.into(),
+            disposition: Disposition::included(),
+            ..Default::default()
+        };
+        let mut snap = InspectionSnapshot::new();
+        snap.config = Some(ConfigSection {
+            withheld: Vec::new(),
+            files: vec![
+                file("authselect.conf", &format!("custom/corp\n{features}\n")),
+                file("custom/corp/README", "corp\n"),
+                file("custom/corp/nsswitch.conf", &template),
+                file("user-nsswitch.conf", user_file),
+            ],
+        });
+        let build = build_section(case, &snap, &EARLIER, AUTHSELECT_SECTION);
+        if finds {
+            let image = built(build);
+            image.stdout("authselect check && getent passwd sshd");
+        } else {
+            assert!(build.image.is_none(), "{case}:\n{}", build.log);
+            // The build log also echoes the command, so match the output line.
+            assert!(
+                build
+                    .log
+                    .lines()
+                    .any(|l| l.starts_with("The base image's accounts are not found")),
+                "{case}:\n{}",
+                build.log
+            );
+        }
+    }
 }
 
 /// The lint parser reads the warning layout `bootc container lint` prints

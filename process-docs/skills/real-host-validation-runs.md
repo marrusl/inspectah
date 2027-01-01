@@ -77,7 +77,7 @@ followed yet.
 A release check runs scan, refine and build on a RHEL 9 and a RHEL 10
 guest. It also runs the two steps below on both majors (Mark Russell,
 2026-12-17): the users-in-image image is built from a scan that kept
-account data, and the eight ignored tests that need real input are run.
+account data, and the nine ignored tests that need real input are run.
 
 ### The users-in-image image comes from a scan that keeps hashes and keys
 
@@ -167,7 +167,7 @@ The preserved tarball, its export and the image hold the guest
 account's real password hash. Keep them on the guest and the Mac, and
 put no hash in the run's notes or report.
 
-### The eight ignored tests that need real input
+### The nine ignored tests that need real input
 
 Run on the Mac, from a checkout at the commit under test. Filter by test
 name: a plain `cargo test --workspace -- --ignored` also runs three child
@@ -194,15 +194,17 @@ finds a Containerfile and both unmanaged-links files whenever that
 Containerfile adds them. The cost is the compile, about a minute; the
 tests take seconds.
 
-**The users build tests.** The four `b1_*` cases and the two `keys_*` cases in
+**The users build tests.** The four `b1_*` cases, the two `keys_*` cases and
+`custom_profile_finds_the_base_accounts` in
 `crates/pipeline/tests/users_build_test.rs` render a users block and
 build it `FROM` a real `rhel-bootc` base with podman, then check the
-users, groups and homes in the image. They need podman, a
+users, groups and homes in the image. The last one builds the authselect
+section instead, and has not run on a real base yet. They need podman, a
 `registry.redhat.io` login, and for the two `httpd` cases,
 `b1_missing_name_occupied_gid` and `b1_same_name_different_gid`, a base
 whose builds can install `httpd`.
 
-CI runs all six: `.github/workflows/users-build.yml` builds them on the
+CI runs all seven: `.github/workflows/users-build.yml` builds them on the
 newest RHEL 9 and RHEL 10 `rhel-bootc` bases, on x86_64, every week and on
 a push to `main` that changes the users renderer or these tests. The two
 `httpd` cases run there on a copy of the base with Red Hat's public UBI
@@ -239,7 +241,7 @@ INSPECTAH_BUILD_TEST_BASE=registry.redhat.io/rhel9/rhel-bootc:9.8 \
   cargo test -p inspectah-pipeline --test integration users_build_test -- --ignored --test-threads=1
 ```
 
-A pass is `6 passed` for each base. With five cases (2026-11-22) they
+A pass is `7 passed` for each base. With five cases (2026-11-22) they
 took 212 s on 10.2 and 313 s on 9.8. With six cases and the wrapper
 (2026-12-19) they took 365 s on 10.3 and 418 s on 9.9, so allow about
 fifteen minutes for both. These tests build from synthetic snapshots

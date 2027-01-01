@@ -94,6 +94,7 @@ jobs:
             b1_positive_four_users
             keys_create
             keys_existing_file
+            custom_profile_finds_the_base_accounts
           )
           # These install httpd, and the base has no repos of its own.
           on_base_with_ubi=(

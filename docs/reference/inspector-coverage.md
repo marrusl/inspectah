@@ -126,7 +126,7 @@ RUN sed -i -E '/^(passwd|group):/s/systemd/systemd altfiles/' /etc/authselect/cu
 RUN authselect select custom/hardening with-faillock --force
 ```
 
-A `getent` check follows, whether or not the lines needed the edit. It stops the build when the accounts are still not found and names the file to change. This is the case for a file with no `passwd:` or `group:` line, which inspectah does not add, or with an action such as `[NOTFOUND=return]` before `altfiles`. Add a missing line whole:
+A `getent` check follows, whether or not the lines needed the edit. It looks up the user and group `bin`, and if either is not found it stops the build and names the file to change. This is the case for a file with no `passwd:` or `group:` line, which inspectah does not add, or with an action such as `[NOTFOUND=return]` before `altfiles`. Add a missing line whole:
 
 ```
 passwd: files altfiles
@@ -134,6 +134,8 @@ group: files altfiles
 ```
 
 A profile that ships with authselect gets neither, because the base's own copy names `altfiles`.
+
+Known limit: `bin` stands for the other accounts. A base that has no `bin` in those two files stops the build, and a `bin` that comes from another source passes the check. In a template, conditions with `and` or `or`, `{continue if}` and `{stop if}` are not read fully, so the check decides there.
 
 Known limit: on RHEL 9, when authselect does not manage the file, a change made by hand is not carried, and the scan cannot tell that there is one, because `rpm -V` does not show it. Add the file to the image yourself, with `altfiles` on both lines.
 

@@ -2648,7 +2648,7 @@ fn a_carried_nsswitch_conf_without_altfiles_is_named() {
                 assert!(warning.ends_with("until you add this line: group: files altfiles"));
             } else {
                 assert!(
-                    warning.contains("the Containerfile adds altfiles"),
+                    warning.contains("The Containerfile adds altfiles"),
                     "{warning}"
                 );
             }

@@ -2670,7 +2670,7 @@
           "group"
         ]
       },
-      "sentence": "This file has no altfiles source for passwd and group, and without it the image does not find most of its own accounts and sshd does not start: its base keeps them in /usr/lib/passwd and /usr/lib/group, which only altfiles reads. Nothing is needed: the Containerfile adds altfiles at the end of each such line."
+      "sentence": "This file has no altfiles source for passwd and group, and without it the image does not find most of its own accounts and sshd does not start: its base keeps them in /usr/lib/passwd and /usr/lib/group, which only altfiles reads. The Containerfile adds altfiles at the end of each such line and checks the result. If the build stops there, its message says what to change."
     },
     {
       "message": {
