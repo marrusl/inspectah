@@ -24,7 +24,7 @@ use crate::types::aggregate::{
     ComparisonNote, FleetCounts, VariantDetail, VariantsWithoutPicker, VersionReview, WithheldCause,
 };
 use crate::types::declined::{
-    AlsoSwitch, DeclinedAction, DeclinedReason, ExcludeFile, IncludeFile,
+    AlsoSwitch, DeclinedAction, DeclinedReason, DeclinedWarning, ExcludeFile, IncludeFile,
 };
 use crate::types::finding::InformationalRows;
 use crate::types::machine_state::CarriableMember;
@@ -892,6 +892,7 @@ fn declined_reason_variant(r: &DeclinedReason) -> (&'static str, &'static [&'sta
             AlsoDisables,
             AlsoPartlyMatched,
             AlsoNotMatched,
+            AlsoSwitchTogether,
             AlsoRowDisagrees,
             AlsoInstanceNotChecked,
             AlsoNeededByImage,
@@ -1064,6 +1065,10 @@ fn declined_reason_examples() -> Vec<DeclinedReason> {
                 switch,
                 members: vec![unit()],
             },
+            DeclinedReason::AlsoSwitchTogether {
+                switch,
+                members: vec![unit()],
+            },
             DeclinedReason::AlsoRowDisagrees {
                 switch,
                 members: vec![unit()],
@@ -1087,6 +1092,20 @@ fn declined_reason_examples() -> Vec<DeclinedReason> {
         ]);
     }
     out
+}
+
+fn declined_warning_variant(w: &DeclinedWarning) -> (&'static str, &'static [&'static str]) {
+    variant_names!(w, DeclinedWarning { AlsoSwitched })
+}
+
+fn declined_warning_examples() -> Vec<DeclinedWarning> {
+    every_unit_variant!(AlsoSwitch { Enable, Disable })
+        .iter()
+        .map(|&switch| DeclinedWarning::AlsoSwitched {
+            switch,
+            members: vec![UnitName::try_from("app.socket".to_owned()).expect("a unit name")],
+        })
+        .collect()
 }
 
 fn informational_rows_variant(r: &InformationalRows) -> (&'static str, &'static [&'static str]) {
@@ -1456,6 +1475,7 @@ fn every_message() -> Vec<Value> {
     out.extend(local_timer_outcome_examples().iter().map(json));
     out.extend(at_job_outcome_examples().iter().map(json));
     out.extend(declined_reason_examples().iter().map(json));
+    out.extend(declined_warning_examples().iter().map(json));
     out.extend(outside_core_messages());
     out
 }
@@ -1605,6 +1625,11 @@ fn every_wire_name() -> BTreeSet<String> {
         let (variant, all) = declined_reason_variant(&r);
         seen.insert(("DeclinedReason", variant, all));
         names.push(wire_name(&r));
+    }
+    for w in declined_warning_examples() {
+        let (variant, all) = declined_warning_variant(&w);
+        seen.insert(("DeclinedWarning", variant, all));
+        names.push(wire_name(&w));
     }
     for (set, _, all) in &seen {
         for variant in *all {
@@ -1864,6 +1889,7 @@ fn catalog_render_examples_match_fixture_messages() {
             || serde_json::from_value::<LocalTimerOutcome>(message.clone()).is_ok()
             || serde_json::from_value::<AtJobOutcome>(message.clone()).is_ok()
             || serde_json::from_value::<DeclinedReason>(message.clone()).is_ok()
+            || serde_json::from_value::<DeclinedWarning>(message.clone()).is_ok()
             || outside_core_messages().contains(&message)
             || message == serde_json::from_str::<Value>(TRIAGE_HINT_MESSAGE).unwrap();
         assert!(accepted, "{message} is not a reason or an advisory");

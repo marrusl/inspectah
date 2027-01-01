@@ -1000,7 +1000,7 @@
         "set_default": "Not set as the default target"
       },
       "install_line": {
-        "true": "Add:",
+        "true": "The install line needs a repository that provides it, enabled in the image. Add:",
         "false": "Install it, then add:"
       }
     }
@@ -1237,6 +1237,16 @@
       }
     }
   },
+  "also_switch_together": {
+    "label": "Switches with other units",
+    "sentence": "{switch}: this unit switches together with {members}, but the source host has them in different states. Compare the links to each unit under /etc/systemd/system on the host and in the image, then add or remove what differs.",
+    "variants": {
+      "switch": {
+        "enable": "Not enabled in the image",
+        "disable": "Not disabled in the image"
+      }
+    }
+  },
   "also_row_disagrees": {
     "label": "Switches other units",
     "sentence": "{switch} {members}, and this page does not. Change that first, or clear this box.",
@@ -1280,6 +1290,16 @@
       "switch": {
         "enable": "Not enabled in the image: that would also enable",
         "disable": "Not disabled in the image: that would also disable"
+      }
+    }
+  },
+  "also_switched": {
+    "label": "Switches other units",
+    "sentence": "{switch} {members}, which the source host may have set up differently. Compare each unit with the source host, using systemctl is-enabled.",
+    "variants": {
+      "switch": {
+        "enable": "Note: the enable command also enables",
+        "disable": "Note: the disable command also disables"
       }
     }
   },

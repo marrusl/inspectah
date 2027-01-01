@@ -270,6 +270,7 @@ describe("U24: section search matching (§ 6.12)", () => {
       declined: {
         renders: "fixme",
         reason: { kind: "instance_config_redacted", path: "/etc/fielddeclined" },
+        warning: { kind: "also_switched", switch: "enable", members: ["fieldmember.socket"] },
         commands: ["fieldcommand-one", "fieldcommand-two"],
       },
       advisories: [],
@@ -286,6 +287,7 @@ describe("U24: section search matching (§ 6.12)", () => {
       "fielddefault",
       "fieldtemplate@.service",
       "/etc/fielddeclined",
+      "fieldmember.socket",
       "fieldcommand-one",
       "fieldcommand-two",
       ksKeyed.dropins[0].record.data.path,

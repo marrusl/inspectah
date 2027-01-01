@@ -245,6 +245,42 @@ describe("ServiceSection: every unit kind", () => {
     expect(note.querySelector("[tabindex]")).toBeNull();
   });
 
+  it("names the units the command also switches, between the sentence and the commands", () => {
+    const sentence =
+      "Not enabled in the image: its package, cups, is not there. The install line needs a " +
+      "repository that provides it, enabled in the image. Add:";
+    const warning =
+      "Note: the enable command also enables cups.socket, which the source host may have set up " +
+      "differently. Compare each unit with the source host, using systemctl is-enabled.";
+    const commands = ["RUN dnf install -y cups", "RUN systemctl enable -- cups.service"];
+    render(
+      <ServiceSection
+        {...baseProps}
+        services={[
+          makeUnit({
+            unit: "cups.service",
+            declined: {
+              renders: "omitted",
+              reason: {
+                kind: "unit_package_not_in_image",
+                action: "enable",
+                package: "cups",
+                install_line: true,
+              },
+              warning: { kind: "also_switched", switch: "enable", members: ["cups.socket"] },
+              commands,
+            },
+          }),
+        ]}
+      />,
+    );
+    const note = screen.getByTestId("declined-service-cups.service");
+    expect(note.textContent).toBe(sentence + warning + commands.join(""));
+    const box = screen.getByRole("checkbox", { name: "Toggle cups.service" });
+    expect(box.getAttribute("aria-describedby")).toBe(note.id);
+    expect(box).toHaveAccessibleDescription([sentence, warning, ...commands].join(" "));
+  });
+
   it("keeps a runtime updater row (excluded, with a reason, no declined) toggleable", async () => {
     mockFetch.mockResolvedValueOnce({ ok: true, json: () => Promise.resolve({}) });
     render(

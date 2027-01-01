@@ -2700,7 +2700,7 @@ mod unit_rows {
     use inspectah_core::types::config::{ConfigFileEntry, ConfigSection};
     use inspectah_core::types::containers::{ContainerSection, QuadletUnit};
     use inspectah_core::types::declined::{
-        DeclinedAction, DeclinedReason, ExcludeFile, IncludeFile,
+        AlsoSwitch, DeclinedAction, DeclinedReason, DeclinedWarning, ExcludeFile, IncludeFile,
     };
     use inspectah_core::types::destination::Destination;
     use inspectah_core::types::os::OsRelease;
@@ -2773,6 +2773,7 @@ mod unit_rows {
         Some(DeclinedView {
             renders: DeclinedRenders::Fixme,
             reason,
+            warning: None,
             commands: vec![],
         })
     }
@@ -2982,6 +2983,7 @@ mod unit_rows {
                     path: "/etc/systemd/system/kdump.service".into(),
                     exclude: ExcludeFile::UnderConfigurationFiles,
                 },
+                warning: None,
                 commands: vec![],
             })
         );
@@ -3310,6 +3312,44 @@ mod unit_rows {
         assert!(plain_row.also.is_empty() && plain_row.install_drop_ins.is_empty());
     }
 
+    /// A row declined for its package, whose command also switches a unit
+    /// the host has off, carries the warning as typed fields; a member that
+    /// agrees leaves the field out of the response.
+    #[test]
+    fn a_declined_row_carries_the_warning_about_its_also_members() {
+        use inspectah_core::types::units::{AlsoMember, MemberLinks};
+        let declined = |links| {
+            let mut cups = change(
+                "cups.service",
+                vendor("cups.service", Some("cups")),
+                UnitState::Enabled,
+            );
+            cups.also = vec![AlsoMember {
+                unit: name("cups.socket"),
+                links,
+                vendor_drop_ins: vec![],
+            }];
+            let mut snap = snapshot(vec![cups], vec![], vec![]);
+            snap.rpm = Some(Default::default());
+            let session = RefineSession::new(snap);
+            row(&session, "cups.service")
+                .declined
+                .clone()
+                .expect("a declined row")
+        };
+        let off = declined(MemberLinks::Unlinked);
+        assert_eq!(
+            off.warning,
+            Some(DeclinedWarning::AlsoSwitched {
+                switch: AlsoSwitch::Enable,
+                members: vec![name("cups.socket")],
+            })
+        );
+        assert_eq!(off.commands.len(), 2, "{off:?}");
+        let on = serde_json::to_value(declined(MemberLinks::Installed)).expect("JSON");
+        assert_eq!(on.get("warning"), None, "{on}");
+    }
+
     /// § 11.1: a unit row carries `required_config[]` and `data_paths[]`
     /// from its state change. A row with neither has two empty lists.
     #[test]
@@ -3486,6 +3526,7 @@ mod unit_rows {
                     path: LOCAL.into(),
                     include: IncludeFile::UnderConfigurationFiles,
                 },
+                warning: None,
                 commands: vec![],
             })
         );

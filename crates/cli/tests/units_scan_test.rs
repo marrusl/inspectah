@@ -12678,10 +12678,12 @@ const NEITHER: &str = "whose links there neither command reproduces";
 const ROW_NOT_CARRIED: &str = "whose own row is not carried with this command";
 
 /// § 10.2's lines to add, between their header and footer: `unit`'s own
-/// command, then each `(verb, member)`.
+/// command, then each `(verb, member)`. Each member is at its preset, so it
+/// has no row and the header does not claim that the lines reproduce the
+/// host.
 fn also_lines(verb: &str, unit: &str, members: &[(&str, &str)]) -> Vec<String> {
-    let mut lines =
-        vec!["#   To reproduce the source host, add after the configuration COPY:".to_owned()];
+    let names: Vec<&str> = members.iter().map(|(_, member)| *member).collect();
+    let mut lines = vec![not_recorded(members[0].0, &names.join(" and "))];
     lines.push(format!("#     RUN systemctl {verb} -- {unit}"));
     for (member_verb, member) in members {
         lines.push(format!("#     RUN systemctl {member_verb} -- {member}"));
@@ -12691,6 +12693,16 @@ fn also_lines(verb: &str, unit: &str, members: &[(&str, &str)]) -> Vec<String> {
             .to_owned(),
     );
     lines
+}
+
+/// § 10.2's header for lines whose `members` have no record of their own
+/// `Also=`, each given `verb`.
+fn not_recorded(verb: &str, members: &str) -> String {
+    format!(
+        "#   These lines may not reproduce the source host: the scan has no full record of what \
+         else systemctl {verb} {members} would switch. Check, then add after the configuration \
+         COPY:"
+    )
 }
 
 /// The `InstallFile` block for `unit`'s `verb`, naming `path` and the
@@ -12790,15 +12802,12 @@ fn t39_an_owner_whose_member_is_off_is_an_advisory() {
     };
 
     let snap = scan(host("Also=m.socket\n", "disabled"));
-    let block = [
-        "# Advisory: m.service is enabled on the source host. Not carried: systemctl enable on it \
-         also enables m.socket (named by Also=), which is not enabled there.",
-        "#   To reproduce the source host, add after the configuration COPY:",
-        "#     RUN systemctl enable -- m.service",
-        "#     RUN systemctl disable -- m.socket",
-        "#   Each command follows Also= in its turn. Check the result with systemctl is-enabled.",
-    ]
-    .map(str::to_owned);
+    let mut block = vec![also_head("m.service", "enable", "m.socket", NOT_ENABLED)];
+    block.extend(also_lines(
+        "enable",
+        "m.service",
+        &[("disable", "m.socket")],
+    ));
     assert_also_advisory(&snap, "m.service", &block, &["m.socket"]);
 
     let stock = scan(host("Also=m.socket\n", "enabled"));
@@ -12820,6 +12829,60 @@ fn t39_an_owner_whose_member_is_off_is_an_advisory() {
                 && advisory_for(&containerfile, "m.service").is_empty(),
             "inert {route}:\n{containerfile}"
         );
+    }
+}
+
+/// Two units whose `Also=` name each other, with one on and the other off,
+/// through the scan, the render and refine: no `systemctl` command is
+/// suggested, since each would switch both. For packaged units the other
+/// unit's row records where its `Also=` leads, under either verb. A local
+/// unit that is off has no row, and its unit file in the snapshot shows it.
+#[test]
+fn units_that_switch_together_get_no_command_through_both_exports() {
+    const PEER: &str = "peer.service";
+    let bundle = wanted_with("Also=peer.service\n");
+    let peer = wanted_with("Also=bundle.service\n");
+    let packaged = |preset: &str, bundle_state: &str, peer_state: &str| {
+        rule7_host(
+            &[preset],
+            &[(BUNDLE, bundle_state), (PEER, peer_state)],
+            &[(BUNDLE, &bundle), (PEER, &peer)],
+        )
+    };
+    let local = rule7_host(&[], &[(BUNDLE, "enabled"), (PEER, "disabled")], &[])
+        .etc_unit(BUNDLE, &bundle)
+        .etc_unit(PEER, &peer);
+    for (label, host, verb, clause, peer_rows) in [
+        (
+            "packaged, enable",
+            packaged("enable peer.service", "enabled", "disabled"),
+            "enable",
+            NOT_ENABLED,
+            1,
+        ),
+        (
+            "packaged, disable",
+            packaged("enable bundle.service", "disabled", "enabled"),
+            "disable",
+            "which is enabled there",
+            1,
+        ),
+        ("local", local, "enable", NOT_ENABLED, 0),
+    ] {
+        let snap = scan(host);
+        assert_eq!(changes_named(&snap, PEER), peer_rows, "{label}");
+        let block = [
+            also_head(BUNDLE, verb, PEER, clause),
+            "#   bundle.service switches together with peer.service, so no systemctl command \
+             reproduces the source host. Compare the links to each unit under \
+             /etc/systemd/system on the source host and in the image, then add or remove what \
+             differs."
+                .to_owned(),
+        ];
+        assert_also_advisory(&snap, BUNDLE, &block, &[PEER]);
+        let declined = declined_in(&session(&snap), BUNDLE).expect("a declined row");
+        assert_eq!(kind_of(&declined), "also_switch_together", "{label}");
+        assert_eq!(declined.commands, [""; 0], "{label}");
     }
 }
 
@@ -14000,6 +14063,7 @@ fn t26_a_shadowed_default_target_whose_shadow_is_excluded_names_it() {
                 path: SHADOW.into(),
                 include: inspectah_core::types::declined::IncludeFile::OnThisPage,
             },
+            warning: None,
             commands: vec![],
         })
     );
@@ -14077,6 +14141,7 @@ fn t26_a_shadowed_default_target_with_shadow_and_package_excluded_claims_no_file
                     path: SHADOW.into(),
                     include: inspectah_core::types::declined::IncludeFile::OnThisPage,
                 },
+                warning: None,
                 commands: vec![],
             }),
             "{case}"
@@ -14205,6 +14270,7 @@ fn t26_a_vendor_default_target_with_a_file_staged_at_its_name_names_it() {
                 path: SHADOW.into(),
                 exclude: inspectah_core::types::declined::ExcludeFile::OnThisPage,
             },
+            warning: None,
             commands: vec![],
         })
     );
@@ -14278,6 +14344,7 @@ fn t26_a_shadowed_default_target_with_two_variants_says_so() {
                 action: inspectah_core::types::declined::DeclinedAction::SetDefault,
                 path: SHADOW.into(),
             },
+            warning: None,
             commands: vec![set_default_line("graphical.target")],
         })
     );

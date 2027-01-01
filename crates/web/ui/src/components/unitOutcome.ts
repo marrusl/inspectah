@@ -759,9 +759,11 @@ function searchText(fields: (string | null | undefined)[]): string {
     .toLowerCase();
 }
 
-/** What a declined row's note shows: its sentence, then each command. */
+/** What a declined row's note shows: its sentence, its warning, then each command. */
 function declinedFields(declined: DeclinedView | null | undefined): string[] {
-  return declined ? [catalogSentence(declined.reason), ...declined.commands] : [];
+  if (!declined) return [];
+  const warning = declined.warning ? [catalogSentence(declined.warning)] : [];
+  return [catalogSentence(declined.reason), ...warning, ...declined.commands];
 }
 
 /** A unit row's fields of § 6.12, without its drop-ins' paths. */

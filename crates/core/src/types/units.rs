@@ -1355,6 +1355,31 @@ pub fn holds_install_section(text: &str) -> bool {
         .any(|line| line.trim_matches(UNIT_FILE_WHITESPACE) == INSTALL_SECTION_HEADER)
 }
 
+/// The units `Also=` names in the `[Install]` sections of a unit file or
+/// drop-in, as written: a template is not resolved to an instance, and a
+/// value that is not a unit name, one with a specifier among them, is left
+/// out. Later lines add to earlier ones and an empty one clears nothing.
+pub fn install_also_names(text: &str) -> Vec<UnitName> {
+    let mut in_install = false;
+    let mut names = Vec::new();
+    for line in logical_lines(text) {
+        let line = line.trim_matches(UNIT_FILE_WHITESPACE);
+        if line.starts_with('[') {
+            in_install = line == INSTALL_SECTION_HEADER;
+        } else if in_install
+            && let Some((key, value)) = line.split_once('=')
+            && key.trim_end_matches(UNIT_FILE_WHITESPACE) == "Also"
+        {
+            names.extend(
+                value
+                    .split(UNIT_FILE_WHITESPACE)
+                    .filter_map(|word| UnitName::try_from(word.to_owned()).ok()),
+            );
+        }
+    }
+    names
+}
+
 impl UnitStateChange {
     /// A state change for `unit`, included, unlocked and with no aggregate.
     /// Refused when the unit is a template or has no file and the state is

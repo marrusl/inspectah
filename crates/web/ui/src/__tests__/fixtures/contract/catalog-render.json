@@ -2059,7 +2059,7 @@
         "package": "httpd",
         "install_line": true
       },
-      "sentence": "Not enabled in the image: its package, httpd, is not there. Add:"
+      "sentence": "Not enabled in the image: its package, httpd, is not there. The install line needs a repository that provides it, enabled in the image. Add:"
     },
     {
       "message": {
@@ -2282,6 +2282,27 @@
     },
     {
       "message": {
+        "kind": "also_switch_together",
+        "switch": "enable",
+        "members": [
+          "cups.socket"
+        ]
+      },
+      "sentence": "Not enabled in the image: this unit switches together with cups.socket, but the source host has them in different states. Compare the links to each unit under /etc/systemd/system on the host and in the image, then add or remove what differs."
+    },
+    {
+      "message": {
+        "kind": "also_switch_together",
+        "switch": "disable",
+        "members": [
+          "a.path",
+          "a.socket"
+        ]
+      },
+      "sentence": "Not disabled in the image: this unit switches together with a.path and a.socket, but the source host has them in different states. Compare the links to each unit under /etc/systemd/system on the host and in the image, then add or remove what differs."
+    },
+    {
+      "message": {
         "kind": "also_row_disagrees",
         "switch": "enable",
         "members": [
@@ -2336,6 +2357,27 @@
         ]
       },
       "sentence": "Not enabled in the image: that would also enable cups.socket, and the source hosts may not agree on those units. Check what the image should have, then add:"
+    },
+    {
+      "message": {
+        "kind": "also_switched",
+        "switch": "enable",
+        "members": [
+          "cups.path",
+          "cups.socket"
+        ]
+      },
+      "sentence": "Note: the enable command also enables cups.path and cups.socket, which the source host may have set up differently. Compare each unit with the source host, using systemctl is-enabled."
+    },
+    {
+      "message": {
+        "kind": "also_switched",
+        "switch": "disable",
+        "members": [
+          "cups.socket"
+        ]
+      },
+      "sentence": "Note: the disable command also disables cups.socket, which the source host may have set up differently. Compare each unit with the source host, using systemctl is-enabled."
     },
     {
       "message": {

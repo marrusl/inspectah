@@ -17,11 +17,11 @@ use inspectah_core::types::units::{
     AlsoMember, CarriedUnit, InstallUnknown, InstanceNeedsUnknown, LinkRelation, ManualLink,
     ManualLinkCause, MemberLinks, MountUnitFinding, OrdinaryKind, StorageKind, SystemdDropIn,
     TargetUnitName, UndeterminedInstall, UnitAction, UnitFragment, UnitKind, UnitName, UnitState,
-    UnitStateChange, holds_install_section, systemd_reads_drop_in,
+    UnitStateChange, holds_install_section, install_also_names, systemd_reads_drop_in,
 };
 
 use inspectah_core::types::verified_upload::VerifiedUploads;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::comment::escape_comment_text;
 pub use super::configtree::Reservation;
@@ -657,8 +657,9 @@ pub enum OmissionReason {
     /// aggregate); `further`, the members failing the same condition the
     /// other way it can fail (each condition fails at most two ways: under
     /// `enable`, `Unlinked` or `Other`; under `disable`, `Installed` or
-    /// `Other`; `RowNotCarried` or `NeedsOwnRow`), with that reason; and
-    /// `add`, the members given a line of the opposite verb.
+    /// `Other`; `RowNotCarried` or `NeedsOwnRow`), with that reason;
+    /// `add`, the members given a line of the opposite verb; and `undo`,
+    /// what the snapshot shows those lines would do.
     AlsoMember {
         member: UnitName,
         why: AlsoWhy,
@@ -666,7 +667,27 @@ pub enum OmissionReason {
         named: Vec<UnitName>,
         further: Option<Box<(AlsoWhy, Vec<UnitName>)>>,
         add: Vec<UnitName>,
+        undo: Box<AlsoUndo>,
     },
+}
+
+/// What the lines of the opposite verb would do, from what the snapshot
+/// shows of each member's own `Also=`, which such a line follows too
+/// ([`also_undo`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AlsoUndo {
+    /// Each line switches only units that should switch that way, or there
+    /// is no such line.
+    Settles,
+    /// The snapshot has no full record of what these members' own `Also=`
+    /// reaches.
+    NotRecorded(Vec<UnitName>),
+    /// A line also switches a unit the host has as the unit's own command
+    /// leaves it.
+    Disturbs,
+    /// These members lead back to the unit, so a line for one undoes the
+    /// unit's own command, in either order.
+    LeadsBack(Vec<UnitName>),
 }
 
 /// How the export's file at a path differs from what a row recorded.
@@ -1444,6 +1465,23 @@ const ALSO_EACH_FOLLOWS: &str =
 const ALSO_PARTIAL: &str = "#   These lines do not reproduce the source host. Check each unit, \
      then add after the configuration COPY:";
 
+/// The header in place of [`ALSO_TO_REPRODUCE`] when the scan cannot show
+/// that the lines reproduce the source host, before the opposite verb.
+const ALSO_NOT_RECORDED: &str = "#   These lines may not reproduce the source host: the scan has \
+     no full record of what else systemctl";
+
+/// [`ALSO_NOT_RECORDED`]'s rest, after the members.
+const ALSO_NOT_RECORDED_REST: &str = "would switch. Check, then add after the configuration COPY:";
+
+/// In place of any line to add, when a member's own `Also=` leads back to
+/// the unit: after the unit, before the members.
+const ALSO_TOGETHER: &str = "switches together with";
+
+/// [`ALSO_TOGETHER`]'s rest, after the members.
+const ALSO_TOGETHER_REST: &str = "so no systemctl command reproduces the source host. Compare the \
+     links to each unit under /etc/systemd/system on the source host and in the image, then add \
+     or remove what differs.";
+
 /// The header of an `InstallFile` advisory's one line to add.
 const ALSO_AFTER_READING: &str = "#   After reading that file, add after the configuration COPY:";
 
@@ -1559,8 +1597,33 @@ pub(super) struct LinesToAdd {
     /// The verb undoing `Also=` and the members it is refused for, which
     /// have no command.
     withheld: Option<(UnitAction, Vec<UnitName>)>,
-    /// Whether the commands reproduce the source host's links.
-    pub reproduces: bool,
+    /// What can be said of the result.
+    pub outcome: AlsoOutcome,
+}
+
+/// How close the lines rule 7 gives come to the source host's links.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(super) enum AlsoOutcome {
+    /// Rule 7 gives no claim with its lines, or gives no line.
+    #[default]
+    Unstated,
+    /// The lines reproduce them.
+    Reproduces,
+    /// The snapshot has no full record of what a line for these members
+    /// also switches, so the lines may fall short.
+    NotRecorded(Vec<UnitName>),
+    /// The lines fall short.
+    FallsShort,
+    /// No line can: these members and the unit switch together.
+    SwitchTogether(Vec<UnitName>),
+}
+
+/// The verb that undoes `action`'s `Also=` on a member.
+fn opposite_verb(action: UnitAction) -> UnitAction {
+    match action {
+        UnitAction::Enable => UnitAction::Disable,
+        UnitAction::Disable | UnitAction::Mask => UnitAction::Enable,
+    }
 }
 
 /// The lines to add for `action` on `name` when rule 7 declined it for
@@ -1570,7 +1633,8 @@ pub(super) struct LinesToAdd {
 ///
 /// A links mismatch gives the unit's own command and the opposite verb for
 /// each member in `add`, when there is any such member, except a verb
-/// § 10.3 refuses for that member ([`target_needs_unit`]). An
+/// § 10.3 refuses for that member ([`target_needs_unit`]). Where a
+/// member's own `Also=` leads back to the unit it gives none at all. An
 /// `InstallFile` and a `FleetAggregate` reason give the unit's own command.
 pub(super) fn also_lines_to_add(
     name: &UnitName,
@@ -1578,7 +1642,11 @@ pub(super) fn also_lines_to_add(
     reason: &OmissionReason,
 ) -> LinesToAdd {
     let OmissionReason::AlsoMember {
-        why, further, add, ..
+        why,
+        further,
+        add,
+        undo,
+        ..
     } = reason
     else {
         return LinesToAdd::default();
@@ -1586,14 +1654,20 @@ pub(super) fn also_lines_to_add(
     let own = run_systemctl(action, name);
     match why {
         AlsoWhy::LinksDiffer(_) if !add.is_empty() => {
-            let opposite = match action {
-                UnitAction::Enable => UnitAction::Disable,
-                UnitAction::Disable | UnitAction::Mask => UnitAction::Enable,
-            };
+            if let AlsoUndo::LeadsBack(members) = &**undo {
+                return LinesToAdd {
+                    outcome: AlsoOutcome::SwitchTogether(members.clone()),
+                    ..LinesToAdd::default()
+                };
+            }
+            let opposite = opposite_verb(action);
             let (withheld, suggested): (Vec<&UnitName>, Vec<&UnitName>) = add
                 .iter()
                 .partition(|member| target_needs_unit(member.as_str(), opposite));
             let other = AlsoWhy::LinksDiffer(MemberLinks::Other);
+            let falls_short = !withheld.is_empty()
+                || *why == other
+                || further.as_deref().is_some_and(|(why, _)| *why == other);
             LinesToAdd {
                 commands: std::iter::once(own)
                     .chain(
@@ -1602,9 +1676,12 @@ pub(super) fn also_lines_to_add(
                             .map(|member| run_systemctl(opposite, member)),
                     )
                     .collect(),
-                reproduces: withheld.is_empty()
-                    && *why != other
-                    && further.as_deref().is_none_or(|(why, _)| *why != other),
+                outcome: match &**undo {
+                    _ if falls_short => AlsoOutcome::FallsShort,
+                    AlsoUndo::Disturbs | AlsoUndo::LeadsBack(_) => AlsoOutcome::FallsShort,
+                    AlsoUndo::NotRecorded(members) => AlsoOutcome::NotRecorded(members.clone()),
+                    AlsoUndo::Settles => AlsoOutcome::Reproduces,
+                },
                 withheld: Some((opposite, withheld.into_iter().cloned().collect())),
             }
         }
@@ -1634,10 +1711,12 @@ fn data_under_var_line(unit: &UnitName, paths: &[String]) -> String {
 /// Rule 7's block for a declined command (§ 10.2), unescaped; empty for
 /// any other reason. The first line is [`declined_line`]'s, and the
 /// commands are [`also_lines_to_add`]'s. For a links mismatch they sit
-/// between a header and a footer that say they reproduce the source host,
-/// unless a member is `Other` or a line is withheld: then [`ALSO_PARTIAL`]
-/// heads them and no footer follows, and a member with a withheld line
-/// gets one saying the image needs it. An `InstallFile` advisory's command
+/// between a header that says they reproduce the source host and a footer
+/// that says to check. [`ALSO_NOT_RECORDED`] takes the header's place when
+/// the scan cannot show that, and [`ALSO_PARTIAL`], with no footer, when
+/// they fall short; a member with a withheld line gets one saying the image
+/// needs it. Units that switch together get [`ALSO_TOGETHER`]'s line and no
+/// command. An `InstallFile` advisory's command
 /// follows the file to read, and a `FleetAggregate` advisory's what to
 /// check first; the other reasons add no line.
 pub fn also_advisory_lines(
@@ -1650,18 +1729,28 @@ pub fn also_advisory_lines(
     };
     let to_add = also_lines_to_add(name, action, reason);
     let mut lines = vec![declined_line(name, action, reason).comment()];
+    if let AlsoOutcome::SwitchTogether(members) = &to_add.outcome {
+        lines.push(format!(
+            "#   {} {ALSO_TOGETHER} {}, {ALSO_TOGETHER_REST}",
+            name.as_str(),
+            name_list(members)
+        ));
+    }
     if to_add.commands.is_empty() {
         return lines;
     }
     match why {
-        AlsoWhy::LinksDiffer(_) => lines.push(
-            if to_add.reproduces {
-                ALSO_TO_REPRODUCE
-            } else {
-                ALSO_PARTIAL
+        AlsoWhy::LinksDiffer(_) => lines.push(match &to_add.outcome {
+            AlsoOutcome::Reproduces => ALSO_TO_REPRODUCE.to_owned(),
+            AlsoOutcome::NotRecorded(members) => format!(
+                "{ALSO_NOT_RECORDED} {} {} {ALSO_NOT_RECORDED_REST}",
+                opposite_verb(action),
+                name_list(members)
+            ),
+            AlsoOutcome::FallsShort | AlsoOutcome::SwitchTogether(_) | AlsoOutcome::Unstated => {
+                ALSO_PARTIAL.to_owned()
             }
-            .to_owned(),
-        ),
+        }),
         AlsoWhy::InstallFile { .. } => lines.push(ALSO_AFTER_READING.to_owned()),
         AlsoWhy::FleetAggregate => lines.push(format!(
             "{ALSO_FLEET_CHECK} {} {ALSO_FLEET_CHECK_REST}",
@@ -1678,7 +1767,10 @@ pub fn also_advisory_lines(
             )
         }));
     }
-    if to_add.reproduces {
+    if matches!(
+        to_add.outcome,
+        AlsoOutcome::Reproduces | AlsoOutcome::NotRecorded(_)
+    ) {
         lines.push(ALSO_EACH_FOLLOWS.to_owned());
     }
     lines
@@ -3724,6 +3816,7 @@ fn rule_7_also(
             verb: action,
             named,
             further,
+            undo: Box::new(also_undo(snap, staged, sc, action, &add, rows)),
             add,
         }
     };
@@ -3828,19 +3921,103 @@ fn rule_7_also(
     Ok(())
 }
 
-/// The first file the snapshot holds, staged or excluded, that is an
-/// install file for `name` (§ 10.2 "Install files"): a unit file at
-/// `/etc/systemd/system/<name>` or, for an instance, at its template's
-/// name; or a drop-in systemd reads ([`systemd_reads_drop_in`]) directly
-/// in one of [`install_drop_in_dirs`] that holds an `[Install]` section or
-/// has one of `vendor_drop_ins`' file names. Config entries, then drop-in rows, then the files the export
-/// writes, each by [`Destination`]; a path that does not parse is none.
+/// What the lines of the verb undoing `action` would do for the members in
+/// `add` ([`AlsoUndo`]), § 10.3's refused ones left out, since they get no
+/// line.
+///
+/// A member with a row has every unit its own `Also=` reaches recorded in
+/// it. One with none, such as a disabled unit at its preset, has no such
+/// record. Its unit file and drop-ins are read where the snapshot holds
+/// them, as it does a local unit's: a name in one proves that it leads
+/// there, but their silence proves nothing, since a drop-in the snapshot
+/// does not hold can add a name.
+fn also_undo(
+    snap: &InspectionSnapshot,
+    staged: &StagedWrites<'_>,
+    sc: &UnitStateChange,
+    action: UnitAction,
+    add: &[UnitName],
+    rows: &BTreeMap<&UnitName, &UnitStateChange>,
+) -> AlsoUndo {
+    // A masked row's `[Install]` was not read.
+    let row_of = |name: &UnitName| {
+        rows.get(name)
+            .filter(|row| row.current_state() != UnitState::Masked)
+    };
+    let named_by = |name: &UnitName| -> Vec<UnitName> {
+        match row_of(name) {
+            Some(row) => row.also.iter().map(|m| m.unit.clone()).collect(),
+            None => install_files_in_snapshot(snap, staged, name, &[])
+                .flat_map(|(_, text)| install_also_names(text))
+                .collect(),
+        }
+    };
+    let (mut leads_back, mut not_recorded) = (Vec::new(), Vec::new());
+    let mut disturbs = false;
+    let opposite = opposite_verb(action);
+    for member in add
+        .iter()
+        .filter(|member| !target_needs_unit(member.as_str(), opposite))
+    {
+        let mut reached = BTreeSet::from([member.clone()]);
+        let mut pending = vec![member.clone()];
+        while let Some(name) = pending.pop() {
+            for next in named_by(&name) {
+                if reached.insert(next.clone()) {
+                    pending.push(next);
+                }
+            }
+        }
+        if reached.contains(sc.unit().name()) {
+            leads_back.push(member.clone());
+        }
+        if row_of(member).is_none() {
+            not_recorded.push(member.clone());
+        }
+        disturbs |= reached.iter().any(|name| {
+            !add.contains(name)
+                && !sc
+                    .also
+                    .iter()
+                    .any(|m| m.unit == *name && m.links == MemberLinks::Inert)
+        });
+    }
+    if !leads_back.is_empty() {
+        AlsoUndo::LeadsBack(leads_back)
+    } else if disturbs {
+        AlsoUndo::Disturbs
+    } else if !not_recorded.is_empty() {
+        AlsoUndo::NotRecorded(not_recorded)
+    } else {
+        AlsoUndo::Settles
+    }
+}
+
+/// The first of [`install_files_in_snapshot`]'s paths.
 fn install_file_in_snapshot(
     snap: &InspectionSnapshot,
     staged: &StagedWrites<'_>,
     name: &UnitName,
     vendor_drop_ins: &[String],
 ) -> Option<String> {
+    install_files_in_snapshot(snap, staged, name, vendor_drop_ins)
+        .next()
+        .map(|(path, _)| path.to_owned())
+}
+
+/// Every file the snapshot holds, staged or excluded, with its content, that
+/// is an install file for `name` (§ 10.2 "Install files"): a unit file at
+/// `/etc/systemd/system/<name>` or, for an instance, at its template's
+/// name; or a drop-in systemd reads ([`systemd_reads_drop_in`]) directly
+/// in one of [`install_drop_in_dirs`] that holds an `[Install]` section or
+/// has one of `vendor_drop_ins`' file names. Config entries, then drop-in rows, then the files the export
+/// writes, each by [`Destination`]; a path that does not parse is none.
+fn install_files_in_snapshot<'a>(
+    snap: &'a InspectionSnapshot,
+    staged: &'a StagedWrites<'_>,
+    name: &UnitName,
+    vendor_drop_ins: &'a [String],
+) -> impl Iterator<Item = (&'a str, &'a str)> {
     let template = name.instance().map(|parts| parts.template());
     let unit_files: Vec<Destination> = std::iter::once(etc_unit_path(name))
         .chain(template.map(|t| format!("{ETC_UNIT_DIR}/{}", t.as_str())))
@@ -3850,7 +4027,7 @@ fn install_file_in_snapshot(
         .iter()
         .filter_map(|dir| Destination::new(dir).ok())
         .collect();
-    let is_install_file = |path: &str, content: &str| {
+    let is_install_file = move |path: &str, content: &str| {
         let Ok(dest) = Destination::new(path) else {
             return false;
         };
@@ -3884,8 +4061,7 @@ fn install_file_in_snapshot(
     config
         .chain(drop_ins)
         .chain(writes)
-        .find(|(path, content)| is_install_file(path, content))
-        .map(|(path, _)| path.to_owned())
+        .filter(move |(path, content)| is_install_file(path, content))
 }
 
 /// The unit whose `[Install]` a link's `install_files` belong to: `unit`

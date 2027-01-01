@@ -2927,7 +2927,7 @@ InstanceNeedsUnknown { cause: InstanceNeedsUnknown },
 /// install file it is, or every member on a fleet aggregate. `further`
 /// holds the members failing the same condition the other way it can
 /// fail, with that reason. `add` is the members given a line of the
-/// opposite verb.
+/// opposite verb, and `undo` what the snapshot shows those lines would do.
 AlsoMember {
     member: UnitName,
     why: AlsoWhy,
@@ -2935,6 +2935,7 @@ AlsoMember {
     named: Vec<UnitName>,
     further: Option<Box<(AlsoWhy, Vec<UnitName>)>>,
     add: Vec<UnitName>,
+    undo: Box<AlsoUndo>,
 },
 
 /// Where a name that blocks a generated unit came from.
@@ -3015,13 +3016,24 @@ unit, then add after the configuration COPY:` and no footer follows. A
 block in which every member can be reproduced keeps the header and footer
 quoted above.
 
-**The suggested `disable` follows the member's own `Also=`.** `systemctl
+**Each suggested line follows the member's own `Also=`.** `systemctl
 disable <member>` acts on every unit the member's own `Also=` reaches, in
-its turn. Where that walk comes back to `U` or to a sibling that should
-stay on, the suggested line unlinks it again. The recipe does not guard
-against this: before keeping the lines, the reader checks every unit in
-the closure with `systemctl is-enabled` (§ 17). The footer's "Each
-command follows Also= in its turn" is the reminder.
+its turn, and so does `enable`. `OmissionReason::AlsoMember` holds what the
+snapshot shows of that in `undo` (`AlsoUndo`), and the block follows it:
+
+| `undo` | Evidence | Block |
+|---|---|---|
+| `LeadsBack` | a member's own `Also=` reaches `U`, directly or through another unit | no command, and one line: `#   <unit> switches together with <members>, so no systemctl command reproduces the source host. Compare the links to each unit under /etc/systemd/system on the source host and in the image, then add or remove what differs.` |
+| `Disturbs` | it reaches a unit that is not in `add` and not `Inert` | the lines under the "do not reproduce" header, with no footer |
+| `NotRecorded` | a member has no row, and nothing above is shown | the lines and the footer, under `#   These lines may not reproduce the source host: the scan has no full record of what else systemctl <verb> <members> would switch. Check, then add after the configuration COPY:` |
+| `Settles` | none of these | the header and footer quoted above |
+
+The evidence is a member's own row, whose `also` is its full walk. A
+member with no row (an off unit at its preset, or an off local unit) has
+no such record. The `Also=` names in its unit file and drop-ins are read
+where the snapshot holds them, and can prove `LeadsBack` or `Disturbs`;
+they never prove `Settles`. A member withheld under § 10.3 has no line, so
+it is not looked at.
 
 **The no-RPM path runs every rule.** `render_service_intent` returns early
 into `render_without_rpm` when the snapshot has no package section
@@ -4865,12 +4877,14 @@ Other objections worth weighing:
   preset whose package section is `Undetermined` still gets `disable`
   with no record, so the operator is not told that the package's
   `[Install]` could not be read.
-- **Rule 7's recipe can switch off what it means to keep.** A suggested
-  `disable` for a member follows that member's own `Also=` in its turn.
-  Through a return edge it can unlink the owner, or a sibling that should
-  stay on, after the owner's `enable` linked it. The recipe does not
-  guard against it; the reader has to check every unit in the closure
-  with `systemctl is-enabled` before keeping the lines (§ 10.2).
+- **Rule 7's recipe can still switch back what it means to keep.** A
+  suggested line follows the member's own `Also=`. Where the snapshot
+  shows that it leads back to the owner, no line is given. Where the
+  member has no row and no file in the snapshot, as for a packaged unit
+  that is off at its preset, the scan cannot tell: the lines are given and
+  do not claim to reproduce the host, and the reader checks every unit
+  with `systemctl is-enabled` (§ 10.2). A name written with a specifier or
+  as a template in a member's file is not followed.
 - **A hiding drop-in withholds commands.** A unit with a `set-property`
   drop-in under `/run/systemd/system.control` that hides an `/etc`
   install drop-in never gets its `enable` or `disable`, since a `/run`

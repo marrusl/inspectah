@@ -39,7 +39,8 @@ Export dialog's informational line, by the scope its stats cover),
 banner's rows with versions and no picker, here or elsewhere),
 `VersionReview` (the same file, the fleet's review counter),
 `DeclinedReason` (`crates/core/src/types/declined.rs`, why the export writes
-no command for a unit), or a
+no command for a unit), `DeclinedWarning` (the same file, what to know
+before running the commands), or a
 new value of an enum one of
 them holds, needs:
 

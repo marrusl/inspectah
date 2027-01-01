@@ -18,9 +18,9 @@ use inspectah_pipeline::render::not_carried::not_carried_packages;
 use inspectah_pipeline::render::repoless::InstallRepos;
 use inspectah_pipeline::render::safety::shell_word;
 use inspectah_pipeline::render::unit_plan::{
-    AdvisoryReason, AlsoWhy, DeclinedMarker, EvidenceChange, OmissionReason, ServiceAdvisory,
-    UnitPlan, declined_line, is_package_installable, mount_advisory_lines, plan_units,
-    pulled_in_by_included, unit_state_lines,
+    AdvisoryReason, AlsoUndo, AlsoWhy, DeclinedMarker, EvidenceChange, OmissionReason,
+    ServiceAdvisory, UnitPlan, declined_line, is_package_installable, mount_advisory_lines,
+    plan_units, pulled_in_by_included, unit_state_lines,
 };
 
 // ---------------------------------------------------------------------------
@@ -823,6 +823,7 @@ fn a_declined_command_renders_from_one_line_function() {
                 named: vec![name("helper.service")],
                 further: None,
                 add: Vec::new(),
+                undo: Box::new(AlsoUndo::Settles),
             },
             DeclinedMarker::Advisory,
             "bundle.service is enabled on the source host. Not carried: systemctl enable on it \
@@ -4984,7 +4985,8 @@ fn t25_i_a_mask_on_a_unit_with_members_is_carried() {
 /// - two `Other` members: one line naming both, no lines to add.
 ///
 /// Under `disable`, `Installed` members get the `enable` line, and every
-/// member `Unlinked` or `Inert` is carried.
+/// member `Unlinked` or `Inert` is carried. No member has a row, so the
+/// header claims nothing of what its own `Also=` names.
 #[test]
 fn rule_7_line_rules() {
     use inspectah_core::types::units::MemberLinks::{Inert, Installed, Other, Unlinked};
@@ -5022,7 +5024,7 @@ fn rule_7_line_rules() {
                 "b.service, d.service and e.service",
                 "which are not enabled there"
             ),
-            ALSO_HEADER.to_owned(),
+            not_recorded_header("disable", "b.service, d.service and e.service"),
             add("enable", "bundle.service"),
             add("disable", "b.service"),
             add("disable", "d.service"),
@@ -5114,7 +5116,7 @@ fn rule_7_line_rules() {
                 "a.service and g.service",
                 "which are enabled there"
             ),
-            ALSO_HEADER.to_owned(),
+            not_recorded_header("enable", "a.service and g.service"),
             add("disable", "bundle.service"),
             add("enable", "a.service"),
             add("enable", "g.service"),
@@ -5133,13 +5135,205 @@ fn rule_7_line_rules() {
     assert!(acted_on(&lines, "bundle.service"), "{lines:?}");
 }
 
+/// The header when no row records what a member's own `Also=` names, so
+/// the lines may not reproduce the source host. The footer stays.
+fn not_recorded_header(verb: &str, members: &str) -> String {
+    format!(
+        "#   These lines may not reproduce the source host: the scan has no full record of what \
+         else systemctl {verb} {members} would switch. Check, then add after the configuration \
+         COPY:"
+    )
+}
+
+/// The one line that takes the place of the recipe when `members` lead
+/// back to the unit.
+fn together_line(unit: &str, members: &str) -> String {
+    format!(
+        "#   {unit} switches together with {members}, so no systemctl command reproduces the \
+         source host. Compare the links to each unit under /etc/systemd/system on the source host \
+         and in the image, then add or remove what differs."
+    )
+}
+
+/// A member whose own `Also=` leads back to the unit undoes the unit's own
+/// command, in either order, so no command is given: for both verbs, for a
+/// member that names the unit itself, for one that does so through a third
+/// unit, and for a local member that has no row, whose unit file or drop-in
+/// in the snapshot names it. The one-way pair beside them keeps its recipe,
+/// and a member with no record at all keeps its lines without the claim
+/// that they reproduce the source host.
+#[test]
+fn rule_7_gives_no_command_for_units_that_switch_together() {
+    use UnitState::{Disabled, Enabled};
+    use inspectah_core::types::units::MemberLinks::{Inert, Installed, Other, Unlinked};
+    let lines_of = |rows: Vec<UnitStateChange>, files: Vec<(&str, &str)>| {
+        let lines = render(&units_snapshot(rows, files)).lines;
+        block_at(&lines, "# Advisory: a.service")[1..].to_vec()
+    };
+    let add = |verb: &str, unit: &str| format!("#     RUN systemctl {verb} -- {unit}");
+    let b_together = [together_line("a.service", "b.service")];
+
+    for (state, member, member_state, links) in [
+        (Enabled, Unlinked, Disabled, Installed),
+        (Disabled, Installed, Enabled, Unlinked),
+    ] {
+        let a = || owner("a.service", state, vec![also_member("b.service", member)]);
+        let (verb, other) = match state {
+            Enabled => ("enable", "disable"),
+            _ => ("disable", "enable"),
+        };
+        let pair = lines_of(
+            vec![
+                a(),
+                owner(
+                    "b.service",
+                    member_state,
+                    vec![also_member("a.service", links)],
+                ),
+            ],
+            vec![],
+        );
+        assert_eq!(pair, b_together, "a pair, {verb}");
+
+        let one_way = lines_of(vec![a(), owner("b.service", member_state, vec![])], vec![]);
+        assert_eq!(
+            one_way,
+            [
+                ALSO_HEADER.to_owned(),
+                add(verb, "a.service"),
+                add(other, "b.service"),
+                ALSO_FOOTER.to_owned(),
+            ],
+            "a one-way pair, {verb}"
+        );
+
+        let no_record = [
+            not_recorded_header(other, "b.service"),
+            add(verb, "a.service"),
+            add(other, "b.service"),
+            ALSO_FOOTER.to_owned(),
+        ];
+        assert_eq!(lines_of(vec![a()], vec![]), no_record, "no record, {verb}");
+
+        for (path, text, expected) in [
+            (
+                "/etc/systemd/system/b.service",
+                "[Unit]\nAlso=x.service\n[Install]\nWantedBy=multi-user.target\nAlso=c.service \\\n \
+                 a.service\n",
+                &b_together[..],
+            ),
+            (
+                "/etc/systemd/system/b.service.d/10-also.conf",
+                "[Install]\nAlso=a.service\n",
+                &b_together[..],
+            ),
+            (
+                "/etc/systemd/system/b.service",
+                "[Unit]\nAlso=a.service\n[Install]\nWantedBy=multi-user.target\n",
+                &no_record[..],
+            ),
+        ] {
+            assert_eq!(
+                lines_of(vec![a()], vec![(path, text)]),
+                expected,
+                "{path}: {text}"
+            );
+        }
+    }
+
+    // a -> b, and b -> c -> a. The scan records every unit a row reaches,
+    // so b's row names a too; c's row alone shows it when b has none but a
+    // file that names c.
+    let a = || {
+        owner(
+            "a.service",
+            Enabled,
+            vec![
+                also_member("b.service", Unlinked),
+                also_member("c.service", Inert),
+            ],
+        )
+    };
+    let c_names_a = || {
+        owner(
+            "c.service",
+            Disabled,
+            vec![also_member("a.service", Installed)],
+        )
+    };
+    let b_row = owner(
+        "b.service",
+        Disabled,
+        vec![
+            also_member("c.service", Inert),
+            also_member("a.service", Installed),
+        ],
+    );
+    assert_eq!(lines_of(vec![a(), b_row], vec![]), b_together);
+    assert_eq!(
+        lines_of(
+            vec![a(), c_names_a()],
+            vec![(
+                "/etc/systemd/system/b.service",
+                "[Install]\nAlso=c.service\n"
+            )]
+        ),
+        b_together,
+        "through a third unit"
+    );
+
+    // Two members, one of which leads back: none of the commands is given.
+    let two = vec![
+        owner(
+            "a.service",
+            Enabled,
+            vec![
+                also_member("b.service", Unlinked),
+                also_member("d.service", Unlinked),
+            ],
+        ),
+        owner(
+            "b.service",
+            Disabled,
+            vec![also_member("a.service", Installed)],
+        ),
+        owner("d.service", Disabled, vec![]),
+    ];
+    assert_eq!(lines_of(two, vec![]), b_together);
+
+    // A member whose line would switch back a member the host has as the
+    // unit's own command leaves it: the lines fall short.
+    for d in [Installed, Other] {
+        let sideways = vec![
+            owner(
+                "a.service",
+                Enabled,
+                vec![
+                    also_member("b.service", Unlinked),
+                    also_member("d.service", d),
+                ],
+            ),
+            owner("b.service", Disabled, vec![also_member("d.service", d)]),
+        ];
+        assert_eq!(
+            lines_of(sideways, vec![]),
+            [
+                ALSO_PARTIAL_HEADER.to_owned(),
+                add("enable", "a.service"),
+                add("disable", "b.service"),
+            ]
+        );
+    }
+}
+
 /// Rule 7's lines never suggest disabling a protected unit (§ 10.3's
 /// list, `target_needs_unit`): an enabled owner with an `Unlinked`
 /// `bootc-x.timer` names it and says the image needs it, with no `disable`
 /// line, under the header that says the lines do not reproduce the source
 /// host and with no footer. The ordinary `Unlinked` member beside it keeps
-/// its `disable` line. Control: the ordinary member alone gets the full
-/// recipe with its header and footer.
+/// its `disable` line. Control: the ordinary member alone gets its line
+/// between the header for a member with no record of its own and the
+/// footer.
 #[test]
 fn rule_7_never_suggests_disabling_a_protected_member() {
     use inspectah_core::types::units::MemberLinks::Unlinked;
@@ -5156,7 +5350,7 @@ fn rule_7_never_suggests_disabling_a_protected_member() {
     assert_eq!(
         block_at(&control, "# Advisory: bundle.service")[1..],
         [
-            ALSO_HEADER.to_owned(),
+            not_recorded_header("disable", "b.service"),
             add("enable", "bundle.service"),
             add("disable", "b.service"),
             ALSO_FOOTER.to_owned(),

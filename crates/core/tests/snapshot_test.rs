@@ -998,6 +998,21 @@ fn holds_install_section_is_one_lexical_test() {
     }
 }
 
+/// `install_also_names` reads `Also=` in `[Install]` only, over every line
+/// that sets it and through a continuation, and leaves out a word that is
+/// no unit name.
+#[test]
+fn install_also_names_reads_also_in_the_install_section_only() {
+    use inspectah_core::types::units::install_also_names;
+    let text = "[Unit]\nAlso=unit.socket\n[Install]\n# Also=comment.socket\n\
+                Also = a.socket \\\n  b.socket\nAlso=\nAlso=%p.socket plain c.timer\n\
+                WantedBy=multi-user.target\n[Service]\nAlso=service.socket\n";
+    let names = install_also_names(text);
+    let names: Vec<&str> = names.iter().map(|name| name.as_str()).collect();
+    assert_eq!(names, ["a.socket", "b.socket", "c.timer"]);
+    assert!(install_also_names("Also=a.socket\n").is_empty());
+}
+
 /// Each logical line carries the physical line it starts on, counting
 /// comments, blank lines and each line end `read_line` reads (`\r\n` is
 /// one), so a continuation reports its first line.

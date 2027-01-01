@@ -173,6 +173,8 @@ exclude it. The groups and rows work as follows:
   the image does not do, why, and what to do about it. Commands are on
   their own lines: one that starts with `RUN` goes into the Containerfile,
   after the configuration `COPY`, and any other runs on the deployed host.
+  A note above them names any other units the command also switches that
+  may not match the source host.
   A row you excluded writes no command either, but it shows no label, only its
   unchecked box.
 - **Links.** "Switched together with:" lists the units a unit's `Also=`

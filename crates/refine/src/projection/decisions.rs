@@ -247,6 +247,7 @@ fn declined_view(marker: DeclinedMarker, declined: Declined) -> DeclinedView {
             DeclinedMarker::Advisory => DeclinedRenders::Advisory,
         },
         reason: declined.reason,
+        warning: declined.warning,
         commands: declined.commands,
     }
 }

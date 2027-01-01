@@ -474,10 +474,14 @@ default target, drop-ins or reported rows.
    "Changes what starts it" and "Replaces vendor unit"; a full shadow
    shows the last without "Drop-in" beside it.
 4. **One reason per row.** When a row has `declined`, the catalog's
-   sentence for `declined.reason` is shown, then each of
+   sentence for `declined.reason` is shown, then its sentence for
+   `declined.warning` when there is one, then each of
    `declined.commands` in code style on its own line, all in the one
    element the box names in `aria-describedby`; `attention_reason` is not
-   shown. Without `declined`, an unlocked
+   shown. The warning names the `Also=` members that the row's own `enable`
+   or `disable` also switches and that the scan does not show to be that
+   way on the source host, whatever the reason is. An `Also=` reason names
+   them itself and has none. Without `declined`, an unlocked
    row's `attention_reason` is shown as today.
 5. **`Also=` members link to their own row.** On the "Switched together
    with:" line, a
@@ -829,8 +833,8 @@ of its search text. A row's search text holds the fields that identify
 it and the words the row shows (§ 2 item 10), lowercased:
 
 - a unit row: `unit`, `kind`, `owning_package` or fragment word,
-  `current_state`, `default_state`, `instance_of`, its `declined` sentence
-  and commands, its outcome label (string 15), the advisories it shows and not the ones it
+  `current_state`, `default_state`, `instance_of`, its `declined` sentence,
+  warning and commands, its outcome label (string 15), the advisories it shows and not the ones it
   hides, and the paths of its drop-ins (a drop-in match shows the parent
   with all its drop-ins);
 - the default target: its `target`, its `declined` sentence and commands,

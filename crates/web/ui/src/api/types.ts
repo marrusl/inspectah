@@ -912,6 +912,7 @@ export type DeclinedReason =
   | { kind: "also_disables"; members: string[] }
   | { kind: "also_partly_matched"; switch: "enable" | "disable"; members: string[] }
   | { kind: "also_not_matched"; switch: "enable" | "disable"; members: string[] }
+  | { kind: "also_switch_together"; switch: "enable" | "disable"; members: string[] }
   | { kind: "also_row_disagrees"; switch: "enable" | "disable"; members: string[] }
   | { kind: "also_instance_not_checked"; members: string[] }
   | { kind: "also_needed_by_image"; members: string[]; can_mask: boolean }
@@ -921,6 +922,12 @@ export type DeclinedReason =
   | { kind: "flatpak_unit_file_blocked"; path: string };
 
 /**
+ * What to know before running a declined row's commands (Rust:
+ * `DeclinedWarning`). `catalogSentence` gives its sentence.
+ */
+export type DeclinedWarning = { kind: "also_switched"; switch: "enable" | "disable"; members: string[] };
+
+/**
  * A command the export does not write (Rust: `DeclinedView`): why, and the
  * commands that go with the reason's sentence, in order, often none.
  * `renders` selects only how the row looks.
@@ -928,6 +935,8 @@ export type DeclinedReason =
 export interface DeclinedView {
   renders: "omitted" | "fixme" | "advisory";
   reason: DeclinedReason;
+  /** Shown between the sentence and the commands. Absent when there is nothing to say. */
+  warning?: DeclinedWarning;
   commands: string[];
 }
 

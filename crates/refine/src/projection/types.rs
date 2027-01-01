@@ -11,7 +11,7 @@ use inspectah_core::types::Disposition;
 use inspectah_core::types::advisory::CarryAdvisory;
 use inspectah_core::types::config::{ConfigCategory, ConfigShadow};
 use inspectah_core::types::containers::ComposeService;
-use inspectah_core::types::declined::DeclinedReason;
+use inspectah_core::types::declined::{DeclinedReason, DeclinedWarning};
 use inspectah_core::types::ownership::PathRecord;
 use inspectah_core::types::rpm::{VersionChange, VersionChangeDirection};
 use inspectah_core::types::scheduled::CronPeriod;
@@ -235,6 +235,11 @@ pub struct DeclinedView {
     /// The reason as a wire key and typed fields; its sentence is the
     /// catalog's.
     pub reason: DeclinedReason,
+    /// What to know before running the commands, shown between the sentence
+    /// and them: the other units the unit's own command also switches.
+    /// Absent when there is nothing to say.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub warning: Option<DeclinedWarning>,
     /// The commands the sentence introduces, one line each. Empty when it
     /// introduces none.
     pub commands: Vec<String>,

@@ -992,7 +992,9 @@ body,
   overflow-wrap: anywhere;
 }
 
-/* One command to run, on its own line under the sentence. */
+/* The warning before the commands, and each command to run, on a line of
+   its own under the sentence. */
+.inspectah-unit-warning,
 .inspectah-unit-command {
   margin-top: var(--pf-t--global--spacer--xs);
 }

@@ -13,21 +13,26 @@ use inspectah_core::baseline::{TMP_MOUNT, target_needs_unit};
 use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::types::Disposition;
 use inspectah_core::types::declined::{
-    AlsoSwitch, DeclinedAction, DeclinedReason, ExcludeFile, IncludeFile,
+    AlsoSwitch, DeclinedAction, DeclinedReason, DeclinedWarning, ExcludeFile, IncludeFile,
 };
-use inspectah_core::types::units::{InstanceNeedsUnknown, TargetUnitName, UnitAction, UnitName};
+use inspectah_core::types::units::{
+    InstanceNeedsUnknown, MemberLinks, TargetUnitName, UnitAction, UnitName,
+};
 
 use super::configtree::{Destination, Reservation, StagedFileKind, StagedWrites, is_staged};
 use super::safety::{is_shell_operand, shell_word};
 use super::unit_plan::{
-    AlsoWhy, ConfigGap, EvidenceChange, GeneratedDecline, GeneratedSource, OmissionReason,
-    also_lines_to_add, etc_unit_path, run_systemctl, trigger_file,
+    AlsoOutcome, AlsoWhy, ConfigGap, EvidenceChange, GeneratedDecline, GeneratedSource,
+    OmissionReason, also_lines_to_add, etc_unit_path, run_systemctl, trigger_file,
 };
 
 /// Why a row's command is not in the export, and what to add by hand.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Declined {
     pub reason: DeclinedReason,
+    /// What to know before running the commands. The page shows it between
+    /// the sentence and the commands.
+    pub warning: Option<DeclinedWarning>,
     /// The commands the sentence introduces, one line each: `RUN` lines
     /// for the Containerfile, or a command to run on the deployed host
     /// where the sentence says so. Empty when the sentence gives the
@@ -115,7 +120,53 @@ pub fn declined_generated(
     }
 }
 
+/// The reason and its commands ([`reason_and_commands`]), with the warning
+/// the commands need, whatever the reason is.
 fn declined(
+    snap: &InspectionSnapshot,
+    staged: &StagedWrites<'_>,
+    command: Command<'_>,
+    reason: &OmissionReason,
+) -> Declined {
+    let mut declined = reason_and_commands(snap, staged, command, reason);
+    if !declined.commands.is_empty() && !matches!(reason, OmissionReason::AlsoMember { .. }) {
+        declined.warning = also_switched(snap, command);
+    }
+    declined
+}
+
+/// The warning that `command` also switches units through `Also=` which the
+/// scan does not show to be that way on the source host; none when they
+/// agree. The plan stops at the first rule that declines a unit, so a row
+/// declined before rule 7 offers its command with its members unchecked. A
+/// rule 7 reason names them itself.
+///
+/// The test is that rule's first condition. On a fleet every member counts,
+/// as there: a host may have recorded none of them.
+fn also_switched(snap: &InspectionSnapshot, command: Command<'_>) -> Option<DeclinedWarning> {
+    let (switch, agrees) = match command {
+        Command::Unit(_, UnitAction::Enable) => (AlsoSwitch::Enable, MemberLinks::Installed),
+        Command::Unit(_, UnitAction::Disable) => (AlsoSwitch::Disable, MemberLinks::Unlinked),
+        // Neither `mask` nor `set-default` follows `Also=`, and a generated
+        // unit has none.
+        Command::Unit(_, UnitAction::Mask) | Command::SetDefault(_) | Command::Generated(_) => {
+            return None;
+        }
+    };
+    let fleet = snap.aggregate_meta.is_some();
+    let members: Vec<UnitName> = snap
+        .units
+        .iter()
+        .flat_map(|units| &units.state_changes)
+        .filter(|change| change.unit().name() == command.unit())
+        .flat_map(|change| &change.also)
+        .filter(|m| fleet || (m.links != agrees && m.links != MemberLinks::Inert))
+        .map(|m| m.unit.clone())
+        .collect();
+    (!members.is_empty()).then_some(DeclinedWarning::AlsoSwitched { switch, members })
+}
+
+fn reason_and_commands(
     snap: &InspectionSnapshot,
     staged: &StagedWrites<'_>,
     command: Command<'_>,
@@ -124,14 +175,17 @@ fn declined(
     let action = command.action();
     let only = |reason| Declined {
         reason,
+        warning: None,
         commands: Vec::new(),
     };
     let then_add = |reason| Declined {
         reason,
+        warning: None,
         commands: vec![command.run_line()],
     };
     let on_the_host = |reason| Declined {
         reason,
+        warning: None,
         commands: vec![format!(
             "systemctl enable --now -- {}",
             shell_word(command.unit().as_str())
@@ -180,6 +234,7 @@ fn declined(
                     package: package.clone(),
                     install_line,
                 },
+                warning: None,
                 commands: install_line
                     .then(|| format!("RUN dnf install -y {package}"))
                     .into_iter()
@@ -361,21 +416,29 @@ fn also_declined(
                 .chain(further.into_iter().flat_map(|(_, more)| more.clone()))
                 .collect();
             Declined {
-                reason: if to_add.commands.is_empty() {
-                    DeclinedReason::AlsoNotMatched { switch, members }
-                } else if !to_add.reproduces {
-                    DeclinedReason::AlsoPartlyMatched { switch, members }
-                } else {
-                    match switch {
+                // Neither "Add these lines, then check" sentence claims
+                // that the lines reproduce the host, so it also serves
+                // where the scan cannot show it.
+                reason: match to_add.outcome {
+                    AlsoOutcome::SwitchTogether(members) => {
+                        DeclinedReason::AlsoSwitchTogether { switch, members }
+                    }
+                    AlsoOutcome::Unstated => DeclinedReason::AlsoNotMatched { switch, members },
+                    AlsoOutcome::FallsShort => {
+                        DeclinedReason::AlsoPartlyMatched { switch, members }
+                    }
+                    AlsoOutcome::Reproduces | AlsoOutcome::NotRecorded(_) => match switch {
                         AlsoSwitch::Enable => DeclinedReason::AlsoEnables { members },
                         AlsoSwitch::Disable => DeclinedReason::AlsoDisables { members },
-                    }
+                    },
                 },
+                warning: None,
                 commands: to_add.commands,
             }
         }
         AlsoWhy::RowNotCarried => Declined {
             reason: DeclinedReason::AlsoRowDisagrees { switch, members },
+            warning: None,
             commands: Vec::new(),
         },
         AlsoWhy::NeedsOwnRow => {
@@ -385,12 +448,14 @@ fn also_declined(
                         switch,
                         members: members.clone(),
                     },
+                    warning: None,
                     commands: Vec::new(),
                 };
             }
             match switch {
                 AlsoSwitch::Enable => Declined {
                     reason: DeclinedReason::AlsoInstanceNotChecked { members },
+                    warning: None,
                     commands: vec![run_systemctl(verb, unit)],
                 },
                 // `mask` does not follow `Also=`, so it leaves the members
@@ -400,6 +465,7 @@ fn also_declined(
                         && !is_staged(staged, &etc_unit_path(unit));
                     Declined {
                         reason: DeclinedReason::AlsoNeededByImage { members, can_mask },
+                        warning: None,
                         commands: can_mask
                             .then(|| run_systemctl(UnitAction::Mask, unit))
                             .into_iter()
@@ -413,10 +479,12 @@ fn also_declined(
                 action: command.action(),
                 path: path.clone(),
             },
+            warning: None,
             commands: to_add.commands,
         },
         AlsoWhy::FleetAggregate => Declined {
             reason: DeclinedReason::AlsoOnFleet { switch, members },
+            warning: None,
             commands: to_add.commands,
         },
     }

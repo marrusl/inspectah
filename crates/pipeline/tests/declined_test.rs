@@ -8,8 +8,9 @@ use inspectah_core::types::config::{ConfigFileEntry, ConfigSection};
 use inspectah_core::types::containers::FlatpakApp;
 use inspectah_core::types::finding::{AdvisoryType, Disposition};
 use inspectah_core::types::units::{
-    InstanceNeedsUnknown, MemberLinks, SystemdDropIn, TargetUnit, TargetUnitName, UnitAction,
-    UnitFragment, UnitName, UnitSection, UnitSubject,
+    AlsoMember, CarriedUnit, InstanceNeedsUnknown, MemberLinks, SystemdDropIn, TargetUnit,
+    TargetUnitName, UnitAction, UnitFragment, UnitName, UnitSection, UnitState, UnitStateChange,
+    UnitSubject,
 };
 use inspectah_core::types::{ReportAdvisory, finding::ShadowType};
 use inspectah_pipeline::render::configtree::staged_writes;
@@ -17,8 +18,8 @@ use inspectah_pipeline::render::declined::{
     Declined, declined_default_target, declined_generated, declined_unit,
 };
 use inspectah_pipeline::render::unit_plan::{
-    AlsoWhy, ConfigGap, EvidenceChange, GeneratedDecline, GeneratedSource, OmissionReason,
-    Reservation, also_advisory_lines,
+    AlsoUndo, AlsoWhy, ConfigGap, EvidenceChange, GeneratedDecline, GeneratedSource,
+    OmissionReason, Reservation, also_advisory_lines,
 };
 
 const UNIT: &str = "app.service";
@@ -136,7 +137,151 @@ fn also(
         named: names(named),
         further: further.map(|(why, units)| Box::new((why, names(units)))),
         add: names(add),
+        undo: Box::new(AlsoUndo::Settles),
     }
+}
+
+/// `reason`, with `undo` as what its lines of the opposite verb would do.
+fn undoing(mut reason: OmissionReason, set: AlsoUndo) -> OmissionReason {
+    let OmissionReason::AlsoMember { undo, .. } = &mut reason else {
+        panic!("{reason:?}");
+    };
+    **undo = set;
+    reason
+}
+
+/// `snap` with a row that `action` stands for, for a unit of the package
+/// `app` whose `Also=` reaches each of `members`.
+fn with_members(
+    mut snap: InspectionSnapshot,
+    unit: &str,
+    action: UnitAction,
+    members: &[(&str, MemberLinks)],
+) -> InspectionSnapshot {
+    let subject = UnitSubject::new(
+        name(unit),
+        UnitFragment::Vendor {
+            file: name(unit),
+            owning_package: Some("app".into()),
+        },
+    )
+    .expect("file is the unit");
+    let state = match action {
+        Enable => UnitState::Enabled,
+        Disable => UnitState::Disabled,
+        Mask => UnitState::Masked,
+    };
+    let carried = CarriedUnit::try_from(subject).expect("a carried unit");
+    let mut change = UnitStateChange::new(carried, state, None).expect("a legal state");
+    change.also = members
+        .iter()
+        .map(|(unit, links)| AlsoMember {
+            unit: name(unit),
+            links: *links,
+            vendor_drop_ins: Vec::new(),
+        })
+        .collect();
+    snap.units
+        .get_or_insert_default()
+        .state_changes
+        .push(change);
+    snap
+}
+
+/// Whatever `reason` is, its `enable` or `disable` comes with a warning that
+/// names each `Also=` member the scan does not show to be in the state the
+/// command leaves it in, and with none when they all agree. A rule 7 reason
+/// names its members in the sentence, and a row with no command needs none.
+fn assert_warned_by_its_members(
+    snap: &InspectionSnapshot,
+    action: UnitAction,
+    reason: &OmissionReason,
+    commands: &[&str],
+) {
+    use MemberLinks::{Inert, Installed, Other, Unlinked};
+    let (agrees, differs) = match action {
+        Enable => (Installed, Unlinked),
+        Disable | Mask => (Unlinked, Installed),
+    };
+    let warning = |members| {
+        let snap = with_members(snap.clone(), UNIT, action, members);
+        let declined = on_unit(&snap, UNIT, action, reason);
+        assert_eq!(declined.commands, commands, "{reason:?}");
+        declined.warning.map(|w| catalog::sentence(&w))
+    };
+    let agree = [("a.path", agrees), ("b.path", Inert)];
+    assert_eq!(warning(&agree), None, "{reason:?}");
+    let offers = !commands.is_empty() && !matches!(reason, OmissionReason::AlsoMember { .. });
+    let expected = offers.then(|| {
+        format!(
+            "Note: the {action} command also {action}s c.socket and d.socket, which the source \
+             host may have set up differently. Compare each unit with the source host, using \
+             systemctl is-enabled."
+        )
+    });
+    let some_differ = [
+        ("a.path", agrees),
+        ("c.socket", differs),
+        ("b.path", Inert),
+        ("d.socket", Other),
+    ];
+    assert_eq!(warning(&some_differ), expected, "{reason:?}");
+}
+
+/// A host with `cups.service` on and `cups.socket` off, and no `cups` in the
+/// image: the plan declines the row for its package, and the row says that
+/// its command turns the socket on. With the socket on, it does not. On a
+/// fleet the hosts' agreement is not known, so the member is always named.
+#[test]
+fn a_row_declined_for_its_package_names_the_units_its_command_also_enables() {
+    use inspectah_core::types::aggregate::AggregateSnapshotMeta;
+    use inspectah_pipeline::render::unit_plan::plan_units;
+    let warned = |links, fleet: bool| {
+        let mut snap = with_members(
+            InspectionSnapshot::new(),
+            "cups.service",
+            Enable,
+            &[("cups.socket", links)],
+        );
+        snap.rpm = Some(Default::default());
+        let staged = staged_writes(&snap);
+        let plan = plan_units(&snap, &staged, &Default::default());
+        let [(unit, action, reason)] = plan.declined.as_slice() else {
+            panic!("{:?}", plan.declined);
+        };
+        assert!(
+            matches!(reason, OmissionReason::NotInTargetImage { .. }),
+            "{reason:?}"
+        );
+        let mut snap = snap.clone();
+        if fleet {
+            snap.aggregate_meta = Some(AggregateSnapshotMeta {
+                label: "fleet".into(),
+                host_count: 2,
+                hostnames: vec!["a".into(), "b".into()],
+                merged_at: String::new(),
+                baseline_provisional: false,
+                section_host_counts: Default::default(),
+                hosts: Vec::new(),
+            });
+        }
+        let declined = declined_unit(&snap, &staged_writes(&snap), unit, *action, reason);
+        assert_eq!(
+            declined.commands,
+            [
+                "RUN dnf install -y app",
+                "RUN systemctl enable -- cups.service"
+            ]
+        );
+        declined.warning.map(|w| catalog::sentence(&w))
+    };
+    let named = "Note: the enable command also enables cups.socket, which the source host may \
+                 have set up differently. Compare each unit with the source host, using \
+                 systemctl is-enabled.";
+    assert_eq!(warned(MemberLinks::Unlinked, false).as_deref(), Some(named));
+    assert_eq!(warned(MemberLinks::Other, false).as_deref(), Some(named));
+    assert_eq!(warned(MemberLinks::Installed, false), None);
+    assert_eq!(warned(MemberLinks::Installed, true).as_deref(), Some(named));
 }
 
 /// Every reason, through the catalog, for each way its sentence can read.
@@ -209,7 +354,8 @@ fn every_reason_has_its_sentence_and_commands() {
                 package: package("httpd"),
             },
             vec![],
-            "Not enabled in the image: its package, httpd, is not there. Add:",
+            "Not enabled in the image: its package, httpd, is not there. The install line needs a \
+             repository that provides it, enabled in the image. Add:",
             vec!["RUN dnf install -y httpd", ADD],
         ),
         (
@@ -569,6 +715,80 @@ fn every_reason_has_its_sentence_and_commands() {
              then compare systemctl is-enabled for each unit on the host and in the image:",
             vec![ADD, "RUN systemctl disable -- b.path"],
         ),
+        // The scan cannot show what the second line also switches: the same
+        // lines and check, and the sentence never claims more.
+        (
+            Enable,
+            undoing(
+                also(
+                    AlsoWhy::LinksDiffer(Unlinked),
+                    Enable,
+                    &["a.socket"],
+                    None,
+                    &["a.socket"],
+                ),
+                AlsoUndo::NotRecorded(vec![name("a.socket")]),
+            ),
+            vec![],
+            "Not enabled in the image: that would also enable a.socket, which the source host \
+             has off. Add these lines, then check each unit with systemctl is-enabled:",
+            vec![ADD, "RUN systemctl disable -- a.socket"],
+        ),
+        (
+            Enable,
+            undoing(
+                also(
+                    AlsoWhy::LinksDiffer(Unlinked),
+                    Enable,
+                    &["a.socket"],
+                    None,
+                    &["a.socket"],
+                ),
+                AlsoUndo::Disturbs,
+            ),
+            vec![],
+            "Not enabled in the image: that would also enable a.socket, which the source host \
+             has set up differently. These lines do not match it exactly. Add them, then \
+             compare systemctl is-enabled for each unit on the host and in the image:",
+            vec![ADD, "RUN systemctl disable -- a.socket"],
+        ),
+        // Only the members that lead back are named as switching together.
+        (
+            Enable,
+            undoing(
+                also(
+                    AlsoWhy::LinksDiffer(Unlinked),
+                    Enable,
+                    &["a.socket", "b.path"],
+                    None,
+                    &["a.socket", "b.path"],
+                ),
+                AlsoUndo::LeadsBack(vec![name("a.socket")]),
+            ),
+            vec![],
+            "Not enabled in the image: this unit switches together with a.socket, but the source \
+             host has them in different states. Compare the links to each unit under \
+             /etc/systemd/system on the host and in the image, then add or remove what differs.",
+            vec![],
+        ),
+        (
+            Disable,
+            undoing(
+                also(
+                    AlsoWhy::LinksDiffer(Installed),
+                    Disable,
+                    &["a.socket"],
+                    None,
+                    &["a.socket"],
+                ),
+                AlsoUndo::LeadsBack(vec![name("a.socket")]),
+            ),
+            vec![],
+            "Not disabled in the image: this unit switches together with a.socket, but the \
+             source host has them in different states. Compare the links to each unit under \
+             /etc/systemd/system on the host and in the image, then add or remove what differs.",
+            vec![],
+        ),
         // A member the image needs gets no line, so the lines fall short.
         (
             Enable,
@@ -685,6 +905,7 @@ fn every_reason_has_its_sentence_and_commands() {
             !commands.is_empty(),
             "a colon introduces commands: {sentence}"
         );
+        assert_warned_by_its_members(&snapshot(&rows), action, &reason, &commands);
     }
 
     // `tmp.mount` has a sentence of its own for its mask.
@@ -737,7 +958,8 @@ fn every_reason_has_its_sentence_and_commands() {
                 package: package("gdm"),
             },
             vec![],
-            "Not set as the default target: its package, gdm, is not there. Add:",
+            "Not set as the default target: its package, gdm, is not there. The install line needs \
+             a repository that provides it, enabled in the image. Add:",
             vec!["RUN dnf install -y gdm", SET],
         ),
     ] {
@@ -864,6 +1086,32 @@ fn the_row_and_the_containerfile_give_the_same_commands() {
                 &["a.socket"],
                 None,
                 &[],
+            ),
+        ),
+        (
+            Enable,
+            undoing(
+                also(
+                    AlsoWhy::LinksDiffer(Unlinked),
+                    Enable,
+                    &["a.socket"],
+                    None,
+                    &["a.socket"],
+                ),
+                AlsoUndo::NotRecorded(vec![name("a.socket")]),
+            ),
+        ),
+        (
+            Disable,
+            undoing(
+                also(
+                    AlsoWhy::LinksDiffer(Installed),
+                    Disable,
+                    &["a.socket"],
+                    None,
+                    &["a.socket"],
+                ),
+                AlsoUndo::LeadsBack(vec![name("a.socket")]),
             ),
         ),
         (

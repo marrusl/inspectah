@@ -102,7 +102,7 @@ Each module defines the data model for a snapshot section:
 - `cmdline.rs`: the kernel command line parser (`kernel_args`) and the SELinux readings built on it: `last_kernel_switch` for `selinux=`, `policy_loader_enforcing` and `boot_enforcing` for `enforcing=`, which is `Conflicting` when RHEL 9 and 10 would disagree
 - `crontab.rs`: `cron_lines`, the one parser of a crontab's job lines (schedule, user, command), by `CrontabFormat`; the scheduled inspector's credential hints and refine's Scheduled Tasks rows read it
 - `types/task_outcome.rs`: what the image does with each scheduled task (`CronFileOutcome`, `LocalTimerOutcome`, `AtJobOutcome`), as catalog keys; refine's `projection/scheduled.rs` sets them from the export's plans
-- `types/declined.rs`: `DeclinedReason`, why the export writes no command for a unit or the default target, as catalog messages
+- `types/declined.rs`: `DeclinedReason`, why the export writes no command for a unit or the default target, as catalog messages, and `DeclinedWarning`, what to know before running the commands that go with it
 - `rpm_filename.rs` — RPM filename parsing (`RpmFilename::parse_untrusted`) and the staged-upload filename allowlist (`validate_staged_name`); `nevra_filename`, the one builder of `name-version-release.arch.rpm`, which the scan's cache match, the export writer, the Containerfile `COPY`, and refine's upload matcher and occupant check all call so they name the same file. Never spell that format by hand
 - `rpm_header.rs`: `read_identity`, the one reader of an RPM's header (name, epoch, version, release, arch; refuses source RPMs and malformed or capped-out headers), which refine's upload handler, rescan and export check share (`rpm-upload-header-check.md`)
 

@@ -76,6 +76,19 @@ pub enum ExcludeFile {
     UnderConfigurationFiles,
 }
 
+/// What the operator must know before running a declined row's commands, and
+/// the reason does not say. Tagged `kind`, as a reason is.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum DeclinedWarning {
+    /// The unit's own command also switches `members`, which the source
+    /// host does not have that way, or whose state there is not known.
+    AlsoSwitched {
+        switch: AlsoSwitch,
+        members: Vec<UnitName>,
+    },
+}
+
 /// Why the export writes no command for a unit.
 ///
 /// Where the sentence ends in a colon, commands follow it; the view
@@ -191,6 +204,13 @@ pub enum DeclinedReason {
     /// The command would also switch units the host has another way, and
     /// no line to add is known.
     AlsoNotMatched {
+        switch: AlsoSwitch,
+        members: Vec<UnitName>,
+    },
+    /// The source host has the unit one way and `members` the other, and
+    /// each one's `Also=` names the other, directly or through another
+    /// unit, so every command switches them together. No command is given.
+    AlsoSwitchTogether {
         switch: AlsoSwitch,
         members: Vec<UnitName>,
     },

@@ -262,7 +262,17 @@ conditions hold, the first that fails giving the `AlsoWhy`:
   first member, in `also` order, failing the first failing condition;
   `named` lists every member failing it the same way and `further` the
   members failing it the other way it can fail (a condition fails at most
-  two ways). `add` lists the members that get a line of the opposite verb.
+  two ways). `add` lists the members that get a line of the opposite verb,
+  and `undo` says what the snapshot shows those lines would do.
+- **A suggested line follows the member's own `Also=` too** (`AlsoUndo`,
+  set by `also_undo`). The scan records a unit's walk only in that unit's
+  own row (`UnitStateChange::also`, the full walk); an `AlsoMember` holds
+  the member's links and no `Also=` of its own. So an off member at its
+  preset, and an off local one, has no record, and the lines must not
+  claim to reproduce the host (`NotRecorded`). Its `/etc` unit file and
+  drop-ins in the snapshot can prove that it leads back, never that it
+  does not. When one leads back to the unit (`LeadsBack`), every order of
+  the commands undoes itself, so neither surface gives any.
 - **The recipe never suggests a command § 10.3 refuses.** A member in
   `add` for which `target_needs_unit` holds under the opposite verb (a
   protected unit an owner's `enable` reaches) gets no line; it gets "No
@@ -270,7 +280,9 @@ conditions hold, the first that fails giving the `AlsoWhy`:
   line is withheld, or a member is `LinksDiffer(Other)` (in `why` or
   `further`), the lines cannot reproduce the source host, so
   `ALSO_PARTIAL` heads them in place of `ALSO_TO_REPRODUCE` and the
-  `ALSO_EACH_FOLLOWS` footer is dropped (Mark Russell, 2026-11-15).
+  `ALSO_EACH_FOLLOWS` footer is dropped (Mark Russell, 2026-11-15). So do
+  they when a line would also switch back a unit that should stay
+  (`Disturbs`).
 - **Every rule 7 sentence is an `ALSO_*` constant, and
   `also_advisory_lines` is the only renderer**, for the Containerfile and
   refine. Its blocks follow the `systemctl` lines. The wording beyond the
@@ -447,7 +459,7 @@ showed, and the build failed with no warning anywhere.
   or `Unverifiable`. The first four texts are § 10.8's table; the fleet
   and `..` texts are the plan's own. All are written only by
   `OmissionReason::describe`.
-- `AlsoMember { member, why, verb, named, further, add }`: rule 7. Not an
+- `AlsoMember { member, why, verb, named, further, add, undo }`: rule 7. Not an
   `# Omitted:` line but an advisory block (`also_advisory_lines`); refine
   marks it `DeclinedMarker::Advisory`.
 
@@ -479,6 +491,15 @@ reason once, and only the words differ from the Containerfile's.
   deployed host has no `RUN` in front.
 - A sentence ends in a colon exactly when a command follows it. The table
   test holds that.
+- The plan stops at the first rule that declines a unit, so a row declined
+  before rule 7 offers its command with its `Also=` members unchecked.
+  `also_switched` fills `Declined.warning` (`DeclinedWarning`) for every
+  such reason in one place, after the reason is built: a new reason that
+  offers `enable` or `disable` needs nothing of its own. It uses rule 7's
+  first condition, and on a fleet names every member.
+- The `dnf install` line names no repository: a package gets this reason
+  only when it has no `packages_added` entry, which is where a scan records
+  one. The sentence says what the line needs.
 - A file remedy is looked up, not assumed: "Include that file" is said only
   when the file has a row that can be included, and the row can be on this
   page (a drop-in) or under Configuration Files. A file with no row is to be
