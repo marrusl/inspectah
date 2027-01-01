@@ -2830,7 +2830,7 @@ async fn exclude_all_covers_every_switch_of_a_fleet_section_once() {
 }
 
 /// The packages that the first `dnf install` of `containerfile` names.
-fn installs(containerfile: &str) -> Vec<&str> {
+pub(crate) fn installs(containerfile: &str) -> Vec<&str> {
     containerfile
         .lines()
         .skip_while(|line| !line.starts_with("RUN dnf install"))

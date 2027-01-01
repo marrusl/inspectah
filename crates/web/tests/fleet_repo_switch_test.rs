@@ -13,6 +13,7 @@ use inspectah_refine::types::ContentHash;
 use inspectah_web::handlers::AppState;
 use serde_json::{Value, json};
 
+use crate::aggregate_dto_test::installs;
 use crate::api_test::{app, post_json, post_tarball, tarball_member};
 use crate::e2e_fixtures_test::{aggregate_rows, aggregate_view, fleet};
 use crate::e2e_presets::vendor_repo_hosts;
@@ -184,7 +185,7 @@ async fn off_and_on_bring_back_the_chosen_version_and_the_packages() {
                 ("vendor-tools".into(), false)
             ]
         );
-        assert!(on.containerfile.contains("vendor-agent"));
+        assert_eq!(installs(&on.containerfile), ["vendor-agent"]);
 
         turn(&app, "vendor", false).await;
         let off = seen(&app).await;
@@ -195,7 +196,9 @@ async fn off_and_on_bring_back_the_chosen_version_and_the_packages() {
         assert!(!off.containerfile.contains(REPO_FILE));
 
         turn(&app, "vendor", true).await;
-        assert_eq!(seen(&app).await, on, "minority {minority}: on again");
+        let restored = seen(&app).await;
+        assert_eq!(installs(&restored.containerfile), ["vendor-agent"]);
+        assert_eq!(restored, on, "minority {minority}: on again");
         for (path, expected) in [
             ("/api/undo", &off),
             ("/api/undo", &on),
