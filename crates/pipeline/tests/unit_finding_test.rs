@@ -217,9 +217,9 @@ fn every_reason_has_its_sentence_and_commands() {
         )
     };
     let nofail = "If the host and its services can run without this mount, add nofail to \
-         Options= in its file, since a missing device could stop the boot.";
+         Options= in its file, since a failed mount could stop the boot.";
     let nofail_unit = "If the host and its services can run without this unit, add nofail to \
-         Options= in its file, since a missing device could stop the boot.";
+         Options= in its file, since a failed mount could stop the boot.";
     let mkdir_data = "RUN mkdir -p -- /data";
     let also_enables = |unit: &str| {
         format!(

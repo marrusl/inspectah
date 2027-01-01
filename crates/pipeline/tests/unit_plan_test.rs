@@ -5193,9 +5193,9 @@ fn not_recorded_header(verb: &str, members: &str) -> String {
 /// back to the unit.
 fn together_line(unit: &str, members: &str) -> String {
     format!(
-        "#   {unit} switches together with {members}, so no systemctl command reproduces the \
-         source host. Compare the links to each unit under /etc/systemd/system on the source host \
-         and in the image, then add or remove what differs."
+        "#   {unit} switches together with {members}, so no enable or disable command \
+         reproduces the source host. Compare the links to each unit under /etc/systemd/system on \
+         the source host and in the image, then add or remove what differs."
     )
 }
 

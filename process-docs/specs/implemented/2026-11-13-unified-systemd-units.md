@@ -3023,7 +3023,7 @@ snapshot shows of that in `undo` (`AlsoUndo`), and the block follows it:
 
 | `undo` | Evidence | Block |
 |---|---|---|
-| `LeadsBack` | a member's own `Also=` reaches `U`, directly or through another unit | no command, and one line: `#   <unit> switches together with <members>, so no systemctl command reproduces the source host. Compare the links to each unit under /etc/systemd/system on the source host and in the image, then add or remove what differs.` |
+| `LeadsBack` | a member's own `Also=` reaches `U`, directly or through another unit | no command, and one line: `#   <unit> switches together with <members>, so no enable or disable command reproduces the source host. Compare the links to each unit under /etc/systemd/system on the source host and in the image, then add or remove what differs.` |
 | `Disturbs` | it reaches a unit that is not in `add` and not `Inert` | the lines under the "do not reproduce" header, with no footer |
 | `NotRecorded` | a member has no row, and nothing above is shown | the lines and the footer, under `#   These lines may not reproduce the source host: the scan has no full record of what else systemctl <verb> <members> would switch. Check, then add after the configuration COPY:` |
 | `Settles` | none of these | the header and footer quoted above |

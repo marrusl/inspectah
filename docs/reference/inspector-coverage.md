@@ -932,8 +932,9 @@ Compose files get two passes, in every copy the export holds. The compose scrubb
   supplement pattern-based scanning. A hint whose flagged content survives
   the pattern pass is reported as unresolved. Known limit:
   `secrets-review.md` can show a value an inspector hinted at, such as one in a
-  sudo rule, a scheduled command or a `.env` file, or `proxy_password` in
-  `dnf.conf`, a second time, as a possible credential with `--` for the line.
+  sudo rule, a scheduled command, the service of a timer, a compose file, a
+  `.env` file or a proxy file (`proxy_password` in `dnf.conf` too), a second
+  time, as a possible credential with `--` for the line.
   A hint whose content was replaced is listed as "already replaced" and not
   counted.
 - **Where a finding is**: a line number in `secrets-review.md` is the line of

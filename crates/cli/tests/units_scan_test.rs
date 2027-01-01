@@ -12992,7 +12992,7 @@ fn t39_an_owner_whose_member_is_off_is_an_advisory() {
 }
 
 /// Two units whose `Also=` name each other, with one on and the other off,
-/// through the scan, the render and refine: no `systemctl` command is
+/// through the scan, the render and refine: no `enable` or `disable` command is
 /// suggested, since each would switch both. For packaged units the other
 /// unit's row records where its `Also=` leads, under either verb. A local
 /// unit that is off has no row, and its unit file in the snapshot shows it.
@@ -13032,8 +13032,8 @@ fn units_that_switch_together_get_no_command_through_both_exports() {
         assert_eq!(changes_named(&snap, PEER), peer_rows, "{label}");
         let block = [
             also_head(BUNDLE, verb, PEER, clause),
-            "#   bundle.service switches together with peer.service, so no systemctl command \
-             reproduces the source host. Compare the links to each unit under \
+            "#   bundle.service switches together with peer.service, so no enable or \
+             disable command reproduces the source host. Compare the links to each unit under \
              /etc/systemd/system on the source host and in the image, then add or remove what \
              differs."
                 .to_owned(),

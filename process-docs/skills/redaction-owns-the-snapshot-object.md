@@ -1172,9 +1172,9 @@ A field that is one line of a configuration file (a sudo rule, a timer's
 command, a proxy setting) finds its `Origin` first, and drops a finding equal to
 one recorded at that line.
 
-A hint has no line, so it is never matched to a finding: a sudo rule, a
-scheduled command or a `.env` value can show a second row, "for you to check",
-with `--` for the line. That is a documented limit. Do not hide the row by
+A hint has no line, so it is never matched to a finding: a value in a
+sudo rule, a scheduled command, a timer's service, or a compose, `.env` or
+proxy file can show a second row, "for you to check", with `--` for the line. That is a documented limit. Do not hide the row by
 parsing the line again, since a mistake there hides a real secret.
 
 **A placeholder never goes into executable configuration.** A redacted

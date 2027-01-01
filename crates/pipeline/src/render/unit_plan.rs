@@ -1480,9 +1480,9 @@ const ALSO_NOT_RECORDED_REST: &str = "would switch. Check, then add after the co
 const ALSO_TOGETHER: &str = "switches together with";
 
 /// [`ALSO_TOGETHER`]'s rest, after the members.
-const ALSO_TOGETHER_REST: &str = "so no systemctl command reproduces the source host. Compare the \
-     links to each unit under /etc/systemd/system on the source host and in the image, then add \
-     or remove what differs.";
+const ALSO_TOGETHER_REST: &str = "so no enable or disable command reproduces the source host. \
+     Compare the links to each unit under /etc/systemd/system on the source host and in the \
+     image, then add or remove what differs.";
 
 /// The header of an `InstallFile` advisory's one line to add.
 const ALSO_AFTER_READING: &str = "#   After reading that file, add after the configuration COPY:";
