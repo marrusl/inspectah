@@ -3167,8 +3167,9 @@ later run needs to know:
   out files that the running system writes: `augenrules` leaves
   `/etc/audit/audit.rules.prev`, and a quadlet `.network` unit leaves
   `/etc/containers/networks/systemd-<name>.json`. At this commit both
-  showed as configuration files, on both releases. The scan has left them
-  out since. A network made with `podman network create` is stored in the
+  showed as configuration files, on both releases. At `ab9d80bad` neither
+  does, in a scan or in an aggregate, and a booted RHEL 9 image makes the
+  network again from its unit. A network made with `podman network create` is stored in the
   same directory and has no other source, so it stays unless it is named
   `systemd-<name>`, and so does the file of a `.network` unit with
   `NetworkName=`, which has that name.
@@ -3187,6 +3188,39 @@ later run needs to know:
 - **One slow EPEL mirror can hold a build for more than 10 minutes.** `dnf` in the
   build prints nothing meanwhile. Its `dnf.librepo.log`, read through
   `/proc/<pid>/root/var/log/`, names the mirror.
+
+The redaction, compose and runtime-file fixes were checked again at
+`ab9d80bad` on 2027-01-01, on the same guests:
+
+- **Compare two builds on one host, file by file.** Install ordinary services,
+  append a comment to each of their configuration files so that the export
+  carries them, and scan with the old and the new build. With about 30
+  services and 150 carried files, the whole difference was one comment line.
+  Sort the snapshot's lists before comparing: `rpm.file_ownership` has no
+  fixed order.
+- **A list item quoted whole can stop parsing.** In YAML,
+  `- "QUEUE_AUTH=x"` loses its closing quote with its value, as
+  `- "DB_PASSWORD=x"` did before, so the file no longer parses. See
+  [Known limitations](../../docs/reference/known-limitations.md).
+- **`sscg` 4.0.3 owns no `localhost.crt`.** Both releases ship it now. On a
+  host that has started `httpd` with `mod_ssl`, the certificate is an unowned
+  file, so the export carries it without its key. `httpd-init` then stops
+  with `Missing certificate key!`, and `httpd` does not start on the image
+  (seen on RHEL 9). `v0.9.1-beta.5` carries it too.
+- **A plain `nsswitch.conf` needs `altfiles` in the image.** The bases keep
+  most accounts in `/usr/lib/passwd` and `/usr/lib/group`. After `authselect
+  opt-out`, a RHEL 10 host's file is carried as it is. With no `altfiles` in
+  it, `getent group sssd` finds nothing in the image, and the build stopped at
+  `chown root:sssd`. On RHEL 9 the same edit is not carried, and no report
+  names it: the file is `glibc`'s there, and `rpm -V glibc` does not show the
+  edit.
+- **Update podman's companions with it on RHEL 10.** `dnf install podman`
+  brought 6.1.4 and left netavark 1.17.2, and every `podman network create`
+  failed with `unrecognized subcommand 'create'`. `dnf upgrade netavark
+  aardvark-dns containers-common` fixed it.
+- **Forward the same port for a refine page over ssh.** With `-L
+  28608:localhost:18608` the page loads and the server refuses each change
+  with `403`.
 
 ## A redaction test that checks for the secret proves nothing about the file
 

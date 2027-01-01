@@ -228,3 +228,16 @@ rows. How to take a time and what each row needs is in
 | 2026-12-31 | `b272eea1f` | release, aarch64 musl | RHEL 10.2, aarch64, 4 vCPU, 9 GB | `podman build` | 230 | Untouched export of the drifted scan with one account's ids edited, as root. The unchanged export stopped at `verify-base.sh` after 62. |
 | 2026-12-31 | `b272eea1f` | release, aarch64 musl | RHEL 9.8, aarch64, 4 vCPU, 9 GB | `to-existing-root` | 70 | `bootc install to-existing-root` of the image with user delivery set to Image. |
 | 2026-12-31 | `b272eea1f` | release, aarch64 musl | RHEL 10.2, aarch64, 4 vCPU, 9 GB | `to-existing-root` | 39 | Same. |
+| 2027-01-01 | `ab9d80bad` | release, aarch64 musl | RHEL 9.8, aarch64, 4 vCPU, 9 GB | `scan` | 25 | About 30 ordinary services installed and their configuration files edited, base in root's storage, resolver setting fixed. Printed `Inspected in 12s`. `b272eea1f` took 24 on the same host. |
+| 2027-01-01 | `ab9d80bad` | release, aarch64 musl | RHEL 10.2, aarch64, 4 vCPU, 9 GB | `scan` | 23 | Same. Printed `Inspected in 10s`. `b272eea1f` took 25. |
+| 2027-01-01 | `ab9d80bad` | release, aarch64 musl | RHEL 9.8, aarch64, 4 vCPU, 9 GB | `scan` | 25 | That host with 64 planted secrets and `--include-unmanaged`. Printed `Inspected in 12s`. `v0.9.1-beta.5` took 25. |
+| 2027-01-01 | `ab9d80bad` | release, aarch64 musl | RHEL 10.2, aarch64, 4 vCPU, 9 GB | `scan` | 25 | Same. Printed `Inspected in 11s`. `v0.9.1-beta.5` took 24. |
+| 2027-01-01 | `ab9d80bad` | release, aarch64 musl | RHEL 9.8, aarch64, 4 vCPU, 9 GB | `aggregate` | 0.70 | 2 hosts: that guest, scanned before and after a reboot and a few changes. 191 config files. |
+| 2027-01-01 | `ab9d80bad` | release, aarch64 musl | RHEL 10.2, aarch64, 4 vCPU, 9 GB | `aggregate` | 0.65 | Same. |
+| 2027-01-01 | `ab9d80bad` | release, aarch64 musl | RHEL 9.8, aarch64, 4 vCPU, 9 GB | `refine startup` | 0.28 | That aggregate, on the guest as the login user, `--fresh`, to the first answer. A single host took 0.26. |
+| 2027-01-01 | `ab9d80bad` | release, aarch64 musl | RHEL 10.2, aarch64, 4 vCPU, 9 GB | `refine startup` | 0.28 | Same. A single host took 0.25. |
+| 2027-01-01 | `ab9d80bad` | release, aarch64 musl | RHEL 9.8, aarch64, 4 vCPU, 9 GB | `export download` | 0.40 | Untouched export of that aggregate, `x-ack-sensitive: true`. A single host took 0.36. |
+| 2027-01-01 | `ab9d80bad` | release, aarch64 musl | RHEL 10.2, aarch64, 4 vCPU, 9 GB | `export download` | 0.36 | Same. A single host took 0.36. |
+| 2027-01-01 | `ab9d80bad` | release, aarch64 musl | RHEL 9.8, aarch64, 4 vCPU, 9 GB | `podman build` | 347 | Export of one host with one account's id edited, as root. The unchanged export stopped at `verify-base.sh` after 132. |
+| 2027-01-01 | `ab9d80bad` | release, aarch64 musl | RHEL 10.2, aarch64, 4 vCPU, 9 GB | `podman build` | 62 | Export of the 2-host aggregate with `altfiles` added to its `nsswitch.conf`, as root. It reused the package layer of a build that had stopped after 161, so do not compare it. |
+| 2027-01-01 | `ab9d80bad` | release, aarch64 musl | RHEL 9.8, aarch64, 4 vCPU, 9 GB | `to-existing-root` | 73 | `bootc install to-existing-root` of the RHEL 9 image. |
