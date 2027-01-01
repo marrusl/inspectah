@@ -29,6 +29,8 @@ const SYSTEM_CRONTAB: &str = "etc/crontab";
 /// Owned by a package, and as the package ships it.
 const HOURLY: &str = "etc/cron.d/0hourly";
 const APPUSER: &str = "var/spool/cron/appuser";
+/// Has no account on the host.
+const ERIN: &str = "var/spool/cron/erin";
 /// The page's cron jobs group.
 const CRON_ROWS: [&str; 4] = [BACKUP, SYSTEM_CRONTAB, CLEANUP, APPUSER];
 
@@ -37,6 +39,20 @@ const BACKUP_TIMER: &str = "etc/systemd/system/driftify-backup.timer";
 
 fn gate_b() -> InspectionSnapshot {
     serde_json::from_str(GATE_B).expect("the fixture loads")
+}
+
+/// Record the host's system accounts, as every scan does and the fixture
+/// does not.
+fn record_root(snap: &mut InspectionSnapshot) {
+    let root = json!({
+        "name": "root", "uid": 0, "gid": 0, "shell": "/bin/bash", "home": "/root",
+        "password_set": false,
+    });
+    snap.users_groups
+        .as_mut()
+        .expect("accounts")
+        .system_users
+        .push(serde_json::from_value(root).expect("a system user"));
 }
 
 /// A refine server, with its session for the export.
@@ -399,6 +415,24 @@ async fn the_first_matching_cron_outcome_wins() {
         Case {
             name: "a personal crontab",
             edit: |_| {},
+            ops: vec![],
+            row: APPUSER,
+            expected: json!({"kind": "crontab_copied", "user": "appuser"}),
+        },
+        Case {
+            name: "a personal crontab whose user has no local account",
+            edit: |snap| {
+                record_root(snap);
+                let erin = Crontab::Text("@daily /opt/a\n".into());
+                cron_jobs(snap).push(CronJob::personal("erin", erin));
+            },
+            ops: vec![],
+            row: ERIN,
+            expected: json!({"kind": "crontab_user_not_local", "user": "erin"}),
+        },
+        Case {
+            name: "a personal crontab whose user has one",
+            edit: record_root,
             ops: vec![],
             row: APPUSER,
             expected: json!({"kind": "crontab_copied", "user": "appuser"}),
@@ -908,7 +942,7 @@ fn assert_agrees(view: &Value, files: &BTreeMap<String, String>, name: &str) {
         };
         let kind = row["outcome"]["kind"].as_str();
         let says_copied = match kind {
-            Some("cron_file_copied" | "crontab_copied") => {
+            Some("cron_file_copied" | "crontab_copied" | "crontab_user_not_local") => {
                 assert!(installs_cronie && !stops_crond, "{context}");
                 true
             }

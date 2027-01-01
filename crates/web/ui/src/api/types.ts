@@ -657,7 +657,8 @@ export type CronFileOutcome =
   | { kind: "cron_not_installed" }
   | { kind: "cron_service_not_enabled" }
   | { kind: "cron_file_copied" }
-  | { kind: "crontab_copied"; user: string };
+  | { kind: "crontab_copied"; user: string }
+  | { kind: "crontab_user_not_local"; user: string };
 
 /** What the image does with a timer from `/etc/systemd/system`. */
 export type LocalTimerOutcome =

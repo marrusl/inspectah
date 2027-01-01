@@ -1912,6 +1912,13 @@
     },
     {
       "message": {
+        "kind": "crontab_user_not_local",
+        "user": "alice"
+      },
+      "sentence": "Copied to the image as alice's crontab. The scan found no local account for alice. Cron runs these jobs only where alice exists, for example from a directory service."
+    },
+    {
+      "message": {
         "kind": "cron_user_provisioned",
         "name": "appuser"
       },

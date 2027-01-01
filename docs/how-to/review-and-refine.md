@@ -615,6 +615,10 @@ decides it, if there is one. The text changes with every choice you make in refi
 - **Not carried**: the task does not reach the image, and its row says why.
 - **A user created when the machine is provisioned**: cron skips that user's
   jobs until the user exists.
+- **No local account**: a personal crontab is copied, but the host's
+  `/etc/passwd` does not have its user. Cron runs the jobs only where the user
+  exists, for example from a directory service. If the account was deleted,
+  turn the crontab's switch off.
 
 "From packages" holds the tasks that come with packages. It is closed until
 you open it.

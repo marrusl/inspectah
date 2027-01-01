@@ -324,7 +324,7 @@ The Storage inspector does not walk `/var`. inspectah does not plan or carry dat
 | `/etc/cron.d/`, `/etc/crontab` | System cron entries. A file crond skips by its name is not listed: one that starts with `.` or `#`, or ends in `~`, `.rpmsave`, `.rpmnew` or `.rpmorig`. |
 | `/etc/cron.hourly/`, `/etc/cron.daily/`, `/etc/cron.weekly/`, `/etc/cron.monthly/` | Periodic cron scripts |
 | `/var/spool/cron/` | Personal crontabs: type, link count, owner and mode, and the text of each one cron would accept |
-| `/etc/passwd` | Which uid may own each personal crontab |
+| `/etc/passwd` | Which uid may own each personal crontab, and whether its user has a local account |
 | `*.timer` files in `/etc/systemd/system/` and `/usr/lib/systemd/system/` | Existing systemd timers (local and vendor), with the paired `.service` file's `ExecStart` |
 | `/var/spool/at/` | Pending at jobs |
 
@@ -339,6 +339,8 @@ The Storage inspector does not walk `/var`. inspectah does not plan or carry dat
 | `hosts_differ` | On an aggregate, the hosts have different texts for the user. The texts are compared after redaction, so two that differ only in a redacted password count as the same. |
 
 A crontab is also left out when inspectah does not write the user name into a build file, as with `alice@example.com`. The Containerfile gives the reason for each in a `# FIXME:` line.
+
+**A crontab whose user has no local account** is carried, and refine, the audit reports and the Containerfile say that the scan found none. Cron skips the jobs of a user the host does not have, so the file can be left over from a deleted account. inspectah does not say that it is: it checks `/etc/passwd` only, and the user can come from a directory service such as SSSD. An aggregate does not say it either, since it records no system accounts.
 
 **Timers are described here and controlled elsewhere.** An existing timer's row records its schedule (`OnCalendar=`), its command (`ExecStart=`), its description and where its file is, and has no include toggle. Its state (enabled, disabled or masked) is a row in the Systemd units section, and a local timer's file is a Configuration Files entry, or a Service Drop-ins entry when it is a copy of a vendor timer. At jobs are listed in a `# FIXME:` and never carried, so their rows take no operation.
 

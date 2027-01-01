@@ -32,10 +32,15 @@ pub enum CronFileOutcome {
     CronFileCopied,
     /// `user`'s personal crontab, copied.
     CrontabCopied { user: String },
+    /// `user`'s personal crontab, copied, and the scan found no local
+    /// account of that name. The user can still come from a directory
+    /// service, which the scan does not look up, so this does not say
+    /// that the jobs do not run.
+    CrontabUserNotLocal { user: String },
 }
 
 impl CronFileOutcome {
-    /// Whether the file is in the image and cron runs it there.
+    /// Whether the file is in the image and cron is known to run it there.
     pub fn cron_runs_it(&self) -> bool {
         matches!(self, Self::CronFileCopied | Self::CrontabCopied { .. })
     }

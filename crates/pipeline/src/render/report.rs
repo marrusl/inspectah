@@ -7,9 +7,11 @@
 //! said they were "added incrementally in T5-T12", which outlived the work
 //! and was later read as meaning they were still outstanding.
 
+use inspectah_core::catalog;
 use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::traits::renderer::RenderContext;
 use inspectah_core::types::completeness::{Completeness, InspectorId};
+use inspectah_core::types::scheduled::CronJob;
 use inspectah_core::types::sysctl::{
     RuntimeObservation, SysctlDir, SysctlExplanation, SysctlLineRef, SysctlOutcome, UnknownInput,
     VendorReplacement,
@@ -20,6 +22,7 @@ use inspectah_core::types::{Disposition, ReportAdvisory};
 use minijinja::{Environment, Output, State, Value, context, escape_formatter};
 
 use super::advisory::{catalog_label, config_advisories, no_escape, reason_sentence};
+use super::crontabs::missing_account_note;
 use super::md_literal::{literal_text, multiline_text};
 use super::report_data::{SectionState, build_filter_data, script_safe_json, section_state};
 use super::selinux;
@@ -1009,6 +1012,11 @@ pub fn render_report(snap: &InspectionSnapshot, _context: &RenderContext) -> Str
 
     // ── Scheduled Tasks section data (conditional) ──────────────
     let has_scheduled = snap.scheduled_tasks.is_some();
+    // A carried crontab has no reason of its own, so its note takes the cell.
+    let cron_reason = |job: &CronJob| {
+        reason_sentence(&job.disposition, &no_escape)
+            .or_else(|| Some(catalog::sentence(&missing_account_note(snap, job)?)))
+    };
     let cron_jobs: Vec<Value> = snap
         .scheduled_tasks
         .as_ref()
@@ -1020,7 +1028,7 @@ pub fn render_report(snap: &InspectionSnapshot, _context: &RenderContext) -> Str
                         "path": j.path,
                         "source": j.source,
                         "decision": decision_word(&j.disposition),
-                        "reason": reason_sentence(&j.disposition, &no_escape),
+                        "reason": cron_reason(j),
                     }))
                 })
                 .collect()
@@ -1062,14 +1070,11 @@ pub fn render_report(snap: &InspectionSnapshot, _context: &RenderContext) -> Str
         .unwrap_or_default();
     let sched_count = cron_jobs.len() + systemd_timers.len() + at_jobs.len();
     let has_sched_reasons = snap.scheduled_tasks.as_ref().is_some_and(|st| {
-        let dispositions = st
-            .cron_jobs
-            .iter()
-            .map(|j| &j.disposition)
-            .chain(st.at_jobs.iter().map(|a| &a.disposition));
-        dispositions
-            .into_iter()
-            .any(|d| reason_sentence(d, &no_escape).is_some())
+        st.cron_jobs.iter().any(|j| cron_reason(j).is_some())
+            || st
+                .at_jobs
+                .iter()
+                .any(|a| reason_sentence(&a.disposition, &no_escape).is_some())
     });
     let sched_state = section_state(InspectorId::ScheduledTasks, &snap.completeness);
     let sched_state_str = match sched_state {

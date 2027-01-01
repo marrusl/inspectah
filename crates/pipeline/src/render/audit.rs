@@ -1,6 +1,7 @@
 //! Audit report renderer — produces audit-report.md summarizing changes,
 //! risks, and recommendations.
 
+use inspectah_core::catalog;
 use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::types::Disposition;
 use inspectah_core::types::aggregate::{
@@ -1696,6 +1697,19 @@ fn render_services_sections(
             lines.push(format!("- **Systemd timers:** {timer_count}"));
             lines.push(format!("- **At jobs:** {at_count}"));
             lines.push(String::new());
+            let notes: Vec<String> = st
+                .cron_jobs
+                .iter()
+                .filter_map(|job| {
+                    let note = super::crontabs::missing_account_note(snap, job)?;
+                    let text = catalog::sentence_with(&note, &md_code);
+                    Some(format!("- {}: {text}", md_code(&job.host_path())))
+                })
+                .collect();
+            if !notes.is_empty() {
+                lines.extend(notes);
+                lines.push(String::new());
+            }
         }
     }
 

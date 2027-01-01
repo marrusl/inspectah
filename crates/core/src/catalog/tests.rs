@@ -781,6 +781,7 @@ fn cron_file_outcome_variant(o: &CronFileOutcome) -> (&'static str, &'static [&'
             CronServiceNotEnabled,
             CronFileCopied,
             CrontabCopied,
+            CrontabUserNotLocal,
         }
     )
 }
@@ -808,6 +809,7 @@ fn cron_file_outcome_examples() -> Vec<CronFileOutcome> {
         CronFileOutcome::CronServiceNotEnabled,
         CronFileOutcome::CronFileCopied,
         CronFileOutcome::CrontabCopied { user: user() },
+        CronFileOutcome::CrontabUserNotLocal { user: user() },
     ]);
     out
 }

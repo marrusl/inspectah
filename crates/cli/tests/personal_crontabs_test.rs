@@ -10,6 +10,7 @@ use inspectah_collect::executor::mock::MockExecutor;
 use inspectah_collect::inspectors::config::ConfigInspector;
 use inspectah_collect::inspectors::rpm::RpmInspector;
 use inspectah_collect::inspectors::scheduled::ScheduledTasksInspector;
+use inspectah_collect::inspectors::users::UsersGroupsInspector;
 use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::traits::inspector::Inspector;
 use inspectah_core::types::Disposition;
@@ -215,6 +216,81 @@ fn a_fleet_carries_only_a_crontab_its_hosts_agree_on() {
             !tree.contains_key(&format!("{CRONTABS_DIR}/alice")),
             "{name}"
         );
+    }
+}
+
+/// [`inspectors`], with the one that reads the host's accounts.
+fn inspectors_with_accounts() -> Vec<Box<dyn Inspector>> {
+    let mut all = inspectors();
+    all.push(Box::new(UsersGroupsInspector::new()));
+    all
+}
+
+/// `erin` has a crontab and no line in `/etc/passwd`, as a deleted account
+/// leaves it, or one from a directory service. The scan cannot tell these
+/// apart, so nothing says that the jobs did not run.
+#[test]
+fn a_crontab_whose_user_has_no_local_account_says_so() {
+    const JOB: &str = "@daily /usr/bin/true\n";
+    let crontabs = [("alice", JOB), ("erin", JOB), ("frank", JOB), ("root", JOB)];
+    let snap = scan_exec(&host(&crontabs, &[]), inspectors_with_accounts());
+    for (name, tree) in exports(&snap) {
+        let containerfile = text(&tree, "Containerfile");
+        assert!(
+            containerfile.contains(
+                "# Personal crontabs, copied to /var/spool/cron at boot: alice, erin, frank, root\n\
+                 # No local account on the host: erin, frank. Cron runs a user's jobs only where the\n\
+                 # user exists, for example from a directory service.\n\
+                 COPY config/usr/share/inspectah/crontabs/ "
+            ),
+            "{name}: {containerfile}"
+        );
+        let audit = text(&tree, "audit-report.md");
+        // A refine export has no HTML report.
+        let html = (name == "scan").then(|| text(&tree, "audit-report.html"));
+        for user in ["erin", "frank"] {
+            let line = format!(
+                "- `/var/spool/cron/{user}`: Copied to the image as `{user}`'s crontab. The scan \
+                 found no local account for `{user}`. Cron runs these jobs only where `{user}` \
+                 exists, for example from a directory service.\n"
+            );
+            assert!(audit.contains(&line), "{name}: {audit}");
+            let cell = format!("The scan found no local account for {user}.");
+            assert!(
+                html.iter().all(|html| html.contains(&cell)),
+                "{name}: {user}"
+            );
+        }
+        for user in ["alice", "root"] {
+            for report in html.iter().chain([&audit]) {
+                let claim = format!("no local account for {user}");
+                assert!(!report.replace('`', "").contains(&claim), "{name}: {user}");
+            }
+        }
+    }
+}
+
+/// A scan whose accounts were not read, and a fleet, which keeps no system
+/// account, cannot say that an account is missing.
+#[test]
+fn a_snapshot_without_the_hosts_accounts_claims_no_missing_one() {
+    let crontabs = [("erin", "@daily /usr/bin/true\n")];
+    let unread = scan_exec(&host(&crontabs, &[]), inspectors());
+    let named = |name: &str| {
+        let mut snap = scan_exec(&host(&crontabs, &[]), inspectors_with_accounts());
+        snap.meta.insert("hostname".into(), name.into());
+        snap
+    };
+    let (facts, _) =
+        merge_snapshots(vec![named("a"), named("b")], None, None).expect("the hosts merge");
+    for snap in [unread, decide_fleet(facts)] {
+        for (name, tree) in exports(&snap) {
+            assert!(tree.contains_key(&format!("{CRONTABS_DIR}/erin")), "{name}");
+            for (file, (bytes, _)) in &tree {
+                let content = String::from_utf8_lossy(bytes).to_lowercase();
+                assert!(!content.contains("no local account"), "{name}: {file}");
+            }
+        }
     }
 }
 

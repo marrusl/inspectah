@@ -17,7 +17,7 @@ use inspectah_core::types::units::{PresetDefault, UnitAction, UnitName};
 use inspectah_core::types::verified_upload::VerifiedUploads;
 use inspectah_pipeline::classify::cron_file_has_unresolved_hint;
 use inspectah_pipeline::render::configtree::{Destination, StagedWrites};
-use inspectah_pipeline::render::crontabs::{CrontabFate, crontab_fate};
+use inspectah_pipeline::render::crontabs::{CrontabFate, copied_crontab_outcome, crontab_fate};
 use inspectah_pipeline::render::not_carried::NotCarriedPackage;
 use inspectah_pipeline::render::unit_plan::UnitPlan;
 use inspectah_pipeline::render::users::users_created_at_provisioning;
@@ -207,9 +207,7 @@ impl<'a> TaskExport<'a> {
                 });
             }
             (Some(CrontabFate::Off), _) => return Some(CronFileOutcome::CrontabSwitchedOff),
-            (Some(CrontabFate::Carried(crontab)), _) => CronFileOutcome::CrontabCopied {
-                user: crontab.user.as_str().to_owned(),
-            },
+            (Some(CrontabFate::Carried(crontab)), _) => copied_crontab_outcome(self.snap, &crontab),
             _ if comes_with_its_package(self.snap, job) => return None,
             _ if !self.collected(job) => return Some(CronFileOutcome::CronFileNotCollected),
             _ if self.staged_text(&job.path).is_none() => {

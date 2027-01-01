@@ -871,6 +871,10 @@
     "label": "Copied",
     "sentence": "Copied to the image as {user}'s crontab. Cron runs its jobs as {user}."
   },
+  "crontab_user_not_local": {
+    "label": "Copied",
+    "sentence": "Copied to the image as {user}'s crontab. The scan found no local account for {user}. Cron runs these jobs only where {user} exists, for example from a directory service."
+  },
   "cron_user_provisioned": {
     "label": "User created at provisioning",
     "sentence": "{name} is created when the machine is provisioned. Until then, cron skips these jobs."

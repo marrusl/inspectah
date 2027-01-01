@@ -5,7 +5,7 @@
 //! Cron refuses a crontab whose owner is neither root nor its user, and
 //! the scan's uid need not be the machine's, so every line says `root`.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::Path;
@@ -14,6 +14,7 @@ use inspectah_core::defaults::reasons::DefaultReason;
 use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::types::finding::Disposition;
 use inspectah_core::types::scheduled::{CarriableCrontab, CronJob, CrontabProblem, CrontabRefusal};
+use inspectah_core::types::task_outcome::CronFileOutcome;
 
 use super::advisory::catalog_label;
 use super::language_packages::sanitize_for_comment;
@@ -52,12 +53,59 @@ pub fn crontab_fate(job: &CronJob) -> Option<CrontabFate<'_>> {
     })
 }
 
+/// What refine's row and the reports say of a crontab the image gets.
+pub fn copied_crontab_outcome(
+    snap: &InspectionSnapshot,
+    crontab: &CarriableCrontab<'_>,
+) -> CronFileOutcome {
+    let user = crontab.user.as_str().to_owned();
+    if lacks_local_account(snap, &user) {
+        CronFileOutcome::CrontabUserNotLocal { user }
+    } else {
+        CronFileOutcome::CrontabCopied { user }
+    }
+}
+
+/// What a report says of the cron file `job` beyond its decision:
+/// [`CronFileOutcome::CrontabUserNotLocal`], when that is what holds.
+pub(super) fn missing_account_note(
+    snap: &InspectionSnapshot,
+    job: &CronJob,
+) -> Option<CronFileOutcome> {
+    let Some(CrontabFate::Carried(crontab)) = crontab_fate(job) else {
+        return None;
+    };
+    Some(copied_crontab_outcome(snap, &crontab))
+        .filter(|outcome| matches!(outcome, CronFileOutcome::CrontabUserNotLocal { .. }))
+}
+
+/// Whether the host's `/etc/passwd`, as the scan recorded it, has no
+/// account named `user`. False when the snapshot cannot tell: a scan
+/// whose accounts were not read has no section, and a fleet records no
+/// system account. Every host's own record has root, so a record without
+/// uid 0 is not complete.
+fn lacks_local_account(snap: &InspectionSnapshot, user: &str) -> bool {
+    const ROOT_UID: u32 = 0;
+    let Some(accounts) = &snap.users_groups else {
+        return false;
+    };
+    let system = &accounts.system_users;
+    system.iter().any(|account| account.uid == ROOT_UID)
+        && !system.iter().any(|account| account.name.as_str() == user)
+        && !accounts
+            .users
+            .iter()
+            .any(|account| account.get("name").and_then(|name| name.as_str()) == Some(user))
+}
+
 /// What the export does with each personal crontab, by user name: the
 /// Containerfile lines, the staged files and the secrets review all read
 /// this, so none of them names a crontab another leaves out.
 pub(super) struct CrontabPlan<'a> {
     /// The text of each crontab the image gets.
     carried: BTreeMap<String, &'a str>,
+    /// The users of `carried` with no local account on the host.
+    no_account: BTreeSet<String>,
     /// The default that leaves out each one the image could get, as when
     /// not every host of a fleet has it.
     left_out: BTreeMap<&'a str, &'a DefaultReason>,
@@ -70,6 +118,7 @@ impl<'a> CrontabPlan<'a> {
     pub(super) fn of(snap: &'a InspectionSnapshot) -> Self {
         let mut plan = Self {
             carried: BTreeMap::new(),
+            no_account: BTreeSet::new(),
             left_out: BTreeMap::new(),
             refused: BTreeMap::new(),
         };
@@ -79,6 +128,9 @@ impl<'a> CrontabPlan<'a> {
             };
             match fate {
                 CrontabFate::Carried(crontab) => {
+                    if lacks_local_account(snap, user) {
+                        plan.no_account.insert(user.to_owned());
+                    }
                     plan.carried
                         .insert(crontab.user.as_str().to_owned(), crontab.text);
                 }
@@ -115,6 +167,14 @@ impl<'a> CrontabPlan<'a> {
                 "# Personal crontabs, copied to {SPOOL_DIR} at boot: {}",
                 users.join(", ")
             ));
+            if !self.no_account.is_empty() {
+                let users: Vec<&str> = self.no_account.iter().map(String::as_str).collect();
+                lines.push(format!(
+                    "# No local account on the host: {}. Cron runs a user's jobs only where the",
+                    users.join(", ")
+                ));
+                lines.push("# user exists, for example from a directory service.".into());
+            }
             lines.push(format!("COPY config{IMAGE_DIR}/ {IMAGE_DIR}/"));
             let (dir, _) = TMPFILES_CONF
                 .rsplit_once('/')
