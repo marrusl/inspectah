@@ -9,6 +9,7 @@
 import { describe, it, expect } from "vitest";
 import { loadPlantedAfterInclude, loadUnitFields } from "./load";
 import { isIncluded } from "../../../api/disposition";
+import { isCatalogKey } from "../../../catalog/catalog";
 
 const planted = loadUnitFields("planted");
 const kitchenSink = loadUnitFields("kitchen-sink");
@@ -92,7 +93,7 @@ describe("planted.units.json (§ 10.1)", () => {
   it("has a declined default target in place of the recorded one", () => {
     expect(planted.default_target).toBeDefined();
     expect(planted.default_target!.declined).not.toBeNull();
-    expect(planted.default_target!.declined!.text.length).toBeGreaterThan(0);
+    expect(isCatalogKey(planted.default_target!.declined!.reason.kind)).toBe(true);
   });
 
   it("has two instance rows with a required_config path each", () => {
@@ -120,8 +121,12 @@ describe("planted.units.json (§ 10.1)", () => {
   it("has the U8 pair: declined by its excluded [Install] drop-in, then cleared", () => {
     const before = unitRow(U8_UNIT);
     expect(before.install_drop_ins).toEqual([U8_DROPIN]);
-    expect(before.declined?.reason).toBe("InstallEvidenceChanged");
-    expect(before.declined?.text).toContain(U8_DROPIN);
+    expect(before.declined?.reason).toEqual({
+      kind: "install_file_not_in_export",
+      action: "enable",
+      path: U8_DROPIN,
+      include: "on_this_page",
+    });
     const dropin = planted.unit_dropins.filter((d) => d.path === U8_DROPIN);
     expect(dropin).toHaveLength(1);
     expect(isIncluded(dropin[0].disposition)).toBe(false);

@@ -983,14 +983,18 @@ body,
   font-style: italic;
 }
 
-/* A reason the server wrote, under its row. `renders` only picks the
-   accent: the text is the server's. */
+/* A reason under its row. `renders` only picks the accent. */
 .inspectah-unit-note {
   padding: 0 var(--pf-t--global--spacer--md) var(--pf-t--global--spacer--xs)
     calc(var(--pf-t--global--spacer--md) + 28px);
   font-size: var(--pf-t--global--font--size--xs);
   color: var(--pf-t--global--text--color--subtle);
   overflow-wrap: anywhere;
+}
+
+/* One command to run, on its own line under the sentence. */
+.inspectah-unit-command {
+  margin-top: var(--pf-t--global--spacer--xs);
 }
 
 .inspectah-unit-declined,

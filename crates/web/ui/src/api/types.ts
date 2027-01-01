@@ -865,16 +865,70 @@ export interface HealthResponse {
 /** Where a unit's file is on the source host (Rust: `FragmentView`). */
 export type UnitFragment = "vendor" | "local" | "shadowed" | "absent" | "unrecorded";
 
+/** What the source host's record asks of a unit (Rust: `DeclinedAction`). */
+export type DeclinedAction = "enable" | "disable" | "mask" | "set_default";
+
+/** What to do about a file the export lacks (Rust: `IncludeFile`). */
+export type IncludeFile =
+  | "on_this_page"
+  | "under_configuration_files"
+  | "row_here_says_why"
+  | "configuration_row_says_why"
+  | "copy_file"
+  | "copy_settings";
+
+/** Where the row of a file to leave out is (Rust: `ExcludeFile`). */
+export type ExcludeFile = "on_this_page" | "under_configuration_files";
+
 /**
- * Why the export writes no command for a unit row (Rust: `DeclinedView`).
- * `text` is the Containerfile line after its marker and is shown as given;
+ * Why the export writes no command for a unit (Rust: `DeclinedReason`).
+ * `catalogSentence` gives its sentence.
+ */
+export type DeclinedReason =
+  | { kind: "tmp_mount_needed" }
+  | { kind: "unit_needed_by_image"; action: DeclinedAction }
+  | { kind: "unit_package_excluded"; action: DeclinedAction; package: string }
+  | { kind: "unit_package_not_needed"; action: DeclinedAction; package: string }
+  | { kind: "unit_package_not_in_image"; action: DeclinedAction; package: string; install_line: boolean }
+  | { kind: "unit_package_absent"; action: DeclinedAction; package: string }
+  | { kind: "unit_file_not_in_export"; action: DeclinedAction; path: string; include: IncludeFile }
+  | { kind: "unit_file_not_recorded"; action: DeclinedAction }
+  | { kind: "other_unit_file_in_export"; action: DeclinedAction; path: string; exclude: ExcludeFile }
+  | { kind: "mask_blocked_by_file"; path: string; exclude: ExcludeFile }
+  | { kind: "install_file_not_in_export"; action: DeclinedAction; path: string; include: IncludeFile }
+  | { kind: "install_file_not_used"; action: DeclinedAction; path: string; exclude: ExcludeFile }
+  | { kind: "unit_file_varies"; action: DeclinedAction; path: string }
+  | { kind: "instance_drop_in_not_in_export"; action: DeclinedAction; path: string; include: IncludeFile }
+  | { kind: "timer_drop_in_not_in_export"; path: string; include: IncludeFile }
+  | { kind: "timer_unit_not_known" }
+  | { kind: "timer_unit_file_not_in_export"; trigger: string; path: string; include: IncludeFile }
+  | { kind: "instance_config_not_in_export"; path: string; include: IncludeFile }
+  | { kind: "instance_config_redacted"; path: string }
+  | { kind: "instance_config_not_in_scan"; path: string }
+  | { kind: "instance_config_path_not_followed"; path: string }
+  | { kind: "instance_setting_not_understood"; setting: string; path: string; line: number }
+  | { kind: "instance_drop_in_not_read"; path: string }
+  | { kind: "also_enables"; members: string[] }
+  | { kind: "also_disables"; members: string[] }
+  | { kind: "also_partly_matched"; switch: "enable" | "disable"; members: string[] }
+  | { kind: "also_not_matched"; switch: "enable" | "disable"; members: string[] }
+  | { kind: "also_row_disagrees"; switch: "enable" | "disable"; members: string[] }
+  | { kind: "also_instance_not_checked"; members: string[] }
+  | { kind: "also_needed_by_image"; members: string[]; can_mask: boolean }
+  | { kind: "also_set_by_file"; action: DeclinedAction; path: string }
+  | { kind: "also_on_fleet"; switch: "enable" | "disable"; members: string[] }
+  | { kind: "flatpak_unit_name_taken"; unit: string; has_row: boolean }
+  | { kind: "flatpak_unit_file_blocked"; path: string };
+
+/**
+ * A command the export does not write (Rust: `DeclinedView`): why, and the
+ * commands that go with the reason's sentence, in order, often none.
  * `renders` selects only how the row looks.
  */
 export interface DeclinedView {
   renders: "omitted" | "fixme" | "advisory";
-  /** The `OmissionReason` variant name. Not display copy. */
-  reason: string;
-  text: string;
+  reason: DeclinedReason;
+  commands: string[];
 }
 
 /**

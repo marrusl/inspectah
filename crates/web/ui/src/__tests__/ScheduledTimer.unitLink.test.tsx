@@ -199,8 +199,8 @@ describe("U27: the units section resets on remount (§ 6.11 Routes)", () => {
     kind: "service",
     declined: {
       renders: "advisory",
-      reason: "InstallEvidenceChanged",
-      text: "declined-demo.service is not carried.",
+      reason: { kind: "also_enables", members: ["demo.socket"] },
+      commands: [],
     },
   };
 

@@ -5,6 +5,7 @@
  * U23 (rows), U31 (heading), U35 (a) to (c).
  */
 import { decidedRow } from "../../test-utils/recordedRows";
+import { catalogSentence } from "../../catalog/catalog";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, within, cleanup } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -205,7 +206,7 @@ describe("ServiceSection default target group (U10)", () => {
     const row = targetRow();
     expect(within(row).getByText(STRING_11)).toBeInTheDocument();
     expect(within(row).getByTestId("declined-default-target")).toHaveTextContent(
-      planted.default_target!.declined!.text,
+      catalogSentence(planted.default_target!.declined!.reason),
     );
     expect(row.querySelector(".inspectah-unit-kind")).toBeNull();
   });

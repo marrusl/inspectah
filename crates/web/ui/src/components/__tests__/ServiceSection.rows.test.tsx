@@ -5,6 +5,7 @@
  */
 import { decidedRow } from "../../test-utils/recordedRows";
 import { advisorySentences } from "../../api/disposition";
+import { catalogSentence } from "../../catalog/catalog";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, within } from "@testing-library/react";
 import { ServiceSection } from "../ServiceSection";
@@ -176,14 +177,15 @@ describe("U13: no Non-Default State badge (§ 6.6 item 3)", () => {
 });
 
 describe("U14: one reason per row (§ 6.6 item 4)", () => {
-  it("shows cups.service's declined text and not its advisory", () => {
+  it("shows cups.service's reason and not its advisory", () => {
     renderUnits(kitchenSink);
     const cups = kitchenSink.unit_states.find((r) => r.unit === "cups.service")!;
     const [advisory] = advisorySentences(cups.advisories);
     expect(advisory).toBeDefined();
-    expect(advisory).not.toBe(cups.declined!.text);
+    const sentence = catalogSentence(cups.declined!.reason);
+    expect(advisory).not.toBe(sentence);
     const row = unitRow("cups.service");
-    expect(within(row).getByText(cups.declined!.text)).toBeInTheDocument();
+    expect(within(row).getByText(sentence)).toBeInTheDocument();
     expect(within(row).queryByText(advisory)).toBeNull();
     expect(within(row).queryByTestId("disposition-advisories")).toBeNull();
   });

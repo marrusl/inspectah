@@ -13,6 +13,7 @@ use inspectah_core::defaults::reasons::DefaultReason;
 use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::types::Disposition;
 use inspectah_core::types::config::{ConfigFileEntry, ConfigFileKind, ConfigSection};
+use inspectah_core::types::declined::{DeclinedAction, DeclinedReason, IncludeFile};
 use inspectah_core::types::kernelboot::KernelBootSection;
 use inspectah_core::types::os::OsRelease;
 use inspectah_core::types::rpm::InstalledGroup;
@@ -559,13 +560,9 @@ fn an_alternate_target_reaches_the_planner_with_its_fragment() {
     assert!(!file_included(&snap, LOCAL_TARGET));
     assert!(!file_included(&snap, SHADOW_TARGET));
 
-    for (selected, file, reason) in [
-        (local("custom.target"), LOCAL_TARGET, "UnitFileNotStaged"),
-        (
-            shadowed("graphical.target"),
-            SHADOW_TARGET,
-            "DefaultTargetFileNotStaged",
-        ),
+    for (selected, file) in [
+        (local("custom.target"), LOCAL_TARGET),
+        (shadowed("graphical.target"), SHADOW_TARGET),
     ] {
         let mut session = RefineSession::new(snap.clone());
         session
@@ -585,7 +582,15 @@ fn an_alternate_target_reaches_the_planner_with_its_fragment() {
             .expect("a default target row");
         assert_eq!(view.target, *selected.name().as_unit_name());
         let declined = view.declined.expect("the unit file is not staged");
-        assert_eq!(declined.reason, reason, "{selected:?}");
+        assert_eq!(
+            declined.reason,
+            DeclinedReason::UnitFileNotInExport {
+                action: DeclinedAction::SetDefault,
+                path: file.into(),
+                include: IncludeFile::UnderConfigurationFiles,
+            },
+            "{selected:?}"
+        );
         let name = selected.name().as_unit_name().as_str().to_owned();
         assert!(
             !preview(&session).contains(&format!("set-default -- {name}")),

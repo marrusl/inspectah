@@ -569,11 +569,14 @@ pub enum OmissionReason {
     /// which is why it is absent, so this wins over `PackageExcluded` even
     /// when an operator's exclusion led there.
     NotCarried { package: String },
-    /// A local unit's own file is not in the export (§ 10.2 rule 5).
-    UnitFileNotStaged,
+    /// A local or generated unit's own file, at image path `path`, is not
+    /// in the export (§ 10.2 rule 5). `None` for a fleet row whose file no
+    /// host recorded.
+    UnitFileNotStaged { path: Option<String> },
     /// The file that supplies `[Install]` in the image is not the one the
-    /// row recorded (§ 10.2 rule 5). `path` is that file's image path.
-    InstallEvidenceChanged { path: String },
+    /// row recorded (§ 10.2 rule 5). `path` is that file's image path, and
+    /// `how` what the export does there.
+    InstallEvidenceChanged { path: String, how: EvidenceChange },
     /// A `Shadowed` default target's replacement file under `/etc` is not
     /// in the export, so `set-default` in the image cannot link the
     /// recorded file (§ 10.5, rule 5). The text claims no other file: the
@@ -602,8 +605,9 @@ pub enum OmissionReason {
     /// instance may read a path rule 6 never checked (§ 10.2 rule 5,
     /// § 10.8). `path` is the drop-in's recorded path. Its own reason
     /// because [`Self::InstallEvidenceChanged`]'s text is about `[Install]`
-    /// ([`install_drop_in_role`]).
-    InstanceNeedsEvidenceChanged { path: String },
+    /// ([`install_drop_in_role`]). `how` is never
+    /// [`EvidenceChange::Extra`].
+    InstanceNeedsEvidenceChanged { path: String, how: EvidenceChange },
     /// The export carries an administrator's unit file at a package-owned
     /// storage unit's name, which the image would load in place of the
     /// package's file (§ 10.2 rule 2). `path` is that file's image path.
@@ -665,6 +669,18 @@ pub enum OmissionReason {
     },
 }
 
+/// How the export's file at a path differs from what a row recorded.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EvidenceChange {
+    /// The row recorded the file and the export does not carry it.
+    Missing,
+    /// The export carries a file the row did not record.
+    Extra,
+    /// A fleet aggregate's hosts hold more than one version of the file
+    /// and the export carries one.
+    Variants,
+}
+
 /// What falls short about an instance's configuration (§ 10.8).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ConfigGap {
@@ -702,8 +718,9 @@ pub enum AlsoWhy {
 }
 
 impl OmissionReason {
-    /// The text after the unit name in the `# Omitted:` line, and refine's
-    /// subtitle for the row: the one place it is written. Package names
+    /// The text after the unit name in the `# Omitted:` line: the one place
+    /// it is written. The refine row's sentence is the catalog's, for the
+    /// same reason ([`declined`](super::declined)). Package names
     /// come from the snapshot unchecked, so the Containerfile escapes the
     /// finished line, not this text.
     pub fn describe(&self) -> String {
@@ -715,8 +732,8 @@ impl OmissionReason {
             Self::NotCarried { package } => {
                 format!("package '{package}' is not carried: {NOT_CARRIED_REASON}")
             }
-            Self::UnitFileNotStaged => "its unit file is not in the export".to_owned(),
-            Self::InstallEvidenceChanged { path } => format!(
+            Self::UnitFileNotStaged { .. } => "its unit file is not in the export".to_owned(),
+            Self::InstallEvidenceChanged { path, .. } => format!(
                 "the [Install] section in the image would not be the one recorded on the \
                  source host ({path})"
             ),
@@ -732,7 +749,7 @@ impl OmissionReason {
                 "the source hosts' files for it at {path} differ and the export carries only \
                  one of them, so the image cannot set each host's file as the default target"
             ),
-            Self::InstanceNeedsEvidenceChanged { path } => format!(
+            Self::InstanceNeedsEvidenceChanged { path, .. } => format!(
                 "the drop-in {path} clears or replaces a path the instance reads and is not in \
                  the export as the source host had it, so the instance in the image may read a \
                  path inspectah did not check"
@@ -821,33 +838,6 @@ impl OmissionReason {
         }
     }
 
-    /// The variant's name, as refine's view names the reason (§ 11.1).
-    /// The one place it is spelled: the match is exhaustive, so a new
-    /// variant cannot go unnamed.
-    pub fn name(&self) -> &'static str {
-        match self {
-            Self::PackageExcluded { .. } => "PackageExcluded",
-            Self::NotInTargetImage { .. } => "NotInTargetImage",
-            Self::NotCarried { .. } => "NotCarried",
-            Self::UnitFileNotStaged => "UnitFileNotStaged",
-            Self::InstallEvidenceChanged { .. } => "InstallEvidenceChanged",
-            Self::DefaultTargetFileNotStaged { .. } => "DefaultTargetFileNotStaged",
-            Self::DefaultTargetFileStaged { .. } => "DefaultTargetFileStaged",
-            Self::DefaultTargetFileVariants { .. } => "DefaultTargetFileVariants",
-            Self::InstanceNeedsEvidenceChanged { .. } => "InstanceNeedsEvidenceChanged",
-            Self::StorageFileStaged { .. } => "StorageFileStaged",
-            Self::TargetNeedsUnit => "TargetNeedsUnit",
-            Self::TimerTriggerEvidenceChanged { .. } => "TimerTriggerEvidenceChanged",
-            Self::TimerTriggerUnresolved => "TimerTriggerUnresolved",
-            Self::TimerTriggerNotStaged { .. } => "TimerTriggerNotStaged",
-            Self::MaskPathOccupied { .. } => "MaskPathOccupied",
-            Self::GeneratedNameCollision { .. } => "GeneratedNameCollision",
-            Self::InstanceConfigNotStaged { .. } => "InstanceConfigNotStaged",
-            Self::InstanceNeedsUnknown { .. } => "InstanceNeedsUnknown",
-            Self::AlsoMember { .. } => "AlsoMember",
-        }
-    }
-
     /// The owning package a presence reason names, `None` for a reason
     /// about the export's files.
     pub fn owning_package(&self) -> Option<&str> {
@@ -855,7 +845,7 @@ impl OmissionReason {
             Self::PackageExcluded { package }
             | Self::NotInTargetImage { package }
             | Self::NotCarried { package } => Some(package),
-            Self::UnitFileNotStaged
+            Self::UnitFileNotStaged { .. }
             | Self::InstallEvidenceChanged { .. }
             | Self::DefaultTargetFileNotStaged { .. }
             | Self::DefaultTargetFileStaged { .. }
@@ -1072,7 +1062,7 @@ fn generated_request(unit: &UnitName, staged: &StagedWrites<'_>) -> Result<(), O
         return Err(reason);
     }
     if !is_staged(staged, &path) {
-        return Err(OmissionReason::UnitFileNotStaged);
+        return Err(OmissionReason::UnitFileNotStaged { path: Some(path) });
     }
     Ok(())
 }
@@ -1250,7 +1240,8 @@ fn target_needs_unit_text(unit: &str, action: UnitAction) -> String {
 }
 
 /// The line for one entry of [`UnitPlan::declined`]: the one place the
-/// marker and the text are chosen, for the Containerfile and refine alike.
+/// marker and the text are chosen. Refine shows the same reason in the
+/// catalog's words ([`super::declined`]).
 /// [`OmissionReason::TargetNeedsUnit`] is a FIXME with § 10.3's sentence
 /// ([`target_needs_unit_text`]); [`OmissionReason::GeneratedNameCollision`]
 /// is a FIXME naming the unit, then its text in parentheses;
@@ -1555,37 +1546,46 @@ fn also_clause(why: &AlsoWhy, verb: UnitAction, named: &[UnitName]) -> &'static 
     }
 }
 
-/// One line to add: `RUN systemctl <verb> -- <unit>`, as a comment.
-fn line_to_add(verb: UnitAction, unit: &UnitName) -> String {
-    format!(
-        "#     RUN systemctl {verb} -- {}",
-        shell_word(unit.as_str())
-    )
+/// The line an operator adds for one command: `RUN systemctl <verb> --
+/// <unit>`, quoted as [`systemctl_lines`] quotes. The Containerfile's
+/// comments and the refine page both print it.
+pub(super) fn run_systemctl(verb: UnitAction, unit: &UnitName) -> String {
+    format!("RUN systemctl {verb} -- {}", shell_word(unit.as_str()))
 }
 
-/// Rule 7's block for a declined command (§ 10.2), unescaped; empty for
-/// any other reason. The first line is [`declined_line`]'s. A links
-/// mismatch adds the unit's own command and the opposite verb for each
-/// member in `add`, when there is any such member, except a verb § 10.3
-/// refuses for that member ([`target_needs_unit`]): that member gets a line
-/// saying the image needs it instead. The lines sit between a header and a
-/// footer that say they reproduce the source host, unless a member is
-/// `Other` or a line is withheld: then [`ALSO_PARTIAL`] heads them and no
-/// footer follows. An `InstallFile` advisory adds the unit's own command,
-/// and a `FleetAggregate` advisory adds it after what to check first; the
-/// other reasons add no line.
-pub fn also_advisory_lines(
+/// The lines rule 7 gives an operator to add ([`also_lines_to_add`]).
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(super) struct LinesToAdd {
+    /// The commands, in order.
+    pub commands: Vec<String>,
+    /// The verb undoing `Also=` and the members it is refused for, which
+    /// have no command.
+    withheld: Option<(UnitAction, Vec<UnitName>)>,
+    /// Whether the commands reproduce the source host's links.
+    pub reproduces: bool,
+}
+
+/// The lines to add for `action` on `name` when rule 7 declined it for
+/// `reason`; none for any other reason, and none where rule 7 knows no
+/// line. The one place they are built: [`also_advisory_lines`] writes them
+/// into the Containerfile and the refine row shows the same commands.
+///
+/// A links mismatch gives the unit's own command and the opposite verb for
+/// each member in `add`, when there is any such member, except a verb
+/// § 10.3 refuses for that member ([`target_needs_unit`]). An
+/// `InstallFile` and a `FleetAggregate` reason give the unit's own command.
+pub(super) fn also_lines_to_add(
     name: &UnitName,
     action: UnitAction,
     reason: &OmissionReason,
-) -> Vec<String> {
+) -> LinesToAdd {
     let OmissionReason::AlsoMember {
         why, further, add, ..
     } = reason
     else {
-        return Vec::new();
+        return LinesToAdd::default();
     };
-    let mut lines = vec![declined_line(name, action, reason).comment()];
+    let own = run_systemctl(action, name);
     match why {
         AlsoWhy::LinksDiffer(_) if !add.is_empty() => {
             let opposite = match action {
@@ -1596,41 +1596,79 @@ pub fn also_advisory_lines(
                 .iter()
                 .partition(|member| target_needs_unit(member.as_str(), opposite));
             let other = AlsoWhy::LinksDiffer(MemberLinks::Other);
-            let reproduces = withheld.is_empty()
-                && *why != other
-                && further.as_deref().is_none_or(|(why, _)| *why != other);
-            lines.push(
-                if reproduces {
-                    ALSO_TO_REPRODUCE
-                } else {
-                    ALSO_PARTIAL
-                }
-                .to_owned(),
-            );
-            lines.push(line_to_add(action, name));
-            lines.extend(suggested.iter().map(|member| line_to_add(opposite, member)));
-            lines.extend(withheld.iter().map(|member| {
-                format!(
-                    "#   No {opposite} line for {}: {TARGET_NEEDS_UNIT}.",
-                    member.as_str()
-                )
-            }));
-            if reproduces {
-                lines.push(ALSO_EACH_FOLLOWS.to_owned());
+            LinesToAdd {
+                commands: std::iter::once(own)
+                    .chain(
+                        suggested
+                            .iter()
+                            .map(|member| run_systemctl(opposite, member)),
+                    )
+                    .collect(),
+                reproduces: withheld.is_empty()
+                    && *why != other
+                    && further.as_deref().is_none_or(|(why, _)| *why != other),
+                withheld: Some((opposite, withheld.into_iter().cloned().collect())),
             }
         }
-        AlsoWhy::InstallFile { .. } => {
-            lines.push(ALSO_AFTER_READING.to_owned());
-            lines.push(line_to_add(action, name));
+        AlsoWhy::InstallFile { .. } | AlsoWhy::FleetAggregate => LinesToAdd {
+            commands: vec![own],
+            ..LinesToAdd::default()
+        },
+        AlsoWhy::LinksDiffer(_) | AlsoWhy::RowNotCarried | AlsoWhy::NeedsOwnRow => {
+            LinesToAdd::default()
         }
-        AlsoWhy::FleetAggregate => {
-            lines.push(format!(
-                "{ALSO_FLEET_CHECK} {} {ALSO_FLEET_CHECK_REST}",
-                name.as_str()
-            ));
-            lines.push(line_to_add(action, name));
-        }
-        AlsoWhy::LinksDiffer(_) | AlsoWhy::RowNotCarried | AlsoWhy::NeedsOwnRow => {}
+    }
+}
+
+/// Rule 7's block for a declined command (§ 10.2), unescaped; empty for
+/// any other reason. The first line is [`declined_line`]'s, and the
+/// commands are [`also_lines_to_add`]'s. For a links mismatch they sit
+/// between a header and a footer that say they reproduce the source host,
+/// unless a member is `Other` or a line is withheld: then [`ALSO_PARTIAL`]
+/// heads them and no footer follows, and a member with a withheld line
+/// gets one saying the image needs it. An `InstallFile` advisory's command
+/// follows the file to read, and a `FleetAggregate` advisory's what to
+/// check first; the other reasons add no line.
+pub fn also_advisory_lines(
+    name: &UnitName,
+    action: UnitAction,
+    reason: &OmissionReason,
+) -> Vec<String> {
+    let OmissionReason::AlsoMember { why, .. } = reason else {
+        return Vec::new();
+    };
+    let to_add = also_lines_to_add(name, action, reason);
+    let mut lines = vec![declined_line(name, action, reason).comment()];
+    if to_add.commands.is_empty() {
+        return lines;
+    }
+    match why {
+        AlsoWhy::LinksDiffer(_) => lines.push(
+            if to_add.reproduces {
+                ALSO_TO_REPRODUCE
+            } else {
+                ALSO_PARTIAL
+            }
+            .to_owned(),
+        ),
+        AlsoWhy::InstallFile { .. } => lines.push(ALSO_AFTER_READING.to_owned()),
+        AlsoWhy::FleetAggregate => lines.push(format!(
+            "{ALSO_FLEET_CHECK} {} {ALSO_FLEET_CHECK_REST}",
+            name.as_str()
+        )),
+        AlsoWhy::RowNotCarried | AlsoWhy::NeedsOwnRow => {}
+    }
+    lines.extend(to_add.commands.iter().map(|line| format!("#     {line}")));
+    if let Some((verb, members)) = &to_add.withheld {
+        lines.extend(members.iter().map(|member| {
+            format!(
+                "#   No {verb} line for {}: {TARGET_NEEDS_UNIT}.",
+                member.as_str()
+            )
+        }));
+    }
+    if to_add.reproduces {
+        lines.push(ALSO_EACH_FOLLOWS.to_owned());
     }
     lines
 }
@@ -2469,7 +2507,7 @@ fn rule_5_file(
         UnitFragment::Local { file } => {
             let path = etc_unit_path(file);
             if !is_staged(staged, &path) {
-                return Err(OmissionReason::UnitFileNotStaged);
+                return Err(OmissionReason::UnitFileNotStaged { path: Some(path) });
             }
             one_variant(snap, path)?;
             own_name_free(unit.name(), file, staged)
@@ -2477,7 +2515,10 @@ fn rule_5_file(
         UnitFragment::Shadowed { file, .. } => {
             let path = etc_unit_path(file);
             if !is_staged(staged, &path) {
-                return Err(OmissionReason::InstallEvidenceChanged { path });
+                return Err(OmissionReason::InstallEvidenceChanged {
+                    path,
+                    how: EvidenceChange::Missing,
+                });
             }
             one_variant(snap, path)?;
             own_name_free(unit.name(), file, staged)
@@ -2504,7 +2545,9 @@ fn rule_5_file(
             }
             no_file_at(etc_unit_path(&owner.file), staged)
         }
-        UnitFragment::Unrecorded { owner: None } => Err(OmissionReason::UnitFileNotStaged),
+        UnitFragment::Unrecorded { owner: None } => {
+            Err(OmissionReason::UnitFileNotStaged { path: None })
+        }
     }
 }
 
@@ -2674,7 +2717,7 @@ fn trigger_presence(
 /// first; with the template excluded, the timer is then declined as
 /// `TimerTriggerNotStaged` although its trigger is provided. That errs
 /// toward omitting an enable, never toward carrying one.
-fn trigger_file(snap: &InspectionSnapshot, trigger: &UnitName) -> UnitName {
+pub(super) fn trigger_file(snap: &InspectionSnapshot, trigger: &UnitName) -> UnitName {
     let Some(parts) = trigger.instance() else {
         return trigger.clone();
     };
@@ -2898,22 +2941,27 @@ fn rule_5_drop_ins(
     change: &UnitStateChange,
     staged: &StagedWrites<'_>,
 ) -> Result<(), OmissionReason> {
-    let changed = |path: &str| OmissionReason::InstallEvidenceChanged {
+    let changed = |path: &str, how| OmissionReason::InstallEvidenceChanged {
         path: path.to_owned(),
+        how,
     };
-    let recorded_changed = |path: &str| match install_drop_in_role(snap, change, path) {
-        DropInRole::Install => changed(path),
+    let recorded_changed = |path: &str, how| match install_drop_in_role(snap, change, path) {
+        DropInRole::Install => changed(path, how),
         DropInRole::InstanceNeeds => OmissionReason::InstanceNeedsEvidenceChanged {
             path: path.to_owned(),
+            how,
         },
     };
     let mut recorded = Vec::new();
     for path in &change.install_drop_ins {
         let Ok(dest) = Destination::new(path) else {
-            return Err(changed(path));
+            return Err(changed(path, EvidenceChange::Missing));
         };
-        if !staged.writes.contains_key(&dest) || holds_variants(snap, &dest) {
-            return Err(recorded_changed(path));
+        if !staged.writes.contains_key(&dest) {
+            return Err(recorded_changed(path, EvidenceChange::Missing));
+        }
+        if holds_variants(snap, &dest) {
+            return Err(recorded_changed(path, EvidenceChange::Variants));
         }
         recorded.push(dest);
     }
@@ -2938,7 +2986,7 @@ fn rule_5_drop_ins(
             if holds_install_section(&write.content)
                 || change.vendor_drop_ins.iter().any(|name| name == file)
             {
-                return Err(changed(dest.as_str()));
+                return Err(changed(dest.as_str(), EvidenceChange::Extra));
             }
         }
     }
@@ -2948,7 +2996,10 @@ fn rule_5_drop_ins(
 /// `Ok` when the export stages no file at `path`.
 fn no_file_at(path: String, staged: &StagedWrites<'_>) -> Result<(), OmissionReason> {
     if is_staged(staged, &path) {
-        Err(OmissionReason::InstallEvidenceChanged { path })
+        Err(OmissionReason::InstallEvidenceChanged {
+            path,
+            how: EvidenceChange::Extra,
+        })
     } else {
         Ok(())
     }
@@ -2959,9 +3010,10 @@ fn no_file_at(path: String, staged: &StagedWrites<'_>) -> Result<(), OmissionRea
 /// selected ([`holds_variants`]).
 fn one_variant(snap: &InspectionSnapshot, path: String) -> Result<(), OmissionReason> {
     match Destination::new(&path) {
-        Ok(dest) if holds_variants(snap, &dest) => {
-            Err(OmissionReason::InstallEvidenceChanged { path })
-        }
+        Ok(dest) if holds_variants(snap, &dest) => Err(OmissionReason::InstallEvidenceChanged {
+            path,
+            how: EvidenceChange::Variants,
+        }),
         _ => Ok(()),
     }
 }
@@ -3546,33 +3598,18 @@ pub fn plan_units_with_parses(
     plan
 }
 
-/// Rule 5's file-half reason for a default target recorded with
-/// `fragment`, restated for `set-default`: [`rule_5_file`]'s
-/// `InstallEvidenceChanged` speaks of `[Install]`, which `set-default`
-/// never reads. At the recorded `Local` or
-/// `Shadowed` file's own path it means that file is not staged (only a
-/// `Shadowed` one gives it there) or, staged, holds variants; at any other
-/// path, a file is staged that would load in the recorded one's place.
-/// Every other reason is kept.
-fn set_default_reason(
-    fragment: &UnitFragment,
-    staged: &StagedWrites<'_>,
-    reason: OmissionReason,
-) -> OmissionReason {
-    let OmissionReason::InstallEvidenceChanged { path } = reason else {
+/// Rule 5's file-half reason for a default target, restated for
+/// `set-default`: [`rule_5_file`]'s `InstallEvidenceChanged` speaks of
+/// `[Install]`, which `set-default` never reads. Every other reason is
+/// kept.
+fn set_default_reason(reason: OmissionReason) -> OmissionReason {
+    let OmissionReason::InstallEvidenceChanged { path, how } = reason else {
         return reason;
     };
-    match fragment {
-        UnitFragment::Local { file } | UnitFragment::Shadowed { file, .. }
-            if path == etc_unit_path(file) =>
-        {
-            if is_staged(staged, &path) {
-                OmissionReason::DefaultTargetFileVariants { path }
-            } else {
-                OmissionReason::DefaultTargetFileNotStaged { path }
-            }
-        }
-        _ => OmissionReason::DefaultTargetFileStaged { path },
+    match how {
+        EvidenceChange::Missing => OmissionReason::DefaultTargetFileNotStaged { path },
+        EvidenceChange::Extra => OmissionReason::DefaultTargetFileStaged { path },
+        EvidenceChange::Variants => OmissionReason::DefaultTargetFileVariants { path },
     }
 }
 
@@ -3600,8 +3637,7 @@ fn plan_default_target(
     let name = default.target.name().clone();
     let unit = CarriedUnit::from(default.target.clone());
     if let Err(reason) = rule_5_file(snap, &unit, staged) {
-        let reason = set_default_reason(default.target.fragment(), staged, reason);
-        plan.default_target_declined = Some((name, reason));
+        plan.default_target_declined = Some((name, set_default_reason(reason)));
         return;
     }
     match presence

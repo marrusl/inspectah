@@ -6,6 +6,7 @@ import userEvent from "@testing-library/user-event";
 import { ServiceSectionWithGuard as ServiceSection } from "../../test-utils/withPendingGuard";
 import { catalogSentence } from "../../catalog/catalog";
 import type {
+  DeclinedView,
   DropInDecisionDto,
   MountFindingDto,
   ServiceDecisionDto,
@@ -74,8 +75,15 @@ function makeFinding(overrides: Partial<MountFindingDto> = {}): MountFindingDto 
   };
 }
 
+const KDUMP_FILE = "/etc/systemd/system/kdump.service";
+const DECLINED: DeclinedView = {
+  renders: "omitted",
+  reason: { kind: "mask_blocked_by_file", path: KDUMP_FILE, exclude: "under_configuration_files" },
+  commands: [],
+};
 const DECLINED_TEXT =
-  "kdump.service (the export also carries a unit file at /etc/systemd/system/kdump.service; exclude one of the two)";
+  `Not masked in the image: the export carries ${KDUMP_FILE}, and a mask cannot ` +
+  "replace a file. Exclude that file under Configuration Files.";
 
 const baseProps = {
   services: [] as ServiceDecisionDto[],
@@ -122,15 +130,15 @@ describe("ServiceSection: every unit kind", () => {
           makeUnit({
             unit: "kdump.service",
             current_state: "masked",
-            declined: { renders: "omitted", reason: "MaskPathOccupied", text: DECLINED_TEXT },
+            declined: DECLINED,
           }),
           makeUnit({
             unit: "ostree-remount.service",
             current_state: "masked",
             declined: {
               renders: "fixme",
-              reason: "TargetNeedsUnit",
-              text: "ostree-remount.service is masked on the source host. Not carried: the image needs this unit.",
+              reason: { kind: "unit_needed_by_image", action: "mask" },
+              commands: [],
             },
           }),
           // Control: a row the export writes has no declined text.
@@ -161,7 +169,7 @@ describe("ServiceSection: every unit kind", () => {
         services={[
           makeUnit({
             unit: "kdump.service",
-            declined: { renders: "omitted", reason: "MaskPathOccupied", text: DECLINED_TEXT },
+            declined: DECLINED,
           }),
         ]}
       />,
@@ -184,7 +192,7 @@ describe("ServiceSection: every unit kind", () => {
           makeUnit({
             unit: "kdump.service",
             advisories: [advisory],
-            declined: { renders: "omitted", reason: "MaskPathOccupied", text: DECLINED_TEXT },
+            declined: DECLINED,
           }),
         ]}
       />,
@@ -201,40 +209,40 @@ describe("ServiceSection: every unit kind", () => {
     ).toEqual([DECLINED_TEXT]);
   });
 
-  it("shows the reason once when an advisory's sentence and declined.text are the same", () => {
-    // A scanned protected unit carries the `target_needs_unit` advisory
-    // and the plan's decline. The test above, with two different texts, is
-    // the control.
-    const advisory = { key: "target_needs_unit", action: "mask" };
-    const sentence = catalogSentence(advisory);
+  it("shows each command in code style on its own line, in the element the box names", () => {
+    const sentence =
+      "Not enabled in the image: that would also enable cups.socket, which the source host has " +
+      "off. Add these lines, then check each unit with systemctl is-enabled:";
+    const commands = [
+      "RUN systemctl enable -- cups.service",
+      "RUN systemctl disable -- cups.socket",
+    ];
     render(
       <ServiceSection
         {...baseProps}
         services={[
           makeUnit({
-            unit: "ostree-remount.service",
-            current_state: "masked",
-            advisories: [advisory],
-            declined: { renders: "fixme", reason: "TargetNeedsUnit", text: sentence },
+            unit: "cups.service",
+            declined: {
+              renders: "advisory",
+              reason: { kind: "also_enables", members: ["cups.socket"] },
+              commands,
+            },
           }),
         ]}
       />,
     );
-    expect(
-      within(screen.getByTestId("service-item-ostree-remount.service")).queryByTestId(
-        "disposition-advisories",
-      ),
-    ).toBeNull();
-    expect(
-      screen.getByTestId("declined-service-ostree-remount.service").textContent,
-    ).toBe(sentence);
-    const box = screen.getByRole("checkbox", {
-      name: "Toggle ostree-remount.service",
-    });
-    expect(box.getAttribute("aria-describedby")).toBe(
-      "declined-service-ostree-remount.service",
-    );
-    expect(describedBy(box)).toEqual([sentence]);
+    const note = screen.getByTestId("declined-service-cups.service");
+    expect(note.textContent).toBe(sentence + commands.join(""));
+    const codes = [...note.querySelectorAll("code")];
+    expect(codes.map((c) => c.textContent)).toEqual(commands);
+    for (const code of codes) expect(getComputedStyle(code.parentElement!).display).toBe("block");
+    const box = screen.getByRole("checkbox", { name: "Toggle cups.service" });
+    expect(box.getAttribute("aria-describedby")).toBe(note.id);
+    expect(box).toHaveAccessibleDescription([sentence, ...commands].join(" "));
+    // The commands are text: the row has no control but its box.
+    expect(within(note).queryByRole("button")).toBeNull();
+    expect(note.querySelector("[tabindex]")).toBeNull();
   });
 
   it("keeps a runtime updater row (excluded, with a reason, no declined) toggleable", async () => {
@@ -538,7 +546,11 @@ describe("ServiceSection: server text is text", () => {
         services={[
           makeUnit({
             unit: "kdump.service",
-            declined: { renders: "omitted", reason: "PackageExcluded", text: hostile },
+            declined: {
+              renders: "omitted",
+              reason: { kind: "unit_package_excluded", action: "enable", package: hostile },
+              commands: [hostile],
+            },
           }),
           makeUnit({ unit: "getty@tty3.service", advisories: [hostileAdvisory] }),
         ]}
@@ -558,12 +570,13 @@ describe("ServiceSection: server text is text", () => {
         "disposition-advisory",
       ).textContent,
     ).toContain(hostileAttention);
-    for (const id of [
-      "declined-service-kdump.service",
-      "withheld-dropin-/etc/systemd/system/httpd.service.d/override.conf",
-    ]) {
-      expect(screen.getByTestId(id).textContent).toBe(hostile);
-    }
+    const declined = screen.getByTestId("declined-service-kdump.service");
+    expect(declined.textContent).toContain(`its package, ${hostile},`);
+    expect(declined.querySelector("code")!.textContent).toBe(hostile);
+    expect(
+      screen.getByTestId("withheld-dropin-/etc/systemd/system/httpd.service.d/override.conf")
+        .textContent,
+    ).toBe(hostile);
     expect(screen.getByTestId("mount-finding-advisory").textContent).toBe(hostile);
   });
 });

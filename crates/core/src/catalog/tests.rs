@@ -23,6 +23,9 @@ use crate::types::advisory::{
 use crate::types::aggregate::{
     ComparisonNote, FleetCounts, VariantDetail, VariantsWithoutPicker, VersionReview, WithheldCause,
 };
+use crate::types::declined::{
+    AlsoSwitch, DeclinedAction, DeclinedReason, ExcludeFile, IncludeFile,
+};
 use crate::types::finding::InformationalRows;
 use crate::types::machine_state::CarriableMember;
 use crate::types::ownership::{AccountRef, AccountSource, Mode};
@@ -33,8 +36,7 @@ use crate::types::rpm::{
 use crate::types::task_outcome::{
     AtJobOutcome, CronFileOutcome, CrontabNotCarriedReason, LocalTimerOutcome,
 };
-use crate::types::units::UnitAction;
-use crate::types::units::UnitState;
+use crate::types::units::{UnitAction, UnitName, UnitState};
 use crate::types::users::{AccountChange, AccountField, UserField};
 
 /// The UI's copy of the catalog, held byte-equal to the core copy.
@@ -860,6 +862,234 @@ fn at_job_outcome_examples() -> Vec<AtJobOutcome> {
     ]
 }
 
+fn declined_reason_variant(r: &DeclinedReason) -> (&'static str, &'static [&'static str]) {
+    variant_names!(
+        r,
+        DeclinedReason {
+            TmpMountNeeded,
+            UnitNeededByImage,
+            UnitPackageExcluded,
+            UnitPackageNotNeeded,
+            UnitPackageNotInImage,
+            UnitPackageAbsent,
+            UnitFileNotInExport,
+            UnitFileNotRecorded,
+            OtherUnitFileInExport,
+            MaskBlockedByFile,
+            InstallFileNotInExport,
+            InstallFileNotUsed,
+            UnitFileVaries,
+            InstanceDropInNotInExport,
+            TimerDropInNotInExport,
+            TimerUnitNotKnown,
+            TimerUnitFileNotInExport,
+            InstanceConfigNotInExport,
+            InstanceConfigRedacted,
+            InstanceConfigNotInScan,
+            InstanceConfigPathNotFollowed,
+            InstanceSettingNotUnderstood,
+            InstanceDropInNotRead,
+            AlsoEnables,
+            AlsoDisables,
+            AlsoPartlyMatched,
+            AlsoNotMatched,
+            AlsoRowDisagrees,
+            AlsoInstanceNotChecked,
+            AlsoNeededByImage,
+            AlsoSetByFile,
+            AlsoOnFleet,
+            FlatpakUnitNameTaken,
+            FlatpakUnitFileBlocked,
+        }
+    )
+}
+
+/// Every `DeclinedReason` variant, with every value of each field that has
+/// display text.
+fn declined_reason_examples() -> Vec<DeclinedReason> {
+    let unit = || UnitName::try_from("app.service".to_owned()).expect("a unit name");
+    let actions = every_unit_variant!(DeclinedAction {
+        Enable,
+        Disable,
+        Mask,
+        SetDefault
+    });
+    let switches = every_unit_variant!(AlsoSwitch { Enable, Disable });
+    let includes = every_unit_variant!(IncludeFile {
+        OnThisPage,
+        UnderConfigurationFiles,
+        RowHereSaysWhy,
+        ConfigurationRowSaysWhy,
+        CopyFile,
+        CopySettings
+    });
+    let excludes = every_unit_variant!(ExcludeFile {
+        OnThisPage,
+        UnderConfigurationFiles
+    });
+    let mut out = vec![
+        DeclinedReason::TmpMountNeeded,
+        DeclinedReason::TimerUnitNotKnown,
+        DeclinedReason::InstanceConfigRedacted {
+            path: "/etc/app/app.conf".into(),
+        },
+        DeclinedReason::InstanceConfigNotInScan {
+            path: "/etc/app/app.conf".into(),
+        },
+        DeclinedReason::InstanceConfigPathNotFollowed {
+            path: "/etc/app/app.conf".into(),
+        },
+        DeclinedReason::InstanceSettingNotUnderstood {
+            setting: "EnvironmentFile".into(),
+            path: "/etc/app/app.conf".into(),
+            line: 7,
+        },
+        DeclinedReason::InstanceDropInNotRead {
+            path: "/etc/app/app.conf".into(),
+        },
+        DeclinedReason::AlsoEnables {
+            members: vec![unit()],
+        },
+        DeclinedReason::AlsoDisables {
+            members: vec![unit()],
+        },
+        DeclinedReason::AlsoInstanceNotChecked {
+            members: vec![unit()],
+        },
+        DeclinedReason::FlatpakUnitFileBlocked {
+            path: "/etc/app/app.conf".into(),
+        },
+    ];
+    for &action in &actions {
+        out.extend([
+            DeclinedReason::UnitNeededByImage { action },
+            DeclinedReason::UnitPackageExcluded {
+                action,
+                package: "httpd".into(),
+            },
+            DeclinedReason::UnitPackageNotNeeded {
+                action,
+                package: "httpd".into(),
+            },
+            DeclinedReason::UnitPackageAbsent {
+                action,
+                package: "httpd".into(),
+            },
+            DeclinedReason::UnitFileNotRecorded { action },
+            DeclinedReason::UnitFileVaries {
+                action,
+                path: "/etc/app/app.conf".into(),
+            },
+            DeclinedReason::AlsoSetByFile {
+                action,
+                path: "/etc/app/app.conf".into(),
+            },
+        ]);
+    }
+    for &action in &actions {
+        for &flag in &[true, false] {
+            out.extend([DeclinedReason::UnitPackageNotInImage {
+                action,
+                package: "httpd".into(),
+                install_line: flag,
+            }]);
+        }
+    }
+    for &action in &actions {
+        for &include in &includes {
+            out.extend([
+                DeclinedReason::UnitFileNotInExport {
+                    action,
+                    path: "/etc/app/app.conf".into(),
+                    include,
+                },
+                DeclinedReason::InstallFileNotInExport {
+                    action,
+                    path: "/etc/app/app.conf".into(),
+                    include,
+                },
+                DeclinedReason::InstanceDropInNotInExport {
+                    action,
+                    path: "/etc/app/app.conf".into(),
+                    include,
+                },
+            ]);
+        }
+    }
+    for &action in &actions {
+        for &exclude in &excludes {
+            out.extend([
+                DeclinedReason::OtherUnitFileInExport {
+                    action,
+                    path: "/etc/app/app.conf".into(),
+                    exclude,
+                },
+                DeclinedReason::InstallFileNotUsed {
+                    action,
+                    path: "/etc/app/app.conf".into(),
+                    exclude,
+                },
+            ]);
+        }
+    }
+    for &exclude in &excludes {
+        out.extend([DeclinedReason::MaskBlockedByFile {
+            path: "/etc/app/app.conf".into(),
+            exclude,
+        }]);
+    }
+    for &include in &includes {
+        out.extend([
+            DeclinedReason::TimerDropInNotInExport {
+                path: "/etc/app/app.conf".into(),
+                include,
+            },
+            DeclinedReason::TimerUnitFileNotInExport {
+                trigger: unit(),
+                path: "/etc/app/app.conf".into(),
+                include,
+            },
+            DeclinedReason::InstanceConfigNotInExport {
+                path: "/etc/app/app.conf".into(),
+                include,
+            },
+        ]);
+    }
+    for &switch in &switches {
+        out.extend([
+            DeclinedReason::AlsoPartlyMatched {
+                switch,
+                members: vec![unit()],
+            },
+            DeclinedReason::AlsoNotMatched {
+                switch,
+                members: vec![unit()],
+            },
+            DeclinedReason::AlsoRowDisagrees {
+                switch,
+                members: vec![unit()],
+            },
+            DeclinedReason::AlsoOnFleet {
+                switch,
+                members: vec![unit()],
+            },
+        ]);
+    }
+    for &flag in &[true, false] {
+        out.extend([
+            DeclinedReason::AlsoNeededByImage {
+                members: vec![unit()],
+                can_mask: flag,
+            },
+            DeclinedReason::FlatpakUnitNameTaken {
+                unit: unit(),
+                has_row: flag,
+            },
+        ]);
+    }
+    out
+}
+
 fn informational_rows_variant(r: &InformationalRows) -> (&'static str, &'static [&'static str]) {
     variant_names!(
         r,
@@ -1235,6 +1465,7 @@ fn every_message() -> Vec<Value> {
     out.extend(cron_file_outcome_examples().iter().map(json));
     out.extend(local_timer_outcome_examples().iter().map(json));
     out.extend(at_job_outcome_examples().iter().map(json));
+    out.extend(declined_reason_examples().iter().map(json));
     out.extend(outside_core_messages());
     out
 }
@@ -1379,6 +1610,11 @@ fn every_wire_name() -> BTreeSet<String> {
         let (variant, all) = at_job_outcome_variant(&o);
         seen.insert(("AtJobOutcome", variant, all));
         names.push(wire_name(&o));
+    }
+    for r in declined_reason_examples() {
+        let (variant, all) = declined_reason_variant(&r);
+        seen.insert(("DeclinedReason", variant, all));
+        names.push(wire_name(&r));
     }
     for (set, _, all) in &seen {
         for variant in *all {
@@ -1637,6 +1873,7 @@ fn catalog_render_examples_match_fixture_messages() {
             || serde_json::from_value::<CronFileOutcome>(message.clone()).is_ok()
             || serde_json::from_value::<LocalTimerOutcome>(message.clone()).is_ok()
             || serde_json::from_value::<AtJobOutcome>(message.clone()).is_ok()
+            || serde_json::from_value::<DeclinedReason>(message.clone()).is_ok()
             || outside_core_messages().contains(&message)
             || message == serde_json::from_str::<Value>(TRIAGE_HINT_MESSAGE).unwrap();
         assert!(accepted, "{message} is not a reason or an advisory");

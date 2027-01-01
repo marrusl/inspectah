@@ -209,11 +209,12 @@ describe("U25: every units row is a result under its row key (§ 6.12)", () => {
     await selectAndExpectFocus(only(results, "kdump.service"), unitKey("kdump.service"));
   });
 
-  it("finds an omitted unit by a word of its reason", async () => {
+  it.each([
+    ["a word of its reason", "redaction removed a secret"],
+    ["its command", "systemctl enable --now -- wg-quick@wg0"],
+  ])("finds an omitted unit by %s", async (_name, query) => {
     await openUnits(planted);
-    // wg-quick@wg0.service's declined.text: "... provision the secret on the deployed host ...".
-    const results = await globalSearch("provision the secret");
-    expect(titles(results)).toContain("wg-quick@wg0.service");
+    expect(titles(await globalSearch(query))).toContain("wg-quick@wg0.service");
   });
 });
 

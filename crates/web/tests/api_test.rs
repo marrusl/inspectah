@@ -1031,30 +1031,9 @@ fn generated_collision_state(collected: bool) -> Arc<AppState> {
     })
 }
 
-/// The view's `declined` for a generated `unit` declined for the name
-/// collision: the plan's own marker, reason name and text.
-fn collision_declined(unit: &str) -> serde_json::Value {
-    use inspectah_core::types::units::UnitAction;
-    use inspectah_pipeline::render::unit_plan::{OmissionReason, Reservation, declined_line};
-    let reason = OmissionReason::GeneratedNameCollision {
-        name: unit.to_owned().try_into().unwrap(),
-        reserved_by: Reservation::Row,
-    };
-    let line = declined_line(
-        &unit.to_owned().try_into().unwrap(),
-        UnitAction::Enable,
-        &reason,
-    );
-    serde_json::json!({
-        "renders": "fixme",
-        "reason": "GeneratedNameCollision",
-        "text": line.text,
-    })
-}
-
 /// § 11.1 and T21's refine half through the production handlers: the
 /// flatpak provisioning service, named for a collected unit, is declined
-/// on the flatpak row that asked for it, with the plan's reason and text.
+/// on the flatpak row that asked for it, with the plan's reason.
 /// Control: without the collected unit nothing is declined.
 #[tokio::test]
 async fn a_declined_generated_unit_is_carried_for_its_row() {
@@ -1066,19 +1045,19 @@ async fn a_declined_generated_unit_is_carried_for_its_row() {
             {
                 "row": {"row": "flatpak"},
                 "unit": FLATPAK_PROVISION,
-                "declined": collision_declined(FLATPAK_PROVISION),
+                "declined": {
+                    "renders": "fixme",
+                    "reason": {
+                        "kind": "flatpak_unit_name_taken",
+                        "unit": FLATPAK_PROVISION,
+                        "has_row": true,
+                    },
+                    "commands": [],
+                },
             },
         ]),
         "{view}"
     );
-    let text = view["declined_generated"][0]["declined"]["text"]
-        .as_str()
-        .expect("a text");
-    assert!(
-        text.starts_with("flatpak-provision.service (inspectah generates this unit"),
-        "{text}"
-    );
-
     let (status, control) = get_json(&app(generated_collision_state(false)), "/api/view").await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(
@@ -6517,11 +6496,13 @@ async fn the_view_serves_unit_kinds_reasons_and_mount_findings() {
     let protected = row_by(&json["unit_states"], "unit", PROTECTED_UNIT);
     assert_eq!(protected["kind"], "service");
     assert_eq!(protected["declined"]["renders"], "fixme", "{protected}");
-    assert_eq!(protected["declined"]["reason"], "TargetNeedsUnit");
-    let text = protected["declined"]["text"].as_str().expect("a text");
+    assert_eq!(
+        protected["declined"]["reason"]["kind"],
+        "unit_needed_by_image"
+    );
     assert!(
-        preview.contains(&format!("# FIXME: {text}")),
-        "the row's text is the Containerfile's line: {text}\n{preview}"
+        preview.contains(&format!("# FIXME: {PROTECTED_UNIT} is ")),
+        "the Containerfile's line for the row:\n{preview}"
     );
 
     // Excluding the socket's owner declines its enable, on a row whose
@@ -6534,8 +6515,12 @@ async fn the_view_serves_unit_kinds_reasons_and_mount_findings() {
         socket["declined"],
         serde_json::json!({
             "renders": "omitted",
-            "reason": "PackageExcluded",
-            "text": "cockpit.socket (package 'cockpit-ws' was excluded)",
+            "reason": {
+                "kind": "unit_package_excluded",
+                "action": "enable",
+                "package": "cockpit-ws",
+            },
+            "commands": [],
         })
     );
     let after_preview = after["containerfile_preview"].as_str().expect("a preview");
@@ -7199,7 +7184,8 @@ async fn the_default_target_row_toggles_its_set_default_line() {
 }
 
 /// T26 (§ 10.5): a local target whose config row is excluded is declined,
-/// and the row's `declined` text is the preview's `# Omitted:` line.
+/// with the file to include as its reason, and the preview has an
+/// `# Omitted:` line for it.
 #[tokio::test]
 async fn a_declined_default_target_shows_the_omitted_line() {
     const LOCAL: &str = "/etc/systemd/system/custom.target";
@@ -7220,12 +7206,20 @@ async fn a_declined_default_target_shows_the_omitted_line() {
     let (_, json) = get_json(&app, "/api/view").await;
     let declined = &json["default_target"]["declined"];
     assert_eq!(declined["renders"], "omitted", "{declined}");
-    let text = declined["text"].as_str().expect("a text");
+    assert_eq!(
+        declined["reason"],
+        serde_json::json!({
+            "kind": "unit_file_not_in_export",
+            "action": "set_default",
+            "path": LOCAL,
+            "include": "under_configuration_files",
+        })
+    );
     assert!(
         preview_of(&json)
             .lines()
-            .any(|l| l == format!("# Omitted: {text}")),
-        "{text}\n{}",
+            .any(|l| l.starts_with("# Omitted: custom.target (")),
+        "{}",
         preview_of(&json)
     );
     assert!(

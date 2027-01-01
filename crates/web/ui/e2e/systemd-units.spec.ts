@@ -44,12 +44,11 @@ const DESKTOP = { width: 1280, height: 800 };
 /** A phone width, where the section is narrower than the bar's one-line width (WCAG 1.4.10 reflow). */
 const PHONE = { width: 320, height: 800 };
 
-/** A long row for the narrow layout: a 200-character unit name and a long reason. */
+/** A long row for the narrow layout: a 200-character unit name, and a reason and a command with a long path. */
 const LONG_NAME_LENGTH = 200;
 const LONG_UNIT = `${"long-unit-name-".repeat(13).slice(0, LONG_NAME_LENGTH - ".service".length)}.service`;
-const LONG_DECLINED_TEXT =
-  `${"The unit's install section cannot be carried as recorded on the source host. ".repeat(6)}` +
-  `/etc/systemd/system/${"nested-directory/".repeat(10)}override.conf`;
+const LONG_PATH = `/etc/systemd/system/${"nested-directory/".repeat(20)}override.conf`;
+const LONG_COMMAND = `RUN systemctl enable -- ${LONG_PATH}`;
 
 /** A name part with no break opportunity, wider than a phone-width section. */
 const UNBROKEN_LENGTH = 120;
@@ -509,7 +508,8 @@ test.describe("Systemd units section", () => {
     const view = JSON.parse(fs.readFileSync(VIEW_BODIES["kitchen-sink"], "utf-8"));
     const row = view.unit_states.find((u: { declined: unknown }) => u.declined);
     row.unit = LONG_UNIT;
-    row.declined.text = LONG_DECLINED_TEXT;
+    row.declined.reason = { kind: "instance_config_redacted", path: LONG_PATH };
+    row.declined.commands = [LONG_COMMAND];
     // Registered last, so it answers before the preset route.
     await page.route("**/api/view", (route) =>
       route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(view) }),
@@ -520,7 +520,8 @@ test.describe("Systemd units section", () => {
 
     const longRow = page.getByTestId(`service-item-${LONG_UNIT}`);
     await expect(longRow).toBeVisible();
-    await expect(longRow).toContainText(LONG_DECLINED_TEXT);
+    await expect(longRow).toContainText(LONG_PATH);
+    await expect(longRow).toContainText(LONG_COMMAND);
     await expect.poll(() => pageScrollsSideways(page)).toBe(false);
     expect(await sectionScrollsSideways(page)).toBe(false);
 

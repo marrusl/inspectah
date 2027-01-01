@@ -3029,9 +3029,11 @@
       "current_state": "masked",
       "data_paths": [],
       "declined": {
-        "reason": "TargetNeedsUnit",
-        "renders": "fixme",
-        "text": "tmp.mount is masked on the source host, where /tmp is then a directory on the root filesystem. Not carried: the bootc base image mounts /tmp from this unit, and without it /tmp is read-only."
+        "commands": [],
+        "reason": {
+          "kind": "tmp_mount_needed"
+        },
+        "renders": "fixme"
       },
       "default_state": "disable",
       "disposition": {
@@ -3088,9 +3090,15 @@
       "current_state": "enabled",
       "data_paths": [],
       "declined": {
-        "reason": "AlsoMember",
-        "renders": "advisory",
-        "text": "driftify-also-main.service is enabled on the source host. Not carried: /etc/systemd/system/driftify-also-main.service sets [Install] for driftify-also-main.service, so the units systemctl enable reaches through Also= in the image may not be the ones recorded."
+        "commands": [
+          "RUN systemctl enable -- driftify-also-main.service"
+        ],
+        "reason": {
+          "action": "enable",
+          "kind": "also_set_by_file",
+          "path": "/etc/systemd/system/driftify-also-main.service"
+        },
+        "renders": "advisory"
       },
       "default_state": "disable",
       "disposition": {
@@ -3293,9 +3301,14 @@
       "current_state": "enabled",
       "data_paths": [],
       "declined": {
-        "reason": "UnitFileNotStaged",
-        "renders": "omitted",
-        "text": "file-excluded.timer (its unit file is not in the export)"
+        "commands": [],
+        "reason": {
+          "action": "enable",
+          "include": "under_configuration_files",
+          "kind": "unit_file_not_in_export",
+          "path": "/etc/systemd/system/file-excluded.timer"
+        },
+        "renders": "omitted"
       },
       "default_state": "disable",
       "disposition": {
@@ -3346,9 +3359,13 @@
       "current_state": "enabled",
       "data_paths": [],
       "declined": {
-        "reason": "TimerTriggerUnresolved",
-        "renders": "omitted",
-        "text": "service-excluded.timer (its Unit= could not be resolved to a unit name, so inspectah cannot tell whether that unit is in the image)"
+        "commands": [
+          "RUN systemctl enable -- service-excluded.timer"
+        ],
+        "reason": {
+          "kind": "timer_unit_not_known"
+        },
+        "renders": "omitted"
       },
       "default_state": "disable",
       "disposition": {
@@ -3375,9 +3392,14 @@
       "current_state": "enabled",
       "data_paths": [],
       "declined": {
-        "reason": "UnitFileNotStaged",
-        "renders": "omitted",
-        "text": "replaces-packaged.timer (its unit file is not in the export)"
+        "commands": [],
+        "reason": {
+          "action": "enable",
+          "include": "on_this_page",
+          "kind": "unit_file_not_in_export",
+          "path": "/etc/systemd/system/replaces-packaged.timer"
+        },
+        "renders": "omitted"
       },
       "default_state": "disable",
       "disposition": {

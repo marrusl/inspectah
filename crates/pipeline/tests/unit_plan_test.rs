@@ -18,9 +18,9 @@ use inspectah_pipeline::render::not_carried::not_carried_packages;
 use inspectah_pipeline::render::repoless::InstallRepos;
 use inspectah_pipeline::render::safety::shell_word;
 use inspectah_pipeline::render::unit_plan::{
-    AdvisoryReason, AlsoWhy, DeclinedMarker, OmissionReason, ServiceAdvisory, UnitPlan,
-    declined_line, is_package_installable, mount_advisory_lines, plan_units, pulled_in_by_included,
-    unit_state_lines,
+    AdvisoryReason, AlsoWhy, DeclinedMarker, EvidenceChange, OmissionReason, ServiceAdvisory,
+    UnitPlan, declined_line, is_package_installable, mount_advisory_lines, plan_units,
+    pulled_in_by_included, unit_state_lines,
 };
 
 // ---------------------------------------------------------------------------
@@ -2105,7 +2105,7 @@ fn an_unrecorded_fragment_is_planned_only_with_an_owner() {
         assert_eq!(plan.declined.len(), 1, "{state:?}");
         assert_eq!(
             plan.declined[0].2,
-            OmissionReason::UnitFileNotStaged,
+            OmissionReason::UnitFileNotStaged { path: None },
             "{state:?}"
         );
 
@@ -2156,7 +2156,9 @@ fn t15_a_withheld_unit_file_declines_its_enable() {
         assert_eq!(plan.declined[0].1, UnitAction::Enable, "{label}");
         assert_eq!(
             plan.declined[0].2,
-            OmissionReason::UnitFileNotStaged,
+            OmissionReason::UnitFileNotStaged {
+                path: Some(WORKER_UNIT.into())
+            },
             "{label}"
         );
         let lines = unit_state_lines(&plan);
@@ -2202,7 +2204,8 @@ fn rule_5_reads_a_path_spelled_two_ways_as_one_file() {
             UnitName::try_from("sshd.service".to_owned()).unwrap(),
             UnitAction::Enable,
             OmissionReason::InstallEvidenceChanged {
-                path: "/etc/systemd/system/sshd.service".into()
+                path: "/etc/systemd/system/sshd.service".into(),
+                how: EvidenceChange::Extra,
             }
         )]
     );
@@ -2841,7 +2844,9 @@ fn an_imported_local_row_over_a_mask_file_is_not_enabled_against_a_generated_fil
         [(
             PROVISION.to_owned(),
             UnitAction::Enable,
-            OmissionReason::UnitFileNotStaged
+            OmissionReason::UnitFileNotStaged {
+                path: Some(PROVISION_PATH.into())
+            }
         )]
     );
     assert!(
@@ -4082,11 +4087,14 @@ fn rule_5_needs_exactly_the_recorded_install_drop_ins() {
     let etc_template = "/etc/systemd/system/w@.service";
     let own_name = "/etc/systemd/system/w@a.service";
     let dash = "/etc/systemd/system/a-.service.d/10-install.conf";
-    let evidence = |path: &str| {
+    let evidence = |path: &str, how| {
         Err(OmissionReason::InstallEvidenceChanged {
             path: path.to_owned(),
+            how,
         })
     };
+    let missing = |path: &str| evidence(path, EvidenceChange::Missing);
+    let extra_file = |path: &str| evidence(path, EvidenceChange::Extra);
     let app = |state| change_with("app.service", vendor("app.service"), state);
 
     type Case<'a> = (
@@ -4106,31 +4114,31 @@ fn rule_5_needs_exactly_the_recorded_install_drop_ins() {
             "the recorded drop-in excluded",
             with_install_files(app(Enabled), &[&listed], &[]),
             vec![],
-            evidence(&listed),
+            missing(&listed),
         ),
         (
             "the recorded drop-in excluded, disable",
             with_install_files(app(Disabled), &[&listed], &[]),
             vec![],
-            evidence(&listed),
+            missing(&listed),
         ),
         (
             "a second [Install] drop-in staged that the row does not list",
             with_install_files(app(Enabled), &[&listed], &[]),
             vec![(&listed, install), (&extra, install)],
-            evidence(&extra),
+            extra_file(&extra),
         ),
         (
             "a recorded path holding ..",
             with_install_files(app(Enabled), &[dotdot], &[]),
             vec![],
-            evidence(dotdot),
+            missing(dotdot),
         ),
         (
             "an unrecorded [Service]-only drop-in with a vendor drop-in's name",
             with_install_files(app(Enabled), &[], &["10-members.conf"]),
             vec![(&vendor_named, service_only)],
-            evidence(&vendor_named),
+            extra_file(&vendor_named),
         ),
         (
             "T25 (k): the same file recorded and staged",
@@ -4142,7 +4150,7 @@ fn rule_5_needs_exactly_the_recorded_install_drop_ins() {
             "T25 (k): the same file recorded and excluded",
             with_install_files(app(Enabled), &[&vendor_named], &["10-members.conf"]),
             vec![],
-            evidence(&vendor_named),
+            missing(&vendor_named),
         ),
         (
             "an unrecorded [Service]-only drop-in with a name of its own",
@@ -4172,25 +4180,25 @@ fn rule_5_needs_exactly_the_recorded_install_drop_ins() {
             "the lexical test: surrounding whitespace",
             app(Enabled),
             vec![(&extra, "  [Install]  \nWantedBy=a.target\n")],
-            evidence(&extra),
+            extra_file(&extra),
         ),
         (
             "the lexical test: a trailing CR",
             app(Enabled),
             vec![(&extra, "[Install]\r\nWantedBy=a.target\r\n")],
-            evidence(&extra),
+            extra_file(&extra),
         ),
         (
             "the lexical test: a backslash-continued assignment",
             app(Enabled),
             vec![(&extra, "[Install]\nWantedBy=a.target \\\n  b.target\n")],
-            evidence(&extra),
+            extra_file(&extra),
         ),
         (
             "an instance: an unrecorded [Install] drop-in in the template's .d",
             change_with("w@a.service", vendor("w@.service"), Enabled),
             vec![(&template_dir, install)],
-            evidence(&template_dir),
+            extra_file(&template_dir),
         ),
         (
             "an instance: the template's .d drop-in recorded and staged",
@@ -4212,13 +4220,13 @@ fn rule_5_needs_exactly_the_recorded_install_drop_ins() {
             "an instance: a unit file staged at its own name",
             change_with("w@a.service", local("w@.service"), Enabled),
             vec![(etc_template, install), (own_name, install)],
-            evidence(own_name),
+            extra_file(own_name),
         ),
         (
             "an instance recorded from its vendor template, a template file staged",
             change_with("w@a.service", vendor("w@.service"), Enabled),
             vec![(etc_template, "[Install]\nAlso=x.service\n")],
-            evidence(etc_template),
+            extra_file(etc_template),
         ),
     ];
     for (label, change, files, expected) in cases {
@@ -4253,11 +4261,13 @@ fn rule_5_names_a_runtime_drop_in_by_what_it_changes() {
     let needs = |path: &str| {
         Err(OmissionReason::InstanceNeedsEvidenceChanged {
             path: path.to_owned(),
+            how: EvidenceChange::Missing,
         })
     };
     let evidence = |path: &str| {
         Err(OmissionReason::InstallEvidenceChanged {
             path: path.to_owned(),
+            how: EvidenceChange::Missing,
         })
     };
     let instance = |recorded: &[&str], vendor_names: &[&str]| {
@@ -4620,7 +4630,6 @@ fn rule_6_needs_each_instance_configuration_in_the_export() {
             gap,
         };
         assert_eq!(reason.describe(), text, "{gap:?}");
-        assert_eq!(reason.name(), "InstanceConfigNotStaged");
     }
 }
 
@@ -4678,7 +4687,6 @@ fn rule_6_omits_an_instance_whose_needs_are_unknown() {
             "{cause:?}"
         );
         assert_eq!(reason.describe(), text, "{cause:?}");
-        assert_eq!(reason.name(), "InstanceNeedsUnknown");
         let line = declined_line(&name, UnitAction::Enable, &reason);
         assert_eq!(line.marker, DeclinedMarker::Omitted, "{cause:?}");
         assert_eq!(line.text, format!("w@a.service ({text})"), "{cause:?}");
@@ -4852,7 +4860,10 @@ fn rule_5_declines_a_recorded_install_drop_in_with_two_variants() {
         });
     assert_eq!(
         rule_5_outcome(&two, "app.service"),
-        Err(OmissionReason::InstallEvidenceChanged { path: listed })
+        Err(OmissionReason::InstallEvidenceChanged {
+            path: listed,
+            how: EvidenceChange::Variants,
+        })
     );
 }
 
@@ -5201,7 +5212,10 @@ fn hidden_drop_in_names_are_never_install_files() {
         let expected = if hidden {
             Ok(())
         } else {
-            Err(OmissionReason::InstallEvidenceChanged { path: path.clone() })
+            Err(OmissionReason::InstallEvidenceChanged {
+                path: path.clone(),
+                how: EvidenceChange::Extra,
+            })
         };
         assert_eq!(rule_5_outcome(&rule_5, "app.service"), expected, "{file}");
 

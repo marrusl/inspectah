@@ -503,9 +503,17 @@ expression: value
       "current_state": "enabled",
       "data_paths": [],
       "declined": {
-        "reason": "AlsoMember",
-        "renders": "advisory",
-        "text": "cups.service is enabled on the source host. Not carried: systemctl enable on it also enables cups.socket (named by Also=), which is not enabled there."
+        "commands": [
+          "RUN systemctl enable -- cups.service",
+          "RUN systemctl disable -- cups.socket"
+        ],
+        "reason": {
+          "kind": "also_enables",
+          "members": [
+            "cups.socket"
+          ]
+        },
+        "renders": "advisory"
       },
       "default_state": "enable",
       "disposition": {
@@ -538,9 +546,15 @@ expression: value
       "current_state": "enabled",
       "data_paths": [],
       "declined": {
-        "reason": "AlsoMember",
-        "renders": "advisory",
-        "text": "driftify-also-main.service is enabled on the source host. Not carried: /etc/systemd/system/driftify-also-main.service sets [Install] for driftify-also-main.service, so the units systemctl enable reaches through Also= in the image may not be the ones recorded."
+        "commands": [
+          "RUN systemctl enable -- driftify-also-main.service"
+        ],
+        "reason": {
+          "action": "enable",
+          "kind": "also_set_by_file",
+          "path": "/etc/systemd/system/driftify-also-main.service"
+        },
+        "renders": "advisory"
       },
       "default_state": "disable",
       "disposition": {
@@ -621,9 +635,17 @@ expression: value
       "current_state": "enabled",
       "data_paths": [],
       "declined": {
-        "reason": "AlsoMember",
-        "renders": "advisory",
-        "text": "iscsid.service is enabled on the source host. Not carried: systemctl enable on it also enables iscsid.socket (named by Also=), which is not enabled there."
+        "commands": [
+          "RUN systemctl enable -- iscsid.service",
+          "RUN systemctl disable -- iscsid.socket"
+        ],
+        "reason": {
+          "kind": "also_enables",
+          "members": [
+            "iscsid.socket"
+          ]
+        },
+        "renders": "advisory"
       },
       "default_state": "disable",
       "disposition": {
@@ -712,9 +734,21 @@ expression: value
       "current_state": "enabled",
       "data_paths": [],
       "declined": {
-        "reason": "AlsoMember",
-        "renders": "advisory",
-        "text": "virtnetworkd.service is enabled on the source host. Not carried: systemctl enable on it also enables virtnetworkd.socket, virtnetworkd-ro.socket and virtnetworkd-admin.socket (named by Also=), which are not enabled there."
+        "commands": [
+          "RUN systemctl enable -- virtnetworkd.service",
+          "RUN systemctl disable -- virtnetworkd.socket",
+          "RUN systemctl disable -- virtnetworkd-ro.socket",
+          "RUN systemctl disable -- virtnetworkd-admin.socket"
+        ],
+        "reason": {
+          "kind": "also_enables",
+          "members": [
+            "virtnetworkd.socket",
+            "virtnetworkd-ro.socket",
+            "virtnetworkd-admin.socket"
+          ]
+        },
+        "renders": "advisory"
       },
       "default_state": "disable",
       "disposition": {
@@ -971,9 +1005,14 @@ expression: value
       "current_state": "enabled",
       "data_paths": [],
       "declined": {
-        "reason": "InstanceConfigNotStaged",
-        "renders": "omitted",
-        "text": "wg-quick@wg0.service (its configuration /etc/wireguard/wg0.conf holds a redacted value; provision the secret on the deployed host and enable the unit there)"
+        "commands": [
+          "systemctl enable --now -- wg-quick@wg0.service"
+        ],
+        "reason": {
+          "kind": "instance_config_redacted",
+          "path": "/etc/wireguard/wg0.conf"
+        },
+        "renders": "omitted"
       },
       "default_state": "disable",
       "disposition": {

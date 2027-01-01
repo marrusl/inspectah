@@ -67,9 +67,9 @@ function ctx(over: Partial<UnitRowContext> = {}): UnitRowContext {
 }
 
 const DECLINED: Record<DeclinedView["renders"], DeclinedView> = {
-  fixme: { renders: "fixme", reason: "Test", text: "a fixme reason" },
-  advisory: { renders: "advisory", reason: "Test", text: "an advisory reason" },
-  omitted: { renders: "omitted", reason: "Test", text: "an omitted reason" },
+  fixme: { renders: "fixme", reason: { kind: "tmp_mount_needed" }, commands: [] },
+  advisory: { renders: "advisory", reason: { kind: "also_enables", members: ["a.socket"] }, commands: [] },
+  omitted: { renders: "omitted", reason: { kind: "timer_unit_not_known" }, commands: [] },
 };
 
 describe("the outcome label (§ 6.6 item 2, string 15)", () => {

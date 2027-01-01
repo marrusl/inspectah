@@ -7,6 +7,7 @@ pub mod finding;
 pub use advisory::ReportAdvisory;
 pub use finding::{AdvisoryType, Disposition, ShadowType};
 pub mod containers;
+pub mod declined;
 pub mod destination;
 pub mod group_render;
 pub mod hash;

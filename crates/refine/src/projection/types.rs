@@ -11,6 +11,7 @@ use inspectah_core::types::Disposition;
 use inspectah_core::types::advisory::CarryAdvisory;
 use inspectah_core::types::config::{ConfigCategory, ConfigShadow};
 use inspectah_core::types::containers::ComposeService;
+use inspectah_core::types::declined::DeclinedReason;
 use inspectah_core::types::ownership::PathRecord;
 use inspectah_core::types::rpm::{VersionChange, VersionChangeDirection};
 use inspectah_core::types::scheduled::CronPeriod;
@@ -226,16 +227,17 @@ pub enum DeclinedRenders {
 }
 
 /// Why the export writes no command for a row, as the plan decided it
-/// against the session's current snapshot (§ 11.1). Independent of the
-/// row's `attention_reason`.
+/// against the session's current snapshot (§ 11.1), and what to add by
+/// hand. Independent of the row's `attention_reason`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DeclinedView {
     pub renders: DeclinedRenders,
-    /// The `OmissionReason` variant's name (`OmissionReason::name`).
-    pub reason: String,
-    /// The Containerfile line's text after its marker, unescaped
-    /// (`declined_line`).
-    pub text: String,
+    /// The reason as a wire key and typed fields; its sentence is the
+    /// catalog's.
+    pub reason: DeclinedReason,
+    /// The commands the sentence introduces, one line each. Empty when it
+    /// introduces none.
+    pub commands: Vec<String>,
 }
 
 /// Why the export does not write a file a row offered (§ 11.1).

@@ -27,7 +27,7 @@ import { loadUnitFields } from "../../__tests__/fixtures/systemd-units/load";
 const kitchenSink = loadUnitFields("kitchen-sink");
 const planted = loadUnitFields("planted");
 
-const DECLINED: DeclinedView = { renders: "fixme", reason: "Test", text: "a reason" };
+const DECLINED: DeclinedView = { renders: "fixme", reason: { kind: "tmp_mount_needed" }, commands: [] };
 
 function unitRow(over: Partial<ServiceDecisionDto>): ServiceDecisionDto {
   return { ...kitchenSink.unit_states.find((r) => r.unit === "httpd.service")!, ...over };

@@ -42,6 +42,7 @@ import {
 } from "./DispositionControl";
 import { UnitOutcomeFilter } from "./UnitOutcomeFilter";
 import { HostOwnership } from "./HostOwnership";
+import { DeclinedNote } from "./DeclinedNote";
 import { RowNote } from "./RowNote";
 
 export interface ServiceSectionProps {
@@ -800,12 +801,7 @@ function DefaultTargetRow({ target: t, unitKey, isPending, onToggle, rowRef, tab
         {DEFAULT_TARGET_EXPLANATION}
       </div>
       {t.declined && (
-        <RowNote
-          id={declinedId}
-          testId={declinedId}
-          className={`inspectah-unit-declined inspectah-unit-declined--${t.declined.renders}`}
-          text={t.declined.text}
-        />
+        <DeclinedNote id={declinedId} testId={declinedId} declined={t.declined} />
       )}
     </div>
   );
@@ -974,12 +970,7 @@ function UnitBranchView({
           {p.outcome && <OutcomeLabel label={p.outcome} />}
         </div>
         {svc.declined && (
-          <RowNote
-            id={declinedId}
-            testId={declinedTestId}
-            className={`inspectah-unit-declined inspectah-unit-declined--${svc.declined.renders}`}
-            text={svc.declined.text}
-          />
+          <DeclinedNote id={declinedId} testId={declinedTestId} declined={svc.declined} />
         )}
         {p.alsoMembers.length > 0 && (
           <div role="gridcell" className="inspectah-unit-paths inspectah-unit-also">

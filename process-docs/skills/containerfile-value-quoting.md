@@ -156,9 +156,7 @@ comments and its unsafe-name FIXME raw until 2026-11-09.
 
 **Escape shared wording at the emit site, not where it is worded.** A
 comment built from a describe-style function that other surfaces also
-call, such as `declined_line` and `OmissionReason::describe` (the
-`# Omitted:` line, refine's `declined` text on a unit row, and the
-Omitted Services subtitle), is escaped on the finished Containerfile
+call is escaped on the finished Containerfile
 line, never inside the function: refine shows the raw value on its own
 surface, and a Containerfile escape baked into the shared text would
 show there as a literal `\n`. The join escapes that line already;

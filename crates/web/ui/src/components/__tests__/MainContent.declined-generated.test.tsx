@@ -1,7 +1,7 @@
 /**
  * A declined generated unit is shown on the rows that asked for it (spec
  * § 11.1, T21 refine half): the flatpak provisioning service on the
- * flatpak list. The text is the server's, shown as given.
+ * flatpak list.
  */
 import { decidedRow, recordedFlatpak } from "../../test-utils/recordedRows";
 import { describe, it, expect, vi } from "vitest";
@@ -19,23 +19,18 @@ vi.mock("../../api/client", () => ({
   applyOp: vi.fn(),
 }));
 
-/** The text the server sends for a name collision, as the plan writes it. */
-function collisionText(unit: string): string {
-  return (
-    `${unit} (inspectah generates this unit, and a unit collected from the ` +
-    `host, ${unit}, has the name of one of its files, so the generated ` +
-    "files are not written and the unit is not enabled here; to carry the " +
-    "generated unit, exclude the collected unit and its file)"
-  );
-}
+const FLATPAK_TEXT =
+  "Flatpak applications are not installed on first boot: the scan found a unit named " +
+  "flatpak-provision.service, and the export does not replace it. Exclude that unit and its " +
+  "file to use the generated one.";
 
 const FLATPAK_DECLINE: DeclinedGeneratedView = {
   row: { row: "flatpak" },
   unit: "flatpak-provision.service",
   declined: {
     renders: "fixme",
-    reason: "GeneratedNameCollision",
-    text: collisionText("flatpak-provision.service"),
+    reason: { kind: "flatpak_unit_name_taken", unit: "flatpak-provision.service", has_row: true },
+    commands: [],
   },
 };
 
@@ -71,13 +66,13 @@ function renderSection(
 }
 
 describe("declined flatpak provisioning service", () => {
-  it("shows the server's text on the flatpak list", () => {
+  it("shows the reason on the flatpak list", () => {
     renderSection(
       "containers",
       emptyView({ flatpaks: [FLATPAK], declined_generated: [FLATPAK_DECLINE] }),
     );
     const note = screen.getByTestId("declined-generated-flatpak");
-    expect(note).toHaveTextContent(collisionText("flatpak-provision.service"));
+    expect(note).toHaveTextContent(FLATPAK_TEXT);
     expect(note).toHaveClass("inspectah-unit-declined--fixme");
     expect(screen.getByTestId("flatpak-item-org.gimp.GIMP")).toHaveAttribute(
       "aria-describedby",

@@ -2,9 +2,16 @@
   "default_target": {
     "advisories": [],
     "declined": {
-      "reason": "DefaultTargetFileNotStaged",
-      "renders": "omitted",
-      "text": "graphical.target (the replacement file recorded for it, /etc/systemd/system/graphical.target, is not in the export, so the image cannot set that file as the default target)"
+      "commands": [
+        "RUN systemctl set-default -- graphical.target"
+      ],
+      "reason": {
+        "action": "set_default",
+        "include": "copy_file",
+        "kind": "unit_file_not_in_export",
+        "path": "/etc/systemd/system/graphical.target"
+      },
+      "renders": "omitted"
     },
     "disposition": {
       "edited": false,
@@ -153,9 +160,16 @@
     "default_target": {
       "advisories": [],
       "declined": {
-        "reason": "DefaultTargetFileNotStaged",
-        "renders": "omitted",
-        "text": "graphical.target (the replacement file recorded for it, /etc/systemd/system/graphical.target, is not in the export, so the image cannot set that file as the default target)"
+        "commands": [
+          "RUN systemctl set-default -- graphical.target"
+        ],
+        "reason": {
+          "action": "set_default",
+          "include": "copy_file",
+          "kind": "unit_file_not_in_export",
+          "path": "/etc/systemd/system/graphical.target"
+        },
+        "renders": "omitted"
       },
       "disposition": {
         "edited": false,
@@ -545,9 +559,11 @@
         "current_state": "masked",
         "data_paths": [],
         "declined": {
-          "reason": "TargetNeedsUnit",
-          "renders": "fixme",
-          "text": "tmp.mount is masked on the source host, where /tmp is then a directory on the root filesystem. Not carried: the bootc base image mounts /tmp from this unit, and without it /tmp is read-only."
+          "commands": [],
+          "reason": {
+            "kind": "tmp_mount_needed"
+          },
+          "renders": "fixme"
         },
         "default_state": "disable",
         "disposition": {
@@ -612,9 +628,17 @@
         "current_state": "enabled",
         "data_paths": [],
         "declined": {
-          "reason": "AlsoMember",
-          "renders": "advisory",
-          "text": "cups.service is enabled on the source host. Not carried: systemctl enable on it also enables cups.socket (named by Also=), which is not enabled there."
+          "commands": [
+            "RUN systemctl enable -- cups.service",
+            "RUN systemctl disable -- cups.socket"
+          ],
+          "reason": {
+            "kind": "also_enables",
+            "members": [
+              "cups.socket"
+            ]
+          },
+          "renders": "advisory"
         },
         "default_state": "enable",
         "disposition": {
@@ -647,9 +671,15 @@
         "current_state": "enabled",
         "data_paths": [],
         "declined": {
-          "reason": "AlsoMember",
-          "renders": "advisory",
-          "text": "driftify-also-main.service is enabled on the source host. Not carried: /etc/systemd/system/driftify-also-main.service sets [Install] for driftify-also-main.service, so the units systemctl enable reaches through Also= in the image may not be the ones recorded."
+          "commands": [
+            "RUN systemctl enable -- driftify-also-main.service"
+          ],
+          "reason": {
+            "action": "enable",
+            "kind": "also_set_by_file",
+            "path": "/etc/systemd/system/driftify-also-main.service"
+          },
+          "renders": "advisory"
         },
         "default_state": "disable",
         "disposition": {
@@ -730,9 +760,17 @@
         "current_state": "enabled",
         "data_paths": [],
         "declined": {
-          "reason": "AlsoMember",
-          "renders": "advisory",
-          "text": "iscsid.service is enabled on the source host. Not carried: systemctl enable on it also enables iscsid.socket (named by Also=), which is not enabled there."
+          "commands": [
+            "RUN systemctl enable -- iscsid.service",
+            "RUN systemctl disable -- iscsid.socket"
+          ],
+          "reason": {
+            "kind": "also_enables",
+            "members": [
+              "iscsid.socket"
+            ]
+          },
+          "renders": "advisory"
         },
         "default_state": "disable",
         "disposition": {
@@ -821,9 +859,21 @@
         "current_state": "enabled",
         "data_paths": [],
         "declined": {
-          "reason": "AlsoMember",
-          "renders": "advisory",
-          "text": "virtnetworkd.service is enabled on the source host. Not carried: systemctl enable on it also enables virtnetworkd.socket, virtnetworkd-ro.socket and virtnetworkd-admin.socket (named by Also=), which are not enabled there."
+          "commands": [
+            "RUN systemctl enable -- virtnetworkd.service",
+            "RUN systemctl disable -- virtnetworkd.socket",
+            "RUN systemctl disable -- virtnetworkd-ro.socket",
+            "RUN systemctl disable -- virtnetworkd-admin.socket"
+          ],
+          "reason": {
+            "kind": "also_enables",
+            "members": [
+              "virtnetworkd.socket",
+              "virtnetworkd-ro.socket",
+              "virtnetworkd-admin.socket"
+            ]
+          },
+          "renders": "advisory"
         },
         "default_state": "disable",
         "disposition": {
@@ -1080,9 +1130,14 @@
         "current_state": "enabled",
         "data_paths": [],
         "declined": {
-          "reason": "InstanceConfigNotStaged",
-          "renders": "omitted",
-          "text": "wg-quick@wg0.service (its configuration /etc/wireguard/wg0.conf holds a redacted value; provision the secret on the deployed host and enable the unit there)"
+          "commands": [
+            "systemctl enable --now -- wg-quick@wg0.service"
+          ],
+          "reason": {
+            "kind": "instance_config_redacted",
+            "path": "/etc/wireguard/wg0.conf"
+          },
+          "renders": "omitted"
         },
         "default_state": "disable",
         "disposition": {
@@ -1631,9 +1686,11 @@
       "current_state": "masked",
       "data_paths": [],
       "declined": {
-        "reason": "TargetNeedsUnit",
-        "renders": "fixme",
-        "text": "tmp.mount is masked on the source host, where /tmp is then a directory on the root filesystem. Not carried: the bootc base image mounts /tmp from this unit, and without it /tmp is read-only."
+        "commands": [],
+        "reason": {
+          "kind": "tmp_mount_needed"
+        },
+        "renders": "fixme"
       },
       "default_state": "disable",
       "disposition": {
@@ -1698,9 +1755,17 @@
       "current_state": "enabled",
       "data_paths": [],
       "declined": {
-        "reason": "AlsoMember",
-        "renders": "advisory",
-        "text": "cups.service is enabled on the source host. Not carried: systemctl enable on it also enables cups.socket (named by Also=), which is not enabled there."
+        "commands": [
+          "RUN systemctl enable -- cups.service",
+          "RUN systemctl disable -- cups.socket"
+        ],
+        "reason": {
+          "kind": "also_enables",
+          "members": [
+            "cups.socket"
+          ]
+        },
+        "renders": "advisory"
       },
       "default_state": "enable",
       "disposition": {
@@ -1733,9 +1798,15 @@
       "current_state": "enabled",
       "data_paths": [],
       "declined": {
-        "reason": "AlsoMember",
-        "renders": "advisory",
-        "text": "driftify-also-main.service is enabled on the source host. Not carried: /etc/systemd/system/driftify-also-main.service sets [Install] for driftify-also-main.service, so the units systemctl enable reaches through Also= in the image may not be the ones recorded."
+        "commands": [
+          "RUN systemctl enable -- driftify-also-main.service"
+        ],
+        "reason": {
+          "action": "enable",
+          "kind": "also_set_by_file",
+          "path": "/etc/systemd/system/driftify-also-main.service"
+        },
+        "renders": "advisory"
       },
       "default_state": "disable",
       "disposition": {
@@ -1816,9 +1887,17 @@
       "current_state": "enabled",
       "data_paths": [],
       "declined": {
-        "reason": "AlsoMember",
-        "renders": "advisory",
-        "text": "iscsid.service is enabled on the source host. Not carried: systemctl enable on it also enables iscsid.socket (named by Also=), which is not enabled there."
+        "commands": [
+          "RUN systemctl enable -- iscsid.service",
+          "RUN systemctl disable -- iscsid.socket"
+        ],
+        "reason": {
+          "kind": "also_enables",
+          "members": [
+            "iscsid.socket"
+          ]
+        },
+        "renders": "advisory"
       },
       "default_state": "disable",
       "disposition": {
@@ -1907,9 +1986,21 @@
       "current_state": "enabled",
       "data_paths": [],
       "declined": {
-        "reason": "AlsoMember",
-        "renders": "advisory",
-        "text": "virtnetworkd.service is enabled on the source host. Not carried: systemctl enable on it also enables virtnetworkd.socket, virtnetworkd-ro.socket and virtnetworkd-admin.socket (named by Also=), which are not enabled there."
+        "commands": [
+          "RUN systemctl enable -- virtnetworkd.service",
+          "RUN systemctl disable -- virtnetworkd.socket",
+          "RUN systemctl disable -- virtnetworkd-ro.socket",
+          "RUN systemctl disable -- virtnetworkd-admin.socket"
+        ],
+        "reason": {
+          "kind": "also_enables",
+          "members": [
+            "virtnetworkd.socket",
+            "virtnetworkd-ro.socket",
+            "virtnetworkd-admin.socket"
+          ]
+        },
+        "renders": "advisory"
       },
       "default_state": "disable",
       "disposition": {
@@ -2166,9 +2257,14 @@
       "current_state": "enabled",
       "data_paths": [],
       "declined": {
-        "reason": "InstanceConfigNotStaged",
-        "renders": "omitted",
-        "text": "wg-quick@wg0.service (its configuration /etc/wireguard/wg0.conf holds a redacted value; provision the secret on the deployed host and enable the unit there)"
+        "commands": [
+          "systemctl enable --now -- wg-quick@wg0.service"
+        ],
+        "reason": {
+          "kind": "instance_config_redacted",
+          "path": "/etc/wireguard/wg0.conf"
+        },
+        "renders": "omitted"
       },
       "default_state": "disable",
       "disposition": {
@@ -2376,9 +2472,14 @@
       "current_state": "enabled",
       "data_paths": [],
       "declined": {
-        "reason": "InstallEvidenceChanged",
-        "renders": "omitted",
-        "text": "install-dropin-demo.service (the [Install] section in the image would not be the one recorded on the source host (/etc/systemd/system/install-dropin-demo.service.d/install.conf))"
+        "commands": [],
+        "reason": {
+          "action": "enable",
+          "include": "on_this_page",
+          "kind": "install_file_not_in_export",
+          "path": "/etc/systemd/system/install-dropin-demo.service.d/install.conf"
+        },
+        "renders": "omitted"
       },
       "default_state": "disable",
       "disposition": {

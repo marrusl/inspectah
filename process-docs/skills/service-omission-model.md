@@ -332,8 +332,8 @@ interchangeable:
 - **Declined** (`UnitPlan.declined`): the unit is left out of every
   `systemctl` line and recorded with its `OmissionReason`. It renders as
   a `# Omitted: <unit> (<reason>)` comment, or for `TargetNeedsUnit` as a
-  `# FIXME:` with § 10.3's sentence, and refine's unit row shows it in
-  `declined`.
+  `# FIXME:` with § 10.3's sentence, and refine's unit row shows the
+  reason and its commands in `declined`.
 - **Advisory** (`ServiceAdvisory`): the unit is emitted, plain, with
   context saying its presence could not be proved. An advisory is
   supplemental; it never removes the unit.
@@ -456,9 +456,33 @@ showed, and the build failed with no warning anywhere.
 `OmissionReason::describe` (a FIXME for `GeneratedNameCollision`) or,
 for `TargetNeedsUnit`, `target_needs_unit_text` (private to
 `unit_plan.rs`; the rule it follows, `target_needs_unit`, stays in
-`core/baseline.rs` beside the list it reads). The Containerfile and refine's `declined` view both call it, so
-the surfaces cannot drift. `OmissionReason::name` is the one spelling of
-the variant, which refine's view sends as the reason.
+`core/baseline.rs` beside the list it reads). It is the
+Containerfile's text only.
+
+**What refine shows.** `crates/pipeline/src/render/declined.rs` turns the
+plan's `OmissionReason` into a `DeclinedReason`
+(`crates/core/src/types/declined.rs`), a catalog message, and the commands
+that go with its sentence. Refine sends both as `DeclinedView` and the page
+renders the catalog sentence and each command. So the plan decides the
+reason once, and only the words differ from the Containerfile's.
+
+- Adding an `OmissionReason`: the match in `declined_unit` is exhaustive,
+  so it does not compile without a `DeclinedReason`, and a new
+  `DeclinedReason` needs its catalog entry (see [catalog](catalog.md)) and
+  a row in the table test in `crates/pipeline/tests/declined_test.rs`.
+- Commands are built by the functions the Containerfile uses:
+  `run_systemctl` and, for rule 7, `also_lines_to_add`, which
+  `also_advisory_lines` prints. A package name that fails
+  `is_shell_operand` gets no `dnf install` line. A command that runs on the
+  deployed host has no `RUN` in front.
+- A sentence ends in a colon exactly when a command follows it. The table
+  test holds that.
+- A file remedy is looked up, not assumed: "Include that file" is said only
+  when the file has a row that can be included, and the row can be on this
+  page (a drop-in) or under Configuration Files. A file with no row is to be
+  copied from the source host, and a drop-in under `/run` to be written
+  again under `/etc`.
+- A redacted configuration gives its path alone.
 
 ## The presence tiers
 

@@ -214,9 +214,14 @@
       "current_state": "enabled",
       "data_paths": [],
       "declined": {
-        "reason": "InstanceConfigNotStaged",
-        "renders": "omitted",
-        "text": "tls-proxy@web.service (its configuration /etc/pki/tls/private/web.key is not in the export)"
+        "commands": [
+          "systemctl enable --now -- tls-proxy@web.service"
+        ],
+        "reason": {
+          "kind": "instance_config_not_in_scan",
+          "path": "/etc/pki/tls/private/web.key"
+        },
+        "renders": "omitted"
       },
       "default_state": "disable",
       "disposition": {

@@ -358,9 +358,13 @@
       "current_state": "enabled",
       "data_paths": [],
       "declined": {
-        "reason": "PackageExcluded",
-        "renders": "omitted",
-        "text": "httpd.service (package 'httpd' was excluded)"
+        "commands": [],
+        "reason": {
+          "action": "enable",
+          "kind": "unit_package_excluded",
+          "package": "httpd"
+        },
+        "renders": "omitted"
       },
       "default_state": "disable",
       "disposition": {

@@ -2699,6 +2699,9 @@ mod unit_rows {
     use inspectah_core::types::advisory::CarryAdvisory;
     use inspectah_core::types::config::{ConfigFileEntry, ConfigSection};
     use inspectah_core::types::containers::{ContainerSection, QuadletUnit};
+    use inspectah_core::types::declined::{
+        DeclinedAction, DeclinedReason, ExcludeFile, IncludeFile,
+    };
     use inspectah_core::types::destination::Destination;
     use inspectah_core::types::os::OsRelease;
     use inspectah_core::types::units::{
@@ -2766,11 +2769,11 @@ mod unit_rows {
             .unwrap_or_else(|| panic!("no unit row for {unit}"))
     }
 
-    fn fixme(text: &str) -> Option<DeclinedView> {
+    fn fixme(reason: DeclinedReason) -> Option<DeclinedView> {
         Some(DeclinedView {
             renders: DeclinedRenders::Fixme,
-            reason: "TargetNeedsUnit".into(),
-            text: text.into(),
+            reason,
+            commands: vec![],
         })
     }
 
@@ -2785,9 +2788,8 @@ mod unit_rows {
          this unit, and without it /tmp is read-only.";
 
     /// T12, last sentence: each refusal is a structured `declined` on its
-    /// row, with the Containerfile's text, and the row's advisories hold
-    /// `target_needs_unit` with the refused action. The preview carries the
-    /// same line. Control: an `enable` of a protected unit is carried and
+    /// row, and the row's advisories hold `target_needs_unit` with the
+    /// refused action. The preview has the Containerfile's line for it. Control: an `enable` of a protected unit is carried and
     /// its row has neither.
     #[test]
     fn t12_each_refusal_is_a_structured_decline_on_an_imported_row() {
@@ -2818,18 +2820,29 @@ mod unit_rows {
             vec![],
         ));
         let preview = &session.view().containerfile_preview;
-        for (unit, action, text) in [
+        for (unit, action, text, reason) in [
             (
                 "bootc-fetch-apply-updates.timer",
                 UnitAction::Disable,
                 needed("bootc-fetch-apply-updates.timer", "disabled"),
+                DeclinedReason::UnitNeededByImage {
+                    action: DeclinedAction::Disable,
+                },
             ),
             (
                 "ostree-remount.service",
                 UnitAction::Mask,
                 needed("ostree-remount.service", "masked"),
+                DeclinedReason::UnitNeededByImage {
+                    action: DeclinedAction::Mask,
+                },
             ),
-            ("tmp.mount", UnitAction::Mask, TMP_MOUNT_TEXT.to_owned()),
+            (
+                "tmp.mount",
+                UnitAction::Mask,
+                TMP_MOUNT_TEXT.to_owned(),
+                DeclinedReason::TmpMountNeeded,
+            ),
         ] {
             let r = row(&session, unit);
             assert!(r.disposition.is_decided(), "{unit}");
@@ -2838,7 +2851,7 @@ mod unit_rows {
                 [CarryAdvisory::TargetNeedsUnit { action }],
                 "{unit}"
             );
-            assert_eq!(r.declined, fixme(&text), "{unit}");
+            assert_eq!(r.declined, fixme(reason), "{unit}");
             assert!(
                 preview.contains(&format!("# FIXME: {text}")),
                 "{unit}:\n{preview}"
@@ -2965,10 +2978,11 @@ mod unit_rows {
             r.declined,
             Some(DeclinedView {
                 renders: DeclinedRenders::Omitted,
-                reason: "MaskPathOccupied".into(),
-                text: "kdump.service (the export also carries a unit file at \
-                       /etc/systemd/system/kdump.service; exclude one of the two)"
-                    .into(),
+                reason: DeclinedReason::MaskBlockedByFile {
+                    path: "/etc/systemd/system/kdump.service".into(),
+                    exclude: ExcludeFile::UnderConfigurationFiles,
+                },
+                commands: vec![],
             })
         );
     }
@@ -3400,10 +3414,10 @@ mod unit_rows {
     }
 
     /// § 11.1 `default_target`: the recorded target, its toggle and lock,
-    /// and the plan's `declined` through `default_target_line`. Included
+    /// and the plan's `declined`. Included
     /// with no `declined`; after `SetInclude(DefaultTarget, false)`,
     /// `include: false`; a local target whose config row is excluded,
-    /// `declined` with `UnitFileNotStaged`; no record, absent.
+    /// `declined` with its unit file to include; no record, absent.
     #[test]
     fn the_default_target_is_projected_with_its_toggle_and_decline() {
         use inspectah_core::types::units::{DefaultTarget, TargetUnit};
@@ -3467,8 +3481,12 @@ mod unit_rows {
             view(&local).and_then(|v| v.declined),
             Some(DeclinedView {
                 renders: DeclinedRenders::Omitted,
-                reason: "UnitFileNotStaged".into(),
-                text: "custom.target (its unit file is not in the export)".into(),
+                reason: DeclinedReason::UnitFileNotInExport {
+                    action: DeclinedAction::SetDefault,
+                    path: LOCAL.into(),
+                    include: IncludeFile::UnderConfigurationFiles,
+                },
+                commands: vec![],
             })
         );
 

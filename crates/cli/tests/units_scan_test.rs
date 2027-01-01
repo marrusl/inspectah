@@ -4204,16 +4204,31 @@ fn declined_in(
         .clone()
 }
 
-/// `InstallEvidenceChanged` for `unit`, naming `path`, as the view holds it.
-fn evidence_declined(unit: &str, path: &str) -> inspectah_refine::projection::DeclinedView {
-    inspectah_refine::projection::DeclinedView {
-        renders: inspectah_refine::projection::DeclinedRenders::Omitted,
-        reason: "InstallEvidenceChanged".into(),
-        text: format!(
-            "{unit} (the [Install] section in the image would not be the one recorded on the \
-             source host ({path}))"
-        ),
-    }
+/// The wire kind of a declined row's reason.
+fn kind_of(declined: &inspectah_refine::projection::DeclinedView) -> String {
+    let reason = serde_json::to_value(&declined.reason).expect("a reason serializes");
+    reason["kind"].as_str().expect("a kind").to_owned()
+}
+
+/// The sentence a declined row shows.
+fn row_sentence(declined: &inspectah_refine::projection::DeclinedView) -> String {
+    inspectah_core::catalog::sentence(&declined.reason)
+}
+
+/// Asserts that `declined` is an omitted command whose reason is `kind`
+/// and whose sentence names `path`.
+fn assert_declined_for(
+    declined: Option<inspectah_refine::projection::DeclinedView>,
+    kind: &str,
+    path: &str,
+) {
+    let declined = declined.expect("a declined row");
+    assert_eq!(
+        declined.renders,
+        inspectah_refine::projection::DeclinedRenders::Omitted
+    );
+    assert_eq!(kind_of(&declined), kind, "{declined:?}");
+    assert!(row_sentence(&declined).contains(path), "{declined:?}");
 }
 
 /// T10, view half: through the scan and a refine session, the mount
@@ -4249,21 +4264,16 @@ fn t15_a_shadowed_row_shows_the_excluded_shadow() {
     let shadow = ItemId::DropIn {
         path: SHADOW_UNIT.into(),
     };
-    for (include, expected) in [
-        (
-            false,
-            Some(evidence_declined("shadow.service", SHADOW_UNIT)),
-        ),
-        (true, None),
-    ] {
+    for include in [false, true] {
         refine
             .apply(set_include(shadow.clone(), include))
             .unwrap_or_else(|e| panic!("{e:?}"));
-        assert_eq!(
-            declined_in(&refine, "shadow.service"),
-            expected,
-            "shadow included {include}"
-        );
+        let declined = declined_in(&refine, "shadow.service");
+        if include {
+            assert_eq!(declined, None);
+        } else {
+            assert_declined_for(declined, "install_file_not_in_export", SHADOW_UNIT);
+        }
         let containerfile = containerfile_in(&export_session(&refine));
         assert_eq!(
             acts(&containerfile, "enable", "shadow.service"),
@@ -4287,9 +4297,10 @@ fn t15_a_vendor_row_shows_another_rows_unit_file() {
         "[Service]\nExecStart=/usr/bin/other\n",
     );
     let mut refine = session(&snap);
-    assert_eq!(
+    assert_declined_for(
         declined_in(&refine, UNIT),
-        Some(evidence_declined(UNIT, ORPHAN_UNIT))
+        "install_file_not_used",
+        ORPHAN_UNIT,
     );
     assert!(in_no_systemctl_instruction(
         &containerfile_in(&export_session(&refine)),
@@ -4340,22 +4351,13 @@ fn an_aggregate_row_shows_the_merged_exports_reason() {
             .apply(set_include(item, true))
             .unwrap_or_else(|e| panic!("{e:?}"));
     }
-    assert_eq!(
-        declined_in(&refine, UNIT),
-        Some(inspectah_refine::projection::DeclinedView {
-            renders: inspectah_refine::projection::DeclinedRenders::Omitted,
-            reason: "MaskPathOccupied".into(),
-            text: format!(
-                "{UNIT} (the export also carries a unit file at {path}; exclude one of the two)"
-            ),
-        })
-    );
+    assert_declined_for(declined_in(&refine, UNIT), "mask_blocked_by_file", &path);
     refine
         .apply(set_include(config_item(&path), false))
         .unwrap_or_else(|e| panic!("{e:?}"));
     assert_eq!(
-        declined_in(&refine, UNIT).map(|d| d.reason),
-        Some("PackageExcluded".to_owned())
+        declined_in(&refine, UNIT).map(|d| kind_of(&d)),
+        Some("unit_package_absent".to_owned())
     );
     refine
         .apply(set_include(package_item("kexec-tools"), true))
@@ -5000,7 +5002,7 @@ fn a_rescanned_flatpak_provisioning_service_keeps_the_collected_copy() {
 
 /// § 11.1: a declined generated request shows on the row that asked for
 /// it. Through the refine session, the declined `flatpak-provision.service`
-/// request names the flatpak row with the plan's FIXME; with no unit of
+/// request names the flatpak row with the plan's reason; with no unit of
 /// that name, nothing is declined (the control).
 #[test]
 fn a_declined_generated_request_shows_on_the_flatpak_row() {
@@ -5017,12 +5019,15 @@ fn a_declined_generated_request_shows_on_the_flatpak_row() {
     assert_eq!(views[0].row, GeneratedRowView::Flatpak);
     assert_eq!(views[0].unit.as_str(), FLATPAK_PROVISION);
     assert_eq!(views[0].declined.renders, DeclinedRenders::Fixme);
-    assert_eq!(views[0].declined.reason, "GeneratedNameCollision");
-    let cf = containerfile_in(&export_session(&refine));
     assert_eq!(
-        collision_fixme(&cf, FLATPAK_PROVISION),
-        Some(format!("# FIXME: {}", views[0].declined.text).as_str())
+        views[0].declined.reason,
+        inspectah_core::types::declined::DeclinedReason::FlatpakUnitNameTaken {
+            unit: name(FLATPAK_PROVISION),
+            has_row: true,
+        }
     );
+    let cf = containerfile_in(&export_session(&refine));
+    assert!(collision_fixme(&cf, FLATPAK_PROVISION).is_some(), "{cf}");
 
     let control = session(&with_flatpak_app(scan(UnitHost::new())));
     assert!(control.decisions().declined_generated.is_empty());
@@ -5571,10 +5576,12 @@ fn t36_an_inventory_name_blocks_the_generated_service() {
         assert_eq!(views.len(), 1, "{state}: {views:?}");
         assert_eq!(views[0].row, GeneratedRowView::Flatpak);
         assert_eq!(views[0].declined.renders, DeclinedRenders::Fixme);
-        assert_eq!(views[0].declined.reason, "GeneratedNameCollision");
         assert_eq!(
-            format!("# FIXME: {}", views[0].declined.text),
-            INVENTORY_COLLISION_FIXME
+            views[0].declined.reason,
+            inspectah_core::types::declined::DeclinedReason::FlatpakUnitNameTaken {
+                unit: name(FLATPAK_PROVISION),
+                has_row: false,
+            }
         );
     }
 
@@ -5893,9 +5900,10 @@ fn an_imported_zero_length_shadow_beside_the_generated_service() {
             "{route}:\n{cf}"
         );
     }
-    assert_eq!(
+    assert_declined_for(
         declined_in(&session(&imported), FLATPAK_PROVISION),
-        Some(evidence_declined(FLATPAK_PROVISION, &path))
+        "install_file_not_in_export",
+        &path,
     );
 
     for (route, tree) in both_exports(&scanned) {
@@ -6041,10 +6049,13 @@ fn t37_a_timer_whose_trigger_is_excluded_is_not_enabled() {
             .apply(set_include(excluded_op.0.clone(), false))
             .expect("applies");
         let declined = declined_in(&refine, "report.timer").expect("a declined row");
-        assert_eq!(declined.reason, "TimerTriggerNotStaged");
         assert_eq!(
-            format!("# Omitted: {}", declined.text),
-            trigger_not_staged(trigger)
+            row_sentence(&declined),
+            format!(
+                "Not enabled in the image: it starts {trigger}, and that unit's file, {}, is not \
+                 in the export. Include it under Configuration Files.",
+                etc_path(trigger)
+            )
         );
 
         let restored = containerfile_in(&exported_after(
@@ -6657,8 +6668,8 @@ fn t37_an_instance_timers_trigger_is_recorded_from_its_template() {
         "{changed}"
     );
     assert_eq!(
-        declined_in(&refine, WORKER_INSTANCE_TIMER).map(|d| d.reason),
-        Some("TimerTriggerEvidenceChanged".to_owned())
+        declined_in(&refine, WORKER_INSTANCE_TIMER).map(|d| kind_of(&d)),
+        Some("timer_drop_in_not_in_export".to_owned())
     );
 }
 
@@ -6805,8 +6816,8 @@ fn t37_a_hidden_drop_in_is_not_trigger_evidence() {
         );
         assert!(in_no_systemctl_instruction(&cf, timer), "{timer}:\n{cf}");
         assert_eq!(
-            declined_in(&session_after(&hidden, &excluded), timer).map(|d| d.reason),
-            Some("TimerTriggerNotStaged".to_owned()),
+            declined_in(&session_after(&hidden, &excluded), timer).map(|d| kind_of(&d)),
+            Some("timer_unit_file_not_in_export".to_owned()),
             "{timer}"
         );
 
@@ -7119,11 +7130,9 @@ fn t34_a_mask_follows_its_package_through_the_scan_and_refine() {
     );
     assert!(in_no_systemctl_instruction(&excluded, UNIT), "{excluded}");
     let declined = declined_in(&refine, UNIT).expect("the row is declined");
-    assert_eq!(declined.reason, "PackageExcluded", "{declined:?}");
     assert_eq!(
-        format!("# Omitted: {}", declined.text),
-        omitted_line,
-        "{declined:?}"
+        row_sentence(&declined),
+        format!("Not masked in the image: its package, {OWNER}, is not there. Nothing is needed.")
     );
 
     refine
@@ -7691,10 +7700,10 @@ fn with_config_disposition(
 /// route renders `snap`; the refine route applies `refine_ops` to a
 /// session over it.
 fn assert_hiding_withholds(snap: &InspectionSnapshot, refine_ops: &[(ItemId, bool)], path: &str) {
-    assert_eq!(
+    assert_declined_for(
         declined_in(&session_after(snap, refine_ops), DIFF_UNIT),
-        Some(evidence_declined(DIFF_UNIT, path)),
-        "the refine row"
+        "install_file_not_in_export",
+        path,
     );
     for (route, containerfile) in [
         ("scan", containerfile_in(&render_export(snap))),
@@ -9833,9 +9842,9 @@ fn assert_instance_carried(snap: &InspectionSnapshot, unit: &str, label: &str) {
 }
 
 /// `unit`'s row is declined on both routes with the `# Omitted:` line
-/// `line`, its refine row holds the same text under `reason`, and no
-/// `systemctl` instruction names it.
-fn assert_instance_omitted(snap: &InspectionSnapshot, unit: &str, line: &str, reason: &str) {
+/// `line`, its refine row is declined for the reason whose wire kind is
+/// `kind`, and no `systemctl` instruction names it.
+fn assert_instance_omitted(snap: &InspectionSnapshot, unit: &str, line: &str, kind: &str) {
     for (route, containerfile) in both_routes(snap) {
         assert_eq!(
             omitted(&containerfile, unit),
@@ -9847,17 +9856,12 @@ fn assert_instance_omitted(snap: &InspectionSnapshot, unit: &str, line: &str, re
             "{route}:\n{containerfile}"
         );
     }
+    let declined = declined_in(&session(snap), unit).expect("a declined row");
     assert_eq!(
-        declined_in(&session(snap), unit),
-        Some(inspectah_refine::projection::DeclinedView {
-            renders: inspectah_refine::projection::DeclinedRenders::Omitted,
-            reason: reason.into(),
-            text: line
-                .strip_prefix("# Omitted: ")
-                .expect("an omitted line")
-                .to_owned(),
-        })
+        declined.renders,
+        inspectah_refine::projection::DeclinedRenders::Omitted
     );
+    assert_eq!(kind_of(&declined), kind, "{declined:?}");
 }
 
 /// `unit`'s row as the refine view shows it.
@@ -9954,7 +9958,7 @@ fn t27_an_enabled_instance_found_by_its_link_is_carried() {
         &missing,
         UNIT,
         "# Omitted: t@site.service (its configuration /etc/t/site.conf is not in the export)",
-        "InstanceConfigNotStaged",
+        "instance_config_not_in_scan",
     );
     let present = scan(host(true));
     assert!(!change(&present, UNIT).reads_unknown);
@@ -9978,13 +9982,17 @@ fn the_unknown_template_note_claims_carriage_only_when_carried() {
         UNKNOWN_CARRIED
     );
     for (label, file, reason) in [
-        ("trigger", "worker@.service", "TimerTriggerNotStaged"),
-        ("unit file", "worker@.timer", "UnitFileNotStaged"),
+        (
+            "trigger",
+            "worker@.service",
+            "timer_unit_file_not_in_export",
+        ),
+        ("unit file", "worker@.timer", "unit_file_not_in_export"),
     ] {
         let excluded = [(config_item(&etc_path(file)), false)];
         let refine = session_after(&snap, &excluded);
         assert_eq!(
-            declined_in(&refine, WORKER_INSTANCE_TIMER).map(|d| d.reason),
+            declined_in(&refine, WORKER_INSTANCE_TIMER).map(|d| kind_of(&d)),
             Some(reason.to_owned()),
             "{label}"
         );
@@ -10036,7 +10044,7 @@ fn an_instance_configuration_path_with_a_parent_component_omits_the_enable() {
         UNIT,
         "# Omitted: t@site.service (its configuration path /etc/t/../t/site.conf holds a .. \
          component, so inspectah cannot tell which file it reads)",
-        "InstanceConfigNotStaged",
+        "instance_config_path_not_followed",
     );
     for (route, tree) in both_exports(&snap) {
         assert!(
@@ -10113,7 +10121,7 @@ fn a_quoted_configuration_argument_is_checked_through_the_scan() {
             &missing,
             UNIT,
             &config_omitted(UNIT, path, "is not in the export"),
-            "InstanceConfigNotStaged",
+            "instance_config_not_in_scan",
         );
 
         let clean = scan(t_reads_host(service, &[(path, "PORT=1\n")]));
@@ -10138,7 +10146,11 @@ fn a_quoted_configuration_argument_is_checked_through_the_scan() {
             UNIT,
         )
         .expect("a declined row");
-        assert_eq!(format!("# Omitted: {}", declined.text), line);
+        assert_eq!(
+            row_sentence(&declined),
+            config_include_sentence(path),
+            "{service}"
+        );
         let restored = containerfile_in(&exported_after(
             &clean,
             &[excluded.clone(), (excluded.0, true)],
@@ -10187,10 +10199,12 @@ fn a_refused_member_of_a_required_directory_omits_the_enable() {
         );
     }
     let declined = declined_in(&session(&snap), UNIT).expect("a declined row");
-    assert_eq!(declined.reason, "InstanceConfigNotStaged");
     assert_eq!(
-        declined.text,
-        format!("{UNIT} (its configuration {REFUSED} is excluded from the export)")
+        row_sentence(&declined),
+        format!(
+            "Not enabled in the image: its configuration, {REFUSED}, is not in the export. Its \
+             row under Configuration Files says why."
+        )
     );
 
     let renamed = scan(t_reads_host(
@@ -10229,8 +10243,17 @@ fn a_reset_environment_file_is_not_required_through_the_scan() {
         &control,
         UNIT,
         &config_omitted(UNIT, "/etc/t/old/site.env", "is not in the export"),
-        "InstanceConfigNotStaged",
+        "instance_config_not_in_scan",
     );
+}
+
+/// What a declined instance's row says when the operator excluded its
+/// configuration file `path`.
+fn config_include_sentence(path: &str) -> String {
+    format!(
+        "Not enabled in the image: its configuration, {path}, is not in the export. Include it \
+         under Configuration Files."
+    )
 }
 
 /// The `InstanceNeedsEvidenceChanged` line for `unit` and the drop-in
@@ -10290,8 +10313,13 @@ fn a_reset_drop_in_the_export_does_not_carry_omits_the_enable() {
         UNIT,
     )
     .expect("a declined row");
-    assert_eq!(declined.reason, "InstanceNeedsEvidenceChanged");
-    assert_eq!(format!("# Omitted: {}", declined.text), line);
+    assert_eq!(
+        row_sentence(&declined),
+        format!(
+            "Not enabled in the image: {DROP_IN} changes which files it reads and is not in the \
+             export. Include that file."
+        )
+    );
     let restored = containerfile_in(&exported_after(
         &included,
         &[excluded.clone(), (excluded.0, true)],
@@ -10304,7 +10332,7 @@ fn a_reset_drop_in_the_export_does_not_carry_omits_the_enable() {
         &run,
         UNIT,
         &needs_evidence_omitted(UNIT, RUN_RESET),
-        "InstanceNeedsEvidenceChanged",
+        "instance_drop_in_not_in_export",
     );
 
     // The same reset in a drop-in that also holds `[Install]`: it is an
@@ -10320,7 +10348,6 @@ fn a_reset_drop_in_the_export_does_not_carry_omits_the_enable() {
     assert!(row.required_config.is_empty());
     assert_eq!(row.install_drop_ins, [DROP_IN]);
     assert_instance_carried(&with_install, UNIT, "the reset with [Install] included");
-    let evidence = evidence_declined(UNIT, DROP_IN);
     let excluded = (drop_in_item(DROP_IN), false);
     let containerfile = containerfile_in(&exported_after(
         &with_install,
@@ -10328,19 +10355,20 @@ fn a_reset_drop_in_the_export_does_not_carry_omits_the_enable() {
     ));
     assert_eq!(
         omitted(&containerfile, UNIT),
-        Some(format!("# Omitted: {}", evidence.text).as_str()),
+        Some(format!("# Omitted: {UNIT} ({}", evidence_changed(DROP_IN)).as_str()),
         "{containerfile}"
     );
     assert!(
         in_no_systemctl_instruction(&containerfile, UNIT),
         "{containerfile}"
     );
-    assert_eq!(
+    assert_declined_for(
         declined_in(
             &session_after(&with_install, std::slice::from_ref(&excluded)),
-            UNIT
+            UNIT,
         ),
-        Some(evidence)
+        "install_file_not_in_export",
+        DROP_IN,
     );
     let restored = containerfile_in(&exported_after(
         &with_install,
@@ -10403,7 +10431,7 @@ fn an_unreadable_runtime_drop_in_omits_the_enable_through_the_scan() {
              the instance, could not be read on the source host, so what the instance reads is \
              unknown and its enable is not carried)"
         ),
-        "InstanceNeedsUnknown",
+        "instance_drop_in_not_read",
     );
 }
 
@@ -10457,7 +10485,7 @@ fn an_override_systemd_ignores_keeps_the_requirement_through_the_scan() {
             &missing,
             UNIT,
             &config_omitted(UNIT, path, "is not in the export"),
-            "InstanceConfigNotStaged",
+            "instance_config_not_in_scan",
         );
 
         let present = scan(t_reads_host(
@@ -10477,8 +10505,8 @@ fn an_override_systemd_ignores_keeps_the_requirement_through_the_scan() {
             "{label}:\n{containerfile}"
         );
         assert_eq!(
-            declined_in(&session_after(&present, &excluded), UNIT).map(|d| d.reason),
-            Some("InstanceConfigNotStaged".into()),
+            declined_in(&session_after(&present, &excluded), UNIT).map(|d| kind_of(&d)),
+            Some("instance_config_not_in_export".into()),
             "{label}"
         );
 
@@ -10539,7 +10567,7 @@ fn a_type_wide_or_dash_prefix_drop_in_sets_what_an_instance_needs() {
             &missing,
             unit,
             &config_omitted(unit, ENV, "is not in the export"),
-            "InstanceConfigNotStaged",
+            "instance_config_not_in_scan",
         );
 
         let present = scan(host(true));
@@ -10557,8 +10585,8 @@ fn a_type_wide_or_dash_prefix_drop_in_sets_what_an_instance_needs() {
             "{drop_in}:\n{containerfile}"
         );
         assert_eq!(
-            declined_in(&session_after(&present, &excluded), unit).map(|d| d.reason),
-            Some("InstanceConfigNotStaged".into()),
+            declined_in(&session_after(&present, &excluded), unit).map(|d| kind_of(&d)),
+            Some("instance_config_not_in_export".into()),
             "{drop_in}"
         );
     }
@@ -10721,8 +10749,13 @@ fn an_uninterpretable_instance_argument_declines_the_enable_through_the_scan() {
         declined,
         serde_json::json!({
             "renders": "omitted",
-            "reason": "InstanceNeedsUnknown",
-            "text": format!("{UNIT} ({text})"),
+            "reason": {
+                "kind": "instance_setting_not_understood",
+                "setting": "ExecStart",
+                "path": T_TEMPLATE_PATH,
+                "line": 2,
+            },
+            "commands": [format!("RUN systemctl enable -- {UNIT}")],
         })
     );
     for (route, containerfile) in both_routes(&snap) {
@@ -10832,7 +10865,7 @@ fn an_uninterpretable_value_is_reported_without_its_value() {
              path for the instance that inspectah cannot read as systemd does, so what the \
              instance reads is unknown and its enable is not carried)"
         ),
-        "InstanceNeedsUnknown",
+        "instance_setting_not_understood",
     );
     let warning = snap
         .warnings
@@ -12053,7 +12086,7 @@ fn a_masked_instance_is_carried_as_a_mask() {
             "# Omitted: {OWN} (the export also carries a unit file at {path}; exclude one of the \
              two)"
         ),
-        "MaskPathOccupied",
+        "mask_blocked_by_file",
     );
 
     // Rule 5's package half: the template's package excluded.
@@ -12352,7 +12385,7 @@ fn t28_a_carried_instance_with_data_has_the_data_advisory() {
         DIRSRV_EXAMPLE,
         "# Omitted: dirsrv@example.service (its configuration /etc/dirsrv/slapd-example is not \
          in the export)",
-        "InstanceConfigNotStaged",
+        "instance_config_not_in_scan",
     );
     for (route, containerfile) in both_routes(&omitted) {
         assert!(
@@ -12404,8 +12437,10 @@ fn t29_an_instance_whose_configuration_is_not_in_the_export() {
         OPENVPN_SITE,
     )
     .expect("a declined row");
-    assert_eq!(declined.reason, "InstanceConfigNotStaged");
-    assert_eq!(format!("# Omitted: {}", declined.text), excluded_line);
+    assert_eq!(
+        row_sentence(&declined),
+        config_include_sentence(OPENVPN_CONF)
+    );
     let restored = containerfile_in(&exported_after(
         &clean,
         &[excluded_op.clone(), (excluded_op.0, true)],
@@ -12419,7 +12454,7 @@ fn t29_an_instance_whose_configuration_is_not_in_the_export() {
         &snap,
         OPENVPN_SITE,
         &config_omitted(OPENVPN_SITE, OPENVPN_CONF, "was not captured"),
-        "InstanceConfigNotStaged",
+        "instance_config_not_in_scan",
     );
 
     // The WireGuard key, through the real redaction pass.
@@ -12443,7 +12478,7 @@ fn t29_an_instance_whose_configuration_is_not_in_the_export() {
             "holds a redacted value; provision the secret on the deployed host and enable the \
              unit there",
         ),
-        "InstanceConfigNotStaged",
+        "instance_config_redacted",
     );
     for (route, tree) in both_exports(&wg) {
         assert!(staged_at(&tree, WG0_CONF), "{route}: the file is staged");
@@ -12478,7 +12513,7 @@ fn t29_an_instance_whose_configuration_is_not_in_the_export() {
                 .all(|f| f.path != OPENVPN_CONF),
             "{label}: no config entry"
         );
-        assert_instance_omitted(&snap, OPENVPN_SITE, &not_in, "InstanceConfigNotStaged");
+        assert_instance_omitted(&snap, OPENVPN_SITE, &not_in, "instance_config_not_in_scan");
     }
 
     // The controls.
@@ -12680,22 +12715,32 @@ fn install_file_block(unit: &str, verb: &str, path: &str, of: &str) -> Vec<Strin
     ]
 }
 
-/// The refine row's `declined` for a rule 7 block whose first line is
-/// `head`.
-fn also_declined(head: &str) -> inspectah_refine::projection::DeclinedView {
-    inspectah_refine::projection::DeclinedView {
-        renders: inspectah_refine::projection::DeclinedRenders::Advisory,
-        reason: "AlsoMember".into(),
-        text: head
-            .strip_prefix("# Advisory: ")
-            .expect("an advisory line")
-            .to_owned(),
+/// Asserts that a refine row is declined for rule 7 and shows the commands
+/// of `block`, the Containerfile's comment for the unit, in order, when the
+/// comment gives any.
+fn assert_also_declined(
+    declined: Option<inspectah_refine::projection::DeclinedView>,
+    block: &[String],
+) {
+    let declined = declined.expect("a declined row");
+    assert_eq!(
+        declined.renders,
+        inspectah_refine::projection::DeclinedRenders::Advisory
+    );
+    assert!(kind_of(&declined).starts_with("also_"), "{declined:?}");
+    let commands: Vec<&str> = block
+        .iter()
+        .filter_map(|line| line.strip_prefix("#     "))
+        .collect();
+    // Where the comment gives no command the row can still have one.
+    if !commands.is_empty() {
+        assert_eq!(declined.commands, commands, "{declined:?}");
     }
 }
 
 /// Asserts, on both routes, that `unit` gets exactly `block` and that no
 /// `systemctl` instruction names `unit` or any of `quiet`, then that
-/// `unit`'s refine row declines with the block's first line.
+/// `unit`'s refine row declines and shows the block's commands.
 fn assert_also_advisory(snap: &InspectionSnapshot, unit: &str, block: &[String], quiet: &[&str]) {
     for (route, containerfile) in both_routes(snap) {
         assert_eq!(
@@ -12710,10 +12755,7 @@ fn assert_also_advisory(snap: &InspectionSnapshot, unit: &str, block: &[String],
             );
         }
     }
-    assert_eq!(
-        declined_in(&session(snap), unit),
-        Some(also_declined(&block[0]))
-    );
+    assert_also_declined(declined_in(&session(snap), unit), block);
 }
 
 /// Asserts, on both routes, that `unit`'s `verb` is carried with no rule 7
@@ -13104,9 +13146,9 @@ fn t25_c_an_instance_member_with_its_own_row() {
             "{unit}:\n{containerfile}"
         );
     }
-    assert_eq!(
+    assert_also_declined(
         declined_in(&session_after(&snap, &excluded), BUNDLE),
-        Some(also_declined(&head))
+        std::slice::from_ref(&head),
     );
 }
 
@@ -13137,9 +13179,9 @@ fn t25_d_a_member_whose_row_is_excluded() {
         in_no_systemctl_instruction(&containerfile, BUNDLE),
         "{containerfile}"
     );
-    assert_eq!(
+    assert_also_declined(
         declined_in(&session_after(&snap, &excluded), BUNDLE),
-        Some(also_declined(&head))
+        std::slice::from_ref(&head),
     );
 
     let restored = [
@@ -13324,10 +13366,7 @@ fn t25_h_install_evidence() {
         in_no_systemctl_instruction(&containerfile, BUNDLE),
         "{containerfile}"
     );
-    assert_eq!(
-        declined_in(&session_after(&snap, &ops), BUNDLE),
-        Some(also_declined(&block[0]))
-    );
+    assert_also_declined(declined_in(&session_after(&snap, &ops), BUNDLE), &block);
 
     // A staged local unit that sets `Also=`.
     let local = "/etc/systemd/system/local.service";
@@ -13379,7 +13418,7 @@ fn t25_h_install_evidence() {
         &imported,
         "t@one.service",
         &format!("# Omitted: t@one.service ({}", evidence_changed(&template)),
-        "InstallEvidenceChanged",
+        "install_file_not_used",
     );
 }
 
@@ -13923,7 +13962,7 @@ fn t26_a_local_default_target_follows_its_config_row() {
 /// names the shadow and says the image cannot set it, not the `[Install]`
 /// text `set-default` never reads.
 /// The same line on the scan export (the row excluded in the snapshot) and
-/// the refine export, and the same text in refine's view.
+/// the refine export, and the reason in refine's view.
 #[test]
 fn t26_a_shadowed_default_target_whose_shadow_is_excluded_names_it() {
     const SHADOW: &str = "/etc/systemd/system/graphical.target";
@@ -13964,8 +14003,12 @@ fn t26_a_shadowed_default_target_whose_shadow_is_excluded_names_it() {
             .and_then(|v| v.declined),
         Some(inspectah_refine::projection::DeclinedView {
             renders: inspectah_refine::projection::DeclinedRenders::Omitted,
-            reason: "DefaultTargetFileNotStaged".into(),
-            text: text.clone(),
+            reason: inspectah_core::types::declined::DeclinedReason::UnitFileNotInExport {
+                action: inspectah_core::types::declined::DeclinedAction::SetDefault,
+                path: SHADOW.into(),
+                include: inspectah_core::types::declined::IncludeFile::OnThisPage,
+            },
+            commands: vec![],
         })
     );
     let mut excluded_snap = snap.clone();
@@ -14037,8 +14080,12 @@ fn t26_a_shadowed_default_target_with_shadow_and_package_excluded_claims_no_file
             default_target_declined(&refine),
             Some(inspectah_refine::projection::DeclinedView {
                 renders: inspectah_refine::projection::DeclinedRenders::Omitted,
-                reason: "DefaultTargetFileNotStaged".into(),
-                text: text.clone(),
+                reason: inspectah_core::types::declined::DeclinedReason::UnitFileNotInExport {
+                    action: inspectah_core::types::declined::DeclinedAction::SetDefault,
+                    path: SHADOW.into(),
+                    include: inspectah_core::types::declined::IncludeFile::OnThisPage,
+                },
+                commands: vec![],
             }),
             "{case}"
         );
@@ -14116,7 +14163,7 @@ fn default_target_declined(
 /// image would load that file for the name, so the target is omitted with
 /// a reason that names the file and says the image cannot set the recorded
 /// one, not the `[Install]` text `set-default` never reads. The same line on the
-/// scan export and the refine export, and the same text in refine's view.
+/// scan export and the refine export, and the reason in refine's view.
 #[test]
 fn t26_a_vendor_default_target_with_a_file_staged_at_its_name_names_it() {
     const SHADOW: &str = "/etc/systemd/system/graphical.target";
@@ -14161,8 +14208,12 @@ fn t26_a_vendor_default_target_with_a_file_staged_at_its_name_names_it() {
         default_target_declined(&refine),
         Some(inspectah_refine::projection::DeclinedView {
             renders: inspectah_refine::projection::DeclinedRenders::Omitted,
-            reason: "DefaultTargetFileStaged".into(),
-            text: text.clone(),
+            reason: inspectah_core::types::declined::DeclinedReason::OtherUnitFileInExport {
+                action: inspectah_core::types::declined::DeclinedAction::SetDefault,
+                path: SHADOW.into(),
+                exclude: inspectah_core::types::declined::ExcludeFile::OnThisPage,
+            },
+            commands: vec![],
         })
     );
     for (route, containerfile) in [
@@ -14191,7 +14242,7 @@ fn t26_a_vendor_default_target_with_a_file_staged_at_its_name_names_it() {
 /// replacement included, the export carries one host's file for every
 /// host, so the target is omitted with a reason that says so, not the
 /// `[Install]` text `set-default` never reads. The same line on the scan
-/// export and the refine export, and the same text in refine's view.
+/// export and the refine export, and the reason in refine's view.
 #[test]
 fn t26_a_shadowed_default_target_with_two_variants_says_so() {
     const SHADOW: &str = "/etc/systemd/system/graphical.target";
@@ -14231,8 +14282,11 @@ fn t26_a_shadowed_default_target_with_two_variants_says_so() {
         default_target_declined(&refine),
         Some(inspectah_refine::projection::DeclinedView {
             renders: inspectah_refine::projection::DeclinedRenders::Omitted,
-            reason: "DefaultTargetFileVariants".into(),
-            text: text.clone(),
+            reason: inspectah_core::types::declined::DeclinedReason::UnitFileVaries {
+                action: inspectah_core::types::declined::DeclinedAction::SetDefault,
+                path: SHADOW.into(),
+            },
+            commands: vec![set_default_line("graphical.target")],
         })
     );
     for (route, containerfile) in [

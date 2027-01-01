@@ -2651,9 +2651,11 @@
       "current_state": "masked",
       "data_paths": [],
       "declined": {
-        "reason": "TargetNeedsUnit",
-        "renders": "fixme",
-        "text": "tmp.mount is masked on the source host, where /tmp is then a directory on the root filesystem. Not carried: the bootc base image mounts /tmp from this unit, and without it /tmp is read-only."
+        "commands": [],
+        "reason": {
+          "kind": "tmp_mount_needed"
+        },
+        "renders": "fixme"
       },
       "default_state": "disable",
       "disposition": {
@@ -2710,9 +2712,15 @@
       "current_state": "enabled",
       "data_paths": [],
       "declined": {
-        "reason": "AlsoMember",
-        "renders": "advisory",
-        "text": "driftify-also-main.service is enabled on the source host. Not carried: /etc/systemd/system/driftify-also-main.service sets [Install] for driftify-also-main.service, so the units systemctl enable reaches through Also= in the image may not be the ones recorded."
+        "commands": [
+          "RUN systemctl enable -- driftify-also-main.service"
+        ],
+        "reason": {
+          "action": "enable",
+          "kind": "also_set_by_file",
+          "path": "/etc/systemd/system/driftify-also-main.service"
+        },
+        "renders": "advisory"
       },
       "default_state": "disable",
       "disposition": {

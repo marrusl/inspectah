@@ -410,13 +410,24 @@ describe("ServiceSection: the default target", () => {
   });
 
   it("shows the declined text, tied to the toggle", () => {
-    const text = "custom.target (its unit file is not in the export)";
+    const text =
+      "Not set as the default target: its unit file, /etc/systemd/system/custom.target, is not in " +
+      "the export. Include it under Configuration Files.";
     render(
       <ServiceSection
         {...baseProps}
         defaultTarget={makeTarget({
           target: "custom.target",
-          declined: { renders: "omitted", reason: "UnitFileNotStaged", text },
+          declined: {
+            renders: "omitted",
+            reason: {
+              kind: "unit_file_not_in_export",
+              action: "set_default",
+              path: "/etc/systemd/system/custom.target",
+              include: "under_configuration_files",
+            },
+            commands: [],
+          },
         })}
       />,
     );
@@ -511,13 +522,17 @@ describe("ServiceSection: link and record text is text", () => {
         manualLinks={[makeLink({ advisories: [hostile], not_applied: [hostile] })]}
         undeterminedInstalls={[makeUndetermined({ advisories: [hostile] })]}
         defaultTarget={makeTarget({
-          declined: { renders: "omitted", reason: "UnitFileNotStaged", text: hostile },
+          declined: {
+            renders: "omitted",
+            reason: { kind: "unit_package_excluded", action: "set_default", package: hostile },
+            commands: [],
+          },
         })}
       />,
     );
     expect(screen.getByTestId("service-section").querySelector("b")).toBeNull();
     expect(screen.getByTestId("manual-link-advisory").textContent).toBe(hostile);
     expect(screen.getByTestId("undetermined-install-advisory").textContent).toBe(hostile);
-    expect(screen.getByTestId("declined-default-target").textContent).toBe(hostile);
+    expect(screen.getByTestId("declined-default-target").textContent).toContain(hostile);
   });
 });

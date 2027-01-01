@@ -952,5 +952,353 @@
   "local_timer_enabled": {
     "label": "Enabled",
     "sentence": "Copied to the image and enabled."
+  },
+  "tmp_mount_needed": {
+    "label": "Image mounts /tmp",
+    "sentence": "Not masked in the image: /tmp would be read-only. Nothing is needed."
+  },
+  "unit_needed_by_image": {
+    "label": "Image needs this unit",
+    "sentence": "{action}: the image needs it to boot or update. Nothing is needed.",
+    "variants": {
+      "action": {
+        "enable": "Not enabled in the image",
+        "disable": "Not disabled in the image",
+        "mask": "Not masked in the image",
+        "set_default": "Not set as the default target"
+      }
+    }
+  },
+  "unit_package_excluded": {
+    "label": "Package excluded",
+    "sentence": "{action}: its package, {package}, is excluded. Include it under Packages, or clear this box.",
+    "variants": {
+      "action": {
+        "enable": "Not enabled in the image",
+        "disable": "Not disabled in the image",
+        "mask": "Not masked in the image",
+        "set_default": "Not set as the default target"
+      }
+    }
+  },
+  "unit_package_not_needed": {
+    "label": "Package left out",
+    "sentence": "{action}: its package, {package}, is left out because nothing included needs it. Include it under Packages, or clear this box.",
+    "variants": {
+      "action": {
+        "enable": "Not enabled in the image",
+        "disable": "Not disabled in the image",
+        "mask": "Not masked in the image",
+        "set_default": "Not set as the default target"
+      }
+    }
+  },
+  "unit_package_not_in_image": {
+    "label": "Package not in the image",
+    "sentence": "{action}: its package, {package}, is not there. {install_line}",
+    "variants": {
+      "action": {
+        "enable": "Not enabled in the image",
+        "disable": "Not disabled in the image",
+        "mask": "Not masked in the image",
+        "set_default": "Not set as the default target"
+      },
+      "install_line": {
+        "true": "Add:",
+        "false": "Install it, then add:"
+      }
+    }
+  },
+  "unit_package_absent": {
+    "label": "Package not in the image",
+    "sentence": "{action}: its package, {package}, is not there. Nothing is needed.",
+    "variants": {
+      "action": {
+        "enable": "Not enabled in the image",
+        "disable": "Not disabled in the image",
+        "mask": "Not masked in the image",
+        "set_default": "Not set as the default target"
+      }
+    }
+  },
+  "unit_file_not_in_export": {
+    "label": "Unit file left out",
+    "sentence": "{action}: its unit file, {path}, is not in the export. {include}",
+    "variants": {
+      "action": {
+        "enable": "Not enabled in the image",
+        "disable": "Not disabled in the image",
+        "mask": "Not masked in the image",
+        "set_default": "Not set as the default target"
+      },
+      "include": {
+        "on_this_page": "Include that file.",
+        "under_configuration_files": "Include it under Configuration Files.",
+        "row_here_says_why": "Its row on this page says why.",
+        "configuration_row_says_why": "Its row under Configuration Files says why.",
+        "copy_file": "Copy it from the source host, then add:",
+        "copy_settings": "Copy its settings into a drop-in under /etc. Then add:"
+      }
+    }
+  },
+  "unit_file_not_recorded": {
+    "label": "Unit file not recorded",
+    "sentence": "{action}: no host's scan recorded its unit file. Check that the image has the unit, then add:",
+    "variants": {
+      "action": {
+        "enable": "Not enabled in the image",
+        "disable": "Not disabled in the image",
+        "mask": "Not masked in the image",
+        "set_default": "Not set as the default target"
+      }
+    }
+  },
+  "other_unit_file_in_export": {
+    "label": "Another unit file",
+    "sentence": "{action}: the export carries another file for it, {path}. {exclude}",
+    "variants": {
+      "action": {
+        "enable": "Not enabled in the image",
+        "disable": "Not disabled in the image",
+        "mask": "Not masked in the image",
+        "set_default": "Not set as the default target"
+      },
+      "exclude": {
+        "on_this_page": "Exclude that file.",
+        "under_configuration_files": "Exclude that file under Configuration Files."
+      }
+    }
+  },
+  "mask_blocked_by_file": {
+    "label": "Mask blocked by a file",
+    "sentence": "Not masked in the image: the export carries {path}, and a mask cannot replace a file. {exclude}",
+    "variants": {
+      "exclude": {
+        "on_this_page": "Exclude that file.",
+        "under_configuration_files": "Exclude that file under Configuration Files."
+      }
+    }
+  },
+  "install_file_not_in_export": {
+    "label": "File left out",
+    "sentence": "{action}: {path} changes what starts it and is not in the export. {include}",
+    "variants": {
+      "action": {
+        "enable": "Not enabled in the image",
+        "disable": "Not disabled in the image",
+        "mask": "Not masked in the image",
+        "set_default": "Not set as the default target"
+      },
+      "include": {
+        "on_this_page": "Include that file.",
+        "under_configuration_files": "Include it under Configuration Files.",
+        "row_here_says_why": "Its row on this page says why.",
+        "configuration_row_says_why": "Its row under Configuration Files says why.",
+        "copy_file": "Copy it from the source host, then add:",
+        "copy_settings": "Copy its settings into a drop-in under /etc. Then add:"
+      }
+    }
+  },
+  "install_file_not_used": {
+    "label": "Extra file",
+    "sentence": "{action}: the export carries {path}, which this unit did not use where it was scanned. {exclude}",
+    "variants": {
+      "action": {
+        "enable": "Not enabled in the image",
+        "disable": "Not disabled in the image",
+        "mask": "Not masked in the image",
+        "set_default": "Not set as the default target"
+      },
+      "exclude": {
+        "on_this_page": "Exclude that file.",
+        "under_configuration_files": "Exclude that file under Configuration Files."
+      }
+    }
+  },
+  "unit_file_varies": {
+    "label": "Hosts differ",
+    "sentence": "{action}: the source hosts have different versions of {path}, and the export carries one. Check that it suits every host, then add:",
+    "variants": {
+      "action": {
+        "enable": "Not enabled in the image",
+        "disable": "Not disabled in the image",
+        "mask": "Not masked in the image",
+        "set_default": "Not set as the default target"
+      }
+    }
+  },
+  "instance_drop_in_not_in_export": {
+    "label": "File left out",
+    "sentence": "{action}: {path} changes which files it reads and is not in the export. {include}",
+    "variants": {
+      "action": {
+        "enable": "Not enabled in the image",
+        "disable": "Not disabled in the image",
+        "mask": "Not masked in the image",
+        "set_default": "Not set as the default target"
+      },
+      "include": {
+        "on_this_page": "Include that file.",
+        "under_configuration_files": "Include it under Configuration Files.",
+        "row_here_says_why": "Its row on this page says why.",
+        "configuration_row_says_why": "Its row under Configuration Files says why.",
+        "copy_file": "Copy it from the source host, then add:",
+        "copy_settings": "Copy its settings into a drop-in under /etc. Then add:"
+      }
+    }
+  },
+  "timer_drop_in_not_in_export": {
+    "label": "File left out",
+    "sentence": "Not enabled in the image: {path} sets which unit this timer starts and is not in the export. {include}",
+    "variants": {
+      "include": {
+        "on_this_page": "Include that file.",
+        "under_configuration_files": "Include it under Configuration Files.",
+        "row_here_says_why": "Its row on this page says why.",
+        "configuration_row_says_why": "Its row under Configuration Files says why.",
+        "copy_file": "Copy it from the source host, then add:",
+        "copy_settings": "Copy its settings into a drop-in under /etc. Then add:"
+      }
+    }
+  },
+  "timer_unit_not_known": {
+    "label": "Timer's unit not known",
+    "sentence": "Not enabled in the image: inspectah could not tell which unit this timer starts. Check that the image has it, then add:"
+  },
+  "timer_unit_file_not_in_export": {
+    "label": "Timer's unit left out",
+    "sentence": "Not enabled in the image: it starts {trigger}, and that unit's file, {path}, is not in the export. {include}",
+    "variants": {
+      "include": {
+        "on_this_page": "Include that file.",
+        "under_configuration_files": "Include it under Configuration Files.",
+        "row_here_says_why": "Its row on this page says why.",
+        "configuration_row_says_why": "Its row under Configuration Files says why.",
+        "copy_file": "Copy it from the source host, then add:",
+        "copy_settings": "Copy its settings into a drop-in under /etc. Then add:"
+      }
+    }
+  },
+  "instance_config_not_in_export": {
+    "label": "Configuration left out",
+    "sentence": "Not enabled in the image: its configuration, {path}, is not in the export. {include}",
+    "variants": {
+      "include": {
+        "on_this_page": "Include that file.",
+        "under_configuration_files": "Include it under Configuration Files.",
+        "row_here_says_why": "Its row on this page says why.",
+        "configuration_row_says_why": "Its row under Configuration Files says why.",
+        "copy_file": "Copy it from the source host, then add:",
+        "copy_settings": "Copy its settings into a drop-in under /etc. Then add:"
+      }
+    }
+  },
+  "instance_config_redacted": {
+    "label": "Configuration redacted",
+    "sentence": "Not enabled in the image: redaction removed a secret from {path}. Put the real file on the deployed host, then run there:"
+  },
+  "instance_config_not_in_scan": {
+    "label": "Configuration not in the scan",
+    "sentence": "Not enabled in the image: the scan has no copy of {path}. Make sure the deployed host has it, then run there:"
+  },
+  "instance_config_path_not_followed": {
+    "label": "Configuration path not followed",
+    "sentence": "Not enabled in the image: inspectah does not follow the .. in {path}. Check that the image has that file, then add:"
+  },
+  "instance_setting_not_understood": {
+    "label": "Setting not understood",
+    "sentence": "Not enabled in the image: inspectah could not work out the file that {setting}= names in {path}, line {line}. Check that the image has it, then add:"
+  },
+  "instance_drop_in_not_read": {
+    "label": "Drop-in not read",
+    "sentence": "Not enabled in the image: the scan could not read {path}, which may name files this unit needs. Check those files are in the image, then add:"
+  },
+  "also_enables": {
+    "label": "Enables other units",
+    "sentence": "Not enabled in the image: that would also enable {members}, which the source host has off. Add these lines, then check each unit with systemctl is-enabled:"
+  },
+  "also_disables": {
+    "label": "Disables other units",
+    "sentence": "Not disabled in the image: that would also disable {members}, which the source host has on. Add these lines, then check each unit with systemctl is-enabled:"
+  },
+  "also_partly_matched": {
+    "label": "Switches other units",
+    "sentence": "{switch} {members}, which the source host has set up differently. These lines do not match it exactly. Add them, then compare systemctl is-enabled for each unit on the host and in the image:",
+    "variants": {
+      "switch": {
+        "enable": "Not enabled in the image: that would also enable",
+        "disable": "Not disabled in the image: that would also disable"
+      }
+    }
+  },
+  "also_not_matched": {
+    "label": "Switches other units",
+    "sentence": "{switch} {members}, which the source host has set up another way. Compare systemctl is-enabled for each unit on the host and in the image, then add what is missing.",
+    "variants": {
+      "switch": {
+        "enable": "Not enabled in the image: that would also enable",
+        "disable": "Not disabled in the image: that would also disable"
+      }
+    }
+  },
+  "also_row_disagrees": {
+    "label": "Switches other units",
+    "sentence": "{switch} {members}, and this page does not. Change that first, or clear this box.",
+    "variants": {
+      "switch": {
+        "enable": "Not enabled in the image: that would also enable",
+        "disable": "Not disabled in the image: that would also disable"
+      }
+    }
+  },
+  "also_instance_not_checked": {
+    "label": "Enables other units",
+    "sentence": "Not enabled in the image: that would also enable {members}, whose configuration inspectah did not check. Check it, then add:"
+  },
+  "also_needed_by_image": {
+    "label": "Disables units the image needs",
+    "sentence": "Not disabled in the image: that would also disable {members}, which the image needs. {can_mask}",
+    "variants": {
+      "can_mask": {
+        "true": "If this unit must stay off, add:",
+        "false": "If this unit must stay off, remove the links that start it instead."
+      }
+    }
+  },
+  "also_set_by_file": {
+    "label": "Switches other units",
+    "sentence": "{action}: {path} affects which other units switch with this one, and inspectah cannot confirm the list. Read that file, then add:",
+    "variants": {
+      "action": {
+        "enable": "Not enabled in the image",
+        "disable": "Not disabled in the image",
+        "mask": "Not masked in the image",
+        "set_default": "Not set as the default target"
+      }
+    }
+  },
+  "also_on_fleet": {
+    "label": "Switches other units",
+    "sentence": "{switch} {members}, and the source hosts may not agree on those units. Check what the image should have, then add:",
+    "variants": {
+      "switch": {
+        "enable": "Not enabled in the image: that would also enable",
+        "disable": "Not disabled in the image: that would also disable"
+      }
+    }
+  },
+  "flatpak_unit_name_taken": {
+    "label": "Unit name taken",
+    "sentence": "Flatpak applications are not installed on first boot: the scan found a unit named {unit}, and the export does not replace it. {has_row}",
+    "variants": {
+      "has_row": {
+        "true": "Exclude that unit and its file to use the generated one.",
+        "false": "That unit has no row to exclude. To install them, write a unit under another name."
+      }
+    }
+  },
+  "flatpak_unit_file_blocked": {
+    "label": "File blocked",
+    "sentence": "Flatpak applications are not installed on first boot: another file in the export takes the place of {path}. Exclude that file under Configuration Files."
   }
 }

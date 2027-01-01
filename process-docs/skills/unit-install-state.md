@@ -409,7 +409,7 @@ the fixed tables. Non-obvious points:
   instance's row keeps its state change with `needs_unknown` set
   (`InstanceNeedsUnknown` in core: the key, the file and the line, or the
   unreadable path), the plan omits its enable as `InstanceNeedsUnknown`
-  with an `# Omitted:` line and the same text on the refine row, and a
+  with an `# Omitted:` line and the same reason on the refine row, and a
   warning (`needs_unknown_warning`)
   names the unit, the setting's key and the file and line it is on
   (`numbered_logical_lines` in core, `key`, `path` and `line` among its

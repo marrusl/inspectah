@@ -23,10 +23,13 @@ use inspectah_pipeline::render::configtree::{
     Destination, PathError, StagedFileKind, StagedWrites, WithheldWhy, quadlet_destination,
     staged_writes,
 };
+use inspectah_pipeline::render::declined::{
+    Declined, declined_default_target, declined_generated, declined_unit,
+};
 use inspectah_pipeline::render::unit_plan::{
-    DeclinedLine, DeclinedMarker, DropInRole, GeneratedSource, OmissionReason, UnitPlan,
-    declined_line, default_target_line, etc_unit_path, install_drop_in_role,
-    plan_units_with_parses, unit_row_advisories,
+    DeclinedMarker, DropInRole, GeneratedSource, OmissionReason, UnitPlan, declined_line,
+    default_target_line, etc_unit_path, install_drop_in_role, plan_units_with_parses,
+    unit_row_advisories,
 };
 
 use super::scheduled::TaskExport;
@@ -56,13 +59,13 @@ pub fn project_decisions(session: &RefineSession) -> DecisionProjection {
     let staged = staged_writes(&snap);
     let plan = plan_units_with_parses(&snap, &staged, uploads, &session.repo_parses);
     let withheld = WithheldIndex::new(&staged);
-    let unit_states = unit_state_views(&snap, states, &plan);
+    let unit_states = unit_state_views(&snap, states, &staged, &plan);
     let unit_dropins = drop_in_views(&snap, dropins, &withheld);
     let mount_findings = mount_finding_views(&snap, &plan);
     let (manual_links, undetermined_installs) = link_finding_views(&snap, &plan);
-    let default_target = default_target_view(&snap, &plan);
+    let default_target = default_target_view(&snap, &staged, &plan);
     let config_withheld = config_withheld_views(&snap, &withheld);
-    let declined_generated = declined_generated_views(&plan);
+    let declined_generated = declined_generated_views(&snap, &staged, &plan);
     let unmanaged_withheld = unmanaged_withheld_views(&snap, &withheld);
 
     // Classify containers → tuple of (quadlets, flatpaks)
@@ -194,7 +197,11 @@ fn quadlet_withheld_views(
 
 /// One view per generated unit's request the plan declined, with the row
 /// it came from (§ 11.1).
-fn declined_generated_views(plan: &UnitPlan) -> Vec<DeclinedGeneratedView> {
+fn declined_generated_views(
+    snap: &InspectionSnapshot,
+    staged: &StagedWrites<'_>,
+    plan: &UnitPlan,
+) -> Vec<DeclinedGeneratedView> {
     plan.generated_declined
         .iter()
         .map(|decline| DeclinedGeneratedView {
@@ -202,43 +209,45 @@ fn declined_generated_views(plan: &UnitPlan) -> Vec<DeclinedGeneratedView> {
                 GeneratedSource::FlatpakProvisioning => GeneratedRowView::Flatpak,
             },
             unit: decline.unit.clone(),
-            declined: declined_view(&decline.unit, UnitAction::Enable, &decline.reason),
+            declined: declined_view(
+                declined_line(&decline.unit, UnitAction::Enable, &decline.reason).marker,
+                declined_generated(snap, staged, decline),
+            ),
         })
         .collect()
 }
 
 /// The default target's row (§ 11.1), from the snapshot's record, with
-/// the plan's decline written by [`default_target_line`], as the
-/// Containerfile writes it.
-fn default_target_view(snap: &InspectionSnapshot, plan: &UnitPlan) -> Option<DefaultTargetView> {
+/// the plan's decline, if any.
+fn default_target_view(
+    snap: &InspectionSnapshot,
+    staged: &StagedWrites<'_>,
+    plan: &UnitPlan,
+) -> Option<DefaultTargetView> {
     let target = snap.units.as_ref()?.default_target.as_ref()?;
     Some(DefaultTargetView {
         target: target.target.name().as_unit_name().clone(),
         disposition: target.disposition.clone(),
-        declined: plan
-            .default_target_declined
-            .as_ref()
-            .map(|(name, reason)| line_view(default_target_line(name, reason), reason)),
+        declined: plan.default_target_declined.as_ref().map(|(name, reason)| {
+            declined_view(
+                default_target_line(name, reason).marker,
+                declined_default_target(snap, staged, name, reason),
+            )
+        }),
     })
 }
 
-/// The row's view of a declined command: [`declined_line`] decides the
-/// marker and the text, as it does for the Containerfile.
-fn declined_view(name: &UnitName, action: UnitAction, reason: &OmissionReason) -> DeclinedView {
-    line_view(declined_line(name, action, reason), reason)
-}
-
-/// A declined line as a row shows it: its marker, the reason's variant
-/// name, and its text.
-fn line_view(line: DeclinedLine, reason: &OmissionReason) -> DeclinedView {
+/// A declined command as a row shows it: the Containerfile's marker, and
+/// the reason and commands of [`inspectah_pipeline::render::declined`].
+fn declined_view(marker: DeclinedMarker, declined: Declined) -> DeclinedView {
     DeclinedView {
-        renders: match line.marker {
+        renders: match marker {
             DeclinedMarker::Omitted => DeclinedRenders::Omitted,
             DeclinedMarker::Fixme => DeclinedRenders::Fixme,
             DeclinedMarker::Advisory => DeclinedRenders::Advisory,
         },
-        reason: reason.name().to_owned(),
-        text: line.text,
+        reason: declined.reason,
+        commands: declined.commands,
     }
 }
 
@@ -250,6 +259,7 @@ fn line_view(line: DeclinedLine, reason: &OmissionReason) -> DeclinedView {
 fn unit_state_views(
     snap: &InspectionSnapshot,
     states: Vec<RefinedServiceState>,
+    staged: &StagedWrites<'_>,
     plan: &UnitPlan,
 ) -> Vec<UnitStateView> {
     let declined: BTreeMap<&UnitName, (UnitAction, &OmissionReason)> = plan
@@ -305,9 +315,12 @@ fn unit_state_views(
                 disposition: entry.disposition.clone(),
                 triage,
                 advisories: unit_row_advisories(snap, plan, name.as_str()),
-                declined: declined
-                    .get(name)
-                    .map(|(action, reason)| declined_view(name, *action, reason)),
+                declined: declined.get(name).map(|(action, reason)| {
+                    declined_view(
+                        declined_line(name, *action, reason).marker,
+                        declined_unit(snap, staged, name, *action, reason),
+                    )
+                }),
             }
         })
         .collect()

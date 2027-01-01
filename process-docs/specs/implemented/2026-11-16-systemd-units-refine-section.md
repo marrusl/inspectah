@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Date | 2026-11-16 |
-| Status | Implemented. Landed on main on 2026-11-17 from `feat/systemd-units-refine-section`, at `bef94948`; this file states what `main` does. Approved (Mark Russell, 2026-11-16). Amended 2026-11-16 after the mid-way implementation gate (§ 2 items 9 to 13). Labels in §§ 6 and 7 corrected 2026-12-29; the other sections keep the labels first built. Scope and fourteen design choices are decided (§ 2). The rest is the spec author's design; each such call is listed in § 14. No question is open (§ 13). |
+| Status | Implemented. Landed on main on 2026-11-17 from `feat/systemd-units-refine-section`, at `bef94948`; this file states what `main` does. Approved (Mark Russell, 2026-11-16). Amended 2026-11-16 after the mid-way implementation gate (§ 2 items 9 to 13). Labels in §§ 6 and 7 corrected 2026-12-29; the other sections keep the labels first built. Corrected 2026-12-31 in §§ 6, 7 and 10: a declined row's words come from the catalog and its commands from the plan, in place of the Containerfile's comment. Scope and fourteen design choices are decided (§ 2). The rest is the spec author's design; each such call is listed in § 14. No question is open (§ 13). |
 | Plan | `process-docs/plans/2026-11-16-systemd-units-refine-section-plan.md` |
 | Scope | Single-host refine only: the "Systemd units" section (today "Services"), and five defects in the refine UI around it. Grouping and presentation. No field added to the view response, no snapshot or schema change, no change to what the Containerfile renders. |
 | Parent | Phase 6 of `process-docs/specs/implemented/2026-11-13-unified-systemd-units.md`, which recommends a section design in § 11.2 and leaves it to a frontend design pass. This spec is that pass's result. |
@@ -448,8 +448,8 @@ row keeps today's toggle, `ItemId::DefaultTarget`, guard key and test id
 - the explanation, a frontend label, on every host and whatever the
   toggle's state: **"The target the source host boots to. Included, the
   image boots to it too."**;
-- when `declined` is present, the outcome label (§ 6.6 item 2) and
-  `declined.text`, as for a unit row.
+- when `declined` is present, the outcome label (§ 6.6 item 2) and its
+  sentence and commands, as for a unit row (§ 6.6 item 4).
 
 No kind chip: the group title says what it is. On a stock host this is
 the only row, so the explanation is what keeps a lone checked box from
@@ -473,8 +473,11 @@ default target, drop-ins or reported rows.
    colour), so "No package" stays. Drop-in badges read "Drop-in",
    "Changes what starts it" and "Replaces vendor unit"; a full shadow
    shows the last without "Drop-in" beside it.
-4. **One reason per row.** When a row has `declined`, `declined.text` is
-   shown and `attention_reason` is not. Without `declined`, an unlocked
+4. **One reason per row.** When a row has `declined`, the catalog's
+   sentence for `declined.reason` is shown, then each of
+   `declined.commands` in code style on its own line, all in the one
+   element the box names in `aria-describedby`; `attention_reason` is not
+   shown. Without `declined`, an unlocked
    row's `attention_reason` is shown as today.
 5. **`Also=` members link to their own row.** On the "Switched together
    with:" line, a
@@ -826,11 +829,12 @@ of its search text. A row's search text holds the fields that identify
 it and the words the row shows (§ 2 item 10), lowercased:
 
 - a unit row: `unit`, `kind`, `owning_package` or fragment word,
-  `current_state`, `default_state`, `instance_of`, `declined.text`, its
-  outcome label (string 15), the advisories it shows and not the ones it
+  `current_state`, `default_state`, `instance_of`, its `declined` sentence
+  and commands, its outcome label (string 15), the advisories it shows and not the ones it
   hides, and the paths of its drop-ins (a drop-in match shows the parent
   with all its drop-ins);
-- the default target: its `target` and its outcome label;
+- the default target: its `target`, its `declined` sentence and commands,
+  and its outcome label;
 - an orphan drop-in: `path` and `unit`;
 - a manual link: `unit`, `parent`, `relation` (the wire word), its
   relation phrase (string 17, such as "required by"), its label
@@ -943,8 +947,9 @@ In single-host mode `GlobalSearch` stops indexing the reference section
 whose `id` is `units`; every other reference section is indexed as today.
 `/api/snapshot/sections` and `adapter.rs` are unchanged, and nothing else
 in the single-host UI reads the `units` reference section (it is not in
-`MainContent`'s `contextSectionIds`). Because `declined.text` is indexed,
-an omitted unit is found by its reason. Units results are labelled
+`MainContent`'s `contextSectionIds`). Because a declined row's sentence and
+commands are indexed, an omitted unit is found by its reason or by a
+command. Units results are labelled
 "Systemd units" (string 1).
 
 In aggregate mode `GlobalSearch` is unchanged: it indexes the fleet
@@ -1123,10 +1128,16 @@ and need no mode boundary. U34 holds the fleet view unchanged.
 
 Every string this spec adds or changes. All are frontend labels except
 1, which `/api/groups` serves. None is a view response field, and none is
-a reason or advisory sentence: those stay single-sourced in the pipeline
-crate and are referenced, not restated (`declined.text`,
-`attention_reason`, `withheld.text`, `shadow_rationale`, `advisories[]`,
-`not_applied`, and the labels "Other drop-ins", "The units these belong
+a reason or advisory sentence; those are referenced, not restated.
+
+For a declined row, the reason and each command are single-sourced in the
+pipeline crate's unit plan, so the page and the Containerfile cannot
+disagree on either. The words are not: the page shows the catalog's
+sentence for `declined.reason`, which says what was not done, why, and
+what to do, and the Containerfile keeps its own comment. `withheld.text`,
+`shadow_rationale`, `advisories[]` and `not_applied` stay the pipeline's
+text, shown as given. Also referenced are `attention_reason` and the
+labels "Other drop-ins", "The units these belong
 to have no row in this group.", "Switched together with:", "Needs
 configuration:", "Keeps data in:", "Not in the export:", "Instance of",
 "Replaces vendor unit", "Changes what starts it", "Drop-in", "No
@@ -1501,13 +1512,13 @@ text, a known limit (§ 3.2).
 | U5 | Follow-up flag: Services "5 need follow-up", Other units "1 needs follow-up", no flag on Sockets, Timers, Default target or Reported; no flag under a filter other than All. |
 | U6 | Filter bar absent on `stock10` and `stock9`; present on kitchen-sink; "Excluded" disabled at 0; hint shown only while follow-up > 0. |
 | U7 | Each filter value shows the right rows; groups with none are not drawn; a shown unit row brings its drop-ins; orphan drop-ins only under All; Reported only under All and Needs follow-up. |
-| U8 | Pinning (§ 6.4). (a) Under "Needs follow-up", toggling `cups.service` to excluded (mocked `applyOp` returns a view with `declined` cleared and `include: false`) keeps the row in place with focus on it, its outcome label gone, and counts updated. (b) With `planted`, under "Needs follow-up", including the parent's excluded `[Install]` drop-in again (mocked `applyOp` returns the pair's second view) keeps the parent's branch shown in place, the drop-in included and focused, the parent's outcome label gone, the counts updated. (c) With a section query that matches `cups.service` only through its `declined.text`, toggling it as in (a) keeps it shown. (d) A row whose outcome changes through an Undo, with no toggle on its branch, follows the filter. (e) Changing the filter value, changing the query, or a reveal that changes either drops every pin; the bar ceasing to be drawn does not. |
+| U8 | Pinning (§ 6.4). (a) Under "Needs follow-up", toggling `cups.service` to excluded (mocked `applyOp` returns a view with `declined` cleared and `include: false`) keeps the row in place with focus on it, its outcome label gone, and counts updated. (b) With `planted`, under "Needs follow-up", including the parent's excluded `[Install]` drop-in again (mocked `applyOp` returns the pair's second view) keeps the parent's branch shown in place, the drop-in included and focused, the parent's outcome label gone, the counts updated. (c) With a section query that matches `cups.service` only through its `declined` sentence, toggling it as in (a) keeps it shown. (d) A row whose outcome changes through an Undo, with no toggle on its branch, follows the filter. (e) Changing the filter value, changing the query, or a reveal that changes either drops every pin; the bar ceasing to be drawn does not. |
 | U9 | Filter resets to All on remount and when the bar stops being drawn; it survives a view update in place. |
-| U10 | Default target group: explanation string 11 on included, excluded and declined targets; outcome label and `declined.text` when declined. |
+| U10 | Default target group: explanation string 11 on included, excluded and declined targets; outcome label, sentence and commands when declined. |
 | U11 | State against preset: `enabled` then `preset: disable`, no parentheses, no italic or opacity style; state alone when `default_state` is null. |
 | U12 | Outcome label by `renders`: FIXME, Advisory, Omitted, on unit rows and the default target. |
 | U13 | No "Non-Default State" badge on any unit row; "Unknown Origin" still shown; drop-in badges unchanged. |
-| U14 | One reason: `cups.service` shows its `declined.text` and not its `attention_reason`; an undeclined row with an `attention_reason` shows it. |
+| U14 | One reason: `cups.service` shows its `declined` sentence and commands and not its `attention_reason`; an undeclined row with an `attention_reason` shows it. |
 | U15 | `Also=` member links: `cups.socket` is a link to its row, `cups.path` is plain code; clicking reveals and focuses `service-item-cups.socket`. |
 | U16 | `required_config` link to the config row when `config_files` holds the path, plain code otherwise; `data_paths` plain. |
 | U17 | Instance: `Instance of wg-quick@.service` on the row's first line. |
@@ -1517,7 +1528,7 @@ text, a known limit (§ 3.2).
 | U21 | Orphan drop-ins: `sshd.service`'s full shadow in Services under "Other drop-in overrides"; an orphan with no `kind` in Other units. |
 | U22 | "Unit excluded" on a drop-in whose parent is excluded. |
 | U23 | Empty states: `stock10` shows string 12 and no filter bar; `stock10` with the target excluded shows the bar with All 1 and Excluded 1, and with the target declined, the bar with All 1, Needs follow-up 1 and the hint, string 12 in both; an empty view shows string 13 and never "No service state changes detected."; a filter left empty shows string 14 and "Show all" resets it, handing its focus to the bar's "All" button, and leaving focus alone when it did not hold it. |
-| U24 | Section search: `/` opens it in units; matching on `declined.text`, drop-in path (parent shown with its drop-ins), reported advisory text; with `planted`, matching on the words a reported row shows (§ 6.12): `required by` shows the `requires` link and no `wants` link, `foreign name` (the reason `foreign_name` as the row shows it) shows `demo.service`'s undetermined-install row, and the administrator's mount finding is found by its `mount_point` (`/data/demo`), and its search text holds its `kind`; each search text is the one global search indexes for that row (§ 6.12 table); result count; no-match `EmptyState`, whose "Clear filter" hands its focus to the search box and leaves focus alone when it did not hold it; ArrowDown focuses the first shown row; search and filter combine. |
+| U24 | Section search: `/` opens it in units; matching on a `declined` sentence or command, drop-in path (parent shown with its drop-ins), reported advisory text; with `planted`, matching on the words a reported row shows (§ 6.12): `required by` shows the `requires` link and no `wants` link, `foreign name` (the reason `foreign_name` as the row shows it) shows `demo.service`'s undetermined-install row, and the administrator's mount finding is found by its `mount_point` (`/data/demo`), and its search text holds its `kind`; each search text is the one global search indexes for that row (§ 6.12 table); result count; no-match `EmptyState`, whose "Clear filter" hands its focus to the search box and leaves focus alone when it did not hold it; ArrowDown focuses the first shown row; search and filter combine. |
 | U25 | Global search, single-host: a `unit_states` row, a drop-in, the default target, a manual link, an undetermined install and a mount finding are each indexed under their row key (§ 6.11) and reach their row; no entry from the `units` reference section is indexed; an omitted unit is found by a word of its reason. With `planted`'s unit name shared by four row kinds: four results, each with its own search text (a word only in the undetermined install's reason finds that result and not the unit row's), and each result focuses its own row; a bare-name navigation to that unit focuses `service-item-<unit>`. Prefixed name: the unit row for `undetermined-install-demo.service` and the undetermined install for `demo.service` give two results with different item ids and different search text, the first focusing `service-item-undetermined-install-demo.service` and the second the undetermined-install row of `demo.service`; a bare-name navigation to `undetermined-install-demo.service` focuses the unit row. Several links for one unit: `planted`'s three manual links give three results; of those three, a search for `graphical` lists only the link under `graphical.target`, and `requires` and `required by` each list only the `requires` link, and each result focuses its own link row. True duplicates: a search for `dup-link-demo.service` gives two results with one item id, and selecting either focuses the first of its two link rows in section order; the same holds for `dup-state-demo.service`'s two unit rows. "Go to owner" on a shadowed config focuses its drop-in. |
 | U26 | Reveal into retained state, mounting `App` with the units section open (§ 6.11). Each case starts with the destination hidden and ends with it shown and focused: an `Also=` link whose member is hidden by the filter (filter set to All), in a collapsed group (group opened), and failing the section query (query cleared, search box still open); a query the member matches is kept; a global search result selected from within the section, with a filter selected and the destination's group collapsed; a global search result selected while a section query and a pin are in play, for a row only its pin showed, ends with the row shown and focused, again on a second selection, and a later toggle keeps the filter; a reveal for an id that names no row does not clear a query typed after it when a later view adds the row. |
 | U27 | Scheduled Tasks, reset on remount: in the units section, select a filter and collapse Timers; go to Scheduled Tasks, which unmounts the section; follow the timer row's link (`unit_row: true`). The section mounts with filter All and every group open, and the unit row is focused (extends `ScheduledTimer.unitLink.test.tsx`). |

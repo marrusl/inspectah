@@ -2199,7 +2199,7 @@ fn scheduled_tasks_section_lines(snap: &InspectionSnapshot) -> Vec<String> {
         ));
     }
     if !not_carried.is_empty() {
-        let reason = OmissionReason::UnitFileNotStaged.describe();
+        let reason = OmissionReason::UnitFileNotStaged { path: None }.describe();
         let names: Vec<String> = not_carried
             .iter()
             .map(|t| format!("{} ({reason})", shown(t)))

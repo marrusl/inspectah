@@ -6,6 +6,7 @@
  */
 import type {
   CarryAdvisory,
+  DeclinedView,
   DefaultTargetView,
   DropInDecisionDto,
   LinkRelation,
@@ -18,6 +19,7 @@ import type {
   UndeterminedInstallView,
 } from "../api/types";
 import { advisorySentences, isIncluded, isLocked, lockLabelOf } from "../api/disposition";
+import { catalogSentence } from "../catalog/catalog";
 import {
   attentionLabelColor,
   formatTriageReason,
@@ -757,6 +759,11 @@ function searchText(fields: (string | null | undefined)[]): string {
     .toLowerCase();
 }
 
+/** What a declined row's note shows: its sentence, then each command. */
+function declinedFields(declined: DeclinedView | null | undefined): string[] {
+  return declined ? [catalogSentence(declined.reason), ...declined.commands] : [];
+}
+
 /** A unit row's fields of § 6.12, without its drop-ins' paths. */
 function unitStateFields(row: ServiceDecisionDto): (string | null | undefined)[] {
   return [
@@ -766,7 +773,7 @@ function unitStateFields(row: ServiceDecisionDto): (string | null | undefined)[]
     row.current_state,
     row.default_state,
     row.instance_of,
-    row.declined?.text,
+    ...declinedFields(row.declined),
     outcomeLabel(row)?.text,
     // The words a locked row's badge shows (§ 6.12: the words it shows).
     lockLabelOf(row.disposition),
@@ -788,7 +795,11 @@ function recordFields(record: UnitRecord): (string | null | undefined)[] {
     case "unit_state":
       return unitStateFields(record.data);
     case "default_target":
-      return [record.data.target, outcomeLabel(record.data)?.text];
+      return [
+        record.data.target,
+        outcomeLabel(record.data)?.text,
+        ...declinedFields(record.data.declined),
+      ];
     case "dropin":
       return [record.data.path, record.data.unit];
     case "manual_link":

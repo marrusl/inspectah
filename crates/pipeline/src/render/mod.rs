@@ -20,6 +20,7 @@ pub mod compose;
 pub mod configtree;
 pub mod containerfile;
 pub mod crontabs;
+pub mod declined;
 pub mod findings;
 pub mod fleet_notices;
 pub mod kickstart;

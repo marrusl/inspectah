@@ -316,7 +316,7 @@ describe("U8 (e): what clears pins", () => {
 });
 
 /**
- * A word of cups.service's declined.text and of no other field of its row,
+ * A word of cups.service's reason and of no other field of its row,
  * so once its declined clears the row no longer matches. The carried
  * sockets match it too.
  */
@@ -344,8 +344,8 @@ async function toggleCupsUnderQuery(filter: string) {
 }
 
 describe("the section's result count with a pin (§ 6.12, § 6.4)", () => {
-  /** Words of cups.service's declined text only: no other field of any row holds them. */
-  const REASON_ONLY = "also enables cups.socket";
+  /** Words of cups.service's reason only: no other field of any row holds them. */
+  const REASON_ONLY = "also enable cups.socket";
   const CUPS_DROPIN = "/etc/systemd/system/cups.service.d/override.conf";
 
   /** These fields with a drop-in nested under cups.service. */
@@ -369,7 +369,7 @@ describe("the section's result count with a pin (§ 6.12, § 6.4)", () => {
     await waitFor(() =>
       expect(screen.getByRole("checkbox", { name: "Toggle cups.service" })).not.toBeChecked(),
     );
-    // The declined text is gone, so the query no longer matches: only the pin shows the branch.
+    // The reason is gone, so the query no longer matches: only the pin shows the branch.
     expect(shown()).toEqual(["service-item-cups.service", `dropin-item-${CUPS_DROPIN}`]);
     expect(resultCounts).toHaveBeenLastCalledWith(1);
 

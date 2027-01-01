@@ -169,9 +169,11 @@ exclude it. The groups and rows work as follows:
   kinds. A row inspectah flagged shows why, for example a package updater
   that is excluded by default, and one row shows one reason.
 - **Outcome labels.** When inspectah declines to carry a unit's command,
-  or the default target's, the row shows "Not carried", and the reason
-  under the row in the words of the Containerfile's comment. A row you
-  excluded writes no command either, but it shows no label, only its
+  or the default target's, the row shows "Not carried", and under it what
+  the image does not do, why, and what to do about it. Commands are on
+  their own lines: one that starts with `RUN` goes into the Containerfile,
+  after the configuration `COPY`, and any other runs on the deployed host.
+  A row you excluded writes no command either, but it shows no label, only its
   unchecked box.
 - **Links.** "Switched together with:" lists the units a unit's `Also=`
   setting reaches, each with its state on the source host. One that has

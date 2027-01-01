@@ -158,9 +158,17 @@
   "default_target": {
     "advisories": [],
     "declined": {
-      "reason": "NotInTargetImage",
-      "renders": "omitted",
-      "text": "multi-user.target (package 'systemd' not in target image)"
+      "commands": [
+        "RUN dnf install -y systemd",
+        "RUN systemctl set-default -- multi-user.target"
+      ],
+      "reason": {
+        "action": "set_default",
+        "install_line": true,
+        "kind": "unit_package_not_in_image",
+        "package": "systemd"
+      },
+      "renders": "omitted"
     },
     "disposition": {
       "edited": false,

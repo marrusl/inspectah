@@ -26,7 +26,7 @@ const kitchenSink = loadUnitFields("kitchen-sink");
 const NO_MATCH_TITLE = "No items match your search";
 const STRING_14 = "No units match this filter.";
 
-/** A word of cups.service's declined.text, and of no other field of its row. */
+/** A word of cups.service's reason, and of no other field of its row. */
 const DECLINED_WORD = "socket";
 /** Words of the upholds link's advisory line, and of no other row. */
 const ADVISORY_WORDS = "restart loop";
@@ -194,8 +194,10 @@ describe("U24: section search in the units section (§ 6.12, § 9.2)", () => {
     expect(box).toHaveFocus();
   });
 
-  it("finds a unit row by a word of its declined text", async () => {
+  it("finds a unit row by a word of its reason or of a command", async () => {
     await openUnits(kitchenSink);
+    await search("systemctl disable -- cups.socket");
+    expect(rows().map((r) => r.getAttribute("data-testid"))).toEqual(["service-item-cups.service"]);
     await search(DECLINED_WORD);
     expect(screen.getByTestId("service-item-cups.service")).toBeInTheDocument();
     expect(screen.queryByTestId("service-item-httpd.service")).not.toBeInTheDocument();

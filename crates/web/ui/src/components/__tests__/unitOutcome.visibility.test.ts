@@ -205,8 +205,8 @@ describe("pins (§ 6.4)", () => {
 describe("U24: section search matching (§ 6.12)", () => {
   const allUnits = (shown: ShownGroup[]) => shown.flatMap(heads);
 
-  it("matches a unit row by its declined text, lowercasing the query", () => {
-    const shown = showGroups(ksGroups, state({ query: "CUPS.SOCKET (NAMED BY" }));
+  it("matches a unit row by its reason's sentence, lowercasing the query", () => {
+    const shown = showGroups(ksGroups, state({ query: "ALSO ENABLE CUPS.SOCKET" }));
     expect(allUnits(shown)).toEqual(["cups.service"]);
     expect(shownRowCount(shown)).toBe(1);
   });
@@ -267,7 +267,11 @@ describe("U24: section search matching (§ 6.12)", () => {
       current_state: "fieldcurrent",
       default_state: "fielddefault",
       instance_of: "fieldtemplate@.service",
-      declined: { renders: "fixme", reason: "R", text: "fielddeclined" },
+      declined: {
+        renders: "fixme",
+        reason: { kind: "instance_config_redacted", path: "/etc/fielddeclined" },
+        commands: ["fieldcommand-one", "fieldcommand-two"],
+      },
       advisories: [],
     };
     const keyed = keyFields({ ...kitchenSink, unit_states: [row] });
@@ -281,7 +285,9 @@ describe("U24: section search matching (§ 6.12)", () => {
       "fieldcurrent",
       "fielddefault",
       "fieldtemplate@.service",
-      "fielddeclined",
+      "/etc/fielddeclined",
+      "fieldcommand-one",
+      "fieldcommand-two",
       ksKeyed.dropins[0].record.data.path,
     ]) {
       expect(text).toContain(word);
@@ -308,6 +314,19 @@ describe("U24: section search matching (§ 6.12)", () => {
 
   it("builds the target's, an orphan's and a reported row's text", () => {
     expect(sectionSearchText(ksKeyed.defaultTarget!)).toContain("graphical.target");
+    const declinedTarget = keyFields({
+      ...kitchenSink,
+      default_target: {
+        ...kitchenSink.default_target!,
+        declined: {
+          renders: "omitted",
+          reason: { kind: "unit_package_excluded", action: "set_default", package: "fieldpackage" },
+          commands: ["fieldcommand"],
+        },
+      },
+    }).defaultTarget!;
+    expect(sectionSearchText(declinedTarget)).toContain("its package, fieldpackage,");
+    expect(sectionSearchText(declinedTarget)).toContain("fieldcommand");
     const orphan = sectionSearchText(sshdOrphan());
     expect(orphan).toContain("/etc/systemd/system/sshd.service");
     expect(orphan).toContain("sshd.service");
@@ -361,7 +380,10 @@ describe("U24: section search matching (§ 6.12)", () => {
       if (g.target) {
         // The one other difference: global search adds the words "default target".
         expect(globalSearchText(g.target.record)).toContain(sectionSearchText(g.target));
-        expect(sectionSearchText(g.target)).not.toContain("default target");
+        const identity = { ...g.target.record.data, declined: null };
+        expect(
+          sectionSearchText({ ...g.target, record: { ...g.target.record, data: identity } }),
+        ).not.toContain("default target");
         checked += 1;
       }
       for (const branch of g.branches) {
@@ -418,7 +440,7 @@ describe("search finds the notes and labels a row shows, and no hidden one (§ 6
   });
 
   it.each<[string, Partial<ServiceDecisionDto>, string]>([
-    ["a declined row, which shows its reason", { ...decidedRow(true), declined: { renders: "omitted", reason: "R", text: "shown reason" } }, "shown reason"],
+    ["a declined row, which shows its reason", { ...decidedRow(true), declined: { renders: "omitted", reason: { kind: "timer_unit_not_known" }, commands: [] } }, "could not tell which unit this timer starts"],
     ["a locked row, which shows its lock", lockedRow(), "incompatible service"],
   ])("leaves out every note of %s", (_row, over, shown) => {
     for (const text of unitTexts(over)) {

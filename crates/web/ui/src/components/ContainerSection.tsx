@@ -18,6 +18,7 @@ import {
   triageBucketToAttention,
   extractTriageBucket,
 } from "./attentionUtils";
+import { DeclinedNote } from "./DeclinedNote";
 import { RowNote } from "./RowNote";
 
 export interface ContainerSectionProps {
@@ -25,7 +26,7 @@ export interface ContainerSectionProps {
   flatpaks: FlatpakDecisionDto[];
   /**
    * Why the export does not write the provisioning service the flatpak
-   * applications share. The text is the server's, shown as given.
+   * applications share.
    */
   flatpakDeclined?: DeclinedView;
   onViewUpdate: (view: ViewResponse) => void;
@@ -316,14 +317,12 @@ export function ContainerSection({
 
       {flatpaks.length > 0 && flatpakDeclined && (
         <div role="row">
-          <div
+          <DeclinedNote
             role="gridcell"
             id={FLATPAK_DECLINED_ID}
-            data-testid={FLATPAK_DECLINED_ID}
-            className={`inspectah-decision-row__helper-text inspectah-unit-note inspectah-unit-declined inspectah-unit-declined--${flatpakDeclined.renders}`}
-          >
-            {flatpakDeclined.text}
-          </div>
+            testId={FLATPAK_DECLINED_ID}
+            declined={flatpakDeclined}
+          />
         </div>
       )}
 
