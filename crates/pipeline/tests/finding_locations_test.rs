@@ -323,32 +323,59 @@ fn an_ordinary_line_copied_out_of_a_file_stays_as_written() {
         }],
         ..Default::default()
     });
-    let image = "registry.example/token-service:1.2";
-    snapshot.containers = Some(ContainerSection {
-        quadlet_units: vec![QuadletUnit {
-            path: "/etc/containers/systemd/a.container".into(),
-            image: image.into(),
-            ports: vec!["8080:80/tcp".into()],
-            volumes: vec!["/srv/secrets:/run/secrets:ro".into()],
-            ..Default::default()
-        }],
-        compose_files: vec![ComposeFile {
-            path: "/etc/app/compose.yml".into(),
-            images: vec![ComposeService {
-                service: "a".into(),
-                image: image.into(),
-            }],
-            raw_content: Some(String::new()),
-            ..Default::default()
-        }],
-        ..Default::default()
-    });
     let read = snapshot.clone();
     redact(&mut snapshot, &RedactOptions::default());
     assert_eq!(snapshot.redactions, []);
-    assert_eq!(snapshot.containers, read.containers);
     assert_eq!(snapshot.network, read.network);
     assert_eq!(snapshot.scheduled_tasks, read.scheduled_tasks);
+}
+
+/// An image reference, a port and a volume stay as written, in the quadlet or
+/// compose file and in the fields copied from it.
+#[test]
+fn an_ordinary_image_port_or_volume_stays_as_written() {
+    let digest = format!("quay.io/acme/app@sha256:{}", "0123456789abcdef".repeat(4));
+    let images = [
+        "quay.io/acme/app:latest",
+        "quay.io/acme/token-service:1.2",
+        "registry.example:5000/secrets/app:v1.2.3",
+        &digest,
+    ];
+    let ports = ["8080:80", "127.0.0.1:8443:443/tcp", "[::1]:53:53/udp"];
+    let volumes = [
+        "/srv/app:/data:ro",
+        "/srv/secrets:/run/secrets:ro,Z",
+        "app-data.volume:/var/lib/app",
+    ];
+    for image in images {
+        let settings = ports.map(|port| format!("PublishPort={port}\n")).concat()
+            + &volumes.map(|volume| format!("Volume={volume}\n")).concat();
+        let mut snapshot = InspectionSnapshot::new();
+        snapshot.containers = Some(ContainerSection {
+            quadlet_units: vec![QuadletUnit {
+                path: "/etc/containers/systemd/a.container".into(),
+                content: format!("[Container]\nImage={image}\n{settings}"),
+                image: image.into(),
+                ports: ports.map(String::from).to_vec(),
+                volumes: volumes.map(String::from).to_vec(),
+                ..Default::default()
+            }],
+            compose_files: vec![ComposeFile {
+                path: "/etc/app/compose.yml".into(),
+                images: vec![ComposeService {
+                    service: "a".into(),
+                    image: image.into(),
+                }],
+                raw_content: Some(format!("services:\n  a:\n    image: {image}\n")),
+                ..Default::default()
+            }],
+            ..Default::default()
+        });
+        let read = snapshot.containers.clone();
+        redact(&mut snapshot, &RedactOptions::default());
+        assert_eq!(snapshot.redactions, [], "{image}");
+        assert_eq!(snapshot.containers, read);
+    }
 }
 
 /// The storage section of a host that mounts each of `sources`, as

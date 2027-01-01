@@ -721,6 +721,11 @@ Compose files get two passes, in every copy the export holds. The compose scrubb
     Secret's name under `pullSecret` or `secretKey`, which can hold the
     credential itself, and the path in `SecureBootPrivateKey=` in
     `uki.conf`.
+  - An image or a volume whose name ends in such a word, as in
+    `quay.io/acme/token:latest` or `/srv/token:/data:ro`, loses what follows
+    the `:`, in its quadlet or compose file and in the fields copied from it.
+    `secrets-review.md` lists the line: put the tag or path back in the
+    exported file before you build.
 - **Variables in cron files**: in `/etc/crontab`, `/etc/cron.d/` and
   personal crontabs, a variable's value is redacted to the end of its line,
   as cron reads it. In a job line, only the value itself is. Known limit:
