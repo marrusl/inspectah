@@ -1166,6 +1166,7 @@ pub fn render_report(snap: &InspectionSnapshot, _context: &RenderContext) -> Str
         super::ownership_notice::OwnershipNotice::from_snapshot(snap, &VerifiedUploads::new())
             .html(),
     );
+    let machine_state = Value::from_serialize(machine_state_json(snap));
     let users_state = section_state(InspectorId::UsersGroups, &snap.completeness);
     let users_state_str = match users_state {
         SectionState::Normal => "normal",
@@ -1370,6 +1371,7 @@ pub fn render_report(snap: &InspectionSnapshot, _context: &RenderContext) -> Str
         config_advisory_count,
         config_state => config_state_str,
         config_conflict_count,
+        machine_state,
         has_config_packages,
         has_config_reasons,
         tmpfiles_owners,
@@ -1470,6 +1472,59 @@ pub fn render_report(snap: &InspectionSnapshot, _context: &RenderContext) -> Str
         filter_data_json => safe_json,
     })
     .unwrap_or_else(|e| format!("<!-- Template error: {e} -->"))
+}
+
+/// The machine-state files left out of the image and what a deployed
+/// machine owes for them, as the audit report states both. Host text goes
+/// through `literal_text`, and the template escapes it again.
+fn machine_state_json(snap: &InspectionSnapshot) -> serde_json::Value {
+    use super::machine_state::{
+        PROVISIONING_TITLE, TABLE_COLUMNS, TABLE_TITLE, provisioning_report, table_rows,
+    };
+    let literal = |values: &[&str]| -> Vec<String> {
+        values.iter().map(|value| literal_text(value)).collect()
+    };
+    let rows: Vec<serde_json::Value> = table_rows(snap)
+        .iter()
+        .map(|row| {
+            serde_json::json!({
+                "path": literal_text(row.path),
+                "reason": row.reason,
+                "notice": row.notice,
+                "file": row.file,
+            })
+        })
+        .collect();
+    let provisioning = provisioning_report(snap).map(|report| {
+        let steps: Vec<serde_json::Value> = report
+            .steps
+            .iter()
+            .map(|(step, paths)| {
+                serde_json::json!({ "command": step.command(), "paths": literal(paths) })
+            })
+            .collect();
+        let mut kernel_arguments_lead = Vec::new();
+        push_copy_runs(&mut kernel_arguments_lead, &report.kernel_arguments_lead);
+        let kernel_arguments: Vec<String> = report
+            .kernel_arguments
+            .iter()
+            .map(|argument| literal_text(argument))
+            .collect();
+        serde_json::json!({
+            "title": PROVISIONING_TITLE,
+            "steps_lead": report.steps_lead,
+            "steps": steps,
+            "kernel_arguments_lead": kernel_arguments_lead,
+            "kernel_arguments": kernel_arguments,
+            "automatic": report.automatic,
+        })
+    });
+    serde_json::json!({
+        "title": TABLE_TITLE,
+        "columns": TABLE_COLUMNS,
+        "rows": rows,
+        "provisioning": provisioning,
+    })
 }
 
 // ── Sysctl block (spec § 5.5) ────────────────────────────────────────
@@ -4037,5 +4092,138 @@ mod tests {
         }
 
         insta::assert_snapshot!(stable);
+    }
+
+    // -----------------------------------------------------------------------
+    // Machine-state files left out
+    // -----------------------------------------------------------------------
+
+    /// What a browser shows of `html`: no tags, entities read, one space
+    /// between words.
+    fn shown_text(html: &str) -> String {
+        let mut text = String::new();
+        let mut in_tag = false;
+        for c in html.chars() {
+            match c {
+                '<' => in_tag = true,
+                '>' => in_tag = false,
+                c if !in_tag => text.push(c),
+                _ => {}
+            }
+        }
+        let text = [
+            ("&#x2f;", "/"),
+            ("&#x27;", "'"),
+            ("&lt;", "<"),
+            ("&gt;", ">"),
+            ("&amp;", "&"),
+        ]
+        .iter()
+        .fold(text, |t, (entity, c)| t.replace(entity, c));
+        text.split_whitespace().collect::<Vec<_>>().join(" ")
+    }
+
+    /// An SSH host key, a whole `.env` file under `/opt` that holds a
+    /// private key, a hostname whose text the snapshot has, and a redacted
+    /// kernel argument.
+    fn machine_state_snapshot() -> InspectionSnapshot {
+        use inspectah_core::defaults::reasons::DefaultReason;
+        use inspectah_core::types::config::{ConfigFileEntry, ConfigFileKind, ConfigSection};
+        use inspectah_core::types::kernelboot::KernelBootSection;
+        use inspectah_core::types::machine_state::{
+            CarriableMember, MachineStateMember, WithheldConfigEntry,
+        };
+        let withheld = |path: &str, member| WithheldConfigEntry {
+            path: path.into(),
+            kind: ConfigFileKind::Unowned,
+            package: None,
+            member,
+            mode: Some(0o600),
+            size: Some(505),
+            aggregate: None,
+        };
+        let cmdline = "ro rd.iscsi.password=REDACTED_PASSWORD_1";
+        let (argument_tallies, argument_order) =
+            crate::defaults::host_argument_rows(cmdline, "web01");
+        let mut snap = test_snapshot();
+        snap.config = Some(ConfigSection {
+            files: vec![ConfigFileEntry {
+                path: "/etc/hostname".into(),
+                content: "secret-host-name\n".into(),
+                disposition: Disposition::decided(
+                    false,
+                    Some(DefaultReason::MachineState {
+                        member: CarriableMember::Hostname,
+                    }),
+                ),
+                ..Default::default()
+            }],
+            withheld: vec![
+                withheld("/etc/app/<b>.env", MachineStateMember::PrivateKeyFile),
+                withheld("/etc/ssh/ssh_host_rsa_key", MachineStateMember::SshHostKey),
+            ],
+        });
+        snap.kernel_boot = Some(KernelBootSection {
+            cmdline: cmdline.into(),
+            argument_tallies,
+            argument_order,
+            ..Default::default()
+        });
+        snap
+    }
+
+    fn config_section_of(snap: &InspectionSnapshot) -> String {
+        render_report(snap, &RenderContext { target: None })
+            .split_once(r#"<details id="config-files">"#)
+            .and_then(|(_, rest)| rest.split_once("</details>"))
+            .map(|(body, _)| body.to_string())
+            .expect("the configuration section")
+    }
+
+    /// Every line of the audit's table and provisioning steps is in the
+    /// HTML report, in order, whether the section has files, or its data
+    /// was not collected.
+    #[test]
+    fn the_html_report_lists_the_machine_state_the_audit_lists() {
+        let mut failed = machine_state_snapshot();
+        failed.completeness = Completeness::Incomplete {
+            failed_sections: vec![InspectorId::Config],
+            degraded_sections: vec![],
+            reason: "config".into(),
+        };
+        for snap in [machine_state_snapshot(), failed] {
+            let section = config_section_of(&snap);
+            let text = shown_text(&section);
+            let audit: Vec<String> = super::super::machine_state::audit_table(&snap)
+                .into_iter()
+                .chain(super::super::machine_state::provisioning_markdown(&snap))
+                .filter(|l| !l.is_empty() && !l.starts_with("|--"))
+                .map(|l| {
+                    let plain = l.replace(['`', '|'], " ");
+                    let plain = plain.trim_start_matches(['#', '-', ' ']);
+                    plain.split_whitespace().collect::<Vec<_>>().join(" ")
+                })
+                // A code span leaves its spaces behind: "`x`:" is "x :".
+                .map(|l| l.replace(" :", ":").replace(" ,", ","))
+                .collect();
+            assert_eq!(audit.len(), 11, "{audit:#?}");
+            let mut rest = text.as_str();
+            for line in &audit {
+                let at = rest
+                    .find(line.as_str())
+                    .unwrap_or_else(|| panic!("no {line:?} in order in {text}"));
+                rest = &rest[at + line.len()..];
+            }
+            assert!(section.contains("&lt;b&gt;.env</code>"), "{section}");
+            assert!(!section.contains("secret-host-name"), "{section}");
+            assert!(!section.contains("REDACTED"), "{section}");
+        }
+    }
+
+    #[test]
+    fn nothing_left_out_as_machine_state_adds_nothing() {
+        let section = config_section_of(&test_snapshot());
+        assert!(!section.contains("Machine state"), "{section}");
+        assert!(!section.contains("Provisioning steps"), "{section}");
     }
 }

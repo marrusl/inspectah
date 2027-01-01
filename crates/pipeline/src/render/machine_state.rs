@@ -5,7 +5,7 @@
 //! because redaction replaced their values.
 //!
 //! Every surface is built here from the snapshot, so the audit report, the
-//! Containerfile, the README, `x-export-warnings` and the scan's stderr
+//! HTML report, the Containerfile, the README, `x-export-warnings` and the scan's stderr
 //! list the same steps in the same order. Notices are derived from each
 //! row's member, never stored. All text is enum-owned, a path or a kernel
 //! argument with its redacted value shown as `<value>`; no file content
@@ -17,7 +17,8 @@ use inspectah_core::defaults::reasons::DefaultReason;
 use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::types::Disposition;
 use inspectah_core::types::machine_state::{
-    BaseRelease, MachineStateMember, OverrideLevel, ProvisioningNotice, ProvisioningStep,
+    BaseRelease, MachineStateMember, MachineStateReason, OverrideLevel, ProvisioningNotice,
+    ProvisioningStep,
 };
 
 use super::comment::escape_comment_text;
@@ -286,25 +287,66 @@ pub fn containerfile_lines(snap: &InspectionSnapshot) -> Vec<String> {
     lines
 }
 
+/// The heading of what a deployed machine owes, in every report.
+pub const PROVISIONING_TITLE: &str = "Provisioning steps";
+
+/// Shown above the steps of the files left out.
+const STEPS_LEAD: &str = "These files belong to this host, so the image leaves them out. Run \
+                          each step when you deploy a machine from the image:";
+
+/// What the audit report, the README and the HTML report say a deployed
+/// machine owes, before each writes it in its own markup.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProvisioningReport<'a> {
+    /// The steps and the paths each covers, under [`STEPS_LEAD`].
+    pub steps: Vec<(ProvisioningStep, Vec<&'a str>)>,
+    pub steps_lead: &'static str,
+    /// Each kernel argument owed at install time, under its lead, whose
+    /// backticks mark a command.
+    pub kernel_arguments: Vec<String>,
+    pub kernel_arguments_lead: String,
+    /// The count of files recreated without a step, when a step is owed.
+    pub automatic: Option<String>,
+}
+
+/// None when no step is owed.
+pub fn provisioning_report(snap: &InspectionSnapshot) -> Option<ProvisioningReport<'_>> {
+    let steps = provisioning_steps(snap);
+    let kernel_arguments = owed_kernel_arguments(snap);
+    if steps.is_empty() && kernel_arguments.is_empty() {
+        return None;
+    }
+    let count = automatic_count(snap);
+    let files = if count == 1 { "file is" } else { "files are" };
+    let automatic = (!steps.is_empty() && count > 0)
+        .then(|| format!("{count} other machine-state {files} recreated without operator action."));
+    Some(ProvisioningReport {
+        steps,
+        steps_lead: STEPS_LEAD,
+        kernel_arguments,
+        kernel_arguments_lead: format!(
+            "These kernel arguments had their values redacted, so the image's kernel arguments \
+             file leaves them out. Pass each with its real value at install time, for example \
+             with {}:",
+            md_code(KARGS_INSTALL_STEP)
+        ),
+        automatic,
+    })
+}
+
 /// The `## Provisioning steps` section the audit report and the README
 /// carry: one bullet per step with the paths it covers, then each kernel
 /// argument owed at install time, then the count of files recreated
 /// without a step. Empty when no step is owed.
 pub fn provisioning_markdown(snap: &InspectionSnapshot) -> Vec<String> {
-    let steps = provisioning_steps(snap);
-    let kargs = owed_kernel_arguments(snap);
-    if steps.is_empty() && kargs.is_empty() {
+    let Some(report) = provisioning_report(snap) else {
         return Vec::new();
-    }
-    let mut lines = vec!["## Provisioning steps".to_string(), String::new()];
-    if !steps.is_empty() {
-        lines.push(
-            "These files belong to this host, so the image leaves them out. Run each step \
-             when you deploy a machine from the image:"
-                .to_string(),
-        );
+    };
+    let mut lines = vec![format!("## {PROVISIONING_TITLE}"), String::new()];
+    if !report.steps.is_empty() {
+        lines.push(report.steps_lead.to_string());
         lines.push(String::new());
-        for (step, paths) in &steps {
+        for (step, paths) in &report.steps {
             let paths: Vec<String> = paths.iter().map(|p| md_code(p)).collect();
             lines.push(format!(
                 "- {}: {}",
@@ -314,78 +356,99 @@ pub fn provisioning_markdown(snap: &InspectionSnapshot) -> Vec<String> {
         }
         lines.push(String::new());
     }
-    if !kargs.is_empty() {
-        lines.push(format!(
-            "These kernel arguments had their values redacted, so the image's kernel arguments \
-             file leaves them out. Pass each with its real value at install time, for example \
-             with {}:",
-            md_code(KARGS_INSTALL_STEP)
-        ));
+    if !report.kernel_arguments.is_empty() {
+        lines.push(report.kernel_arguments_lead);
         lines.push(String::new());
-        lines.extend(kargs.iter().map(|karg| format!("- {}", md_code(karg))));
+        lines.extend(
+            report
+                .kernel_arguments
+                .iter()
+                .map(|karg| format!("- {}", md_code(karg))),
+        );
         lines.push(String::new());
     }
-    let automatic = automatic_count(snap);
-    if !steps.is_empty() && automatic > 0 {
-        let files = if automatic == 1 {
-            "file is"
-        } else {
-            "files are"
-        };
-        lines.push(format!(
-            "{automatic} other machine-state {files} recreated without operator action."
-        ));
+    if let Some(automatic) = report.automatic {
+        lines.push(automatic);
         lines.push(String::new());
     }
     lines
 }
 
-/// The audit report's "Machine state" table under Configuration: every
-/// class row with its reason and notice, and for a row whose content the
-/// snapshot does not hold, its mode and size.
+/// The heading of the table of class rows, in both reports.
+pub const TABLE_TITLE: &str = "Machine state";
+
+/// The columns of that table.
+pub const TABLE_COLUMNS: [&str; 4] = ["Path", "Reason", "Notice", "File"];
+
+/// One row of the "Machine state" table: the host's path, which each
+/// report escapes its own way, and fixed text.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TableRow<'a> {
+    pub path: &'a str,
+    pub reason: &'static str,
+    pub notice: String,
+    /// For a row whose content the snapshot does not hold, its mode and size.
+    pub file: String,
+}
+
+/// The "Machine state" table: every class row with its reason and notice.
+pub fn table_rows(snap: &InspectionSnapshot) -> Vec<TableRow<'_>> {
+    let base = base_release(snap);
+    class_rows(snap)
+        .into_iter()
+        .map(|row| {
+            let reason = match row.member.reason() {
+                MachineStateReason::HostIdentity => "host identity",
+                MachineStateReason::HostCredential => "host credential",
+                MachineStateReason::Generated => "generated",
+            };
+            let notice = if row.included {
+                "included in the image by override".to_string()
+            } else {
+                notice_text(row.member.notice(base))
+            };
+            let file = if row.content_captured {
+                "contents captured".to_string()
+            } else {
+                let mode = row
+                    .mode
+                    .map_or("mode unknown".to_string(), |m| format!("mode {m:04o}"));
+                let size = row
+                    .size
+                    .map_or("size unknown".to_string(), |s| format!("{s} bytes"));
+                format!("{mode}, {size}, contents not captured")
+            };
+            TableRow {
+                path: row.path,
+                reason,
+                notice,
+                file,
+            }
+        })
+        .collect()
+}
+
+/// The audit report's "Machine state" table under Configuration.
 pub fn audit_table(snap: &InspectionSnapshot) -> Vec<String> {
-    let rows = class_rows(snap);
+    let rows = table_rows(snap);
     if rows.is_empty() {
         return Vec::new();
     }
-    let base = base_release(snap);
     let mut lines = vec![
-        format!("#### Machine state ({})", rows.len()),
+        format!("#### {TABLE_TITLE} ({})", rows.len()),
         String::new(),
-        "| Path | Reason | Notice | File |".to_string(),
+        format!("| {} |", TABLE_COLUMNS.join(" | ")),
         "|------|--------|--------|------|".to_string(),
     ];
-    for row in rows {
-        let reason = match row.member.reason() {
-            inspectah_core::types::machine_state::MachineStateReason::HostIdentity => {
-                "host identity"
-            }
-            inspectah_core::types::machine_state::MachineStateReason::HostCredential => {
-                "host credential"
-            }
-            inspectah_core::types::machine_state::MachineStateReason::Generated => "generated",
-        };
-        let notice = if row.included {
-            "included in the image by override".to_string()
-        } else {
-            notice_text(row.member.notice(base))
-        };
-        let file = if row.content_captured {
-            "contents captured".to_string()
-        } else {
-            let mode = row
-                .mode
-                .map_or("mode unknown".to_string(), |m| format!("mode {m:04o}"));
-            let size = row
-                .size
-                .map_or("size unknown".to_string(), |s| format!("{s} bytes"));
-            format!("{mode}, {size}, contents not captured")
-        };
-        lines.push(format!(
-            "| {} | {reason} | {notice} | {file} |",
-            md_code_cell(row.path)
-        ));
-    }
+    lines.extend(rows.iter().map(|row| {
+        format!(
+            "| {} | {} | {} | {} |",
+            md_code_cell(row.path),
+            row.reason,
+            row.notice,
+            row.file
+        )
+    }));
     lines.push(String::new());
     lines
 }

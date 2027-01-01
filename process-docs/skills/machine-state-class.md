@@ -671,7 +671,9 @@ refined export of it alike, as the snapshot does.
 `provisioning_steps` (owed steps of rows not overridden, deduplicated, in
 `ProvisioningStep` order), the Containerfile `Provisioning` section, the
 `## Provisioning steps` Markdown (audit report and scan README), the audit
-`Machine state` table, and `export_notices` for stderr and
+`Machine state` table, both again in the HTML report's Configuration Files
+section (`provisioning_report` and `table_rows` hold the facts, and each
+report only its markup), and `export_notices` for stderr and
 `x-export-warnings`. All text is enum-owned or a path; nothing quotes file
 content. Nothing is written when no step is owed.
 

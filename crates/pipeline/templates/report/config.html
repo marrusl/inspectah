@@ -1,6 +1,57 @@
 {% from "report/section.html" import section %}
 
-{% call section("config-files", "Configuration Files", count=config_count, state=config_state, conflict_count=config_conflict_count) %}
+{#- The files left out because they belong to one machine, and the steps
+    they owe. Other inspectors find such files too, so the block also shows
+    when this section has no files or failed, as in the audit. -#}
+{% macro machine_state_block() -%}
+{%- if machine_state.rows %}
+<h4>{{ machine_state.title }} ({{ machine_state.rows|length }})</h4>
+<table class="report-table">
+  <thead>
+    <tr>
+      {% for column in machine_state.columns %}
+      <th>{{ column }}</th>
+      {% endfor %}
+    </tr>
+  </thead>
+  <tbody>
+    {% for row in machine_state.rows %}
+    <tr>
+      <td><code>{{ row.path }}</code></td>
+      <td>{{ row.reason }}</td>
+      <td>{{ row.notice }}</td>
+      <td>{{ row.file }}</td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+{%- endif %}
+{%- if machine_state.provisioning %}
+{%- set owed = machine_state.provisioning %}
+<h4>{{ owed.title }}</h4>
+{%- if owed.steps %}
+<p>{{ owed.steps_lead }}</p>
+<ul>
+  {% for step in owed.steps %}
+  <li><code>{{ step.command }}</code>: {% for path in step.paths %}<code>{{ path }}</code>{% if not loop.last %}, {% endif %}{% endfor %}</li>
+  {% endfor %}
+</ul>
+{%- endif %}
+{%- if owed.kernel_arguments %}
+<p>{% for run in owed.kernel_arguments_lead %}{% if run.code %}<code>{{ run.text }}</code>{% else %}{{ run.text }}{% endif %}{% endfor %}</p>
+<ul>
+  {% for argument in owed.kernel_arguments %}
+  <li><code>{{ argument }}</code></li>
+  {% endfor %}
+</ul>
+{%- endif %}
+{%- if owed.automatic %}
+<p>{{ owed.automatic }}</p>
+{%- endif %}
+{%- endif %}
+{%- endmacro %}
+
+{% call section("config-files", "Configuration Files", count=config_count, state=config_state, conflict_count=config_conflict_count, failed_extra=machine_state_block()) %}
 
 {% if config_count >= 10 %}
 <div class="report-filter">
@@ -64,6 +115,7 @@
 {% else %}
 <p class="empty-state">No configuration file changes detected</p>
 {% endif %}
+{{- machine_state_block() }}
 {%- if tmpfiles_owners %}
 <h4>tmpfiles.d Lines Naming Accounts the Image Lacks ({{ tmpfiles_owners|length }})</h4>
 <p>Each line below names an account the image does not create.</p>

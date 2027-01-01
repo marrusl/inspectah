@@ -307,15 +307,16 @@ PKCS#12 archive is withheld, a truststore included, because an encrypted
 archive hides whether it holds a key, and so is every Java keystore,
 because telling a truststore from a keystore means reading every entry.
 Each file is listed in the
-audit report's Configuration section under **Machine state**, with its
-reason and what replaces it.
+audit report and the HTML report, in the configuration files section under
+**Machine state**, with its reason and what replaces it.
 
 When a file owes a step at provisioning, every export says so:
 
 - the Containerfile has a comment-only `# === Provisioning ===` section
   after the configuration files, one line per step and no paths;
 - `audit-report.md`, and the scan's `README.md`, have a
-  `## Provisioning steps` section with each step and the paths it covers;
+  `## Provisioning steps` section with each step and the paths it covers,
+  and `audit-report.html` has the same under Configuration Files;
 - the scan prints a `Notice:` line on stderr, and the refine export carries
   the same notice in its warnings.
 
