@@ -1,9 +1,10 @@
 //! What to replace of the value after a credential key when the value is a
-//! variable or a command (`PASSWORD=${PW}`, `PASSWORD=$(pass show db)`).
+//! variable or a command (`PASSWORD=${PW}`, `PASSWORD=$(pass show db)`), or
+//! the header of a YAML block scalar (`password: |`).
 
 use crate::redaction::engine::{is_kernel_cmdline, note_searched_bytes};
 use crate::redaction::patterns::{COMMAND_MAX, joined_line_before, value_runs_to_line_end};
-use inspectah_core::redaction::variable_len;
+use inspectah_core::redaction::{is_block_scalar_header, variable_len};
 use regex::Regex;
 use std::ops::Range;
 use std::sync::LazyLock;
@@ -29,6 +30,8 @@ static FILE_READ: LazyLock<Regex> = LazyLock::new(|| {
 /// - Any other command that closes on its line goes whole, and only it: a
 ///   password in it (`$(mysql -phunter2)`) has no key of its own to be
 ///   found by, and `$(mysql` alone leaves a script that does not parse.
+/// - The header of a YAML block scalar stays, and the block after it goes
+///   ([`block_scalar_text`]).
 /// - Any other value goes as the pattern found it.
 pub(crate) fn credential_part(
     content: &str,
@@ -36,6 +39,12 @@ pub(crate) fn credential_part(
     value: Range<usize>,
 ) -> Option<Range<usize>> {
     let (before, rest) = content.split_at(value.start);
+    if before.ends_with([' ', '\t'])
+        && before.trim_end_matches([' ', '\t']).ends_with(':')
+        && is_block_scalar_header(rest)
+    {
+        return block_scalar_text(content, value.start);
+    }
     // A pattern can leave the opening quote out of the value.
     let unquoted = before.strip_suffix('"').unwrap_or(before);
     let quoted = rest.starts_with('"') || unquoted.len() < before.len();
@@ -90,6 +99,33 @@ pub(crate) fn credential_part(
         return Some(value);
     }
     Some(value.start..end)
+}
+
+/// The text of the block scalar whose header is at `header`, without the
+/// indentation of its first line or the line break after its last: the lines
+/// indented deeper than the key, and the blank ones between them. `None` when
+/// there are none.
+fn block_scalar_text(content: &str, header: usize) -> Option<Range<usize>> {
+    let key_line = content[..header]
+        .rfind('\n')
+        .map_or(0, |newline| newline + 1);
+    let key = &content[key_line..header];
+    let key_column = key.len() - key.trim_start_matches([' ', '\t', '-']).len();
+    let mut at = header + content[header..].find('\n')? + 1;
+    let mut block: Option<Range<usize>> = None;
+    for line in content[at..].split_inclusive('\n') {
+        let indent = line.len() - line.trim_start().len();
+        let text = line.trim();
+        if !text.is_empty() {
+            if indent <= key_column {
+                break;
+            }
+            let start = at + indent;
+            block = Some(block.map_or(start, |block| block.start)..start + text.len());
+        }
+        at += line.len();
+    }
+    block
 }
 
 /// Where the `${` is when `before` ends in `${NAME:`: in `${PASSWORD:?not

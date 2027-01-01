@@ -4,7 +4,10 @@
 //! them.
 
 use crate::redaction_vendor_tokens_test::{config_snapshot, redacted, survivors};
+use inspectah_core::redaction::scrub_compose_secrets;
 use inspectah_pipeline::redaction::engine::{RedactOptions, redact};
+use inspectah_pipeline::redaction::in_place::secrets_in_place;
+use inspectah_pipeline::render::secrets::render_secrets_review;
 
 /// What an `@` in an expected text stands for.
 const PW: &str = "REDACTED_PASSWORD_1";
@@ -337,6 +340,132 @@ fn a_value_that_is_only_a_colon_is_left_alone() {
         (CONF, "password: : CEDAR9", "password: @"),
     ])));
     assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// A text with a YAML block scalar, and what is left of it, `@` for the
+/// placeholder. The header and the indentation stay, so the YAML parses.
+const BLOCKS: &[(&str, &str)] = &[
+    ("db_password: |\n  CEDAR9\n", "db_password: |\n  @\n"),
+    (
+        "a:\n  dbPassword: >-\n    CEDAR9 x\n\n      OAK9\n    # y\n  b: z\n",
+        "a:\n  dbPassword: >-\n    @\n  b: z\n",
+    ),
+    (
+        "API_TOKEN: |2+ # a note\n\n    CEDAR9\n  OAK9\n\nb: z\n",
+        "API_TOKEN: |2+ # a note\n\n    @\n\nb: z\n",
+    ),
+    (
+        "QUEUE_AUTH: |-\r\n  user:CEDAR9\r\n  OAK9\r\nb: z\r\n",
+        "QUEUE_AUTH: |-\r\n  @\r\nb: z\r\n",
+    ),
+    ("QUEUE_AUTH: >\n  Basic CEDAR9", "QUEUE_AUTH: >\n  @"),
+    // A key in the block is part of it.
+    (
+        "app_secret: |\n  password=CEDAR9\n  token: OAK9\n",
+        "app_secret: |\n  @\n",
+    ),
+    (
+        "- db_password: |\n    CEDAR9\n  b: z\n",
+        "- db_password: |\n    @\n  b: z\n",
+    ),
+    (
+        "- name: DB_PASSWORD\n  value: |\n    CEDAR9\n    OAK9\n- name: B\n",
+        "- name: DB_PASSWORD\n  value: |\n    @\n- name: B\n",
+    ),
+];
+
+/// A block scalar under a credential key goes whole, as one secret: one
+/// placeholder and one row, and one finding where nothing is replaced. A
+/// compose file's own rule leaves the same text.
+#[test]
+fn a_block_scalar_under_a_key_goes_whole() {
+    let mut failures = Vec::new();
+    for path in [YAML, "/etc/myapp/compose.yml", CONF] {
+        for (text, want) in BLOCKS {
+            let mut snapshot = config_snapshot(path, text);
+            let raw = secrets_in_place(&snapshot).len();
+            redact(&mut snapshot, &RedactOptions::default());
+            let rows = render_secrets_review(&snapshot)
+                .lines()
+                .filter(|line| line.contains(path))
+                .count();
+            let after = &snapshot.config.as_ref().unwrap().files[0].content;
+            let found = snapshot.redactions.len();
+            if *after != want.replace('@', PW)
+                || scrub_compose_secrets(after) != after.replace("\r\n", "\n")
+                || [raw, found, rows] != [1; 3]
+            {
+                failures.push(format!(
+                    "{path}: {text:?}\n  gave {after:?}, {raw} raw, {found} findings, {rows} rows"
+                ));
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// A header with no block after it holds nothing, and a block of another key
+/// is not the credential's.
+#[test]
+fn a_block_scalar_that_holds_no_credential_stays() {
+    let certificate = "-----BEGIN CERTIFICATE-----\n  Zm9vYmFy\n  -----END CERTIFICATE-----\n";
+    let certificate = format!("tls_cert: |\n  {certificate}");
+    let rows = unchanged(&[
+        (YAML, "db_password: |\nb: z\n"),
+        (YAML, "db_password: |\n\n"),
+        (YAML, "a:\n  db_password: |\n  b: z\n"),
+        (YAML, "- db_password: >\n  b: z\n"),
+        (YAML, "- name: DB_PASSWORD\n  value: |\n  b: z\n"),
+        (YAML, "- name: USER\n  value: |\n    MAPLE9\n"),
+        (YAML, "# db_password: |\n#   CEDAR9\n"),
+        (YAML, "motd: |\n  MAPLE9\n"),
+        (YAML, &certificate),
+        ("/etc/myapp/notes", "password: |\nnext line\n"),
+        ("/etc/myapp/README.md", "| user | password: |\n|---|---|\n"),
+    ]);
+    let failures = failures(rows);
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// A `|` or `>` with anything else after it is no header: only what was read
+/// as the value goes, and never a later line.
+#[test]
+fn a_pipe_that_opens_no_block_takes_no_later_line() {
+    let rows = table(&[
+        (
+            SCRIPT,
+            "PASSWORD=| agent\n  next\n",
+            "PASSWORD=@ agent\n  next\n",
+        ),
+        (SCRIPT, "PASSWORD=|\n  next\n", "PASSWORD=@\n  next\n"),
+        (
+            "/etc/myapp/notes",
+            "password: > file\n  next\n",
+            "password: @ file\n  next\n",
+        ),
+    ]);
+    let failures = failures(rows);
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// A private key or a hash that is all of a block keeps its own name.
+#[test]
+fn a_block_that_another_pattern_knows_keeps_its_name() {
+    let key = format!(
+        "-----BEGIN {0}-----\n  {1}\n  -----END {0}-----",
+        "PRIVATE KEY",
+        "Zm9v".repeat(16)
+    );
+    let hash = format!("$6$salt${}", "x".repeat(86));
+    for (name, secret, kind) in [
+        ("private_key", &key, "privatekey"),
+        ("tls_key", &key, "privatekey"),
+        ("password", &hash, "passwordhash"),
+    ] {
+        let text = |block: &str| format!("{name}: |\n  {block}\nb: z\n");
+        let want = text(&format!("REDACTED_{}_1", kind.to_uppercase()));
+        assert_eq!(redacted(YAML, &text(secret)), (want, vec![kind.to_owned()]));
+    }
 }
 
 /// The value of an assignment that is quoted whole goes to its closing

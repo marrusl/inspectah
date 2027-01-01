@@ -771,8 +771,14 @@ Compose files get two passes, in every copy the export holds. The compose scrubb
     `"config": "{\"db_password\": \"hunter2\"}"`, the value of a credential
     key stays.
   - A value on a line after its key's, as YAML and JSON allow, stays, except
-    in a `name:` and `value:` entry, in a registry login, and after a flag in
-    a list.
+    in a YAML block scalar, in a `name:` and `value:` entry, in a registry
+    login, and after a flag in a list.
+- **A block scalar under a credential key**: after `db_password: |` or `>`,
+  one placeholder replaces all the lines indented deeper than the key. The
+  header and the indentation stay, so the YAML still parses. Known limit: in
+  a compose file, a block under a name that only the compose scrubber knows,
+  such as `APP_SECRET_VALUE`, stays, and `secrets-review.md` does not list
+  it.
 - **Assignments quoted whole**: in `Environment="DB_PASSWORD=two words"`
   the value is redacted up to the closing quote, which stays. So it is
   after `export`, `declare`, `env`, `-e` and `--env`, and in a YAML list
@@ -832,8 +838,8 @@ Compose files get two passes, in every copy the export holds. The compose scrubb
   so does `valueFrom:`. A value that is only `$(NAME)`, in quotes or not,
   stays too: Kubernetes reads it as another variable of the container.
   Known limits: an entry with `value:` first or with another line between
-  the two, on one line (`{name: X, value: y}`), in JSON or with a block
-  scalar (`|`) is not redacted, nor is a quoted value past its first line.
+  the two, on one line (`{name: X, value: y}`) or in JSON is not redacted,
+  nor is a quoted value past its first line.
 - **Variables and commands as a value**: after a credential key and its `=`
   or `:`, `${NAME}`, `${NAME:-}` and `${NAME:?message}` stay when they are
   the whole value, inside its double quotes if it has them. So does a

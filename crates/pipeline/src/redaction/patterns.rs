@@ -946,6 +946,7 @@ pub(crate) static PATTERNS: LazyLock<Vec<SecretPattern>> = LazyLock::new(|| {
         name_value_entry(&yaml_scalar("\"", "")),
         name_value_entry(&yaml_scalar("'", "")),
         name_value_entry(&yaml_scalar("", "")),
+        name_value_entry(&format!("(?P<{SECRET_GROUP}>[|>][^\\s#]*)")),
         // A credential after the scheme it is for, both the value of one
         // key and with no quotes around the two: `QUEUE_AUTH: Basic x`. The
         // generic pattern takes the scheme alone.
@@ -1233,7 +1234,7 @@ static POD_VARIABLE: LazyLock<Regex> = LazyLock::new(|| {
 /// variable of the container there.
 ///
 /// Known limits: `value:` before `name:`, another line between them, an
-/// entry on one line (`{name: X, value: y}`) and a block scalar stay.
+/// entry on one line (`{name: X, value: y}`) stay.
 fn name_value_entry(value: &str) -> SecretPattern {
     let key = concat!(
         r"(?:[a-z0-9_.\-]*",

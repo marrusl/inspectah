@@ -269,6 +269,22 @@ fn is_compose_variable(value: &str) -> bool {
         })
 }
 
+/// Whether `text`, what follows a YAML key's `:`, opens with the header of a
+/// block scalar (`|`, `>-`, `|2+ # a note`) and nothing else on its line: the
+/// value is on the lines after it.
+pub fn is_block_scalar_header(text: &str) -> bool {
+    const INDICATORS_MAX: usize = 2;
+    let Some(rest) = text.strip_prefix(['|', '>']) else {
+        return false;
+    };
+    let after = rest.trim_start_matches(|c: char| matches!(c, '+' | '-' | '1'..='9'));
+    let end = after.trim_start_matches([' ', '\t']);
+    rest.len() - after.len() <= INDICATORS_MAX
+        && (end.is_empty()
+            || end.starts_with(['\r', '\n'])
+            || (end.len() < after.len() && end.starts_with('#')))
+}
+
 /// The end of an upper-case variable name whose value is a login, as in
 /// `QUEUE_AUTH=user:password`, unless it is a setting ([`is_auth_setting`]).
 pub const AUTH_SUFFIX: &str = "_AUTH";
@@ -329,7 +345,9 @@ pub fn is_auth_setting(value: &str) -> bool {
 ///    DSN patterns (DATABASE_URL, REDIS_URL, etc.).
 ///
 /// A value that is only a variable holds no secret and stays, as does a
-/// setting under a name that ends in [`AUTH_SUFFIX`].
+/// setting under a name that ends in [`AUTH_SUFFIX`]. So does the header of a
+/// block scalar ([`is_block_scalar_header`]): this pass reads one line at a
+/// time, and the pipeline's patterns replace the block.
 ///
 /// Preserves compose YAML structure: top-level `secrets:` blocks and
 /// `file:` references are NOT redacted (they are compose structure, not
@@ -479,12 +497,14 @@ pub fn scrub_compose_secrets(content: &str) -> String {
             .ends_with(AUTH_SUFFIX)
             && is_auth_setting(value);
 
+        let is_header = key_with_sep.trim_end().ends_with(':') && is_block_scalar_header(value);
+
         // A secret-like key name redacts the whole value. Any key at all
         // redacts credentials embedded in a URL, which is how a
         // `DATABASE_URL` with no secret-like word in its name is caught.
         let replacement = if has_url_credentials(value) {
             Some(scrub_url_credentials(value))
-        } else if matches_pattern && !is_setting && !is_compose_variable(value) {
+        } else if matches_pattern && !is_setting && !is_header && !is_compose_variable(value) {
             Some("<REDACTED>".to_string())
         } else {
             None

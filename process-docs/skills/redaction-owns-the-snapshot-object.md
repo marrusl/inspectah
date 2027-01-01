@@ -921,6 +921,10 @@ line before the key decides, as for a quoted assignment, and for a line of
 its own the file does. `is_environment_file` names those files: asking
 instead which files are scripts missed `/etc/profile`, and the command in
 `SMTP_AUTH=login /usr/local/bin/check-mail` was replaced.
+A YAML block scalar's header is no value: every keyed pattern reads
+`db_password: |` as the value `|`, which put a row in the review while the
+password on the next line shipped. `credential_part` moves such a match to
+the block, and the compose scrubber leaves the header.
 WireGuard's `PrivateKey` is a camelCase name too, and the generic pattern
 wins ties, so that match gives way, with a comment after the key or not, or
 the finding loses its name and the line its comment. A name

@@ -751,7 +751,8 @@ pub(crate) fn note_searched_bytes(bytes: usize) {
 ///   in a crontab
 /// - An NSS file's `passwd:` key ([`is_nss_passwd_key`])
 /// - sudo's own words in a sudoers file ([`is_sudoers_word`])
-/// - A value that is only a variable or reads a file ([`credential_part`])
+/// - A value that is only a variable or reads a file, or the header of an
+///   empty block scalar ([`credential_part`])
 /// - PasswordHash matches in the shadow pass's text ([`is_shadow_path`])
 ///
 /// Every pattern goes through this one path, with or without a
@@ -793,7 +794,7 @@ pub(crate) fn note_searched_bytes(bytes: usize) {
 ///   whole match is shorter than that of the secret it sits in, so it
 ///   would lose the merge and change neither the span nor the token.
 /// - **A covered line is not searched again.** No keyed pattern's secret
-///   crosses a line break, and a match that does (a flag and its value in a
+///   crosses a line break but a YAML block scalar, which goes whole, and a match that does (a flag and its value in a
 ///   YAML block list, or an entry's `name:` and `value:`) opens its line
 ///   with the flag or the name, which no value is. In a list of quoted
 ///   strings the flag can be anywhere on its line, but a value reaches the
@@ -1035,8 +1036,17 @@ fn eligible_match(
         secret.range()
     };
 
+    // A block scalar after the match is its own claim: when it is all one
+    // private key or hash, that pattern comes first and keeps its name.
+    let claim = if part.start >= whole.end() {
+        lines.advance(part.start);
+        part.clone()
+    } else {
+        whole.start()..whole.end().max(part.end)
+    };
+
     Some(EligibleMatch {
-        claim: whole.start()..whole.end().max(part.end),
+        claim,
         start: part.start,
         end: part.end,
         line_num: lines.number,
