@@ -798,6 +798,12 @@ Compose files get two passes, in every copy the export holds. The compose scrubb
   - A value on a line after its key's, as YAML and JSON allow, stays, except
     in a YAML block scalar, in a `name:` and `value:` entry, in a registry
     login, and after a flag in a list.
+- **Quoted keys**: known limit: before a `:`, a quoted key is read only as
+  JSON writes it, `"db_password": "..."` with both sides in double quotes, so
+  the credential stays, and `secrets-review.md` does not list it, when the key
+  or the value is in single quotes, the value is unquoted or a block on the
+  lines below, or a `name:` and `value:` entry has either of those two keys in
+  quotes.
 - **A block scalar under a credential key**: after `db_password: |` or `>`,
   one placeholder replaces all the lines indented deeper than the key. The
   header and the indentation stay, so the YAML still parses. Known limit: in
