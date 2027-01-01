@@ -3202,6 +3202,7 @@ condition, computed from `mount_point`:
 | `mount_point` is, or is under, `/opt` | `#   /opt is a directory of the read-only image in the RHEL bootc base image, not a link into /var. The unit keeps its name. The mount point must already exist in the image, and a mount there hides the image's own content under <path>.` |
 | The unit is `tmp.mount` and its file is in `staged_writes` | `#   The bootc base image starts tmp.mount from a link it ships, so this file replaces the unit that mounts /tmp on the target.` |
 | A mount or swap with `nofail` absent | `#   No nofail option. If the unit is started at boot and its device is missing, units that require it fail, and boot can stop in emergency mode.` |
+| The unit's file is in `staged_writes`, and the unit is for a mount point the image manages (the first case below) | `#   The copied file can replace the mount the image needs at <path>. Exclude that file from the export.` |
 | The unit's refine row gives commands (below), once for each | `#   To carry it, add after the configuration COPY: <command>` |
 
 **One decision gives the commands.** `mount_note`
@@ -3218,14 +3219,17 @@ and the Containerfile offer the same ones or none:
 | Enabled, and its file is not in the export | none |
 | Enabled, and the export says to rename it, or could not | none |
 | Enabled, renamed, and its `[Install]` assigns `Also=` | `RUN systemctl enable -- <new>` |
-| Enabled, and the mount point is not under `/var`, `/etc`, `/run`, `/tmp`, `/dev`, `/proc` or `/sys` | `RUN mkdir -p -- <path>`, then `RUN systemctl enable -- <unit>` |
+| Enabled, and the mount point is not under `/boot`, `/var`, `/etc`, `/run`, `/tmp`, `/dev`, `/proc` or `/sys` | `RUN mkdir -p -- <path>`, then `RUN systemctl enable -- <unit>` |
 | Enabled otherwise, a swap unit included | `RUN systemctl enable -- <unit>` |
 
 systemd creates a missing mount point, which it cannot do on the target's
 read-only root, hence the `mkdir`. `mkdir` does not expand a `%` specifier,
 so a path with one gets no `mkdir` line, and the row's sentence still says
 that the directory must exist. A unit whose mount point the scan could not
-read gets none either.
+read gets none either. One below `/boot` gets none because what the build
+puts there is hidden once `/boot` is mounted. Known limit: for a mount point
+that is a file (a bind mount over one file) the `mkdir` line is wrong, since
+it makes a directory.
 
 **Layout claims are tied to a base.** The two symlink lists are named
 constants beside `VAR_SYMLINKED_TOPLEVELS`
@@ -3526,6 +3530,17 @@ Russell, 2026-11-15)** It reads:
 "Those files" are the ones the first line names. While one of them is
 excluded, the block has already given way to the unit's `# Omitted:`
 line below, so the line appears only when the files are copied.
+
+**While the export leaves out the unit's own file**, a configuration row that
+is not staged, one line takes the place of the second line above, whatever the
+relation, since the command fails or the link leads nowhere without the unit:
+
+```
+#   The unit's file, <path>, is not in the export, and this link does not work without it.
+```
+
+A packaged unit's file is never in the export, so its link keeps its second
+line.
 
 A `HostDevice` link gets no command at all, and both operands are quoted
 when they need it, like every other.

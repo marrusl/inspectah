@@ -216,10 +216,10 @@ fn every_reason_has_its_sentence_and_commands() {
              anything the image has in it."
         )
     };
-    let nofail = "If the host can run without this mount, add nofail to Options= in its file, \
-         since a missing device could stop the boot.";
-    let nofail_unit = "If the host can run without this unit, add nofail to Options= in its \
-         file, since a missing device could stop the boot.";
+    let nofail = "If the host and its services can run without this mount, add nofail to \
+         Options= in its file, since a missing device could stop the boot.";
+    let nofail_unit = "If the host and its services can run without this unit, add nofail to \
+         Options= in its file, since a missing device could stop the boot.";
     let mkdir_data = "RUN mkdir -p -- /data";
     let also_enables = |unit: &str| {
         format!(
@@ -664,7 +664,7 @@ fn every_reason_has_its_sentence_and_commands() {
             Of::Link(link, left_out) => {
                 let left_out: Vec<String> = left_out.iter().map(|p| s(p)).collect();
                 let lines = if left_out.is_empty() {
-                    manual_link_lines(link, &staged)
+                    manual_link_lines(snap, &staged, link)
                 } else {
                     Vec::new()
                 };
@@ -703,8 +703,13 @@ fn every_reason_has_its_sentence_and_commands() {
                 printed, note.commands,
                 "case {n}: the page and the Containerfile"
             );
-        } else if let (Some(printed), Some(shown)) = (printed.last(), note.commands.last()) {
-            assert_eq!(printed, shown, "case {n}: the page and the Containerfile");
+        } else if let Some(printed) = printed.last() {
+            let shown = note.commands.last().map(String::as_str);
+            assert_eq!(
+                Some(*printed),
+                shown,
+                "case {n}: the page and the Containerfile"
+            );
         }
     }
     for (index, seen) in seen.iter().enumerate() {
@@ -741,6 +746,7 @@ fn the_page_and_the_containerfile_offer_the_same_commands() {
         ("sysroot", "/sysroot", Managed),
         ("var", "/var", Managed),
         ("var", "/var/", Managed),
+        ("boot-data", "/boot/data", MadeAtBoot),
         ("tmp", "/tmp", MadeAtBoot),
         ("var-lib-data", "/var/lib/data", MadeAtBoot),
         ("etc-app", "/etc/app", MadeAtBoot),
@@ -820,6 +826,49 @@ fn the_page_and_the_containerfile_offer_the_same_commands() {
         }
     }
     assert!(offered > 0);
+}
+
+/// A link whose unit's own file the export leaves out: the Containerfile's
+/// comment names the file and gives no command, whatever the relation. A
+/// packaged unit's file is never in the export, and its link keeps the
+/// command.
+#[test]
+fn the_comment_on_a_link_without_its_units_file_gives_no_command() {
+    use LinkRelation::{Alias, Requires, Upholds, Wants};
+    let path = format!("{DIR}/app.service");
+    let left_out = with_file(host("10"), &path, "[Service]\n", false);
+    let in_export = with_file(host("10"), &path, "[Service]\n", true);
+    let packaged = host("10");
+    let missing = format!(
+        "#   The unit's file, {path}, is not in the export, and this link does not work without \
+         it."
+    );
+    for (relation, parent) in [
+        (Wants, "multi-user.target"),
+        (Requires, "multi-user.target"),
+        (Upholds, "multi-user.target"),
+        (Alias, "web.service"),
+    ] {
+        let link = link(
+            relation,
+            parent,
+            "app.service",
+            ManualLinkCause::NotInInstall,
+        );
+        let lines = |snap| manual_link_lines(snap, &staged_writes(snap), &link);
+        assert_eq!(
+            lines(&left_out)[1..],
+            *std::slice::from_ref(&missing),
+            "{relation:?}"
+        );
+        assert_eq!(
+            lines(&left_out)[0],
+            lines(&packaged)[0],
+            "{relation:?}: the fact stays"
+        );
+        assert_eq!(lines(&in_export), lines(&packaged), "{relation:?}");
+        assert!(!lines(&packaged).contains(&missing), "{relation:?}");
+    }
 }
 
 /// A finding more than one host recorded warns once, before any `Also=`

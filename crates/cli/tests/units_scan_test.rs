@@ -8229,7 +8229,7 @@ fn t23_link_advisory_table() {
     let nothing_staged = render::configtree::staged_writes(&empty);
     for (link, expected) in cases {
         assert_eq!(
-            render::unit_plan::manual_link_lines(&link, &nothing_staged),
+            render::unit_plan::manual_link_lines(&empty, &nothing_staged, &link),
             expected,
             "{link:?}"
         );

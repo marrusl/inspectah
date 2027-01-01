@@ -1444,7 +1444,7 @@
     "variants": {
       "step": {
         "nothing": "Nothing is needed.",
-        "add_nofail": "If the host can run without this mount, add nofail to Options= in its file, since a missing device could stop the boot.",
+        "add_nofail": "If the host and its services can run without this mount, add nofail to Options= in its file, since a missing device could stop the boot.",
         "move_drop_ins": "Its drop-ins keep the old name and do not apply, so copy their settings, except Where=, into a drop-in for the new one."
       }
     }
@@ -1455,7 +1455,7 @@
     "variants": {
       "step": {
         "nothing": "To enable it:",
-        "add_nofail": "If the host can run without this mount, add nofail to Options= in its file, since a missing device could stop the boot. To enable it:",
+        "add_nofail": "If the host and its services can run without this mount, add nofail to Options= in its file, since a missing device could stop the boot. To enable it:",
         "move_drop_ins": "Its drop-ins keep the old name and do not apply, so copy their settings, except Where=, into a drop-in for the new one. Then add:"
       }
     }
@@ -1504,7 +1504,7 @@
     "sentence": "Not enabled in the image: {mount_point} must already exist there, and the mount hides anything the image has in it. {lacks_nofail}",
     "variants": {
       "lacks_nofail": {
-        "true": "If the host can run without this mount, add nofail to Options= in its file, since a missing device could stop the boot. To use it:",
+        "true": "If the host and its services can run without this mount, add nofail to Options= in its file, since a missing device could stop the boot. To use it:",
         "false": "To use it:"
       }
     }
@@ -1514,7 +1514,7 @@
     "sentence": "Not enabled in the image: inspectah copies the mount and swap units you wrote but leaves enabling them to you. {lacks_nofail}",
     "variants": {
       "lacks_nofail": {
-        "true": "If the host can run without this unit, add nofail to Options= in its file, since a missing device could stop the boot. To enable it:",
+        "true": "If the host and its services can run without this unit, add nofail to Options= in its file, since a missing device could stop the boot. To enable it:",
         "false": "To enable it:"
       }
     }

@@ -509,11 +509,13 @@ pub const BASE_IMAGE_DIRECTORIES: &[&str] = &["/opt"];
 pub const BOOTC_OWNED_MOUNT_POINTS: &[&str] = &["/", "/boot", "/boot/efi", "/sysroot", "/var"];
 
 /// Top-level directories that are writable at run time on the target, or
-/// are the kernel's own, where systemd creates a missing mount point. `/`
+/// are the kernel's own, where systemd creates a missing mount point. What
+/// the build puts below `/boot` is hidden once `/boot` is mounted. `/`
 /// itself is read-only there, so a mount point anywhere else must be in the
 /// image.
-pub const RUNTIME_WRITABLE_DIRECTORIES: &[&str] =
-    &["/var", "/etc", "/run", "/tmp", "/dev", "/proc", "/sys"];
+pub const RUNTIME_WRITABLE_DIRECTORIES: &[&str] = &[
+    "/boot", "/var", "/etc", "/run", "/tmp", "/dev", "/proc", "/sys",
+];
 
 /// The top level of the read-only image on the target.
 pub const IMAGE_USR: &str = "/usr";

@@ -2931,6 +2931,12 @@ const NOFAIL_LINE: &str = "#   No nofail option in the unit file. If the unit is
 fn carry_line(verb: &str, unit: &str) -> String {
     format!("#   To carry it, add after the configuration COPY: RUN systemctl {verb} -- {unit}")
 }
+fn managed_file_line(path: &str) -> String {
+    format!(
+        "#   The copied file can replace the mount the image needs at {path}. Exclude that file \
+         from the export."
+    )
+}
 fn mkdir_line(path: &str) -> String {
     format!("#   To carry it, add after the configuration COPY: RUN mkdir -p -- {path}")
 }
@@ -3427,6 +3433,17 @@ fn mount_advisory_lines_follow_the_table() {
         let snap = units_snapshot(vec![], vec![(&path, "[Unit]\n")]);
         let mut staged_lines = without(expected, &["RUN systemctl mask"]);
         staged_lines.insert(1, FILE_STAGED_LINE.into());
+        let managed = [
+            ("-.mount", "/"),
+            ("boot-efi.mount", "/boot/efi"),
+            ("var.mount", "/var"),
+        ];
+        staged_lines.extend(
+            managed
+                .iter()
+                .filter(|(name, _)| *name == unit)
+                .map(|(_, path)| managed_file_line(path)),
+        );
         assert_eq!(
             mount_advisory_lines(&snap, &staged_writes(&snap), finding),
             staged_lines,

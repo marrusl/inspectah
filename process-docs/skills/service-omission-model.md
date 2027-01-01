@@ -327,9 +327,17 @@ commands and any `DeclinedWarning`s, which the view sends as `note`:
   mount point in `BOOTC_OWNED_MOUNT_POINTS`, matched by `Where=` and by unit
   name (a mask with no unit file has no `Where=`), for `tmp.mount`, or for an
   enabled unit whose file is not staged. Masking a mount the image needs can
-  stop it from booting.
+  stop it from booting, and so can a staged file that replaces it: both
+  surfaces then say to exclude the file (`MountPointManaged` with
+  `in_export`).
+- A link whose unit's own file the export leaves out (`unit_file_left_out`)
+  gets no command in the comment, which names the file. A packaged unit's
+  file is never in the export, so its link keeps the command.
 - A mount point outside `RUNTIME_WRITABLE_DIRECTORIES` needs a `mkdir` in
-  the image: systemd cannot create it on the read-only root.
+  the image: systemd cannot create it on the read-only root. `/boot` is in
+  that list because what the build puts below it is hidden once `/boot` is
+  mounted. Known limit: for a mount point that is a file (a bind mount over
+  one file) the `mkdir` line is wrong, since it makes a directory.
 - A merged finding (`merged_from_hosts`) warns that the staged file may be
   another host's. Only `/api/view` sends it: the fleet page has no mount
   rows.

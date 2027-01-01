@@ -13,6 +13,7 @@ use inspectah_core::types::redaction::{RedactionKind, RedactionState};
 use inspectah_core::types::repo::{LookupFailure, RepoAttribution, RepoParses};
 use inspectah_core::types::rpm::{PackageEntry, PackageState, RpmSection};
 use inspectah_core::types::scheduled::TimerTrigger;
+use inspectah_core::types::unit_finding::FindingReason;
 use inspectah_core::types::units::{
     AlsoMember, CarriedUnit, InstallUnknown, InstanceNeedsUnknown, LinkRelation, ManualLink,
     ManualLinkCause, MemberLinks, MountUnitFinding, OrdinaryKind, StorageKind, SystemdDropIn,
@@ -39,7 +40,7 @@ use super::safety::shell_word;
 use super::selinux::{
     BASE_IMAGE_DIRECTORIES, BASE_VAR_SYMLINKS, BOOTC_OWNED_MOUNT_POINTS, IMAGE_USR,
 };
-use super::unit_finding::mount_note;
+use super::unit_finding::{mount_note, unit_file_left_out};
 
 // ---------------------------------------------------------------------------
 // Package installability helpers (unchanged from prior tasks)
@@ -1972,6 +1973,14 @@ const LINK_STAGED_FILE_PREFIX: &str = "#   The export copies a file to";
 /// [`LINK_STAGED_FILE_PREFIX`]'s line after the path.
 const LINK_STAGED_FILE_REST: &str = "which replaces this link in the image, so no line removes it.";
 
+/// The line in place of the second one when the export leaves out the
+/// unit's own file, before the path: without the unit, the command fails or
+/// the link leads nowhere.
+const LINK_UNIT_FILE_PREFIX: &str = "#   The unit's file,";
+
+/// [`LINK_UNIT_FILE_PREFIX`]'s line after the path.
+const LINK_UNIT_FILE_REST: &str = "is not in the export, and this link does not work without it.";
+
 /// The comment lines of § 10.9 for one hand-made link, the one source for
 /// the Containerfile and the view response. The lines are the spec's text
 /// with the names filled in, `#` included, and are not escaped: each
@@ -1983,13 +1992,19 @@ const LINK_STAGED_FILE_REST: &str = "which replaces this link in the image, so n
 ///   relation: the `add-wants` or `add-requires` command, its operands
 ///   after `--`, for a `.wants` or `.requires` link; for an `.upholds` link, what
 ///   the link does and how to add it, since no verb makes one; for an
-///   alias, how to carry it. A `HostDevice` link gets no command.
+///   alias, how to carry it. A `HostDevice` link gets no command. While the
+///   export leaves out the unit's own file ([`unit_file_left_out`]), a line
+///   naming that file takes this one's place.
 /// - For `VendorInstallOnly`, the line that removes the link the image
 ///   has, after a test that the path is a link. When
 ///   `staged` writes a file at that path, the copied file replaces the
 ///   link, and a line says so in place of the removal line.
 /// - Relation `Also` is not a link: [`also_lines`].
-pub fn manual_link_lines(link: &ManualLink, staged: &StagedWrites<'_>) -> Vec<String> {
+pub fn manual_link_lines(
+    snap: &InspectionSnapshot,
+    staged: &StagedWrites<'_>,
+    link: &ManualLink,
+) -> Vec<String> {
     let unit = link.unit.as_str();
     let parent = link.parent.as_str();
     let Some(name) = LinkName::of(link) else {
@@ -2045,6 +2060,12 @@ pub fn manual_link_lines(link: &ManualLink, staged: &StagedWrites<'_>) -> Vec<St
             ];
         }
     };
+    if let Some(path) = unit_file_left_out(snap, staged, &link.unit) {
+        return vec![
+            first,
+            format!("{LINK_UNIT_FILE_PREFIX} {path}, {LINK_UNIT_FILE_REST}"),
+        ];
+    }
     let command = |dependency| {
         format!(
             "{CARRY_PREFIX} {}",
@@ -2185,6 +2206,14 @@ const MOUNT_FILE_STAGED: &str = "#   Its unit file is copied into the image. No 
 
 /// `mount_point` is one of [`BOOTC_OWNED_MOUNT_POINTS`].
 const MOUNT_BOOTC_OWNED: &str = "#   bootc and ostree own this mount point on the target.";
+
+/// The unit's file is in `staged_writes` and its mount point is one the
+/// image manages, before the mount point.
+const MOUNT_MANAGED_FILE_PREFIX: &str =
+    "#   The copied file can replace the mount the image needs at";
+
+/// [`MOUNT_MANAGED_FILE_PREFIX`]'s line after the mount point.
+const MOUNT_MANAGED_FILE_REST: &str = "Exclude that file from the export.";
 
 /// The unit is `tmp.mount` and its file is in `staged_writes`.
 const MOUNT_TMP_FILE_STAGED: &str = "#   The bootc base image starts tmp.mount from a link it \
@@ -2399,8 +2428,11 @@ pub(super) fn normal_mount_point(mount_point: &str) -> String {
 ///   `Options=` from the unit file alone, by logical line: a drop-in may
 ///   set `nofail`, so a unit with any drop-in row whose `unit` is its
 ///   name gets no line.
-/// - A `To carry it` line for each command the unit's refine row gives
-///   ([`mount_note`]), which decides whether there is one.
+/// - The line that says to exclude the unit's file, when the unit's refine
+///   row ([`mount_note`]) says that the export carries it for a mount point
+///   the image manages.
+/// - A `To carry it` line for each command that row gives, which decides
+///   whether there is one.
 pub fn mount_advisory_lines(
     snap: &InspectionSnapshot,
     staged: &StagedWrites<'_>,
@@ -2521,11 +2553,20 @@ pub fn mount_advisory_lines(
     if !masked && lacks_nofail(finding, drop_ins) {
         lines.push(MOUNT_NO_NOFAIL.to_owned());
     }
-    // The row's own commands, so the page and this comment offer the same
-    // ones or none.
+    // The row's own decision and commands, so the page and this comment say
+    // to exclude the same file, and offer the same commands or none.
+    let note = mount_note(snap, staged, finding);
+    if let FindingReason::MountPointManaged {
+        mount_point,
+        in_export: true,
+    } = &note.reason
+    {
+        lines.push(format!(
+            "{MOUNT_MANAGED_FILE_PREFIX} {mount_point}. {MOUNT_MANAGED_FILE_REST}"
+        ));
+    }
     lines.extend(
-        mount_note(snap, staged, finding)
-            .commands
+        note.commands
             .iter()
             .map(|command| format!("{CARRY_PREFIX} {command}")),
     );
@@ -3735,7 +3776,7 @@ pub fn plan_units_with_parses(
             advise(
                 compared_unit(link),
                 &link.install_files,
-                manual_link_lines(link, staged),
+                manual_link_lines(snap, staged, link),
             )
         })
         .collect();

@@ -404,7 +404,7 @@ fn files_left_out(snap: &InspectionSnapshot, not_applied: &[String]) -> Option<F
 /// as a configuration file and the export does not write it. Then the image
 /// has no such unit: a file that replaces a package's is a drop-in row, and
 /// without it the package's unit is there.
-fn unit_file_left_out(
+pub(super) fn unit_file_left_out(
     snap: &InspectionSnapshot,
     staged: &StagedWrites<'_>,
     unit: &UnitName,

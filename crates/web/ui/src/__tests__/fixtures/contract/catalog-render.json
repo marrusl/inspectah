@@ -2601,7 +2601,7 @@
         "kind": "mount_not_enabled",
         "lacks_nofail": true
       },
-      "sentence": "Not enabled in the image: inspectah copies the mount and swap units you wrote but leaves enabling them to you. If the host can run without this unit, add nofail to Options= in its file, since a missing device could stop the boot. To enable it:"
+      "sentence": "Not enabled in the image: inspectah copies the mount and swap units you wrote but leaves enabling them to you. If the host and its services can run without this unit, add nofail to Options= in its file, since a missing device could stop the boot. To enable it:"
     },
     {
       "message": {
