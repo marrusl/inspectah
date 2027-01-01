@@ -1219,7 +1219,7 @@
   },
   "also_partly_matched": {
     "label": "Switches other units",
-    "sentence": "{switch} {members}, which the source host has set up differently. These lines do not match it exactly. Add them, then compare systemctl is-enabled for each unit on the host and in the image:",
+    "sentence": "{switch} {members}, which the source host has set up differently. These lines do not match it exactly. Add them, then compare each unit's state and its links under /etc/systemd/system on the host and in the image:",
     "variants": {
       "switch": {
         "enable": "Not enabled in the image: that would also enable",
@@ -1229,7 +1229,7 @@
   },
   "also_not_matched": {
     "label": "Switches other units",
-    "sentence": "{switch} {members}, which the source host has set up another way. Compare systemctl is-enabled for each unit on the host and in the image, then add what is missing.",
+    "sentence": "{switch} {members}, which the source host has set up another way. Compare each unit's state and its links under /etc/systemd/system on the host and in the image, then add what is missing.",
     "variants": {
       "switch": {
         "enable": "Not enabled in the image: that would also enable",
@@ -1295,7 +1295,7 @@
   },
   "also_switched": {
     "label": "Switches other units",
-    "sentence": "{switch} {members}, which the source host may have set up differently. Compare each unit with the source host, using systemctl is-enabled.",
+    "sentence": "{switch} {members}, which the source host may have set up differently. Compare each unit's state and its links under /etc/systemd/system with the source host.",
     "variants": {
       "switch": {
         "enable": "Note: the enable command also enables",

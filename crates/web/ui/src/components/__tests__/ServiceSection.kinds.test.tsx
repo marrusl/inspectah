@@ -251,7 +251,7 @@ describe("ServiceSection: every unit kind", () => {
       "repository that provides it, enabled in the image. Add:";
     const warning =
       "Note: the enable command also enables cups.socket, which the source host may have set up " +
-      "differently. Compare each unit with the source host, using systemctl is-enabled.";
+      "differently. Compare each unit's state and its links under /etc/systemd/system with the source host.";
     const commands = ["RUN dnf install -y cups", "RUN systemctl enable -- cups.service"];
     render(
       <ServiceSection

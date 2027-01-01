@@ -5158,8 +5158,8 @@ fn together_line(unit: &str, members: &str) -> String {
 /// A member whose own `Also=` leads back to the unit undoes the unit's own
 /// command, in either order, so no command is given: for both verbs, for a
 /// member that names the unit itself, for one that does so through a third
-/// unit, and for a local member that has no row, whose unit file or drop-in
-/// in the snapshot names it. The one-way pair beside them keeps its recipe,
+/// unit, and for a local member that has no row, whose own unit file in the
+/// export names it. The one-way pair beside them keeps its recipe,
 /// and a member with no record at all keeps its lines without the claim
 /// that they reproduce the source host.
 #[test]
@@ -5220,11 +5220,6 @@ fn rule_7_gives_no_command_for_units_that_switch_together() {
                 "/etc/systemd/system/b.service",
                 "[Unit]\nAlso=x.service\n[Install]\nWantedBy=multi-user.target\nAlso=c.service \\\n \
                  a.service\n",
-                &b_together[..],
-            ),
-            (
-                "/etc/systemd/system/b.service.d/10-also.conf",
-                "[Install]\nAlso=a.service\n",
                 &b_together[..],
             ),
             (
@@ -5322,6 +5317,108 @@ fn rule_7_gives_no_command_for_units_that_switch_together() {
                 add("enable", "a.service"),
                 add("disable", "b.service"),
             ]
+        );
+    }
+}
+
+/// Only the unit file at a member's own name shows that the member leads
+/// back to the unit. Another file can name the unit and not be read: for
+/// `b@one.service`, the instance's `10-also.conf` hides the template's, and
+/// a unit file at the instance's name hides the template's. A file the
+/// export does not write is not in the image, and a masked member's file is
+/// not loaded. Each keeps its lines, without the claim that they reproduce
+/// the source host.
+#[test]
+fn rule_7_takes_no_loop_from_a_file_systemd_may_not_read() {
+    use UnitState::{Disabled, Enabled, Masked};
+    use inspectah_core::types::units::MemberLinks::{Installed, Unlinked};
+    const NAMES_A: &str = "[Install]\nWantedBy=multi-user.target\nAlso=a.service\n";
+    const NAMES_NONE: &str = "[Install]\nWantedBy=multi-user.target\n";
+    const FILE: &str = "/etc/systemd/system/b.service";
+    const INSTANCE: &str = "b@one.service";
+    for (state, links, verb, other) in [
+        (Enabled, Unlinked, "enable", "disable"),
+        (Disabled, Installed, "disable", "enable"),
+    ] {
+        let a = |member| owner("a.service", state, vec![also_member(member, links)]);
+        let not_recorded = |member: &str| {
+            [
+                not_recorded_header(other, member),
+                format!("#     RUN systemctl {verb} -- a.service"),
+                format!("#     RUN systemctl {other} -- {member}"),
+                ALSO_FOOTER.to_owned(),
+            ]
+        };
+        let lines_of = |snap: &InspectionSnapshot| {
+            block_at(&render(snap).lines, "# Advisory: a.service")[1..].to_vec()
+        };
+
+        for (label, files) in [
+            (
+                "the instance's drop-in hides the template's",
+                vec![
+                    ("/etc/systemd/system/b@.service.d/10-also.conf", NAMES_A),
+                    (
+                        "/etc/systemd/system/b@one.service.d/10-also.conf",
+                        NAMES_NONE,
+                    ),
+                ],
+            ),
+            (
+                "the instance's unit file hides the template's",
+                vec![
+                    ("/etc/systemd/system/b@.service", NAMES_A),
+                    ("/etc/systemd/system/b@one.service", NAMES_NONE),
+                ],
+            ),
+            (
+                "the template's unit file alone",
+                vec![("/etc/systemd/system/b@.service", NAMES_A)],
+            ),
+        ] {
+            assert_eq!(
+                lines_of(&units_snapshot(vec![a(INSTANCE)], files)),
+                not_recorded(INSTANCE),
+                "{label}, {verb}"
+            );
+        }
+        let own = units_snapshot(
+            vec![a(INSTANCE)],
+            vec![("/etc/systemd/system/b@one.service", NAMES_A)],
+        );
+        assert_eq!(
+            lines_of(&own),
+            [together_line("a.service", INSTANCE)],
+            "control: the instance's own unit file, {verb}"
+        );
+
+        let drop_in = units_snapshot(
+            vec![a("b.service")],
+            vec![("/etc/systemd/system/b.service.d/10-also.conf", NAMES_A)],
+        );
+        assert_eq!(
+            lines_of(&drop_in),
+            not_recorded("b.service"),
+            "a drop-in, {verb}"
+        );
+
+        let masked = units_snapshot(
+            vec![a("b.service"), owner("b.service", Masked, vec![])],
+            vec![(FILE, NAMES_A)],
+        );
+        assert_eq!(
+            lines_of(&masked),
+            not_recorded("b.service"),
+            "a masked member, {verb}"
+        );
+
+        let mut excluded = units_snapshot(vec![a("b.service")], vec![(FILE, NAMES_A)]);
+        excluded.config.as_mut().expect("a config section").files[0].disposition =
+            Disposition::excluded();
+        assert_eq!(
+            lines_of(&excluded),
+            not_recorded("b.service"),
+            "a file the export does not write, {verb}"
         );
     }
 }

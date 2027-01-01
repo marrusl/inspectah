@@ -3030,9 +3030,11 @@ snapshot shows of that in `undo` (`AlsoUndo`), and the block follows it:
 
 The evidence is a member's own row, whose `also` is its full walk. A
 member with no row (an off unit at its preset, or an off local unit) has
-no such record. The `Also=` names in its unit file and drop-ins are read
-where the snapshot holds them, and can prove `LeadsBack` or `Disturbs`;
-they never prove `Settles`. A member withheld under § 10.3 has no line, so
+no such record. Then only the unit file the export writes at the member's
+own name under `/etc/systemd/system` is read: systemd loads that file, so
+an `Also=` in it can show `LeadsBack` or `Disturbs`, never `Settles`. A
+drop-in or a template's file can be hidden by another and shows nothing,
+and a masked member's file is not loaded. A member withheld under § 10.3 has no line, so
 it is not looked at.
 
 **The no-RPM path runs every rule.** `render_service_intent` returns early
@@ -4880,11 +4882,12 @@ Other objections worth weighing:
 - **Rule 7's recipe can still switch back what it means to keep.** A
   suggested line follows the member's own `Also=`. Where the snapshot
   shows that it leads back to the owner, no line is given. Where the
-  member has no row and no file in the snapshot, as for a packaged unit
-  that is off at its preset, the scan cannot tell: the lines are given and
-  do not claim to reproduce the host, and the reader checks every unit
-  with `systemctl is-enabled` (§ 10.2). A name written with a specifier or
-  as a template in a member's file is not followed.
+  member has no row and no unit file of its own name in the export, as
+  for a packaged unit that is off at its preset, the scan cannot tell: the
+  lines are given and do not claim to reproduce the host, and the reader
+  checks every unit with `systemctl is-enabled` (§ 10.2). The same holds
+  when only a drop-in or a template's file names the owner, and for a name
+  written with a specifier or as a template in a member's file.
 - **A hiding drop-in withholds commands.** A unit with a `set-property`
   drop-in under `/run/systemd/system.control` that hides an `/etc`
   install drop-in never gets its `enable` or `disable`, since a `/run`

@@ -215,8 +215,8 @@ fn assert_warned_by_its_members(
     let expected = offers.then(|| {
         format!(
             "Note: the {action} command also {action}s c.socket and d.socket, which the source \
-             host may have set up differently. Compare each unit with the source host, using \
-             systemctl is-enabled."
+             host may have set up differently. Compare each unit's state and its \
+             links under /etc/systemd/system with the source host."
         )
     });
     let some_differ = [
@@ -276,8 +276,8 @@ fn a_row_declined_for_its_package_names_the_units_its_command_also_enables() {
         declined.warning.map(|w| catalog::sentence(&w))
     };
     let named = "Note: the enable command also enables cups.socket, which the source host may \
-                 have set up differently. Compare each unit with the source host, using \
-                 systemctl is-enabled.";
+                 have set up differently. Compare each unit's state and its \
+             links under /etc/systemd/system with the source host.";
     assert_eq!(warned(MemberLinks::Unlinked, false).as_deref(), Some(named));
     assert_eq!(warned(MemberLinks::Other, false).as_deref(), Some(named));
     assert_eq!(warned(MemberLinks::Installed, false), None);
@@ -712,7 +712,8 @@ fn every_reason_has_its_sentence_and_commands() {
             vec![],
             "Not enabled in the image: that would also enable a.socket and b.path, which the \
              source host has set up differently. These lines do not match it exactly. Add them, \
-             then compare systemctl is-enabled for each unit on the host and in the image:",
+             then compare each unit's state and its links under /etc/systemd/system on the \
+             host and in the image:",
             vec![ADD, "RUN systemctl disable -- b.path"],
         ),
         // The scan cannot show what the second line also switches: the same
@@ -748,8 +749,9 @@ fn every_reason_has_its_sentence_and_commands() {
             ),
             vec![],
             "Not enabled in the image: that would also enable a.socket, which the source host \
-             has set up differently. These lines do not match it exactly. Add them, then \
-             compare systemctl is-enabled for each unit on the host and in the image:",
+             has set up differently. These lines do not match it exactly. Add \
+             them, then compare each unit's state and its links under /etc/systemd/system on \
+             the host and in the image:",
             vec![ADD, "RUN systemctl disable -- a.socket"],
         ),
         // Only the members that lead back are named as switching together.
@@ -801,8 +803,9 @@ fn every_reason_has_its_sentence_and_commands() {
             ),
             vec![],
             "Not enabled in the image: that would also enable bootc-x.timer, which the source \
-             host has set up differently. These lines do not match it exactly. Add them, then \
-             compare systemctl is-enabled for each unit on the host and in the image:",
+             host has set up differently. These lines do not match it exactly. Add \
+             them, then compare each unit's state and its links under /etc/systemd/system on \
+             the host and in the image:",
             vec![ADD],
         ),
         (
@@ -816,8 +819,8 @@ fn every_reason_has_its_sentence_and_commands() {
             ),
             vec![],
             "Not enabled in the image: that would also enable a.socket, which the source host \
-             has set up another way. Compare systemctl is-enabled for each unit on the host and \
-             in the image, then add what is missing.",
+             has set up another way. Compare each unit's state and its links under \
+             /etc/systemd/system on the host and in the image, then add what is missing.",
             vec![],
         ),
         (

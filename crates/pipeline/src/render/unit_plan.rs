@@ -3816,7 +3816,7 @@ fn rule_7_also(
             verb: action,
             named,
             further,
-            undo: Box::new(also_undo(snap, staged, sc, action, &add, rows)),
+            undo: Box::new(also_undo(staged, sc, action, &add, rows)),
             add,
         }
     };
@@ -3927,29 +3927,30 @@ fn rule_7_also(
 ///
 /// A member with a row has every unit its own `Also=` reaches recorded in
 /// it. One with none, such as a disabled unit at its preset, has no such
-/// record. Its unit file and drop-ins are read where the snapshot holds
-/// them, as it does a local unit's: a name in one proves that it leads
-/// there, but their silence proves nothing, since a drop-in the snapshot
-/// does not hold can add a name.
+/// record. Then only the file the export writes at the member's own name in
+/// [`ETC_UNIT_DIR`] is read, as a local unit has: systemd loads that file,
+/// and nothing takes back an `Also=` in it. A drop-in or a template's file
+/// can be hidden by another, so a name in one shows nothing here. The
+/// file's silence shows nothing either, since a drop-in can add a name.
 fn also_undo(
-    snap: &InspectionSnapshot,
     staged: &StagedWrites<'_>,
     sc: &UnitStateChange,
     action: UnitAction,
     add: &[UnitName],
     rows: &BTreeMap<&UnitName, &UnitStateChange>,
 ) -> AlsoUndo {
-    // A masked row's `[Install]` was not read.
-    let row_of = |name: &UnitName| {
-        rows.get(name)
-            .filter(|row| row.current_state() != UnitState::Masked)
-    };
+    // A masked row's `[Install]` was not read, and systemd does not load a
+    // masked unit's file.
+    let masked = |row: &UnitStateChange| row.current_state() == UnitState::Masked;
     let named_by = |name: &UnitName| -> Vec<UnitName> {
-        match row_of(name) {
+        match rows.get(name) {
+            Some(row) if masked(row) => Vec::new(),
             Some(row) => row.also.iter().map(|m| m.unit.clone()).collect(),
-            None => install_files_in_snapshot(snap, staged, name, &[])
-                .flat_map(|(_, text)| install_also_names(text))
-                .collect(),
+            None => Destination::new(&etc_unit_path(name))
+                .ok()
+                .and_then(|path| staged.writes.get(&path))
+                .map(|write| install_also_names(&write.content))
+                .unwrap_or_default(),
         }
     };
     let (mut leads_back, mut not_recorded) = (Vec::new(), Vec::new());
@@ -3971,7 +3972,7 @@ fn also_undo(
         if reached.contains(sc.unit().name()) {
             leads_back.push(member.clone());
         }
-        if row_of(member).is_none() {
+        if rows.get(member).is_none_or(|row| masked(row)) {
             not_recorded.push(member.clone());
         }
         disturbs |= reached.iter().any(|name| {
@@ -3993,31 +3994,19 @@ fn also_undo(
     }
 }
 
-/// The first of [`install_files_in_snapshot`]'s paths.
+/// The first file the snapshot holds, staged or excluded, that is an
+/// install file for `name` (§ 10.2 "Install files"): a unit file at
+/// `/etc/systemd/system/<name>` or, for an instance, at its template's
+/// name; or a drop-in systemd reads ([`systemd_reads_drop_in`]) directly
+/// in one of [`install_drop_in_dirs`] that holds an `[Install]` section or
+/// has one of `vendor_drop_ins`' file names. Config entries, then drop-in rows, then the files the export
+/// writes, each by [`Destination`]; a path that does not parse is none.
 fn install_file_in_snapshot(
     snap: &InspectionSnapshot,
     staged: &StagedWrites<'_>,
     name: &UnitName,
     vendor_drop_ins: &[String],
 ) -> Option<String> {
-    install_files_in_snapshot(snap, staged, name, vendor_drop_ins)
-        .next()
-        .map(|(path, _)| path.to_owned())
-}
-
-/// Every file the snapshot holds, staged or excluded, with its content, that
-/// is an install file for `name` (§ 10.2 "Install files"): a unit file at
-/// `/etc/systemd/system/<name>` or, for an instance, at its template's
-/// name; or a drop-in systemd reads ([`systemd_reads_drop_in`]) directly
-/// in one of [`install_drop_in_dirs`] that holds an `[Install]` section or
-/// has one of `vendor_drop_ins`' file names. Config entries, then drop-in rows, then the files the export
-/// writes, each by [`Destination`]; a path that does not parse is none.
-fn install_files_in_snapshot<'a>(
-    snap: &'a InspectionSnapshot,
-    staged: &'a StagedWrites<'_>,
-    name: &UnitName,
-    vendor_drop_ins: &'a [String],
-) -> impl Iterator<Item = (&'a str, &'a str)> {
     let template = name.instance().map(|parts| parts.template());
     let unit_files: Vec<Destination> = std::iter::once(etc_unit_path(name))
         .chain(template.map(|t| format!("{ETC_UNIT_DIR}/{}", t.as_str())))
@@ -4027,7 +4016,7 @@ fn install_files_in_snapshot<'a>(
         .iter()
         .filter_map(|dir| Destination::new(dir).ok())
         .collect();
-    let is_install_file = move |path: &str, content: &str| {
+    let is_install_file = |path: &str, content: &str| {
         let Ok(dest) = Destination::new(path) else {
             return false;
         };
@@ -4061,7 +4050,8 @@ fn install_files_in_snapshot<'a>(
     config
         .chain(drop_ins)
         .chain(writes)
-        .filter(move |(path, content)| is_install_file(path, content))
+        .find(|(path, content)| is_install_file(path, content))
+        .map(|(path, _)| path.to_owned())
 }
 
 /// The unit whose `[Install]` a link's `install_files` belong to: `unit`

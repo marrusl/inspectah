@@ -2268,7 +2268,7 @@
           "cups.socket"
         ]
       },
-      "sentence": "Not enabled in the image: that would also enable cups.socket, which the source host has set up differently. These lines do not match it exactly. Add them, then compare systemctl is-enabled for each unit on the host and in the image:"
+      "sentence": "Not enabled in the image: that would also enable cups.socket, which the source host has set up differently. These lines do not match it exactly. Add them, then compare each unit's state and its links under /etc/systemd/system on the host and in the image:"
     },
     {
       "message": {
@@ -2278,7 +2278,7 @@
           "cups.socket"
         ]
       },
-      "sentence": "Not disabled in the image: that would also disable cups.socket, which the source host has set up another way. Compare systemctl is-enabled for each unit on the host and in the image, then add what is missing."
+      "sentence": "Not disabled in the image: that would also disable cups.socket, which the source host has set up another way. Compare each unit's state and its links under /etc/systemd/system on the host and in the image, then add what is missing."
     },
     {
       "message": {
@@ -2367,7 +2367,7 @@
           "cups.socket"
         ]
       },
-      "sentence": "Note: the enable command also enables cups.path and cups.socket, which the source host may have set up differently. Compare each unit with the source host, using systemctl is-enabled."
+      "sentence": "Note: the enable command also enables cups.path and cups.socket, which the source host may have set up differently. Compare each unit's state and its links under /etc/systemd/system with the source host."
     },
     {
       "message": {
@@ -2377,7 +2377,7 @@
           "cups.socket"
         ]
       },
-      "sentence": "Note: the disable command also disables cups.socket, which the source host may have set up differently. Compare each unit with the source host, using systemctl is-enabled."
+      "sentence": "Note: the disable command also disables cups.socket, which the source host may have set up differently. Compare each unit's state and its links under /etc/systemd/system with the source host."
     },
     {
       "message": {

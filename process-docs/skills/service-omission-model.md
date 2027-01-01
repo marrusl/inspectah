@@ -269,8 +269,10 @@ conditions hold, the first that fails giving the `AlsoWhy`:
   own row (`UnitStateChange::also`, the full walk); an `AlsoMember` holds
   the member's links and no `Also=` of its own. So an off member at its
   preset, and an off local one, has no record, and the lines must not
-  claim to reproduce the host (`NotRecorded`). Its `/etc` unit file and
-  drop-ins in the snapshot can prove that it leads back, never that it
+  claim to reproduce the host (`NotRecorded`). Only the unit file the
+  export writes at the member's own name under `/etc/systemd/system` can
+  show that it leads back: systemd loads that file, where a drop-in or a
+  template's file can be hidden by another. It never shows that the member
   does not. When one leads back to the unit (`LeadsBack`), every order of
   the commands undoes itself, so neither surface gives any.
 - **The recipe never suggests a command § 10.3 refuses.** A member in
