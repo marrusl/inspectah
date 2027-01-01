@@ -17,6 +17,7 @@ use inspectah_core::types::nonrpm::{NonRpmItem, NonRpmSoftwareSection};
 use inspectah_core::types::scheduled::{CronJob, Crontab, ScheduledTaskSection};
 use inspectah_core::types::users::UserGroupSection;
 use inspectah_pipeline::redaction::engine::{RedactOptions, redact};
+use inspectah_pipeline::redaction::in_place::secrets_in_place;
 use inspectah_pipeline::render::render_all;
 use inspectah_pipeline::render::secrets::render_secrets_review;
 
@@ -116,7 +117,7 @@ const FORMS: &[Form] = &[
         },
     },
     Form {
-        kind: "bearer_token",
+        kind: "http_credential",
         fake: |tag| {
             let secret = body(tag, 24);
             (format!("Authorization: Bearer {secret}"), secret)
@@ -465,8 +466,8 @@ fn a_replaced_credential_keeps_its_context_and_gets_its_own_name() {
             "{\"url\":\"https:\\/\\/hooks.slack.com\\/REDACTED_SLACK_WEBHOOK_1\"}",
             "slack_webhook",
         ),
-        // A JWT in a header is named as one; any other value as a bearer
-        // token, however short.
+        // A JWT in a header is named as one; any other value as an
+        // HTTP credential, however short.
         (
             format!("Authorization: Bearer {jwt}"),
             "Authorization: Bearer REDACTED_JWT_1",
@@ -474,13 +475,13 @@ fn a_replaced_credential_keeps_its_context_and_gets_its_own_name() {
         ),
         (
             "Authorization: Bearer hunter".to_string(),
-            "Authorization: Bearer REDACTED_BEARER_TOKEN_1",
-            "bearer_token",
+            "Authorization: Bearer REDACTED_HTTP_CREDENTIAL_1",
+            "http_credential",
         ),
         (
             "add_header Authorization \"Bearer hunter\";".to_string(),
-            "add_header Authorization \"Bearer REDACTED_BEARER_TOKEN_1\";",
-            "bearer_token",
+            "add_header Authorization \"Bearer REDACTED_HTTP_CREDENTIAL_1\";",
+            "http_credential",
         ),
         (
             format!("aws_id = {temporary}"),
@@ -547,6 +548,16 @@ fn text_that_only_resembles_a_credential_is_left_alone() {
         "Authorization: Bearer $TOKEN".to_string(),
         "Authorization: Bearer <token>".to_string(),
         "proxy_set_header Authorization \"Bearer ${TOKEN}\";".to_string(),
+        // "basic" as a word, a setting, and a value filled in elsewhere.
+        "# basic authentication-is-off-for-hosts-in-group 12 here".to_string(),
+        "# authorization is basic here".to_string(),
+        format!("note = Basic {}", STANDARD.encode("user:a-long-password-1")),
+        "AuthType Basic".to_string(),
+        "auth_basic \"Restricted\";".to_string(),
+        "WWW-Authenticate: Basic realm=\"x\"".to_string(),
+        "Authorization: Basic $TOKEN".to_string(),
+        "Authorization: Basic <token>".to_string(),
+        "proxy_set_header Authorization \"Basic ${LOGIN}\";".to_string(),
         // A flag with no value written in place.
         "ExecStart=/usr/bin/agent --token --verbose".to_string(),
         "ExecStart=/usr/bin/agent --token $TOKEN".to_string(),
@@ -792,6 +803,83 @@ fn no_fragment_of_a_credential_survives() {
     assert!(failures.is_empty(), "{failures:#?}");
 }
 
+/// A path, a line in it with a `Basic` header, `%` for its
+/// credential, and what is left of it, `@` for the placeholder.
+const BASIC_HEADERS: &[(&str, &str, &str)] = &[
+    (
+        "/etc/app/headers.txt",
+        "Authorization: Basic %",
+        "Authorization: Basic @",
+    ),
+    (
+        "/etc/app/headers.txt",
+        "authorization: bAsIc %",
+        "authorization: bAsIc @",
+    ),
+    (
+        "/etc/app/headers.txt",
+        "# Authorization: Basic %",
+        "# Authorization: Basic @",
+    ),
+    (
+        "/etc/nginx/conf.d/app.conf",
+        "proxy_set_header Authorization \"Basic %\";",
+        "proxy_set_header Authorization \"Basic @\";",
+    ),
+    (
+        "/etc/httpd/conf.d/app.conf",
+        "RequestHeader set Authorization \"Basic %\"",
+        "RequestHeader set Authorization \"Basic @\"",
+    ),
+    (
+        "/usr/local/bin/report",
+        "curl -H \"Authorization: Basic %\" localhost",
+        "curl -H \"Authorization: Basic @\" localhost",
+    ),
+    (
+        "/etc/systemd/system/app.service",
+        "ExecStart=/usr/bin/curl -H 'Authorization: Basic %' localhost",
+        "ExecStart=/usr/bin/curl -H 'Authorization: Basic @' localhost",
+    ),
+    (
+        "/etc/cron.d/app",
+        "0 2 * * * root curl -H \"Authorization: Basic %\" localhost",
+        "0 2 * * * root curl -H \"Authorization: Basic @\" localhost",
+    ),
+    (
+        "/etc/app/app.json",
+        "{\"Authorization\": \"Basic %\", \"b\": 1}",
+        "{\"Authorization\": \"Basic @\", \"b\": 1}",
+    ),
+];
+
+/// A `Basic` header loses its credential as a `Bearer` one does: one
+/// placeholder and one row, and one finding where nothing is replaced.
+#[test]
+fn a_basic_header_loses_its_credential() {
+    let login = STANDARD.encode("user:pa");
+    assert!(login.ends_with("=="), "{login}");
+    let mut failures = Vec::new();
+    for (path, text, want) in BASIC_HEADERS {
+        let mut snapshot = config_snapshot(path, &text.replace('%', &login));
+        let raw = secrets_in_place(&snapshot).len();
+        redact(&mut snapshot, &RedactOptions::default());
+        let rows = render_secrets_review(&snapshot)
+            .lines()
+            .filter(|line| line.contains(path))
+            .count();
+        let after = &snapshot.config.as_ref().unwrap().files[0].content;
+        let found = snapshot.redactions.len();
+        if *after != want.replace('@', "REDACTED_HTTP_CREDENTIAL_1") || [raw, found, rows] != [1; 3]
+        {
+            failures.push(format!(
+                "{path}: {text}\n  gave {after}, {raw} raw, {found} findings, {rows} rows"
+            ));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
 /// What ends a `Bearer` value: a quote, or a backslash that escapes no
 /// slash. A lone `Bearer` needs 20 characters and a digit.
 #[test]
@@ -800,29 +888,29 @@ fn a_bearer_value_ends_where_it_should() {
     let cases = [
         (
             r#"{"h":"Authorization: Bearer ab\/cd","n":1}"#.to_string(),
-            r#"{"h":"Authorization: Bearer REDACTED_BEARER_TOKEN_1","n":1}"#,
+            r#"{"h":"Authorization: Bearer REDACTED_HTTP_CREDENTIAL_1","n":1}"#,
         ),
         (
             r#"h="Authorization: Bearer abc\nX-Other: 1""#.to_string(),
-            r#"h="Authorization: Bearer REDACTED_BEARER_TOKEN_1\nX-Other: 1""#,
+            r#"h="Authorization: Bearer REDACTED_HTTP_CREDENTIAL_1\nX-Other: 1""#,
         ),
         (
             format!("note = Bearer {} end", sized(20)),
-            "note = Bearer REDACTED_BEARER_TOKEN_1 end",
+            "note = Bearer REDACTED_HTTP_CREDENTIAL_1 end",
         ),
         (
             format!("note = Bearer {} end", sized(21)),
-            "note = Bearer REDACTED_BEARER_TOKEN_1 end",
+            "note = Bearer REDACTED_HTTP_CREDENTIAL_1 end",
         ),
         (
             format!("# note = Bearer {} end", sized(20)),
-            "# note = Bearer REDACTED_BEARER_TOKEN_1 end",
+            "# note = Bearer REDACTED_HTTP_CREDENTIAL_1 end",
         ),
     ];
     for (input, want) in &cases {
         let (text, names) = redacted("/etc/myapp/app.conf", input);
         assert_eq!(&text, want, "{input:?}");
-        assert_eq!(names, ["bearer_token"], "{input:?}");
+        assert_eq!(names, ["http_credential"], "{input:?}");
     }
     let short = format!("note = Bearer {} end", sized(19));
     assert_eq!(

@@ -867,12 +867,13 @@ pub(crate) static PATTERNS: LazyLock<Vec<SecretPattern>> = LazyLock::new(|| {
                 r"e[wy][A-Za-z0-9_\-]{12,}(?:\.[A-Za-z0-9_\-]*){1,3}\.[A-Za-z0-9_\-]+",
             )
         },
-        // The value of a `Bearer` header, `Bearer` and a token68 value
-        // (RFC 6750 section 2.1). After `Authorization` and a delimiter
-        // or quote (`Authorization: Bearer x`, nginx's and httpd's
-        // `Authorization "Bearer x"`) it is a token whatever it looks
-        // like; without that, [`is_bearer_value`] asks for more, since
-        // "bearer" is also a word in prose. The first character is one the
+        // The value of a `Bearer` or `Basic` header, the scheme and a
+        // token68 value (RFC 6750 section 2.1, RFC 7617 section 2). After
+        // `Authorization` and a delimiter or quote (`Authorization: Bearer
+        // x`, nginx's and httpd's `Authorization "Bearer x"`) it is a
+        // credential whatever it looks like. Without that, `Basic` is no
+        // scheme, and [`is_header_value`] asks for more after `Bearer`,
+        // since both are also words in prose. The first character is one the
         // RFC allows, so `Bearer $TOKEN` and `Bearer <token>` are left; the
         // rest runs to whitespace, a quote or a backslash. A backslash
         // before a `/` is part of the value, which JSON may escape so. A
@@ -882,11 +883,11 @@ pub(crate) static PATTERNS: LazyLock<Vec<SecretPattern>> = LazyLock::new(|| {
         // vendor.
         SecretPattern {
             regex: Regex::new(
-                r#"(?i)(?:(?P<header>authorization[ \t\\]*["':=][^a-z0-9_\r\n]{0,8})|^|[^a-z0-9_])bearer(?:\\?[ \t])+(?:\\*["'])?(?P<secret>(?:[a-z0-9\-._~+/]|\\+/)(?:[^\s"'\\]|\\+/)*)"#,
+                r#"(?i)(?:(?P<header>authorization[ \t\\]*["':=][^a-z0-9_\r\n]{0,8})(?:bearer|basic)|(?:^|[^a-z0-9_])bearer)(?:\\?[ \t])+(?:\\*["'])?(?P<secret>(?:[a-z0-9\-._~+/]|\\+/)(?:[^\s"'\\]|\\+/)*)"#,
             )
             .unwrap(),
-            accept: Some(is_bearer_value),
-            ..vendor_credential("bearer_token", "")
+            accept: Some(is_header_value),
+            ..vendor_credential("http_credential", "")
         },
         // A registry login: the `auth` of an `auths` entry in a containers
         // `auth.json` (containers-auth.json(5)) or Docker `config.json`,
@@ -951,7 +952,7 @@ pub(crate) static PATTERNS: LazyLock<Vec<SecretPattern>> = LazyLock::new(|| {
         scheme_and_credential(is_scheme_and_credential, None),
         scheme_and_credential(
             is_environment_scheme_and_credential,
-            Some(may_be_environment_file),
+            Some(is_environment_file),
         ),
         // A credential in a list of mount options, in the files that hold
         // one ([`holds_mount_options`]): after a comma or a blank, or first
@@ -1074,14 +1075,13 @@ fn is_quoted_assignment(content: &str, caps: &Captures<'_>) -> bool {
     sets_environment && is_no_other_value(content, caps)
 }
 
-/// Whether the list item before the one at `item` is the flag that makes a
-/// shell run the next (`-c`, `-lc`).
+/// Whether the item before the one at `item` in a YAML block list is the
+/// flag that makes a shell run the next (`-c`, `-lc`).
 fn follows_a_command_flag(content: &str, item: usize) -> bool {
-    content[..item]
-        .trim_end_matches([' ', '\t', '\r', '\n', '-', ',', '\\', '"', '\''])
-        .rsplit([' ', '\t', '\n', '[', ',', '"', '\''])
-        .next()
-        .is_some_and(|flag| flag.starts_with('-') && flag.ends_with('c'))
+    let before = content[..item].trim_end_matches([' ', '\t', '-']);
+    let item = before.trim_end().trim_end_matches(['"', '\'']);
+    let flag = item.rsplit([' ', '\t', '\n', '"', '\'']).next();
+    flag.is_some_and(|flag| flag.starts_with('-') && flag.ends_with('c'))
 }
 
 /// Whether the word after a credential directive is a credential. An empty
@@ -1326,8 +1326,9 @@ fn key_of_a_scheme(content: &str, caps: &Captures<'_>) -> Option<(usize, bool)> 
 /// Whether the word after a scheme is a credential in any file. It is where
 /// the value goes on ([`key_of_a_scheme`]). Else a space can end the value,
 /// and the next word is another assignment or a command. So there it is one
-/// only in a unit's `Environment=`, and where it ends a list item that the
-/// assignment opens, unless the item before is a shell's `-c`.
+/// only in a unit's `Environment=`, and where it ends an item of a YAML
+/// block list that the assignment opens, unless the item before is a shell's
+/// `-c`.
 fn is_scheme_and_credential(content: &str, caps: &Captures<'_>) -> bool {
     let (Some((key, goes_on)), Some(credential)) = (
         key_of_a_scheme(content, caps),
@@ -1347,21 +1348,15 @@ fn is_scheme_and_credential(content: &str, caps: &Captures<'_>) -> bool {
     {
         return items.is_empty() || items.ends_with(char::is_whitespace);
     }
-    let opening = line.trim_end_matches(['\\', '"', '\'']);
-    let quote = &line[opening.len()..];
     let after = content[credential.end()..].lines().next().unwrap_or("");
-    let ends_the_item = if quote.is_empty() {
-        let after = after.trim_start();
-        opening.trim() == "-" && (after.is_empty() || after.starts_with('#'))
-    } else {
-        let list = opening.trim();
-        (list.is_empty() || list.ends_with(['[', ','])) && after.starts_with(quote)
-    };
-    ends_the_item && !follows_a_command_flag(content, key)
+    let after = after.trim_start();
+    line.trim() == "-"
+        && (after.is_empty() || after.starts_with('#'))
+        && !follows_a_command_flag(content, key)
 }
 
-/// Whether the word after a scheme is a credential in a file that
-/// [`may_be_environment_file`]: there the assignment opens its line, and no
+/// Whether the word after a scheme is a credential in an environment file
+/// ([`is_environment_file`]): there the assignment opens its line, and no
 /// shell runs the next word.
 fn is_environment_scheme_and_credential(content: &str, caps: &Captures<'_>) -> bool {
     key_of_a_scheme(content, caps).is_some_and(|(key, _)| {
@@ -1371,14 +1366,21 @@ fn is_environment_scheme_and_credential(content: &str, caps: &Captures<'_>) -> b
     })
 }
 
-/// Whether the file at `path` can be one of variables, which a unit, podman
-/// or a script reads: any file but one whose name says that it is a script,
-/// YAML or JSON.
-fn may_be_environment_file(path: &str) -> bool {
+/// The file that PAM reads variables from, and the directories of those that
+/// units and scripts read.
+const ENVIRONMENT_FILE: &str = "etc/environment";
+const ENVIRONMENT_DIRS: &[&str] = &["etc/sysconfig/", "etc/default/"];
+
+/// Whether the file at `path`, with or without its leading `/`, or the one it
+/// is rpm's copy of, is an environment file by its name or its directory.
+fn is_environment_file(path: &str) -> bool {
     let path = rpm_backup_base(path).unwrap_or(path);
-    ![".sh", ".yaml", ".yml", ".json"]
-        .iter()
-        .any(|suffix| path.ends_with(suffix))
+    let path = path.strip_prefix('/').unwrap_or(path);
+    let name = path.rsplit('/').next().unwrap_or(path);
+    name.ends_with(".env")
+        || name.starts_with(".env.")
+        || path == ENVIRONMENT_FILE
+        || ENVIRONMENT_DIRS.iter().any(|dir| path.starts_with(dir))
 }
 
 /// Whether the argument after a credential flag is a value written in
@@ -1983,10 +1985,11 @@ fn names_an_algorithm(_content: &str, caps: &Captures<'_>) -> bool {
 /// before it, that reads as a token.
 const LONE_BEARER_MIN: usize = 20;
 
-/// Whether what follows `Bearer` is a token: anything in an
-/// `Authorization` header, else a run of [`LONE_BEARER_MIN`] characters
-/// or more with a digit in it, which prose after the word is not.
-fn is_bearer_value(_content: &str, caps: &Captures<'_>) -> bool {
+/// Whether what follows `Bearer` or `Basic` is a credential: anything in an
+/// `Authorization` header, else, after `Bearer`, a run of
+/// [`LONE_BEARER_MIN`] characters or more with a digit in it, which prose
+/// after the word is not.
+fn is_header_value(_content: &str, caps: &Captures<'_>) -> bool {
     caps.name("header").is_some()
         || caps.name(SECRET_GROUP).is_some_and(|token| {
             token.len() >= LONE_BEARER_MIN && token.as_str().bytes().any(|b| b.is_ascii_digit())

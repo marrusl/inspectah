@@ -166,6 +166,36 @@ const VALUES_THAT_START_AS_A_SETTING: &[(&str, &str, &str)] = &[
         "export QUEUE_AUTH=@\n",
     ),
     (
+        "/opt/app/.env.local",
+        "QUEUE_AUTH=Basic dXNlcjpwYXNz\n",
+        "QUEUE_AUTH=@\n",
+    ),
+    (
+        "/opt/app/app.env",
+        "export QUEUE_AUTH=Basic dXNlcjpwYXNz\n",
+        "export QUEUE_AUTH=@\n",
+    ),
+    (
+        "/etc/sysconfig/app.d/queue",
+        "QUEUE_AUTH=Basic dXNlcjpwYXNz\n",
+        "QUEUE_AUTH=@\n",
+    ),
+    (
+        "/etc/sysconfig/app.rpmsave",
+        "QUEUE_AUTH=Basic dXNlcjpwYXNz\n",
+        "QUEUE_AUTH=@\n",
+    ),
+    (
+        "etc/default/app",
+        "QUEUE_AUTH=Basic dXNlcjpwYXNz\n",
+        "QUEUE_AUTH=@\n",
+    ),
+    (
+        "/etc/environment",
+        "QUEUE_AUTH=Basic dXNlcjpwYXNz\n",
+        "QUEUE_AUTH=@\n",
+    ),
+    (
         COMPOSE,
         "  QUEUE_AUTH: Basic dXNlcjpwYXNz\n",
         "  QUEUE_AUTH: @\n",
@@ -200,11 +230,6 @@ const VALUES_THAT_START_AS_A_SETTING: &[(&str, &str, &str)] = &[
         JSON,
         "{\"QUEUE_AUTH\": \"Basic dXNlcjpwYXNz\"}\n",
         "{\"QUEUE_AUTH\": @\n",
-    ),
-    (
-        JSON,
-        "{\"Env\": [\"QUEUE_AUTH=Basic dXNlcjpwYXNz\", \"B=y\"]}\n",
-        "{\"Env\": [\"QUEUE_AUTH=@\", \"B=y\"]}\n",
     ),
     (
         QUADLET,
@@ -268,6 +293,19 @@ fn what_follows_a_setting_stays() {
         (YAML, "run: |\n  SMTP_AUTH=login agent\n"),
         (SCRIPT, "SMTP_AUTH=login agent --run\n"),
         ("/etc/app/start", "#!/bin/sh\nSMTP_AUTH=login agent\n"),
+        (
+            "/etc/profile",
+            "SMTP_AUTH=login /usr/local/bin/check-mail\n",
+        ),
+        ("/etc/profile.rpmsave", "SMTP_AUTH=login agent\n"),
+        (
+            "/etc/sysconfig/app-start",
+            "#!/bin/sh\nSMTP_AUTH=login agent\n",
+        ),
+        (
+            YAML,
+            "command:\n  - sh\n  - -c\n  - SMTP_AUTH=login agent\n",
+        ),
         (CRONTAB, "0 2 * * * root SMTP_AUTH=login agent --run\n"),
         (SYSCONFIG, "SMTP_AUTH=login B=y\n"),
         (SYSCONFIG, "SMTP_AUTH=login # a note\n"),

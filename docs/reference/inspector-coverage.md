@@ -692,14 +692,14 @@ Compose files get two passes, in every copy the export holds. The compose scrubb
 | age identity | An age secret key, under any key or none | `AGE-SECRET-KEY-1...` |
 | JSON Web Token | A signed or encrypted token whose header names an algorithm, under any key or none | `eyJ....eyJ....` |
 | Registry login | The `auth` value of a containers `auth.json` or Docker `config.json`, under any quoting, when it decodes to `user:password` or, with no user name, `:password`; `identitytoken` and `registrytoken` beside it; and a whole login file in one line of base64, as a Kubernetes Secret holds it. The file is carried with placeholders, its registry names and credential helpers kept, so log in again on the image. | `"auth": "..."` |
-| Bearer token | The value after `Bearer` in an `Authorization` header, or after `Bearer` anywhere when it is 20 characters or more and holds a digit | `Authorization: Bearer ...` |
+| HTTP credential | The value after `Bearer` or `Basic` in an `Authorization` header, or after `Bearer` anywhere when it is 20 characters or more and holds a digit | `Authorization: Bearer ...`, `Authorization: Basic ...` |
 | systemd credential | The whole of each file directly in `/etc/credstore/`, whatever it holds. Files in `/etc/credstore.encrypted/` stay as they are. Known limit: when a link under `/etc` connects such a file with one outside that directory, the text is also carried under the other path, where only the other patterns apply. A file in either directory that the scan could not read is not in the export: `secrets-review.md` names it under "Credential files to supply", with any value in its name masked. In a fleet, the copy of a host that could read it can be in the export. | `/etc/credstore/db-password` |
 
 ### Behaviors
 
 - **Comment-line filtering**: lines beginning with `#` are excluded from
   pattern matching to avoid false positives in commented-out configuration.
-  The vendor credentials in the table, from GitHub token to Bearer token,
+  The vendor credentials in the table, from GitHub token to HTTP credential,
   are the exception: they are redacted in comments too, because commenting
   a token out does not revoke it.
 - **Names of files and directories**: redaction reads what a file holds, not
@@ -750,14 +750,29 @@ Compose files get two passes, in every copy the export holds. The compose scrubb
 - **A scheme before a credential**: in `QUEUE_AUTH: Basic dXNlcjpwYXNz` or
   `API_TOKEN: Bearer abc`, without quotes, the scheme and the credential are
   both replaced. Schemes are the methods above and `Bearer`, `Token`,
-  `ApiKey` and `Negotiate`. After `=` this is so in an environment file, a
-  unit's `Environment=` and a list item; elsewhere the next word can be a
+  `ApiKey` and `Negotiate`. After `=` this is so in a unit's `Environment=`,
+  an item of a YAML block list, a file that is read to the end of its line
+  (`.conf`, `.ini`, a crontab) and an environment file: `.env`, `.env.*`,
+  `*.env`, `/etc/environment`, and any file under `/etc/sysconfig/` or
+  `/etc/default/` that is no script. Elsewhere the next word can be a
   command, as in `SMTP_AUTH=login agent --run`. Known limits:
+  - After `=` in any other file, and in a list on one line or in JSON
+    (`["QUEUE_AUTH=Basic abc"]`), the credential stays. `secrets-review.md`
+    does not list it under a name that ends in `_AUTH`; under another name
+    it lists the line, where only the scheme was replaced.
   - Only the first word after the scheme goes. After `=`, one written as
     `name=value` stays, since it can be the next variable.
   - A credential that starts with `$` stays, since it can be a variable.
   - A YAML list item that is such an assignment and a command of one word
     loses the command.
+- **A key and its value written apart**: known limits, unless the value has
+  a form of its own, such as a vendor credential:
+  - In JSON held in a JSON string, as in
+    `"config": "{\"db_password\": \"hunter2\"}"`, the value of a credential
+    key stays.
+  - A value on a line after its key's, as YAML and JSON allow, stays, except
+    in a `name:` and `value:` entry, in a registry login, and after a flag in
+    a list.
 - **Assignments quoted whole**: in `Environment="DB_PASSWORD=two words"`
   the value is redacted up to the closing quote, which stays. So it is
   after `export`, `declare`, `env`, `-e` and `--env`, and in a YAML list
@@ -800,8 +815,8 @@ Compose files get two passes, in every copy the export holds. The compose scrubb
   - In a list over several lines, `podman` on an earlier line is not seen, so
     the bare name after `--secret` is replaced.
   - A short option (`mysql -pBirch9`, or `-p` and the password as list
-    items), `curl -u user:Birch9` and an `Authorization: Basic ...` header
-    are not redacted, unless a credential key is before them.
+    items) and `curl -u user:Birch9` are not redacted, unless a credential
+    key is before them.
 - **A flag in a list of strings**: in JSON, TOML or a script, line breaks
   around the comma between the flag and its value change nothing. Known
   limit: with a comment between the two, the value is not redacted.

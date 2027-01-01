@@ -916,8 +916,11 @@ or a `]` inside them is the value's. A pattern whose secret leaves the quotes
 out asks `names_auth_setting`, which takes nothing off. The generic pattern
 sees one word, so `QUEUE_AUTH: Basic x` reads as a setting to it, and as
 `Bearer` alone under `API_TOKEN`; `scheme_and_credential` takes both words.
-After `=` the second word can be a command or the next assignment, and the
-line before the key decides, as for a quoted assignment.
+After `=` the second word can be a command or the next assignment, so the
+line before the key decides, as for a quoted assignment, and for a line of
+its own the file does. `is_environment_file` names those files: asking
+instead which files are scripts missed `/etc/profile`, and the command in
+`SMTP_AUTH=login /usr/local/bin/check-mail` was replaced.
 WireGuard's `PrivateKey` is a camelCase name too, and the generic pattern
 wins ties, so that match gives way, with a comment after the key or not, or
 the finding loses its name and the line its comment. A name
