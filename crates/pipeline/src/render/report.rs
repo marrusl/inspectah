@@ -4220,6 +4220,47 @@ mod tests {
         }
     }
 
+    /// A failed section is muted, but these facts are complete, so they
+    /// are in the one part of it that the style sheet leaves alone.
+    #[test]
+    fn a_failed_section_does_not_dim_the_machine_state() {
+        let failed = |mut snap: InspectionSnapshot| {
+            snap.completeness = Completeness::Incomplete {
+                failed_sections: vec![InspectorId::Config],
+                degraded_sections: vec![],
+                reason: "config".into(),
+            };
+            snap
+        };
+        let wrapper_of = |snap: &InspectionSnapshot| {
+            let html = render_report(snap, &RenderContext { target: None });
+            let (before, _) = html
+                .split_once(r#"<details id="config-files">"#)
+                .expect("the configuration section");
+            before[before.rfind("<div").expect("its wrapper")..].to_string()
+        };
+
+        let snap = failed(machine_state_snapshot());
+        assert!(
+            wrapper_of(&snap).contains("report-section--failed report-section--failed-with-facts"),
+            "{}",
+            wrapper_of(&snap)
+        );
+        let section = config_section_of(&snap);
+        let (muted, facts) = section
+            .split_once(r#"<div class="failed-facts">"#)
+            .expect("the part that is not muted");
+        assert!(muted.contains(r#"<p class="failed-body">"#), "{muted}");
+        for heading in ["Machine state", "Provisioning steps"] {
+            assert!(!muted.contains(heading), "{muted}");
+            assert!(facts.contains(heading), "{facts}");
+        }
+
+        let nothing_found = failed(test_snapshot());
+        assert!(wrapper_of(&nothing_found).contains(r#"report-section--failed""#));
+        assert!(!config_section_of(&nothing_found).contains("failed-facts"));
+    }
+
     #[test]
     fn nothing_left_out_as_machine_state_adds_nothing() {
         let section = config_section_of(&test_snapshot());

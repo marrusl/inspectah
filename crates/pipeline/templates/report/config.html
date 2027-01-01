@@ -51,7 +51,7 @@
 {%- endif %}
 {%- endmacro %}
 
-{% call section("config-files", "Configuration Files", count=config_count, state=config_state, conflict_count=config_conflict_count, failed_extra=machine_state_block()) %}
+{% call section("config-files", "Configuration Files", count=config_count, state=config_state, conflict_count=config_conflict_count, failed_facts=machine_state_block()) %}
 
 {% if config_count >= 10 %}
 <div class="report-filter">

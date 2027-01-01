@@ -357,6 +357,15 @@ details.report-section-inner[open] > summary::before {
   border-left: 4px solid var(--pf-t--global--color--status--danger--default, #c9190b);
 }
 
+/* `.failed-facts` is complete data: mute the other parts, not the section */
+.report-section--failed-with-facts {
+  opacity: 1;
+}
+
+.report-section--failed-with-facts > details > :not(.failed-facts) {
+  opacity: 0.65;
+}
+
 .report-section--failed summary {
   color: var(--pf-t--global--text--color--subtle, #6a6a6a);
 }

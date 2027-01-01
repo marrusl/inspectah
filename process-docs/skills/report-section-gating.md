@@ -34,6 +34,11 @@ should:
    failed section prints it after the generic failed body. MiniJinja
    macro output is already-escaped markup, so this needs no `|safe`, and
    the test that the kernel template marks nothing safe still holds.
+   A failed section is drawn at `opacity: 0.65`, which takes text below the
+   contrast minimum, and a child cannot undo its parent's opacity. Facts
+   that are complete whatever failed, such as the machine-state table in
+   `config.html`, go in `failed_facts` instead: the same place on the page,
+   outside the muted part.
 
 Do not drop the failed-body branch to get the same effect: every other
 section relies on it to say nothing from data that was not collected.
