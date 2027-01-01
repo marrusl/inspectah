@@ -82,6 +82,8 @@ test.describe("Fleet RPM upload", () => {
     await page.keyboard.press("Enter");
     await expect(dialog(page)).toHaveAccessibleName(`Upload RPM for ${NAME}`);
     await expect(dialog(page)).toContainText("serves every host in the fleet");
+    // The dialog's focus trap leaves the focus on the upload area.
+    await expect(dialog(page).locator('[tabindex="-1"]:has(input[type=file])')).toBeFocused();
     await dialog(page).locator("input[type=file]").setInputFiles(FILE);
     await dialog(page).getByRole("button", { name: "Confirm upload" }).focus();
     await page.keyboard.press("Enter");

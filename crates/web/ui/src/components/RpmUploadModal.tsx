@@ -1,4 +1,11 @@
-import { useState, useCallback, useEffect, useRef } from "react";
+import {
+  useState,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  type ReactNode,
+} from "react";
 import {
   Modal,
   ModalVariant,
@@ -58,6 +65,23 @@ export function validateRpmFile(filename: string): {
   return { valid: true };
 }
 
+/**
+ * The dialog's upload area, which takes the focus in the commit that puts
+ * it in the page, before the operator can move to anything in the dialog.
+ * A component of its own: the Modal draws its content after the effects of
+ * the component that holds it ran. An effect, not a ref: StrictMode runs
+ * effects twice, and the Modal's own gives the focus back in between.
+ */
+function UploadArea({ children }: { children: ReactNode }) {
+  const areaRef = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => areaRef.current?.focus(), []);
+  return (
+    <div ref={areaRef} tabIndex={-1}>
+      {children}
+    </div>
+  );
+}
+
 export function RpmUploadModal({
   isOpen,
   packageName,
@@ -82,20 +106,8 @@ export function RpmUploadModal({
     null,
   );
   const [uploadError, setUploadError] = useState<string | null>(null);
-  const uploadAreaRef = useRef<HTMLDivElement>(null);
   const doneRef = useRef<HTMLButtonElement>(null);
   const expectedKey = `${packageName}.${packageArch}`;
-
-  // Focus the upload area on open
-  useEffect(() => {
-    if (isOpen) {
-      // Defer to let modal mount
-      const timer = setTimeout(() => {
-        uploadAreaRef.current?.focus();
-      }, 50);
-      return () => clearTimeout(timer);
-    }
-  }, [isOpen]);
 
   // Return focus once the dialog has left the page: its focus trap would
   // pull it back before. A matched upload replaces the row's Upload button.
@@ -186,7 +198,7 @@ export function RpmUploadModal({
           uploaded.
         </Content>
         {note && <Content component="p">{note}</Content>}
-        <div ref={uploadAreaRef} tabIndex={-1}>
+        <UploadArea>
           <FileUpload
             id={`rpm-upload-${packageName}`}
             value={file ?? undefined}
@@ -199,7 +211,7 @@ export function RpmUploadModal({
             }}
             aria-label={`Upload RPM for ${packageName}`}
           />
-        </div>
+        </UploadArea>
         {/* In the page before its text, so the text is announced. */}
         <div role="status" data-testid="upload-status">
           {validation && !matchResult && !uploadError && (

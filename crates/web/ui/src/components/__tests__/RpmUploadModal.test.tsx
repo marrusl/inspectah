@@ -1,3 +1,4 @@
+import { Fragment, StrictMode } from "react";
 import { describe, it, expect, vi } from "vitest";
 import {
   act,
@@ -84,6 +85,33 @@ describe("RpmUploadModal", () => {
     );
     expect(status).toHaveTextContent("Matched to custom-agent.x86_64");
     expect(screen.getByRole("button", { name: "Done" })).toHaveFocus();
+  });
+
+  // The dev server renders in StrictMode, a release without it.
+  it.each([
+    ["a release", Fragment],
+    ["StrictMode", StrictMode],
+  ])("has the focus as it opens, and leaves it where the operator moves it, in %s", (_, wrapper) => {
+    vi.useFakeTimers();
+    try {
+      const { rerender } = render(<RpmUploadModal {...defaultProps} isOpen={false} />, { wrapper });
+      rerender(<RpmUploadModal {...defaultProps} />);
+      const dialog = screen.getByRole("dialog");
+      expect(dialog).toContainElement(document.activeElement as HTMLElement);
+      expect(document.activeElement).toContainElement(
+        dialog.querySelector<HTMLElement>("input[type=file]"),
+      );
+
+      const cancel = screen.getByRole("button", { name: "Cancel" });
+      cancel.focus();
+      // A render, as a page refresh causes, and everything the opening left
+      // to run later.
+      rerender(<RpmUploadModal {...defaultProps} note="One RPM for all." />);
+      act(() => vi.runAllTimers());
+      expect(cancel).toHaveFocus();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("returns focus to its trigger, or to the fallback when that is gone", () => {
