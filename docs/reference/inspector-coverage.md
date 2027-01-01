@@ -725,9 +725,12 @@ Compose files get two passes, in every copy the export holds. The compose scrubb
   it a switch stays (`true`, `false`, `yes`, `no`, `on`, `off`, `1`, `0`), and
   so does the name of a method, as in `SMTP_AUTH=login`: `basic`, `digest`,
   `plain`, `login`, `cram-md5`, `ntlm`, `gssapi`, `kerberos`, `ldap`, `pam`,
-  `oauth2` and `none`, in any case. Known limits:
+  `oauth2` and `none`, in any case. It stays only when it is the whole
+  value, so `QUEUE_AUTH="plain # x"` is replaced. Known limits:
   - Any other method under such a name is replaced, as in
     `REGISTRY_AUTH=htpasswd`.
+  - In a list on one line or in JSON, `["QUEUE_AUTH=plain # x"]` stays: what
+    follows the method reads as a comment.
   - Other abbreviations, such as `dbPass`, `DB_PWD` or, outside mount
     options, a bare `pass`, are not recognized.
   - Any other setting under such a name is replaced: a number or `yes`, a
@@ -744,6 +747,17 @@ Compose files get two passes, in every copy the export holds. The compose scrubb
   as cron reads it. In a job line, only the value itself is. Known limit:
   cron also accepts a quoted variable name, and no pattern matches one, so
   the password in `"PASSWORD"=two words` stays.
+- **A scheme before a credential**: in `QUEUE_AUTH: Basic dXNlcjpwYXNz` or
+  `API_TOKEN: Bearer abc`, without quotes, the scheme and the credential are
+  both replaced. Schemes are the methods above and `Bearer`, `Token`,
+  `ApiKey` and `Negotiate`. After `=` this is so in an environment file, a
+  unit's `Environment=` and a list item; elsewhere the next word can be a
+  command, as in `SMTP_AUTH=login agent --run`. Known limits:
+  - Only the first word after the scheme goes. After `=`, one written as
+    `name=value` stays, since it can be the next variable.
+  - A credential that starts with `$` stays, since it can be a variable.
+  - A YAML list item that is such an assignment and a command of one word
+    loses the command.
 - **Assignments quoted whole**: in `Environment="DB_PASSWORD=two words"`
   the value is redacted up to the closing quote, which stays. So it is
   after `export`, `declare`, `env`, `-e` and `--env`, and in a YAML list

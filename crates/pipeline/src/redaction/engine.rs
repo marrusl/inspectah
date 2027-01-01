@@ -439,7 +439,7 @@ static LONGEST_FALSE_POSITIVE_VALUE: LazyLock<usize> = LazyLock::new(|| {
 /// Lowercasing never maps one character to none, so a value with more
 /// characters than the longest token cannot be one, and is not copied to
 /// find out.
-fn is_false_positive_value(value: &str) -> bool {
+pub(crate) fn is_false_positive_value(value: &str) -> bool {
     let value = value.trim();
     value.chars().nth(*LONGEST_FALSE_POSITIVE_VALUE).is_none()
         && FALSE_POSITIVE_VALUES.contains(value.to_lowercase().as_str())

@@ -910,7 +910,14 @@ A name that ends in `_AUTH` is a key in upper case only, since a service's
 own directives have the word in lower case (`require_auth`, `proxy_auth`).
 Its switches and method names (`SMTP_AUTH=login`) stay by one list in core,
 `is_auth_setting`, which the compose scrubber asks too, so that the two
-passes leave the same lines of a compose file.
+passes leave the same lines of a compose file. A word there is a setting only
+as the whole value, so what may come off first depends on the quotes: a `#`
+or a `]` inside them is the value's. A pattern whose secret leaves the quotes
+out asks `names_auth_setting`, which takes nothing off. The generic pattern
+sees one word, so `QUEUE_AUTH: Basic x` reads as a setting to it, and as
+`Bearer` alone under `API_TOKEN`; `scheme_and_credential` takes both words.
+After `=` the second word can be a command or the next assignment, and the
+line before the key decides, as for a quoted assignment.
 WireGuard's `PrivateKey` is a camelCase name too, and the generic pattern
 wins ties, so that match gives way, with a comment after the key or not, or
 the finding loses its name and the line its comment. A name

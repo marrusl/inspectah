@@ -1,8 +1,12 @@
+use crate::redaction::engine::is_false_positive_value;
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use inspectah_collect::password_hash::{Detection, hash_alternation, is_password_hash};
 use inspectah_core::machine_state::rpm_backup_base;
-use inspectah_core::redaction::{AUTH_SUFFIX, CredentialStore, SCHEME_SEPARATORS, is_auth_setting};
+use inspectah_core::redaction::{
+    AUTH_METHODS, AUTH_SUFFIX, CredentialStore, SCHEME_SEPARATORS, is_auth_setting,
+    names_auth_setting,
+};
 use inspectah_core::types::account_name::AccountName;
 use inspectah_core::types::redaction::{
     Confidence, DetectionMethod, FindingKind, RedactionFinding, RedactionKind,
@@ -941,6 +945,14 @@ pub(crate) static PATTERNS: LazyLock<Vec<SecretPattern>> = LazyLock::new(|| {
         name_value_entry(&yaml_scalar("\"", "")),
         name_value_entry(&yaml_scalar("'", "")),
         name_value_entry(&yaml_scalar("", "")),
+        // A credential after the scheme it is for, both the value of one
+        // key and with no quotes around the two: `QUEUE_AUTH: Basic x`. The
+        // generic pattern takes the scheme alone.
+        scheme_and_credential(is_scheme_and_credential, None),
+        scheme_and_credential(
+            is_environment_scheme_and_credential,
+            Some(may_be_environment_file),
+        ),
         // A credential in a list of mount options, in the files that hold
         // one ([`holds_mount_options`]): after a comma or a blank, or first
         // in its line or its `Options=`. The value ends at the next comma,
@@ -1044,10 +1056,7 @@ fn is_quoted_assignment(content: &str, caps: &Captures<'_>) -> bool {
         ASSIGNMENT_OPENERS.contains(&name)
     };
     let sets_environment = if line.trim() == "-" {
-        let before = content[..whole.start()].trim_end_matches([' ', '\t', '-']);
-        let item = before.trim_end().trim_end_matches(['"', '\'']);
-        let flag = item.rsplit([' ', '\t', '\n', '"', '\'']).next();
-        !flag.is_some_and(|flag| flag.starts_with('-') && flag.ends_with('c'))
+        !follows_a_command_flag(content, whole.start())
     } else if let Some((key, items)) = line.split_once('=')
         && key.trim().ends_with("Environment")
     {
@@ -1063,6 +1072,16 @@ fn is_quoted_assignment(content: &str, caps: &Captures<'_>) -> bool {
                 .is_some_and(opens)
     };
     sets_environment && is_no_other_value(content, caps)
+}
+
+/// Whether the list item before the one at `item` is the flag that makes a
+/// shell run the next (`-c`, `-lc`).
+fn follows_a_command_flag(content: &str, item: usize) -> bool {
+    content[..item]
+        .trim_end_matches([' ', '\t', '\r', '\n', '-', ',', '\\', '"', '\''])
+        .rsplit([' ', '\t', '\n', '[', ',', '"', '\''])
+        .next()
+        .is_some_and(|flag| flag.starts_with('-') && flag.ends_with('c'))
 }
 
 /// Whether the word after a credential directive is a credential. An empty
@@ -1238,6 +1257,128 @@ fn name_value_entry(value: &str) -> SecretPattern {
         }),
         ..credential_directive("", "")
     }
+}
+
+/// The schemes of an HTTP `Authorization` header that [`AUTH_METHODS`] has
+/// not.
+const HTTP_SCHEMES: &[&str] = &["bearer", "token", "apikey", "negotiate"];
+
+/// Name of the capture group holding the credential after its scheme. The
+/// secret is the two, so that the value has one placeholder.
+const SCHEME_CREDENTIAL_GROUP: &str = "scheme_credential";
+
+/// A pattern for an unquoted value that is a scheme, which is one of
+/// [`AUTH_METHODS`] or [`HTTP_SCHEMES`], and the credential for it.
+///
+/// Known limits: of a credential of more than one word, only the first goes,
+/// and one that starts with a `$` stays.
+fn scheme_and_credential(
+    accept: fn(&str, &Captures<'_>) -> bool,
+    paths: Option<fn(&str) -> bool>,
+) -> SecretPattern {
+    let schemes = [AUTH_METHODS, HTTP_SCHEMES].concat().join("|");
+    let form = format!(
+        r"(?i){}[ \t]*[=:][ \t]*(?P<{SECRET_GROUP}>(?:{schemes})\\*[ \t]+(?P<{SCHEME_CREDENTIAL_GROUP}>{}))",
+        credential_key!(),
+        *WORD_ARGUMENT
+    );
+    SecretPattern {
+        regex: Regex::new(&form).expect("a scheme and credential pattern compiles"),
+        filter_nss_pam_tokens: true,
+        accept: Some(accept),
+        paths,
+        ..credential_directive("", "")
+    }
+}
+
+/// An assignment of a variable. Base64 can end in `=`, so a value must
+/// follow.
+static NEXT_ASSIGNMENT: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r#"^["']?[A-Za-z_][A-Za-z0-9_]*=[^=]"#).expect("the assignment pattern compiles")
+});
+
+/// Where the key starts of a [`scheme_and_credential`] match, and whether
+/// the line says that the value goes on after the scheme: a `:` is before
+/// it, or the space after it is escaped. `None` when what follows the scheme
+/// is a comment, a variable or other text that is no credential, or when the
+/// scheme is an NSS word (`passwd: ldap files`) under a name other than an
+/// [`AUTH_SUFFIX`] one.
+fn key_of_a_scheme(content: &str, caps: &Captures<'_>) -> Option<(usize, bool)> {
+    let value = caps.name(SECRET_GROUP)?;
+    let credential = caps.name(SCHEME_CREDENTIAL_GROUP)?;
+    let before = content[..value.start()].trim_end_matches([' ', '\t']);
+    let key = before.trim_end_matches([' ', '\t', '=', ':']);
+    let start = key
+        .trim_end_matches(|c: char| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'))
+        .len();
+    let text = credential.as_str();
+    let is_other_text = text
+        .trim_start_matches(['\\', '"', '\''])
+        .starts_with(['$', '`', '#'])
+        || stands_for_a_value(&key[start..], text)
+        || closes_a_string(content, start, credential.start());
+    let scheme = content[value.start()..credential.start()].trim_end_matches([' ', '\t']);
+    let is_nss_word = !key.ends_with(AUTH_SUFFIX) && is_false_positive_value(scheme);
+    let goes_on = before.ends_with(':') || scheme.ends_with('\\');
+    (!is_other_text && !is_nss_word && is_no_other_value(content, caps)).then_some((start, goes_on))
+}
+
+/// Whether the word after a scheme is a credential in any file. It is where
+/// the value goes on ([`key_of_a_scheme`]). Else a space can end the value,
+/// and the next word is another assignment or a command. So there it is one
+/// only in a unit's `Environment=`, and where it ends a list item that the
+/// assignment opens, unless the item before is a shell's `-c`.
+fn is_scheme_and_credential(content: &str, caps: &Captures<'_>) -> bool {
+    let (Some((key, goes_on)), Some(credential)) = (
+        key_of_a_scheme(content, caps),
+        caps.name(SCHEME_CREDENTIAL_GROUP),
+    ) else {
+        return false;
+    };
+    if goes_on {
+        return true;
+    }
+    if NEXT_ASSIGNMENT.is_match(credential.as_str()) {
+        return false;
+    }
+    let line = joined_line_before(content, key);
+    if let Some((setting, items)) = line.split_once('=')
+        && setting.trim().ends_with("Environment")
+    {
+        return items.is_empty() || items.ends_with(char::is_whitespace);
+    }
+    let opening = line.trim_end_matches(['\\', '"', '\'']);
+    let quote = &line[opening.len()..];
+    let after = content[credential.end()..].lines().next().unwrap_or("");
+    let ends_the_item = if quote.is_empty() {
+        let after = after.trim_start();
+        opening.trim() == "-" && (after.is_empty() || after.starts_with('#'))
+    } else {
+        let list = opening.trim();
+        (list.is_empty() || list.ends_with(['[', ','])) && after.starts_with(quote)
+    };
+    ends_the_item && !follows_a_command_flag(content, key)
+}
+
+/// Whether the word after a scheme is a credential in a file that
+/// [`may_be_environment_file`]: there the assignment opens its line, and no
+/// shell runs the next word.
+fn is_environment_scheme_and_credential(content: &str, caps: &Captures<'_>) -> bool {
+    key_of_a_scheme(content, caps).is_some_and(|(key, _)| {
+        matches!(joined_line_before(content, key).trim(), "" | "export")
+            && !content.starts_with("#!")
+            && !NEXT_ASSIGNMENT.is_match(&caps[SCHEME_CREDENTIAL_GROUP])
+    })
+}
+
+/// Whether the file at `path` can be one of variables, which a unit, podman
+/// or a script reads: any file but one whose name says that it is a script,
+/// YAML or JSON.
+fn may_be_environment_file(path: &str) -> bool {
+    let path = rpm_backup_base(path).unwrap_or(path);
+    ![".sh", ".yaml", ".yml", ".json"]
+        .iter()
+        .any(|suffix| path.ends_with(suffix))
 }
 
 /// Whether the argument after a credential flag is a value written in
@@ -1562,7 +1703,17 @@ fn is_no_other_value(content: &str, caps: &Captures<'_>) -> bool {
             });
     let is_setting = caps.name(CAMEL_CASE_GROUP).is_some()
         && (SECRET_NAME_KEYS.contains(&name) || SWITCH_VALUE.is_match(value.as_str()))
-        || name.ends_with(AUTH_SUFFIX) && is_auth_setting(value.as_str());
+        || name.ends_with(AUTH_SUFFIX) && {
+            // Some patterns leave the quotes around the value, or around
+            // the assignment, out of it: then all of it is the value.
+            let in_quotes = whole.as_str().starts_with(['"', '\''])
+                || content[..value.start()].ends_with(['"', '\'']);
+            if in_quotes {
+                names_auth_setting(value.as_str())
+            } else {
+                is_auth_setting(value.as_str())
+            }
+        };
     let is_markup = value.as_str() == ":" || closes_a_prompt(content, whole.start(), value.start());
     !is_wireguard_key && !is_prompt && !is_setting && !is_markup && name != ASK_PASSPHRASE
 }

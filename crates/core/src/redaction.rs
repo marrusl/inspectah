@@ -273,28 +273,51 @@ fn is_compose_variable(value: &str) -> bool {
 /// `QUEUE_AUTH=user:password`, unless it is a setting ([`is_auth_setting`]).
 pub const AUTH_SUFFIX: &str = "_AUTH";
 
-/// The values of a name that ends in [`AUTH_SUFFIX`] that are no
-/// credential: a switch, or the name of a way to authenticate.
-const AUTH_SETTINGS: &[&str] = &[
-    "true", "false", "yes", "no", "on", "off", "0", "1", "basic", "digest", "plain", "login",
-    "cram-md5", "ntlm", "gssapi", "kerberos", "ldap", "pam", "oauth2", "none",
+/// A switch under a name that ends in [`AUTH_SUFFIX`].
+const AUTH_SWITCHES: &[&str] = &["true", "false", "yes", "no", "on", "off", "0", "1"];
+
+/// The name of a way to authenticate, which is no credential by itself.
+pub const AUTH_METHODS: &[&str] = &[
+    "basic", "digest", "plain", "login", "cram-md5", "ntlm", "gssapi", "kerberos", "ldap", "pam",
+    "oauth2", "none",
 ];
 
-/// Whether `value`, given to a name that ends in [`AUTH_SUFFIX`], is a
-/// setting (`SMTP_AUTH=login`) and no credential: one of [`AUTH_SETTINGS`],
-/// in any case, and nothing else but the quotes around it, what closes a
-/// list after it and a comment.
+/// Whether `text`, all of the value of a name that ends in [`AUTH_SUFFIX`],
+/// is a setting and no credential: a switch or one of [`AUTH_METHODS`], in
+/// any case.
+pub fn names_auth_setting(text: &str) -> bool {
+    let mut settings = AUTH_SWITCHES.iter().chain(AUTH_METHODS);
+    settings.any(|setting| setting.eq_ignore_ascii_case(text))
+}
+
+/// Whether `value`, as a line gives it after a name that ends in
+/// [`AUTH_SUFFIX`], is a setting (`SMTP_AUTH=login`): all of it is one
+/// ([`names_auth_setting`]) but the quotes around it, what closes a string
+/// or a list after it, and a comment after that. A `#` or a bracket inside
+/// its quotes, or inside those of the whole assignment, is part of it.
 pub fn is_auth_setting(value: &str) -> bool {
-    let word = match value.split_once([' ', '\t']) {
-        Some((word, rest)) if rest.trim_start().starts_with('#') => word,
-        _ => value,
+    let closes_a_list = |c: char| matches!(c, ',' | ';' | ')' | ']' | '}');
+    let quotes = |c: char| matches!(c, '\\' | '"' | '\'');
+    let escapes = value.len() - value.trim_start_matches('\\').len();
+    let is_quoted = value[escapes..].starts_with(['"', '\'']);
+    let (text, after) = if is_quoted {
+        let quote = &value[..=escapes];
+        let Some(parts) = value[quote.len()..].split_once(quote) else {
+            return false;
+        };
+        parts
+    } else {
+        let end = value.find(|c| matches!(c, ' ' | '\t') || closes_a_list(c) || quotes(c));
+        value.split_at(end.unwrap_or(value.len()))
     };
-    let word = word
-        .trim_start_matches(['\\', '"', '\''])
-        .trim_end_matches(['\\', '"', '\'', ',', ';', ')', ']', '}']);
-    AUTH_SETTINGS
-        .iter()
-        .any(|setting| setting.eq_ignore_ascii_case(word))
+    let after = if is_quoted || after.starts_with(quotes) {
+        after.trim_start_matches(|c| closes_a_list(c) || quotes(c))
+    } else {
+        after.trim_start_matches(closes_a_list)
+    };
+    let comment = after.trim_start_matches([' ', '\t']);
+    names_auth_setting(text)
+        && (after.is_empty() || (comment.len() < after.len() && comment.starts_with('#')))
 }
 
 /// Scrubs secret-like values from compose YAML content.

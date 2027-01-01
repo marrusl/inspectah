@@ -17,6 +17,7 @@ const ENV: &str = "/opt/app/.env";
 const SYSCONFIG: &str = "/etc/sysconfig/app";
 const UNIT: &str = "/etc/systemd/system/app.service";
 const DROP_IN: &str = "/etc/systemd/system/app.service.d/10-env.conf";
+const QUADLET: &str = "/etc/containers/systemd/app.container";
 const SCRIPT: &str = "/etc/app/start.sh";
 const CRONTAB: &str = "/etc/cron.d/app";
 const YAML: &str = "/etc/app/app.yaml";
@@ -65,6 +66,220 @@ fn a_value_under_an_auth_name_goes_in_each_form() {
                 left.len(),
                 snapshot.redactions.len()
             ));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// A path, a text in it whose value starts as a setting does, and what is
+/// left of it, `@` for the placeholder.
+const VALUES_THAT_START_AS_A_SETTING: &[(&str, &str, &str)] = &[
+    // Inside quotes, `#` and a bracket are part of the value.
+    (
+        UNIT,
+        "[Service]\nEnvironment=\"QUEUE_AUTH=plain # x\"\n",
+        "[Service]\nEnvironment=\"QUEUE_AUTH=@\"\n",
+    ),
+    (
+        DROP_IN,
+        "[Service]\nEnvironment=\"QUEUE_AUTH=login]\"\n",
+        "[Service]\nEnvironment=\"QUEUE_AUTH=@\n",
+    ),
+    (
+        QUADLET,
+        "[Container]\nEnvironment='QUEUE_AUTH=plain # x'\n",
+        "[Container]\nEnvironment='QUEUE_AUTH=@'\n",
+    ),
+    (CRONTAB, "QUEUE_AUTH=\"plain # x\"\n", "QUEUE_AUTH=@\n"),
+    (
+        CRONTAB,
+        "0 2 * * * root QUEUE_AUTH=\"plain # x\" /usr/bin/sync\n",
+        "0 2 * * * root QUEUE_AUTH=@ /usr/bin/sync\n",
+    ),
+    (ENV, "QUEUE_AUTH='login]'\n", "QUEUE_AUTH=@\n"),
+    (ENV, "QUEUE_AUTH=\"plain # x\"\n", "QUEUE_AUTH=@\n"),
+    (SYSCONFIG, "QUEUE_AUTH=\"plain # x\"\n", "QUEUE_AUTH=@\n"),
+    (SYSCONFIG, "QUEUE_AUTH=\"login]\"\n", "QUEUE_AUTH=@\n"),
+    (
+        COMPOSE,
+        "  QUEUE_AUTH: \"plain # x\"\n",
+        "  QUEUE_AUTH: @\n",
+    ),
+    (COMPOSE, "  QUEUE_AUTH: 'login]'\n", "  QUEUE_AUTH: @\n"),
+    (
+        COMPOSE,
+        "  - \"QUEUE_AUTH=plain # x\"\n",
+        "  - \"QUEUE_AUTH=@\"\n",
+    ),
+    (YAML, "QUEUE_AUTH: \"plain # x\"\n", "QUEUE_AUTH: @\n"),
+    (
+        YAML,
+        "- name: QUEUE_AUTH\n  value: \"plain # x\"\n",
+        "- name: QUEUE_AUTH\n  value: \"@\"\n",
+    ),
+    (
+        YAML,
+        "- name: QUEUE_AUTH\n  value: 'login]'\n",
+        "- name: QUEUE_AUTH\n  value: '@'\n",
+    ),
+    (
+        JSON,
+        "{\"QUEUE_AUTH\": \"plain # x\", \"b\": 1}\n",
+        "{\"QUEUE_AUTH\": @ \"b\": 1}\n",
+    ),
+    (
+        JSON,
+        "{\"QUEUE_AUTH\": \"login]\"}\n",
+        "{\"QUEUE_AUTH\": @\n",
+    ),
+    // A scheme and a credential, as HTTP writes them.
+    (
+        UNIT,
+        "[Service]\nEnvironment=QUEUE_AUTH=Basic dXNlcjpwYXNz B=y\n",
+        "[Service]\nEnvironment=QUEUE_AUTH=@ B=y\n",
+    ),
+    (
+        DROP_IN,
+        "[Service]\nEnvironment=A=x QUEUE_AUTH=Bearer FAKE-x\n",
+        "[Service]\nEnvironment=A=x QUEUE_AUTH=@\n",
+    ),
+    (
+        QUADLET,
+        "[Container]\nEnvironment=QUEUE_AUTH=Basic dXNlcjpwYXNz\n",
+        "[Container]\nEnvironment=QUEUE_AUTH=@\n",
+    ),
+    (
+        CRONTAB,
+        "0 2 * * * root curl -H \"QUEUE_AUTH: Basic dXNlcjpwYXNz\" localhost\n",
+        "0 2 * * * root curl -H \"QUEUE_AUTH: @\" localhost\n",
+    ),
+    (CRONTAB, "QUEUE_AUTH=Basic dXNlcjpwYXNz\n", "QUEUE_AUTH=@\n"),
+    (ENV, "QUEUE_AUTH=Basic dXNlcjpwYXNz\n", "QUEUE_AUTH=@\n"),
+    (
+        SYSCONFIG,
+        "QUEUE_AUTH=Basic dXNlcjpwYXNz # a note\n",
+        "QUEUE_AUTH=@ # a note\n",
+    ),
+    (
+        SYSCONFIG,
+        "export QUEUE_AUTH=Token FAKE-x\n",
+        "export QUEUE_AUTH=@\n",
+    ),
+    (
+        COMPOSE,
+        "  QUEUE_AUTH: Basic dXNlcjpwYXNz\n",
+        "  QUEUE_AUTH: @\n",
+    ),
+    (
+        COMPOSE,
+        "  - QUEUE_AUTH=Basic dXNlcjpwYXNz\n",
+        "  - QUEUE_AUTH=@\n",
+    ),
+    (YAML, "QUEUE_AUTH: Basic dXNlcjpwYXNz\n", "QUEUE_AUTH: @\n"),
+    (
+        YAML,
+        "QUEUE_AUTH: login FAKE-x # a note\n",
+        "QUEUE_AUTH: @ # a note\n",
+    ),
+    (
+        YAML,
+        "- QUEUE_AUTH=Basic dXNlcjpwYXNz\n",
+        "- QUEUE_AUTH=@\n",
+    ),
+    (
+        YAML,
+        "- name: QUEUE_AUTH\n  value: Basic dXNlcjpwYXNz\n",
+        "- name: QUEUE_AUTH\n  value: @\n",
+    ),
+    (
+        YAML,
+        "env: {QUEUE_AUTH: ApiKey FAKE-x, B: y}\n",
+        "env: {QUEUE_AUTH: @, B: y}\n",
+    ),
+    (
+        JSON,
+        "{\"QUEUE_AUTH\": \"Basic dXNlcjpwYXNz\"}\n",
+        "{\"QUEUE_AUTH\": @\n",
+    ),
+    (
+        JSON,
+        "{\"Env\": [\"QUEUE_AUTH=Basic dXNlcjpwYXNz\", \"B=y\"]}\n",
+        "{\"Env\": [\"QUEUE_AUTH=@\", \"B=y\"]}\n",
+    ),
+    (
+        QUADLET,
+        "PodmanArgs=-e QUEUE_AUTH=Basic\\ dXNlcjpwYXNz -q\n",
+        "PodmanArgs=-e QUEUE_AUTH=@ -q\n",
+    ),
+    // Under the other credential names, where the scheme alone went.
+    (YAML, "API_TOKEN: Bearer FAKE-x\n", "API_TOKEN: @\n"),
+    (SYSCONFIG, "API_TOKEN=Bearer FAKE-x\n", "API_TOKEN=@\n"),
+    (
+        UNIT,
+        "Environment=API_TOKEN=Bearer FAKE-x\n",
+        "Environment=API_TOKEN=@\n",
+    ),
+];
+
+/// A value is a setting only when the whole of it is one, and the review
+/// lists a credential that starts as one does once.
+#[test]
+fn a_value_that_starts_as_a_setting_goes_whole() {
+    let mut failures = Vec::new();
+    for (path, text, want) in VALUES_THAT_START_AS_A_SETTING {
+        let mut snapshot = config_snapshot(path, text);
+        redact(&mut snapshot, &RedactOptions::default());
+        let listed = render_secrets_review(&snapshot)
+            .lines()
+            .filter(|line| line.contains(path))
+            .count();
+        let findings = snapshot.redactions.len();
+        let after = &snapshot.config.as_ref().unwrap().files[0].content;
+        let placeholder = if *path == COMPOSE && !after.contains(PW) {
+            "<REDACTED>"
+        } else {
+            PW
+        };
+        if *after != want.replace('@', placeholder) || findings != 1 || listed != 1 {
+            failures.push(format!(
+                "{path}: {text:?}\n  gave {after:?}, {findings} findings, {listed} rows"
+            ));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// What follows a setting after a space is a credential only where the
+/// format lets a value go on: not the next assignment, member or comment,
+/// not a command, and not a variable.
+#[test]
+fn what_follows_a_setting_stays() {
+    let mut failures = Vec::new();
+    for (path, text) in [
+        (UNIT, "Environment=SMTP_AUTH=login B=y\n"),
+        (UNIT, "Environment=SMTP_AUTH=login \"B=y z\"\n"),
+        (UNIT, "ExecStart=/usr/bin/env SMTP_AUTH=login agent --run\n"),
+        (UNIT, "ExecStart=/bin/sh -c \"SMTP_AUTH=login agent\"\n"),
+        (JSON, "{\"SMTP_AUTH\": \"login\", \"b\": \"c\"}\n"),
+        (JSON, "{\"env\": [\"SMTP_AUTH=login\", \"B=y\"]}\n"),
+        (JSON, "[\"sh\", \"-c\", \"SMTP_AUTH=login agent\"]\n"),
+        (YAML, "{SMTP_AUTH: login, B: y}\n"),
+        (YAML, "- SMTP_AUTH=login agent --run\n"),
+        (YAML, "run: |\n  SMTP_AUTH=login agent\n"),
+        (SCRIPT, "SMTP_AUTH=login agent --run\n"),
+        ("/etc/app/start", "#!/bin/sh\nSMTP_AUTH=login agent\n"),
+        (CRONTAB, "0 2 * * * root SMTP_AUTH=login agent --run\n"),
+        (SYSCONFIG, "SMTP_AUTH=login B=y\n"),
+        (SYSCONFIG, "SMTP_AUTH=login # a note\n"),
+        (SYSCONFIG, "SMTP_AUTH=login && agent\n"),
+        (SYSCONFIG, "SMTP_AUTH=true agent\n"),
+        ("/etc/app/sources", "passwd: ldap files\n"),
+        (YAML, "QUEUE_AUTH: Basic ${QUEUE_LOGIN}\n"),
+        (SCRIPT, "curl -H \"QUEUE_AUTH: Basic $LOGIN\" localhost\n"),
+    ] {
+        let (after, names) = redacted(path, text);
+        if after != text || !names.is_empty() {
+            failures.push(format!("{path}: {text:?}\n  gave {after:?}"));
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
