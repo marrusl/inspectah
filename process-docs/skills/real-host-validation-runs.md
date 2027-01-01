@@ -3208,17 +3208,27 @@ The redaction, compose and runtime-file fixes were checked again at
   with `Missing certificate key!`, and `httpd` does not start on the image
   (seen on RHEL 9). `v0.9.1-beta.5` carries it too. Later builds leave the
   certificate out, with a scan warning, when no package owns it or `sscg`
-  owns it as a `%ghost` file. Another package's own configuration file at
-  that path is still carried once it was changed.
+  owns it as a `%ghost` file. At `716d82496`, on booted RHEL 9.9 and 10.3
+  images, `httpd` makes a new pair that matches and answers HTTPS.
+  `httpd-init` then shows as `inactive` with `Result=success`, which is
+  normal for it. Another package's own configuration file at that path is
+  still carried once it was changed.
 - **A plain `nsswitch.conf` needs `altfiles` in the image.** The bases keep
-  most accounts in `/usr/lib/passwd` and `/usr/lib/group`. After `authselect
-  opt-out`, a RHEL 10 host's file is carried as it is. With no `altfiles` in
-  it, `getent group sssd` finds nothing in the image, and the build stopped at
-  `chown root:sssd`. On RHEL 9 the same edit is not carried, and no report
-  names it: the file is `glibc`'s there, and `rpm -V glibc` does not show the
-  edit. Later builds still carry the file unedited on RHEL 10 only, with a
-  scan warning when it lacks `altfiles`. RHEL 9 gets no warning, since an
-  untouched 9.8 host looks the same.
+  most accounts in `/usr/lib/passwd` and `/usr/lib/group`. On RHEL 10,
+  `authselect opt-out` removes `/etc/authselect/authselect.conf` and leaves a
+  plain file with no `altfiles`, which is carried as it is. In the image,
+  `getent group sssd` then finds nothing. The build stops only when a step
+  needs such an account, as `chown root:sssd` did for a carried `sssd.conf`.
+  Without one it finishes and passes the lint, and at `716d82496` 54 of the
+  60 groups in `/usr/lib/group` were not found in that image. So check with
+  `getent`, not with the build. Later builds still carry the file unedited,
+  with a scan warning and a notice on its row in refine. After the edit that
+  the notice describes, all 60 were found.
+- **RHEL 9.8 has no `authselect opt-out`.** `authselect` 1.2.6 prints its
+  usage and exits 1, and a stock host's `nsswitch.conf` is already a plain
+  file. A hand edit to it is not carried, and no report names it: the file is
+  `glibc`'s there, and `rpm -V glibc` does not show the edit. There is no
+  warning either, since an untouched 9.8 host looks the same.
 - **Update podman's companions with it on RHEL 10.** `dnf install podman`
   brought 6.1.4 and left netavark 1.17.2, and every `podman network create`
   failed with `unrecognized subcommand 'create'`. `dnf upgrade netavark

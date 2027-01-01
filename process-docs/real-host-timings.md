@@ -241,3 +241,13 @@ rows. How to take a time and what each row needs is in
 | 2027-01-01 | `ab9d80bad` | release, aarch64 musl | RHEL 9.8, aarch64, 4 vCPU, 9 GB | `podman build` | 347 | Export of one host with one account's id edited, as root. The unchanged export stopped at `verify-base.sh` after 132. |
 | 2027-01-01 | `ab9d80bad` | release, aarch64 musl | RHEL 10.2, aarch64, 4 vCPU, 9 GB | `podman build` | 62 | Export of the 2-host aggregate with `altfiles` added to its `nsswitch.conf`, as root. It reused the package layer of a build that had stopped after 161, so do not compare it. |
 | 2027-01-01 | `ab9d80bad` | release, aarch64 musl | RHEL 9.8, aarch64, 4 vCPU, 9 GB | `to-existing-root` | 73 | `bootc install to-existing-root` of the RHEL 9 image. |
+| 2027-01-01 | `716d82496` | release, aarch64 musl | RHEL 9.8, aarch64, 4 vCPU, 9 GB | `scan` | 114 | Clean host. First scan after a revert, so it includes pulling `rhel9/rhel-bootc:latest` (9.9) and building dnf's metadata cache. Printed `Inspected in 58s`. Both test guests running. |
+| 2027-01-01 | `716d82496` | release, aarch64 musl | RHEL 10.2, aarch64, 4 vCPU, 9 GB | `scan` | 58 | Same, pulling `rhel10/rhel-bootc:latest` (10.3). Printed `Inspected in 24s`. |
+| 2027-01-01 | `716d82496` | release, aarch64 musl | RHEL 9.8, aarch64, 4 vCPU, 9 GB | `scan` | 22 | The same clean host again, base in root's storage, resolver setting fixed. Printed `Inspected in 9s`. |
+| 2027-01-01 | `716d82496` | release, aarch64 musl | RHEL 10.2, aarch64, 4 vCPU, 9 GB | `scan` | 20 | Same. Printed `Inspected in 7s`. |
+| 2027-01-01 | `716d82496` | release, aarch64 musl | RHEL 9.8, aarch64, 4 vCPU, 9 GB | `scan` | 23 | That host with `httpd` and `mod_ssl` installed and started. Printed `Inspected in 10s`. `ab9d80bad` took 22 on the same host. |
+| 2027-01-01 | `716d82496` | release, aarch64 musl | RHEL 10.2, aarch64, 4 vCPU, 9 GB | `scan` | 20 | Same. Printed `Inspected in 7s`. `ab9d80bad` took 20. |
+| 2027-01-01 | `716d82496` | release, aarch64 musl | RHEL 9.8, aarch64, 4 vCPU, 9 GB | `podman build` | 104 | Untouched export of the `httpd` host, as root. |
+| 2027-01-01 | `716d82496` | release, aarch64 musl | RHEL 10.2, aarch64, 4 vCPU, 9 GB | `podman build` | 70 | Export of the `httpd` host with one account's ids edited, as root. The unchanged export stopped at `verify-base.sh` after 35. |
+| 2027-01-01 | `716d82496` | release, aarch64 musl | RHEL 9.8, aarch64, 4 vCPU, 9 GB | `to-existing-root` | 40 | `bootc install to-existing-root` of that image. |
+| 2027-01-01 | `716d82496` | release, aarch64 musl | RHEL 10.2, aarch64, 4 vCPU, 9 GB | `to-existing-root` | 22 | Same. |
