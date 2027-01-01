@@ -186,7 +186,7 @@ not. Maybe one has a custom port. These differences matter for migration
 because they represent different operational decisions that cannot be collapsed
 into a single image configuration.
 
-When a config path has multiple variants across an aggregate (3 hosts have version
+When a config path has more than one version across an aggregate (3 hosts have version
 A of the file, 2 hosts have version B), the path is Divergent however many
 hosts hold the selected version. The system does not hide the divergence
 by averaging -- it surfaces it, because config divergence is exactly the kind

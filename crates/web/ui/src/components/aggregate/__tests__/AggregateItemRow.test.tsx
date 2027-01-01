@@ -77,12 +77,12 @@ describe("AggregateItemRow", () => {
 
   it("renders the variant count of a recorded row with two versions", () => {
     renderRow(chrony());
-    expect(screen.getByText("2 variants")).toBeInTheDocument();
+    expect(screen.getByText("2 versions")).toBeInTheDocument();
   });
 
   it("does not render a variant indicator on a row with one version", () => {
     renderRow(network());
-    expect(screen.queryByText(/variants/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/versions/)).not.toBeInTheDocument();
   });
 
   it("renders a switch by the disposition alone, in a section the old flag called non-decision", () => {
@@ -167,7 +167,7 @@ describe("AggregateItemRow", () => {
   it("calls onExpandVariant when variant indicator clicked", async () => {
     const item = chrony();
     const { onExpandVariant } = renderRow(item);
-    await userEvent.click(screen.getByText("2 variants"));
+    await userEvent.click(screen.getByText("2 versions"));
     expect(onExpandVariant).toHaveBeenCalledWith(item.item_id);
   });
 
@@ -517,7 +517,7 @@ describe("a fleet kernel argument row (kernel argument rows spec § 7, Fleet)", 
     const disclosure = within(row).getByRole("button", { name: "nosmt value" });
     expect(disclosure).toHaveAttribute("aria-expanded", "false");
     expect(disclosure).toHaveTextContent("Value");
-    expect(within(row).queryByText(/variants/)).toBeNull();
+    expect(within(row).queryByText(/versions/)).toBeNull();
     await userEvent.click(disclosure);
     expect(onExpandVariant).toHaveBeenCalledTimes(1);
     expect(onExpandVariant).toHaveBeenCalledWith(kernelRow("nosmt").item_id);
@@ -534,7 +534,7 @@ describe("a fleet kernel argument row (kernel argument rows spec § 7, Fleet)", 
   it("keeps the variant count on a row whose hosts hold more than one value", () => {
     renderRow(kernelRow("hugepages"));
     const row = screen.getByTestId("aggregate-item-row");
-    expect(within(row).getByRole("button", { name: /3 variants/ })).toBeInTheDocument();
+    expect(within(row).getByRole("button", { name: /3 versions/ })).toBeInTheDocument();
     expect(within(row).queryByRole("button", { name: "hugepages value" })).toBeNull();
   });
 

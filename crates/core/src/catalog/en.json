@@ -221,14 +221,14 @@
   "tied_winner": {
     "label": "Tied winner",
     "sentence": {
-      "one": "The variant on {winner_hosts_list} is selected by rule, tied {winner_hosts}/{total} with {tied_count} other variant.",
-      "other": "The variant on {winner_hosts_list} is selected by rule, tied {winner_hosts}/{total} with {tied_count} other variants."
+      "one": "The version on {winner_hosts_list} is selected by rule, tied {winner_hosts}/{total} with {tied_count} other version.",
+      "other": "The version on {winner_hosts_list} is selected by rule, tied {winner_hosts}/{total} with {tied_count} other versions."
     },
     "plural_on": "tied_count"
   },
   "minority_winner": {
     "label": "Minority winner",
-    "sentence": "The selected variant is on {winner_hosts} of {total} hosts, fewer than half."
+    "sentence": "The selected version is on {winner_hosts} of {total} hosts, fewer than half."
   },
   "payload_differs": {
     "label": "Payload differs",
@@ -248,7 +248,7 @@
   },
   "ownership_differs": {
     "label": "Ownership differs",
-    "sentence": "The hosts with the selected variant disagree on owner and group: {values}.",
+    "sentence": "The hosts with the selected version disagree on owner and group: {values}.",
     "items": {
       "values": "{owner}:{group} ({hosts})"
     },
@@ -488,7 +488,7 @@
   },
   "host_changes_not_carried": {
     "label": "Host changes not carried",
-    "sentence": "The image leaves out content some hosts changed. Rows by reason: content differs per host, {per_host_content}; not on every host, {not_on_every_host}; not included on every host, {not_included_on_every_host}; another variant selected, {other_variant_selected}. Among them: {first_paths}. inspectah cannot tell which copy is stricter, so check that no host's hardened copy is left out. audit-report.md lists each one with its hosts."
+    "sentence": "The image leaves out content some hosts changed. Rows by reason: content differs per host, {per_host_content}; not on every host, {not_on_every_host}; not included on every host, {not_included_on_every_host}; another version selected, {other_variant_selected}. Among them: {first_paths}. inspectah cannot tell which copy is stricter, so check that no host's hardened copy is left out. audit-report.md lists each one with its hosts."
   },
   "fleet_host_counts": {
     "label": "Host counts",

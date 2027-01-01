@@ -64,11 +64,11 @@ pub enum LockViolation {
     LockedWithoutRule { item: LockedRow },
     /// A fleet path where one row is locked and another is not: a lock is
     /// written on every variant of a path, never on some.
-    #[error("the rows at {path} are locked at some variants and not at others")]
+    #[error("the rows at {path} are locked at some versions and not at others")]
     MixedLockAtPath { path: String },
     /// A fleet machine-identity path whose variants differ and are not
     /// locked (spec § 6.9).
-    #[error("the differing variants at machine-identity path {path} are not locked")]
+    #[error("the differing versions at machine-identity path {path} are not locked")]
     IdentityVariantsUnlocked { path: String },
 }
 

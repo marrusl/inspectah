@@ -92,7 +92,7 @@ describe("the fleet variant view", () => {
     const chrony = recordedRow(aggregate3View, "config", "/etc/chrony.conf");
     const other = chrony.variants!.options.find((o) => !o.selected)!;
 
-    await userEvent.click(screen.getByRole("button", { name: /2 variants/ }));
+    await userEvent.click(screen.getByRole("button", { name: /2 versions/ }));
     const view = screen.getByTestId("variant-view");
     await userEvent.click(within(view).getByDisplayValue(other.hash));
     expect(applyOp).toHaveBeenCalledTimes(1);
@@ -199,7 +199,7 @@ describe("the fleet variant view", () => {
     const tunedRow = screen
       .getAllByTestId("aggregate-item-row")
       .find((r) => r.dataset.itemId === JSON.stringify(tuned.item_id))!;
-    await userEvent.click(within(tunedRow).getByRole("button", { name: /2 variants/ }));
+    await userEvent.click(within(tunedRow).getByRole("button", { name: /2 versions/ }));
     const group = screen.getByRole("radiogroup", { name: "Tuned profile" });
     expect(screen.getByTestId("variant-image-default")).toHaveTextContent(
       "This row is off, so the image keeps its own default.",

@@ -172,7 +172,7 @@ test.describe("Aggregate mode", () => {
     const divergentZone = page.getByTestId("zone-divergent");
     await expect(divergentZone).toBeVisible();
 
-    // Find the chrony.conf item row (it has 2 variants)
+    // Find the chrony.conf item row (it has 2 versions)
     const chronyRow = page.locator(
       '[data-testid="aggregate-item-row"][data-item-id*="chrony"]',
     );
@@ -181,7 +181,7 @@ test.describe("Aggregate mode", () => {
     // Click the row to expand its inline variant view (decision section items)
     await chronyRow.first().click();
 
-    // The variant expand button shows "2 variants" — click it if separate
+    // The variant expand button shows "2 versions" — click it if separate
     const variantBtn = chronyRow.first().locator(".aggregate-item-row__variants");
     const hasSeparateBtn = await variantBtn.isVisible().catch(() => false);
     if (hasSeparateBtn) {
@@ -508,7 +508,7 @@ test.describe("Fleet row controls", () => {
     await page.getByTestId("aggregate-sidebar").getByRole("link", { name: /^Containers / }).click();
     const row = page.getByTestId("aggregate-item-row").filter({ hasText: "/srv/app/compose.yaml" });
     await expect(row.getByRole("checkbox", { name: "/srv/app/compose.yaml" })).toBeChecked();
-    await row.getByRole("button", { name: /2 variants/ }).click();
+    await row.getByRole("button", { name: /2 versions/ }).click();
     const picker = page.getByTestId("variant-view");
     await expect(picker.getByRole("radio")).toHaveCount(2);
     await expectStrict(page, '[data-testid="aggregate-section"]');
@@ -610,7 +610,7 @@ test.describe("Fleet variant kinds", () => {
     await page.getByTestId("aggregate-sidebar").getByText("Unmanaged Files").click();
     const row = page.getByTestId("aggregate-item-row").filter({ hasText: "/opt/tool/bin" });
     await expect(row).toHaveCount(1);
-    await row.getByRole("button", { name: /2 variants/ }).click();
+    await row.getByRole("button", { name: /2 versions/ }).click();
     const view = page.getByTestId("variant-view");
     await expect(view.getByRole("radio")).toHaveCount(2);
     await expect(view.getByTestId("variant-unshipped-entry")).toContainText(
@@ -635,7 +635,7 @@ test.describe("Fleet variant kinds", () => {
     const sidebar = page.getByTestId("aggregate-sidebar");
     await sidebar.getByText("System Tuning").click();
     const tuned = page.getByTestId("aggregate-item-row").filter({ hasText: "throughput-performance" });
-    await tuned.getByRole("button", { name: /2 variants/ }).click();
+    await tuned.getByRole("button", { name: /2 versions/ }).click();
     const profiles = page.getByRole("radiogroup", { name: "Tuned profile" });
     await expect(profiles.getByTestId("variant-option").nth(1)).toContainText(
       `virtual-guest 1 host: ${ODD}`,
@@ -650,14 +650,14 @@ test.describe("Fleet variant kinds", () => {
     await expectClean(page, '[data-testid="variant-view"]');
     // A kernel argument is a System Tuning row whose values are its options.
     const hugepages = page.getByTestId("aggregate-item-row").filter({ hasText: "hugepages=1024" });
-    await hugepages.getByRole("button", { name: /2 variants/ }).click();
+    await hugepages.getByRole("button", { name: /2 versions/ }).click();
     const values = page.getByRole("radiogroup", { name: "hugepages value" });
     await expect(values.getByTestId("variant-option").nth(1)).toContainText("hugepages=2048 1 host");
     await expectClean(page, '[data-testid="variant-view"]');
 
     await sidebar.getByText("Systemd units").click();
     const target = page.getByTestId("aggregate-item-row").filter({ hasText: "default.target" });
-    await target.getByRole("button", { name: /2 variants/ }).click();
+    await target.getByRole("button", { name: /2 versions/ }).click();
     const targets = page.getByRole("radiogroup", { name: "Default target value" });
     await expect(targets.getByTestId("variant-option").first()).toContainText("multi-user.target");
     await expect(page.getByTestId("variant-image-default")).toHaveCount(0);
@@ -720,7 +720,7 @@ test.describe("Fleet value rows, through their ops", () => {
     await open(page);
     await page.getByTestId("aggregate-sidebar").getByText("System Tuning").click();
     const row = page.getByTestId("aggregate-item-row").filter({ hasText: "throughput-performance" });
-    await row.getByRole("button", { name: /2 variants/ }).click();
+    await row.getByRole("button", { name: /2 versions/ }).click();
     const view = JSON.parse(read("aggregate/variant-kinds-aggregate-view.json"));
     type Row = { item_id: { kind: string }; variants: { options: { value: string; hash: string }[] } };
     const section = view.sections.find((s: { id: string }) => s.id === "system_tuning");

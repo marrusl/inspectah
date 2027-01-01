@@ -43,7 +43,7 @@ function radioGroupName(itemId: ItemId): string {
     case "KernelArgument":
       return `${itemId.key.name} value`;
     default:
-      return "Variant options";
+      return "Versions";
   }
 }
 
@@ -252,13 +252,13 @@ function UnmanagedFileComparison({
           className="variant-view__content-differs"
           data-testid="content-differs-indicator"
         >
-          Content differs between variants
+          Content differs between versions
         </span>
       )}
       <table className="variant-view__comparison-table">
         <thead>
           <tr>
-            <th>Variant</th>
+            <th>Version</th>
             <th>Hosts</th>
             <th>Size</th>
             <th>Last modified</th>

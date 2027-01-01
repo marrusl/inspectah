@@ -138,7 +138,7 @@ describe("the fleet rows' structure", () => {
 
   it("holds the open detail in its row, named by the disclosure button", async () => {
     render(<Harness section={grouped()} />);
-    const open = within(row("/b")).getByRole("button", { name: "3 variants of /b" });
+    const open = within(row("/b")).getByRole("button", { name: "3 versions of /b" });
     expect(open).toHaveAttribute("aria-expanded", "false");
     await userEvent.click(open);
     expect(open).toHaveAttribute("aria-expanded", "true");
@@ -355,7 +355,7 @@ describe("the keys on a row", () => {
     const user = userEvent.setup();
     const onToggle = vi.fn();
     render(<Harness section={grouped()} onToggle={onToggle} />);
-    const disclosure = within(row("/a")).getByRole("button", { name: "3 variants of /a" });
+    const disclosure = within(row("/a")).getByRole("button", { name: "3 versions of /a" });
     act(() => disclosure.focus());
     await user.keyboard("xjG");
     expect(disclosure).toHaveFocus();

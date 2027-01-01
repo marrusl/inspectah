@@ -513,7 +513,7 @@ describe("the value rows' choice and the file-context switch (spec § 9.3)", () 
         diffHook={makeDiffHook()}
       />,
     );
-    expect(screen.getByRole("radiogroup", { name: "Variant options" })).toBeInTheDocument();
+    expect(screen.getByRole("radiogroup", { name: "Versions" })).toBeInTheDocument();
   });
 
   it("opens the file-context confirmation naming each value's hosts; cancel sends nothing, confirm acknowledges", async () => {

@@ -527,7 +527,7 @@ test.describe("Accessibility: the fleet flows", () => {
     await openFleet(page, "variant-kinds-aggregate-view.json");
     await section(page, /^System Tuning /);
     const tuned = page.getByTestId("aggregate-item-row").filter({ hasText: "throughput-performance" });
-    await tuned.getByRole("button", { name: /2 variants/ }).click();
+    await tuned.getByRole("button", { name: /2 versions/ }).click();
     await expect(page.getByRole("radiogroup", { name: "Tuned profile" })).toBeVisible();
     await expectStrict(page, [CONTROLS, '[data-testid="variant-view"]']);
 

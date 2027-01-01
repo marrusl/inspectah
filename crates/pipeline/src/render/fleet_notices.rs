@@ -249,7 +249,7 @@ fn reason_text(reason: HostChangeReason) -> &'static str {
         HostChangeReason::PerHostContent => "Content differs per host",
         HostChangeReason::NotOnEveryHost => "Not on every host",
         HostChangeReason::NotIncludedOnEveryHost => "Not included on every host",
-        HostChangeReason::OtherVariantSelected => "Another variant selected",
+        HostChangeReason::OtherVariantSelected => "Another version selected",
     }
 }
 

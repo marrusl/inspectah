@@ -1651,7 +1651,7 @@ fn spec_tied_winner_example() {
     };
     assert_eq!(
         sentence(&message),
-        "The variant on web1 is selected by rule, tied 1/2 with 1 other variant."
+        "The version on web1 is selected by rule, tied 1/2 with 1 other version."
     );
     assert_eq!(label("tied_winner"), Some("Tied winner"));
 }

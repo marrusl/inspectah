@@ -495,7 +495,7 @@ second look: a package with no repo source ("Unknown provenance") and a file
 that names the machine, such as the host name. Including one asks you to
 confirm first, and the API refuses the change with 422 `warn_unacknowledged`
 unless the request sets `acknowledged: true`, as the confirmation dialog
-does. The same holds for choosing a variant, editing or discarding such a
+does. The same holds for choosing a version, editing or discarding such a
 row when it changes what the row ships. A repository or group switch that
 includes leaves these rows as they are and lists them in the result; when
 nothing else would change, the switch is refused with
@@ -917,17 +917,17 @@ A section whose rows are all in one group shows them as a plain list. Packages
 and System Tuning have no groups.
 
 The aggregate summary shows the total host count and highlights items with
-variant conflicts: cases where the same item exists in different versions
-or configurations across hosts. Each variant shows its host count so you
-can see how widespread each version is.
+version conflicts: cases where the same item exists in different versions
+or configurations across hosts. Each version shows its host count so you
+can see how widespread it is.
 
-For items with multiple variants, you can:
+For items with more than one version, you can:
 
-- **Select a variant**: Choose which host's version to use. Selecting a variant
+- **Select a version**: Choose which host's version to use. Selecting one
   chooses the content exported when the configuration file is included. It does
   not turn an excluded file on.
-- **Edit a variant**: Modify the content directly
-- **Discard a variant**: Remove a variant from consideration
+- **Edit a version**: Modify the content directly
+- **Discard a version**: Remove a version from consideration
 
 The count at the top of the page, such as "3 of 11 items with versions
 reviewed", covers every item whose hosts hold more than one version to choose
@@ -975,7 +975,7 @@ controls.
 Repository source conflicts are also surfaced when a package is sourced
 from different repositories on different hosts.
 
-Sysctl files merge like any configuration file, with a variant per
+Sysctl files merge like any configuration file, with a version per
 differing content. The sysctl explanation is per host: in aggregate mode
 the System Tuning panel says so in one line, and each host's own scan has
 the full explanation.

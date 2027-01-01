@@ -3375,7 +3375,7 @@ impl RefineSession {
                     let in_host = self.hash_in_variant_section_for_item(item_id, hash);
                     if !in_user && !in_host {
                         return Err(RefineError::BadRequest(format!(
-                            "based_on hash {} not found in variant pool",
+                            "based_on hash {} is not a version of the item",
                             hash.as_str()
                         )));
                     }

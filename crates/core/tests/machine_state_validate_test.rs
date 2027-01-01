@@ -848,7 +848,7 @@ fn validate_rules_fleet() {
                 variant("a\n", varies(false), Selected),
                 variant("b\n", varies(true), Alternative),
             ]),
-            Refused(ISCSI, "config.files", "not the selected variant"),
+            Refused(ISCSI, "config.files", "not the selected version"),
         ),
         (
             13,
@@ -857,7 +857,7 @@ fn validate_rules_fleet() {
                 variant("a\n", lock(), Selected),
                 variant("b\n", varies(false), Alternative),
             ]),
-            Refused(ISCSI, "config.files", "locked at some variants"),
+            Refused(ISCSI, "config.files", "locked at some versions"),
         ),
     ];
     for (rule, name, snap, want) in cases {

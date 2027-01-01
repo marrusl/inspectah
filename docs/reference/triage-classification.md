@@ -208,7 +208,7 @@ it is not part of the standard deployment.
 You have 10 hosts. 7 have a modified `/etc/ssh/sshd_config`, with an
 `AllowUsers` line that is not the same on all of them. The hosts hold more
 than one version (Divergent zone) and three have none, so it gets
-**Divergent**. In aggregate mode, the refine UI lets you pick which variant of
+**Divergent**. In aggregate mode, the refine UI lets you pick which version of
 the file to include. If all 10 hosts had one, it would get **Investigate**.
 
 **Divergent: custom repo on a test host.**
@@ -428,7 +428,7 @@ content as the file's.
 Users can override any **Decided** item's include/exclude state in the refine
 UI, with one condition. A reason that needs a second look (Unknown provenance,
 and a machine-state file that names the machine) makes the API refuse an
-include, a variant choice, an edit or a discard that changes what the row
+include, a version choice, an edit or a discard that changes what the row
 ships, with 422 `warn_unacknowledged`, unless the request sets
 `acknowledged: true`. The refine UI sets it after its confirmation dialog.
 A repository or group switch that includes leaves such rows unchanged and
@@ -469,9 +469,9 @@ In the refine UI, users can:
   a specific package version even though it matches the base image)
 - **Exclude** a Site or Investigate item to remove it from the Containerfile
   (e.g., dropping a debugging package you do not want in the target image)
-- **Select a variant** in aggregate mode when multiple hosts have different
-  versions of the same config file. Selecting a different variant does not
-  yet change which variant is included, and the export writes the included
+- **Select a version** in aggregate mode when multiple hosts have different
+  versions of the same config file. Selecting a different one does not
+  yet change which version is included, and the export writes the included
   one.
 
 These user decisions override the automatic classification. The triage bucket

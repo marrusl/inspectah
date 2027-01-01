@@ -2993,7 +2993,7 @@ fn check_fleet_class_rows(
     let locked = rows.iter().filter(|r| r.disposition.is_locked()).count();
     if locked != 0 && locked != rows.len() {
         return refuse(
-            "the rows at a machine-state path are locked at some variants and not others",
+            "the rows at a machine-state path are locked at some versions and not others",
         );
     }
     let form = class_form(&first.disposition);
@@ -3013,7 +3013,7 @@ fn check_fleet_class_rows(
         .first()
         .is_some_and(|r| r.variant_selection == VariantSelection::Alternative)
     {
-        return refuse("the included row at a machine-state path is not the selected variant");
+        return refuse("the included row at a machine-state path is not the selected version");
     }
     Ok(())
 }

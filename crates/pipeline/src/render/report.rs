@@ -3678,8 +3678,8 @@ mod tests {
         );
         let html = render_report(&snap, &RenderContext { target: None });
         assert!(
-            html.contains("Variant Conflicts"),
-            "must show variant conflicts label when conflicts exist"
+            html.contains("Version Conflicts"),
+            "must show version conflicts label when conflicts exist"
         );
     }
 

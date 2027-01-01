@@ -538,7 +538,7 @@ test.describe("Fleet kernel argument rows", () => {
     // Every host holds nosmt: no variant count, a disclosure named by the
     // argument that says whether the chooser is open.
     const nosmt = fleetRow(page, "nosmt");
-    await expect(nosmt.getByText(/variants/)).toHaveCount(0);
+    await expect(nosmt.getByText(/versions/)).toHaveCount(0);
     const disclosure = nosmt.getByRole("button", { name: "nosmt value", exact: true });
     await expect(disclosure).toHaveAttribute("aria-expanded", "false");
     await moveToRow(page, "nosmt");

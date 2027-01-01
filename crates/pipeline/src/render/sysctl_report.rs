@@ -30,7 +30,7 @@ pub const UNKNOWN_INTRO: &str = "Values and drift are not stated for this host, 
 pub const DRIFT_INTRO: &str = "These keys run at a value other than the one the files request. A tuned profile, another service, a hand-run `sysctl -w`, or a module that created the key after systemd-sysctl ran at early boot can each cause this, and some of them reapply at every boot, so the value after a reboot cannot be read from this scan. The image gets the files, not the running values.";
 
 /// The whole sysctl explanation on a fleet aggregate.
-pub const AGGREGATE_LINE: &str = "Sysctl explanation is per host and is not available across a fleet yet; each host's own scan has it. Sysctl files are carried as Configuration Files, with a variant per differing content.";
+pub const AGGREGATE_LINE: &str = "Sysctl explanation is per host and is not available across a fleet yet; each host's own scan has it. Sysctl files are carried as Configuration Files, with a version per differing content.";
 
 /// Ends the line shown when the explanation is unavailable.
 pub const UNAVAILABLE_TAIL: &str = "Sysctl files are still carried as Configuration Files.";

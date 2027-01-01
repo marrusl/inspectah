@@ -22,7 +22,7 @@ export const DRIFT_INTRO =
 
 /** The whole sysctl explanation on a fleet aggregate. */
 export const AGGREGATE_LINE =
-  "Sysctl explanation is per host and is not available across a fleet yet; each host's own scan has it. Sysctl files are carried as Configuration Files, with a variant per differing content.";
+  "Sysctl explanation is per host and is not available across a fleet yet; each host's own scan has it. Sysctl files are carried as Configuration Files, with a version per differing content.";
 
 /** Ends the line shown when the explanation is unavailable. */
 export const UNAVAILABLE_TAIL =

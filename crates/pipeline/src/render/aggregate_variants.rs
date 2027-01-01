@@ -40,7 +40,7 @@ pub fn write_aggregate_variants(snap: &InspectionSnapshot, out: &Path) -> std::i
                 .collect();
             std::io::Error::new(
                 std::io::ErrorKind::InvalidData,
-                format!("aggregate variant path: {shown}"),
+                format!("path of a version not selected: {shown}"),
             )
         };
         // One `strip_prefix('/')` leaves `..` in place and leaves a `//`

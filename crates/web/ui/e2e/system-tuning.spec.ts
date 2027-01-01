@@ -115,7 +115,7 @@ test.describe("System Tuning", () => {
     await expect(panel).toBeVisible();
     await expect(
       panel.getByText(
-        "Sysctl explanation is per host and is not available across a fleet yet; each host's own scan has it. Sysctl files are carried as Configuration Files, with a variant per differing content.",
+        "Sysctl explanation is per host and is not available across a fleet yet; each host's own scan has it. Sysctl files are carried as Configuration Files, with a version per differing content.",
       ),
     ).toBeVisible();
     await expect(panel.getByRole("button")).toHaveCount(0);

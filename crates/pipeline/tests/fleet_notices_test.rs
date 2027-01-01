@@ -668,7 +668,7 @@ fn ownership_advisories_in_audit_report() {
     let advisories = audit_section(&section.join("\n"), "### Advisories").join("\n");
     assert!(
         advisories.contains(&format!(
-            "- ℹ **Ownership differs:** `{APP}`. The hosts with the selected variant disagree \
+            "- ℹ **Ownership differs:** `{APP}`. The hosts with the selected version disagree \
              on owner and group: `app`:`app` (`web-1` and `web-2`) and `root`:`app` (`db-3`)."
         )),
         "the ownership_differs line:\n{audit}"
@@ -881,7 +881,7 @@ fn host_changes_not_carried_warning() {
     assert_eq!(
         line.text().expect("a text entry"),
         "The image leaves out content some hosts changed. Rows by reason: content differs per \
-         host, 0; not on every host, 1; not included on every host, 0; another variant selected, \
+         host, 0; not on every host, 1; not included on every host, 0; another version selected, \
          1. Among them: /etc/differs.conf and /etc/only-web-1.conf. inspectah cannot tell which \
          copy is stricter, so check that no host's hardened copy is left out. audit-report.md \
          lists each one with its hosts."
@@ -890,7 +890,7 @@ fn host_changes_not_carried_warning() {
     let audit = audit_of(&snap);
     let rows = audit_section(&audit, "## Host Changes Not Carried");
     for row in [
-        "| `/etc/differs.conf` | Another variant selected | `db-3` |",
+        "| `/etc/differs.conf` | Another version selected | `db-3` |",
         "| `/etc/only-web-1.conf` | Not on every host | `web-1` |",
     ] {
         assert!(rows.contains(&row), "{row} in:\n{audit}");
@@ -1201,8 +1201,8 @@ fn item_advisories_in_both_reports() {
     let audit = audit_of(&snap);
     let advisories = audit_fleet_advisories(&audit);
     for line in [
-        "- ℹ **Tied winner:** `/etc/three.conf`. The variant on ",
-        "- ℹ **Minority winner:** `/etc/three.conf`. The selected variant is on 1 of 3 hosts, \
+        "- ℹ **Tied winner:** `/etc/three.conf`. The version on ",
+        "- ℹ **Minority winner:** `/etc/three.conf`. The selected version is on 1 of 3 hosts, \
          fewer than half.",
         "- ℹ **Content not read:** `/etc/unread.conf`. 1 host has this item, but its copy could \
          not be read.",
@@ -1216,7 +1216,7 @@ fn item_advisories_in_both_reports() {
     for text in [
         "Tied winner",
         "Minority winner",
-        "The selected variant is on 1 of 3 hosts, fewer than half.",
+        "The selected version is on 1 of 3 hosts, fewer than half.",
         "Content not read",
         "1 host has this item, but its copy could not be read.",
         "Payload differs",

@@ -151,9 +151,9 @@ Consider 10 database servers. They all have PostgreSQL installed
 one version of the file and 3 hosts have a different version. That config
 divergence is the real migration signal. It tells you that your infrastructure is not
 as uniform as it appears at the package level, and you need to decide which
-configuration variant goes into your target image.
+version goes into your target image.
 
-Inspectah handles this through **variant tracking**. When a config file path
+Inspectah handles this by **tracking versions**. When a config file path
 appears with multiple content versions across the hosts, each version gets its
 own host count and host list, and one row stands for the path. A version is
 identified by the SHA-256 of the content the snapshot stores, after

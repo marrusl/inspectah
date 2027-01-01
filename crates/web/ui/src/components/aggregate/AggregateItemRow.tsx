@@ -259,8 +259,8 @@ export const AggregateItemRow = memo(function AggregateItemRow({
       ? { text: "Value", label: `${oneValueKernelArgument} value` }
       : hasVariants
         ? {
-            text: `${item.variants!.count} variants`,
-            label: `${item.variants!.count} variants of ${name}`,
+            text: `${item.variants!.count} versions`,
+            label: `${item.variants!.count} versions of ${name}`,
           }
         : { text: "Details", label: `Details of ${name}` };
 
@@ -452,7 +452,7 @@ export const AggregateItemRow = memo(function AggregateItemRow({
         )}
         {hasVariants && !opens && (
           <span className="aggregate-item-row__variants aggregate-item-row__variants--readonly">
-            {item.variants!.count} variants
+            {item.variants!.count} versions
           </span>
         )}
 

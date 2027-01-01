@@ -205,7 +205,7 @@ describe("AggregateApp", () => {
     const compose = recordedRow(fleetRowsView, "containers", "/srv/app/compose.yaml");
     const other = compose.variants!.options.find((o) => !o.selected)!;
 
-    await userEvent.click(screen.getByRole("button", { name: /2 variants/ }));
+    await userEvent.click(screen.getByRole("button", { name: /2 versions/ }));
     const picker = within(screen.getByTestId("variant-view")).getByRole("radiogroup");
     await userEvent.click(within(picker).getByDisplayValue(other.hash));
 

@@ -286,7 +286,7 @@ pub fn render_audit(snap: &InspectionSnapshot, uploads: &VerifiedUploads) -> Str
         if conflict_count > 0 {
             lines.push(String::new());
             lines.push(format!(
-                "**Variant conflicts:** {} path(s) with multiple content versions across the aggregate",
+                "**Version conflicts:** {} path(s) with more than one version across the aggregate",
                 conflict_count
             ));
         }
@@ -2592,7 +2592,7 @@ mod tests {
         let report = render_audit(&snap, &Default::default());
 
         assert!(report.contains("**Aggregate baseline:** Unanimous (all hosts match)"));
-        assert!(report.contains("**Variant conflicts:** 2 path(s)"));
+        assert!(report.contains("**Version conflicts:** 2 path(s)"));
     }
 
     #[test]

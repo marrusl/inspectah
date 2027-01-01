@@ -1015,7 +1015,7 @@ pub fn validate_select(
 
     if (!hash_in_snap && !hash_in_user) || is_discarded {
         return Err(RefineError::UnknownTarget(format!(
-            "variant hash {} not found for path {}",
+            "version {} not found for path {}",
             target.as_str(),
             path
         )));
@@ -1099,14 +1099,14 @@ pub fn validate_discard(
 
     if is_host {
         return Err(RefineError::BadRequest(format!(
-            "cannot discard host-sourced variant {} for path {}",
+            "cannot discard version {}, which a host has, for path {}",
             variant.as_str(),
             path
         )));
     }
 
     Err(RefineError::UnknownTarget(format!(
-        "variant hash {} not found for path {}",
+        "version {} not found for path {}",
         variant.as_str(),
         path
     )))

@@ -484,7 +484,7 @@
           "web1"
         ]
       },
-      "sentence": "The variant on web1 is selected by rule, tied 1/2 with 1 other variant."
+      "sentence": "The version on web1 is selected by rule, tied 1/2 with 1 other version."
     },
     {
       "message": {
@@ -497,7 +497,7 @@
           "web2"
         ]
       },
-      "sentence": "The variant on web1 and web2 is selected by rule, tied 2/6 with 2 other variants."
+      "sentence": "The version on web1 and web2 is selected by rule, tied 2/6 with 2 other versions."
     },
     {
       "message": {
@@ -505,7 +505,7 @@
         "total": 5,
         "winner_hosts": 2
       },
-      "sentence": "The selected variant is on 2 of 5 hosts, fewer than half."
+      "sentence": "The selected version is on 2 of 5 hosts, fewer than half."
     },
     {
       "message": {
@@ -587,7 +587,7 @@
           }
         ]
       },
-      "sentence": "The hosts with the selected variant disagree on owner and group: root:root (web1 and web2), apache:apache (web3) and 1005:1005 (web4)."
+      "sentence": "The hosts with the selected version disagree on owner and group: root:root (web1 and web2), apache:apache (web3) and 1005:1005 (web4)."
     },
     {
       "message": {
@@ -1153,7 +1153,7 @@
           "/etc/c.conf"
         ]
       },
-      "sentence": "The image leaves out content some hosts changed. Rows by reason: content differs per host, 1; not on every host, 2; not included on every host, 0; another variant selected, 3. Among them: /etc/a.conf, /etc/b.conf and /etc/c.conf. inspectah cannot tell which copy is stricter, so check that no host's hardened copy is left out. audit-report.md lists each one with its hosts."
+      "sentence": "The image leaves out content some hosts changed. Rows by reason: content differs per host, 1; not on every host, 2; not included on every host, 0; another version selected, 3. Among them: /etc/a.conf, /etc/b.conf and /etc/c.conf. inspectah cannot tell which copy is stricter, so check that no host's hardened copy is left out. audit-report.md lists each one with its hosts."
     },
     {
       "message": {
