@@ -2224,6 +2224,140 @@ fn a_saved_compose_choice_by_images_is_refused_on_resume() {
     assert_eq!(shipped, [second.raw_content]);
 }
 
+/// A compose file under `/etc` that is a configuration row too, with two
+/// versions: the two sections spell its path differently.
+fn compose_with_config_row() -> InspectionSnapshot {
+    let mut snap = make_compose_variant_snapshot("etc/app/compose.yml");
+    let files = &mut snap.containers.as_mut().unwrap().compose_files;
+    let mut rows = Vec::new();
+    for (file, text) in files.iter_mut().zip(COMPOSE_TEXTS) {
+        file.raw_content = Some(text.into());
+        rows.push(ConfigFileEntry {
+            path: "/etc/app/compose.yml".into(),
+            content: text.into(),
+            disposition: Disposition::included(),
+            variant_selection: file.variant_selection,
+            aggregate: file.aggregate.clone(),
+            ..Default::default()
+        });
+    }
+    snap.schema_version = inspectah_core::snapshot::SCHEMA_VERSION;
+    snap.config = Some(ConfigSection {
+        files: rows,
+        withheld: Vec::new(),
+    });
+    snap
+}
+
+const COMPOSE_TEXTS: [&str; 2] = ["ports: [\"8080:80\"]\n", "ports: [\"9090:80\"]\n"];
+
+/// The text that each section ships of [`compose_with_config_row`]'s file:
+/// the configuration's, then the containers'.
+fn shipped_texts(session: &RefineSession) -> [String; 2] {
+    let snap = session.snapshot_projected();
+    let config = snap.config.as_ref().unwrap().files.iter();
+    let containers = snap.containers.as_ref().unwrap();
+    let mut config: Vec<_> = config
+        .filter(|e| e.disposition.is_included())
+        .map(|e| e.content.clone())
+        .collect();
+    let compose = containers.compose_files.iter();
+    config.extend(
+        compose
+            .filter(|e| e.disposition.is_included())
+            .map(|e| e.raw_content.clone().unwrap()),
+    );
+    config.try_into().expect("one version in each section")
+}
+
+/// The version chosen in the configuration is the one the containers
+/// section ships, through a selection, an edit, undo, redo and reset.
+#[test]
+fn a_compose_file_follows_its_configuration_row() {
+    let [a, b] = COMPOSE_TEXTS;
+    let item_id = ItemId::Config {
+        path: "/etc/app/compose.yml".into(),
+    };
+    let mut session = RefineSession::new(compose_with_config_row());
+    assert_eq!(shipped_texts(&session), [a, a]);
+    assert!(!session.is_dirty());
+
+    let second = ContentHash::from_content(b.as_bytes());
+    session
+        .apply(select_version(item_id.clone(), second.clone()))
+        .unwrap();
+    assert_eq!(shipped_texts(&session), [b, b]);
+    // The two versions of one file, not of two.
+    assert_eq!(session.pending_changes().variants_changed, 2);
+    session.undo().unwrap();
+    assert_eq!(shipped_texts(&session), [a, a]);
+    session.redo().unwrap();
+    assert_eq!(shipped_texts(&session), [b, b]);
+
+    // An edit is the configuration's alone. The other copy is the version
+    // the edit was made from.
+    session.undo().unwrap();
+    let edited = "ports: [\"7070:80\"]\n";
+    session
+        .apply(RefinementOp::EditVariant {
+            item_id,
+            content: edited.into(),
+            based_on: Some(second),
+            acknowledged: false,
+        })
+        .unwrap();
+    assert_eq!(shipped_texts(&session), [edited, b]);
+    session.reset().unwrap();
+    assert_eq!(shipped_texts(&session), [a, a]);
+}
+
+/// A choice on the containers row is refused, and one that a saved session
+/// holds has no effect.
+#[test]
+fn a_choice_on_the_compose_row_does_not_split_the_two() {
+    let [a, b] = COMPOSE_TEXTS;
+    let choice = select_version(
+        ItemId::Compose {
+            path: "etc/app/compose.yml".into(),
+        },
+        ContentHash::from_content(b.as_bytes()),
+    );
+    let snap = compose_with_config_row();
+    let refused = RefineSession::new(snap.clone()).apply(choice.clone());
+    assert!(
+        matches!(refused, Err(RefineError::InventoryNotToggleable(_))),
+        "{refused:?}"
+    );
+
+    let dir = tempfile::tempdir().unwrap();
+    let tarball = dir.path().join("fleet.tar.gz");
+    write_tarball(&tarball, &snap);
+    write_session(&tarball, vec![TimelineEntry::Op(choice)]);
+    let resumed = RefineSession::resume_from(&tarball)
+        .unwrap()
+        .expect("a session file");
+    assert_eq!(shipped_texts(&resumed), [a, a]);
+}
+
+/// A configuration row without the text of each version decides nothing, so
+/// the compose row keeps its choice.
+#[test]
+fn a_compose_file_with_another_text_in_the_configuration_keeps_its_choice() {
+    let [a, b] = COMPOSE_TEXTS;
+    let mut snap = compose_with_config_row();
+    snap.config.as_mut().unwrap().files.pop();
+    let mut session = RefineSession::new(snap);
+    session
+        .apply(select_version(
+            ItemId::Compose {
+                path: "etc/app/compose.yml".into(),
+            },
+            ContentHash::from_content(b.as_bytes()),
+        ))
+        .unwrap();
+    assert_eq!(shipped_texts(&session), [a, b]);
+}
+
 /// Every kind with versions refuses a saved choice, or a saved discard,
 /// of one the file does not hold, in the redo tail too.
 #[test]

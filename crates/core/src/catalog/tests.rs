@@ -21,7 +21,8 @@ use crate::types::advisory::{
     CarryAdvisory, IdHosts, ModeHosts, OwnerHosts, ReportAdvisoryType, SourceHosts,
 };
 use crate::types::aggregate::{
-    ComparisonNote, FleetCounts, VariantDetail, VariantsWithoutPicker, VersionReview, WithheldCause,
+    ComparisonNote, FleetCounts, VariantDetail, VariantsWithoutPicker, VersionNote, VersionReview,
+    WithheldCause,
 };
 use crate::types::declined::{
     AlsoSwitch, DeclinedAction, DeclinedReason, DeclinedWarning, ExcludeFile, IncludeFile,
@@ -1405,6 +1406,19 @@ fn comparison_note_examples() -> Vec<ComparisonNote> {
     ]
 }
 
+fn version_note_variant(n: &VersionNote) -> (&'static str, &'static [&'static str]) {
+    variant_names!(
+        n,
+        VersionNote {
+            VersionChosenInConfiguration
+        }
+    )
+}
+
+fn version_note_examples() -> Vec<VersionNote> {
+    vec![VersionNote::VersionChosenInConfiguration {}]
+}
+
 /// Every `VariantDetail` variant, each count at 1 and above, and every
 /// value of its field enums.
 fn variant_detail_examples() -> Vec<VariantDetail> {
@@ -1651,6 +1665,7 @@ fn every_message() -> Vec<Value> {
     out.extend(fleet_counts_examples().iter().map(json));
     out.extend(variant_detail_examples().iter().map(json));
     out.extend(comparison_note_examples().iter().map(json));
+    out.extend(version_note_examples().iter().map(json));
     out.extend(informational_rows_examples().iter().map(json));
     out.extend(variants_without_picker_examples().iter().map(json));
     out.extend(version_review_examples().iter().map(json));
@@ -1773,6 +1788,11 @@ fn every_wire_name() -> BTreeSet<String> {
     for n in comparison_note_examples() {
         let (variant, all) = comparison_note_variant(&n);
         seen.insert(("ComparisonNote", variant, all));
+        names.push(wire_name(&n));
+    }
+    for n in version_note_examples() {
+        let (variant, all) = version_note_variant(&n);
+        seen.insert(("VersionNote", variant, all));
         names.push(wire_name(&n));
     }
     for r in informational_rows_examples() {
@@ -2071,6 +2091,7 @@ fn catalog_render_examples_match_fixture_messages() {
             || serde_json::from_value::<FleetCounts>(message.clone()).is_ok()
             || serde_json::from_value::<VariantDetail>(message.clone()).is_ok()
             || serde_json::from_value::<ComparisonNote>(message.clone()).is_ok()
+            || serde_json::from_value::<VersionNote>(message.clone()).is_ok()
             || serde_json::from_value::<InformationalRows>(message.clone()).is_ok()
             || serde_json::from_value::<VariantsWithoutPicker>(message.clone()).is_ok()
             || serde_json::from_value::<VersionReview>(message.clone()).is_ok()

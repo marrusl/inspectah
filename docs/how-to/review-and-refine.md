@@ -949,6 +949,12 @@ from: configuration files, drop-ins, quadlets, compose files, repository files,
 machine-state files, language environments, unmanaged files, kernel arguments,
 the default boot target and the tuned profile. It counts items, not versions.
 
+A compose file under `/etc` has a row in Configuration Files and one in
+Containers. Choose its version in Configuration Files: the Containers row
+follows, says so, and is not counted again. If you edit the file there, the
+export's copy under `compose/` stays the version you edited, without your
+changes. A compose file elsewhere, such as under `/opt`, has its own choice.
+
 An item is reviewed when you choose or edit its version, or when you select
 **Mark as reviewed** below its versions to accept the one selected. Undoing the
 choice takes it back, unless the item is also marked. A mark changes no

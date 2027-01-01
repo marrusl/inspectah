@@ -572,6 +572,10 @@
     "label": "Not fully compared",
     "sentence": "Not fully compared between hosts."
   },
+  "version_chosen_in_configuration": {
+    "label": "Version chosen in Configuration Files",
+    "sentence": "Its version is the one chosen in Configuration Files. See its row there."
+  },
   "unit_state_hosts": {
     "label": "Kept state",
     "sentence": {

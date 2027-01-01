@@ -13,7 +13,7 @@ use inspectah_core::types::Disposition;
 use inspectah_core::types::advisory::CarryAdvisory;
 use inspectah_core::types::aggregate::{
     AggregatePrevalence, ComparisonNote, PrevalenceZone, ReasonHosts, ValueEntry, VariantDetail,
-    VariantSelection, WithheldCause,
+    VariantSelection, VersionNote, WithheldCause,
 };
 use inspectah_core::types::destination::Destination;
 use inspectah_core::types::finding::{Bucket, bucket};
@@ -245,6 +245,10 @@ pub struct AggregateItem {
     pub comparison_note: Option<ComparisonNote>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub variants: Option<AggregateVariants>,
+    /// Why the row offers no choice of its versions: a compose file whose
+    /// configuration row decides. Absent on every other row.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version_note: Option<VersionNote>,
     pub source_repo: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub repo_conflict: Option<Vec<RepoSourceEntryDto>>,
@@ -322,6 +326,7 @@ impl AggregateItem {
             prevalence: aggregate_prevalence_dto(fp, ctx),
             comparison_note,
             variants: None,
+            version_note: None,
             source_repo: String::new(),
             repo_conflict: None,
             section_metadata: None,
@@ -1465,10 +1470,11 @@ fn reviewable_items(
 /// Whether a row with variants offers the variant picker: its kind is one
 /// the variant ops name (a content kind by its path, or one of the value
 /// rows, spec § 9.2, kernel argument rows spec § 6.2), it is not locked,
-/// and no other section decides it. The section a row is listed in does not decide it
+/// and no other section decides it or its version. The section a row is listed in does not decide it
 /// (spec § 9.3 item 2).
 fn offers_variant_picker(item: &AggregateItem) -> bool {
     item.shadowed_by.is_none()
+        && item.version_note.is_none()
         && !item.disposition.is_locked()
         && (matches!(
             item.item_id,
@@ -2215,8 +2221,14 @@ fn compose_items(
         if let Some(c) = representative {
             let fp = c.aggregate.as_ref();
             let variants = (group.len() >= 2).then(|| build_compose_variants(group));
+            let decided_in_config =
+                inspectah_refine::aggregate::variant_ops::compose_version_decided_in_config(
+                    snap, path,
+                );
             items.push(AggregateItem {
                 variants,
+                version_note: decided_in_config
+                    .then_some(VersionNote::VersionChosenInConfiguration {}),
                 ..AggregateItem::new(
                     ItemId::Compose {
                         path: path.to_string(),

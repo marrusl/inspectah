@@ -25,8 +25,8 @@ use inspectah_core::cmdline::{
 use inspectah_core::redaction::holds_redaction_token;
 use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::types::aggregate::VariantSelection;
-use inspectah_core::types::config::ConfigFileEntry;
-use inspectah_core::types::containers::QuadletUnit;
+use inspectah_core::types::config::{ConfigFileEntry, ConfigSection};
+use inspectah_core::types::containers::{ComposeFile, QuadletUnit};
 use inspectah_core::types::destination::Destination;
 use inspectah_core::types::destination::has_line_break_or_control;
 use inspectah_core::types::kernelboot::{
@@ -1130,6 +1130,7 @@ pub fn materialize_variants(snap: &mut InspectionSnapshot, state: &VariantProjec
     affected_paths.extend(state.user_variants.keys().cloned());
     affected_paths.extend(state.discarded.keys().cloned());
     affected_paths.extend(state.selected.keys().cloned());
+    affected_paths.extend(compose_paths_decided_in_config(snap));
 
     if affected_paths.is_empty()
         && state.selected_language_env.is_empty()
@@ -1641,7 +1642,10 @@ fn materialize_quadlet_variants(
 /// Materialize variant state for the compose section (select-only).
 ///
 /// Compose files take no edits, so they have no user variants or discards.
-/// Only applies selection flags based on `state.selected`.
+/// Only applies selection flags: a file with a configuration row ships the
+/// version that row does ([`compose_config_row`]), whatever an op on the
+/// compose row selected, and any other the one in `state.selected`. Runs
+/// after the config section, whose selection it reads.
 fn materialize_compose_variants(
     snap: &mut InspectionSnapshot,
     state: &VariantProjectionState,
@@ -1669,15 +1673,85 @@ fn materialize_compose_variants(
             continue;
         }
 
-        if let Some(target) = state.selected.get(path) {
+        let rows = variants.iter().map(|&i| &containers.compose_files[i]);
+        let target = match compose_config_row(snap.config.as_ref(), rows, path) {
+            Some(row) => shipped_host_version(snap.config.as_ref(), state, row),
+            None => state.selected.get(path).cloned(),
+        };
+        if let Some(target) = target {
             select_version(
                 &mut containers.compose_files,
                 &variants,
-                |e| e.version_key() == *target,
+                |e| e.version_key() == target,
                 |e| &mut e.variant_selection,
             );
         }
     }
+}
+
+/// The path of the configuration row that decides which version of the
+/// compose file at `path` ships, `rows` being its versions: the row of the
+/// same file, when it holds the text of each version. The containers
+/// section writes a path without its leading `/`. A row that lacks a text,
+/// such as one withheld for a private key, decides nothing here.
+fn compose_config_row<'a>(
+    config: Option<&'a ConfigSection>,
+    mut rows: impl Iterator<Item = &'a ComposeFile>,
+    path: &str,
+) -> Option<&'a str> {
+    let path = path.trim_start_matches('/');
+    let copies: Vec<&ConfigFileEntry> = config?
+        .files
+        .iter()
+        .filter(|e| e.path.trim_start_matches('/') == path)
+        .collect();
+    let first = copies.first()?;
+    rows.all(|row| {
+        let text = row.raw_content.as_ref();
+        copies.iter().any(|copy| Some(&copy.content) == text)
+    })
+    .then_some(first.path.as_str())
+}
+
+/// Whether the compose file at `path` has more than one version and a
+/// configuration row that decides which one ships ([`compose_config_row`]).
+pub fn compose_version_decided_in_config(snap: &InspectionSnapshot, path: &str) -> bool {
+    let rows = || {
+        let containers = snap.containers.iter();
+        containers
+            .flat_map(|c| &c.compose_files)
+            .filter(|e| e.path == path)
+    };
+    rows().count() > 1 && compose_config_row(snap.config.as_ref(), rows(), path).is_some()
+}
+
+/// The path of each compose file whose version the configuration decides.
+fn compose_paths_decided_in_config(snap: &InspectionSnapshot) -> BTreeSet<String> {
+    let containers = snap.containers.iter();
+    containers
+        .flat_map(|c| &c.compose_files)
+        .filter(|e| compose_version_decided_in_config(snap, &e.path))
+        .map(|e| e.path.clone())
+        .collect()
+}
+
+/// The hosts' version that the configuration row at `path` ships: the
+/// selected one, or for an edit the one it was made from.
+fn shipped_host_version(
+    config: Option<&ConfigSection>,
+    state: &VariantProjectionState,
+    path: &str,
+) -> Option<ContentHash> {
+    let shipped = config?
+        .files
+        .iter()
+        .find(|e| e.path == path && e.variant_selection != VariantSelection::Alternative)?;
+    let shipped = ContentHash::from_content(shipped.content.as_bytes());
+    let origin = state
+        .edit_origins
+        .get(path)
+        .and_then(|origins| origins.get(&shipped));
+    Some(origin.cloned().unwrap_or(shipped))
 }
 
 /// Materialize variant state for the language environment section.

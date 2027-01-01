@@ -485,6 +485,39 @@ describe("AggregateItemRow", () => {
   });
 });
 
+describe("a compose file whose version its configuration row decides", () => {
+  const compose = (extra: Partial<AggregateItem> = {}): AggregateItem => ({
+    ...chrony(),
+    item_id: { kind: "Compose", key: { path: "etc/app/compose.yml" } },
+    ...extra,
+  });
+
+  it("says where the version is chosen and offers no choice", async () => {
+    const { onExpandVariant } = renderRow(
+      compose({ version_note: { kind: "version_chosen_in_configuration" } }),
+    );
+    const row = screen.getByTestId("aggregate-item-row");
+    expect(row).toHaveAccessibleDescription(
+      "Its version is the one chosen in Configuration Files. See its row there.",
+    );
+    expect(within(row).getByText("2 versions")).toBeInTheDocument();
+    expect(within(row).queryByRole("button", { name: /versions of/ })).toBeNull();
+    row.focus();
+    await userEvent.keyboard("{Enter}");
+    expect(onExpandVariant).not.toHaveBeenCalled();
+    // Whether the export has the file is still decided here.
+    expect(within(row).getByRole("checkbox")).toBeInTheDocument();
+  });
+
+  it("keeps the choice with no configuration row", () => {
+    renderRow(compose());
+    expect(
+      screen.getByRole("button", { name: "2 versions of etc/app/compose.yml" }),
+    ).toBeInTheDocument();
+    expect(screen.queryByTestId("aggregate-item-version-note")).toBeNull();
+  });
+});
+
 describe("itemDisplayName", () => {
   it("names a kernel argument row by its argument name", () => {
     expect(itemDisplayName({ kind: "KernelArgument", key: { name: "hugepages" } })).toBe(

@@ -33,7 +33,8 @@ report lists as carried or not), `FleetNotice`
 percents the UI builds from the row's prevalence), `VariantDetail`
 (the same file, what the fleet views say of a row's versions and
 values), `ComparisonNote` (the same file, why a fleet row's hosts may
-still differ) or `InformationalRows` (`crates/core/src/types/finding.rs`, the
+still differ), `VersionNote` (the same file, why a fleet row offers no
+choice of its versions) or `InformationalRows` (`crates/core/src/types/finding.rs`, the
 Export dialog's informational line, by the scope its stats cover),
 `VariantsWithoutPicker` (`crates/core/src/types/aggregate.rs`, the fleet
 banner's rows with versions and no picker, here or elsewhere),

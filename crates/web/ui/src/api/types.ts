@@ -2085,6 +2085,12 @@ export type ComparisonNote =
   | { kind: "not_fully_compared" };
 
 /**
+ * Rust: `VersionNote` (core `types::aggregate`), the catalog message on a
+ * fleet row whose versions another row decides between.
+ */
+export type VersionNote = { kind: "version_chosen_in_configuration" };
+
+/**
  * The hosts of a row merged to one representative payload: those that
  * hold the kept payload, those that hold another, and each other
  * payload's host count in rank order.
@@ -2312,6 +2318,11 @@ export interface AggregateItem {
    */
   comparison_note?: ComparisonNote;
   variants?: AggregateVariants;
+  /**
+   * Set on a compose file whose version its Configuration Files row
+   * decides. The server refuses a choice here, so the row offers none.
+   */
+  version_note?: VersionNote;
   source_repo: string;
   repo_conflict?: RepoSourceEntry[];
   /** Section-specific per-item metadata, tagged by its kind. */

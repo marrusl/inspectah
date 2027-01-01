@@ -557,10 +557,11 @@ an operator sees them.
   `decidesHere`. A row's switch is its disposition's (`DispositionControl`),
   and whether it opens its variant view or detail pane is
   `opensDetail` (`AggregateItemRow.tsx`): every row but one another
-  section decides (`shadowed_by`), whose ops the server refuses. The
+  section decides (`shadowed_by`, or `version_note` for its version alone),
+  whose variant ops the server refuses. The
   summary's `variants_without_picker` counts the rows with variants
   that offer no picker by the same two facts (`offers_variant_picker`:
-  a kind `variant_ops::item_path` names, not locked, and no shadow), per section id,
+  a kind `variant_ops::item_path` names, not locked, and neither field), per section id,
   leaving out a section with none.
 
 - **Aggregate section ids are registry ids** (spec § 9.3 item 3). Every
@@ -632,7 +633,12 @@ an operator sees them.
   picker's options and `aggregate_diff` all call it; a hash of their own in
   any of them offers a version that a selection cannot find. When what a
   key hashes changes, a saved session can name a key no version has now:
-  `check_saved_version` refuses it on resume, for every kind. The diff sends
+  `check_saved_version` refuses it on resume, for every kind. A compose
+  file under `/etc` is a config row too, spelled with a leading `/` that the
+  containers section leaves out, so compare the paths without it
+  (`compose_config_row`). The config row decides the version: the compose row
+  carries `version_note`, offers no picker, and a saved choice on it has no
+  effect. The diff sends
   `compose_content`, the text the export ships, never `raw_content`.
 - `section_metadata` and `variant_payload` are tagged on `kind`
   (`language_env`, `unmanaged_file`, and `values` for the default target
@@ -995,7 +1001,8 @@ Who counts what:
   those counts through core's `VariantsWithoutPicker` catalog message: one
   line for the section on screen (`variants_without_picker_here`) and one
   for the rest (`variants_without_picker_elsewhere`), each only when not
-  zero. Today such rows are all in Configuration Files.
+  zero. Such rows are in Configuration Files, and in Containers for a compose
+  file with a configuration row.
 - The in-list rollups count the rows of their own list with `bucketOf`:
   `UnmanagedFileList`'s group header and totals, `MachineStateGroup`'s
   toggle text and the Export dialog's machine-state "left out" count

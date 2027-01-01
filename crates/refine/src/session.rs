@@ -2124,6 +2124,19 @@ impl RefineSession {
             self.check_machine_state_noop(path, *include)?;
         }
 
+        // A compose file's version is the one its configuration row ships,
+        // so a choice on the compose row would change nothing. Not one of
+        // the target checks: a saved session can hold such a choice, and
+        // its replay leaves it without effect.
+        if let RefinementOp::SelectVariant {
+            item_id: ItemId::Compose { path },
+            ..
+        } = &op
+            && variant_ops::compose_version_decided_in_config(&self.original, path)
+        {
+            return Err(RefineError::InventoryNotToggleable(path.clone()));
+        }
+
         // An op that starts a `warn` row shipping, or changes what an
         // included one ships, carries the acknowledgement (§ 9.1).
         self.check_settled_include(&op)?;
@@ -2660,7 +2673,10 @@ impl RefineSession {
             if let (Some(orig_cont), Some(proj_cont)) =
                 (&self.original.containers, &projected.containers)
             {
-                for orig_entry in &orig_cont.compose_files {
+                // A version the configuration row decides is counted there.
+                for orig_entry in orig_cont.compose_files.iter().filter(|e| {
+                    !variant_ops::compose_version_decided_in_config(&self.original, &e.path)
+                }) {
                     let orig_key = orig_entry.version_key();
                     if let Some(proj_entry) = proj_cont
                         .compose_files

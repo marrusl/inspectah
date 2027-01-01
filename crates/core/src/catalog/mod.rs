@@ -15,6 +15,7 @@
 //! [`FleetCounts`](crate::types::aggregate::FleetCounts),
 //! [`VariantDetail`](crate::types::aggregate::VariantDetail),
 //! [`ComparisonNote`](crate::types::aggregate::ComparisonNote),
+//! [`VersionNote`](crate::types::aggregate::VersionNote),
 //! [`DeclinedReason`](crate::types::declined::DeclinedReason),
 //! [`DeclinedWarning`](crate::types::declined::DeclinedWarning),
 //! [`FindingReason`](crate::types::unit_finding::FindingReason) and the

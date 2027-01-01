@@ -61,10 +61,11 @@ const SHADOW_LABELS: Record<ConfigShadow, string> = {
  * section decides (`shadowed_by`) is inventory: the server refuses its
  * include, variant and edit ops, so it offers none of them. Whether the
  * row has a switch is its disposition's to say (`DispositionControl`),
- * never the section it is listed in (spec § 9.3 item 2).
+ * never the section it is listed in (spec § 9.3 item 2). A row whose
+ * version another row decides (`version_note`) has nothing to open either.
  */
 export function opensDetail(item: AggregateItem): boolean {
-  return item.shadowed_by === undefined;
+  return item.shadowed_by === undefined && item.version_note === undefined;
 }
 
 /**
@@ -233,6 +234,7 @@ export const AggregateItemRow = memo(function AggregateItemRow({
   const shadow = item.shadowed_by;
   const withheldId = useId();
   const comparisonId = useId();
+  const versionNoteId = useId();
   const shadowId = useId();
   const notesId = useId();
   const detailId = useId();
@@ -245,6 +247,7 @@ export const AggregateItemRow = memo(function AggregateItemRow({
     !hasSwitch && hasDispositionNotes(item.disposition, item.advisories) && notesId,
     item.withheld && withheldId,
     item.comparison_note && comparisonId,
+    item.version_note && versionNoteId,
   ].filter(Boolean);
   const owningRepo =
     shadow === "repositories" && item.item_id.kind === "Config"
@@ -462,6 +465,13 @@ export const AggregateItemRow = memo(function AggregateItemRow({
             testId="aggregate-item-withheld"
             className="inspectah-unit-note--withheld"
             text={item.withheld.text}
+          />
+        )}
+        {item.version_note && (
+          <RowNote
+            id={versionNoteId}
+            testId="aggregate-item-version-note"
+            text={catalogSentence(item.version_note)}
           />
         )}
         {item.comparison_note && (

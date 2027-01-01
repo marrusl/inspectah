@@ -1249,6 +1249,12 @@
     },
     {
       "message": {
+        "kind": "version_chosen_in_configuration"
+      },
+      "sentence": "Its version is the one chosen in Configuration Files. See its row there."
+    },
+    {
+      "message": {
         "kind": "payload_not_in_inputs"
       },
       "sentence": "A version whose bytes no input tarball holds, so it cannot ship."

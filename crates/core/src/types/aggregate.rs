@@ -141,6 +141,15 @@ pub enum ComparisonNote {
     NotFullyCompared {},
 }
 
+/// Why a fleet row with versions offers no choice of one: a catalog
+/// message, tagged `kind`, that the server sends on the row.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum VersionNote {
+    /// A compose file that is a configuration row too, which decides.
+    VersionChosenInConfiguration {},
+}
+
 /// Why an unmanaged entry's payload ships nothing (spec § 6.2's table of
 /// entries that are not offered).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

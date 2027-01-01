@@ -1103,6 +1103,92 @@ async fn compose_versions_are_compared_and_shipped_by_their_text() {
     }
 }
 
+/// A compose file under `/etc` is a configuration row too. That row has
+/// the one choice, both copies in the export are the version it ships, and
+/// the containers row says where the choice is. A compose file with no
+/// configuration row keeps its own.
+#[tokio::test]
+async fn a_compose_file_in_the_configuration_has_one_choice() {
+    use inspectah_core::types::config::{ConfigFileEntry, ConfigSection};
+    use inspectah_pipeline::redaction::{RedactOptions, redact};
+    const PATH: &str = "/etc/app/compose.yml";
+    let hosts = [("host-a", 8080), ("host-b", 9090)].map(|(name, port)| {
+        let text = format!(
+            "services:\n  web:\n    image: app:2\n    ports: [\"{port}:80\"]\n    \
+             environment:\n      WEB_AUTH: FAKE-x\n      DB_PASSWORD: FAKE-pw-{port}\n"
+        );
+        let mut h = port_and_compose_host(name);
+        let files = &mut h.containers.as_mut().expect("containers").compose_files;
+        files[0].raw_content = Some(text.clone());
+        let mut in_etc = files[0].clone();
+        in_etc.path = PATH.trim_start_matches('/').into();
+        files.push(in_etc);
+        h.config = Some(ConfigSection {
+            files: vec![ConfigFileEntry {
+                path: PATH.into(),
+                content: text,
+                disposition: Disposition::included(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        });
+        redact(&mut h, &RedactOptions::default());
+        h
+    });
+    let state = Arc::new(AppState {
+        session: Arc::new(Mutex::new(RefineSession::new(fleet(hosts.to_vec())))),
+    });
+    let app = inspectah_web::router(state.clone(), "http://localhost:8642");
+    let (_, view) = send(&app, "GET", "/api/aggregate/view", Value::Null).await;
+    let key = |path: &str| json!({"path": path});
+    let compose = row(&view, "containers", "Compose", key("etc/app/compose.yml")).clone();
+    assert_eq!(
+        compose["version_note"],
+        json!({"kind": "version_chosen_in_configuration"})
+    );
+    assert_eq!(compose["variants"]["count"], 2);
+    let in_opt = row(
+        &view,
+        "containers",
+        "Compose",
+        key("opt/app/docker-compose.yml"),
+    );
+    assert!(in_opt.get("version_note").is_none(), "{in_opt}");
+    let mut to_review: Vec<String> = view["summary"]["actionable_variant_items"]
+        .as_array()
+        .expect("items")
+        .iter()
+        .map(|item| item["item_id"]["key"]["path"].to_string())
+        .collect();
+    to_review.sort();
+    assert_eq!(
+        to_review,
+        ["\"/etc/app/compose.yml\"", "\"opt/app/docker-compose.yml\""]
+    );
+
+    let config = row(&view, "config", "Config", key(PATH)).clone();
+    let options = config["variants"]["options"].as_array().expect("options");
+    for option in options.iter().chain(&options[..1]) {
+        let port = if option["hosts"] == json!(["host-a"]) {
+            "8080:80"
+        } else {
+            "9090:80"
+        };
+        let choice = json!({"item_id": config["item_id"], "target": option["hash"]});
+        let (status, answer) = op(&app, "SelectVariant", choice).await;
+        assert_eq!(status, StatusCode::OK, "{answer}");
+        let files = exported(&state);
+        let copies = ["config/etc/app/compose.yml", "compose/etc/app/compose.yml"];
+        for copy in copies {
+            assert!(files[copy].contains(port), "{copy}: {}", files[copy]);
+        }
+    }
+
+    let choice = json!({"item_id": compose["item_id"], "target": options[1]["hash"]});
+    let (status, answer) = op(&app, "SelectVariant", choice).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{answer}");
+}
+
 /// The diff's text is what the export ships of each version, so a secret a
 /// redacted snapshot still holds is scrubbed on the wire as it is there.
 #[tokio::test]
