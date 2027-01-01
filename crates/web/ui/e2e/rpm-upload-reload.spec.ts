@@ -1,4 +1,5 @@
 import { test, expect } from "@playwright/test";
+import AxeBuilder from "@axe-core/playwright";
 import * as fs from "fs";
 import * as path from "path";
 import { fileURLToPath } from "url";
@@ -93,6 +94,60 @@ test.describe("An RPM uploaded before the page loaded", () => {
     await expect(httpd).not.toContainText("RPM from host cache");
     await expect(agent).toContainText("RPM from host cache");
   });
+});
+
+// The repo host's view with its repository excluded, as the server recorded it.
+const EXCLUDED_VIEW = path.join(
+  path.dirname(fileURLToPath(import.meta.url)),
+  "../src/__tests__/fixtures/system-tuning/repos-excluded.view.json",
+);
+
+test("an upload under From excluded repos is removed from the keyboard", async ({ page }) => {
+  let uploaded = true;
+  await applyMockApi(page, "single-host");
+  await page.route("**/api/view", (route) => {
+    const body = JSON.parse(fs.readFileSync(EXCLUDED_VIEW, "utf-8")) as {
+      generation: number;
+      packages: ViewPackage[];
+    };
+    if (!uploaded) body.generation += 1;
+    const entry = body.packages.find((p) => p.entry.name === "tool-a")!.entry;
+    entry.repoless_annotation = "No repo source: upload the RPM";
+    entry.repoless_cached = uploaded;
+    entry.uploaded = uploaded;
+    return route.fulfill({ json: body });
+  });
+  await page.route("**/api/upload-rpm/*/*", (route) => {
+    uploaded = false;
+    const { generation } = JSON.parse(fs.readFileSync(EXCLUDED_VIEW, "utf-8"));
+    return route.fulfill({
+      json: { removed: "tool-a.x86_64", status: "removed", generation: generation + 1 },
+    });
+  });
+  await page.goto("/");
+
+  const row = page.getByTestId("excluded-package-row-tool-a.x86_64");
+  const remove = row.getByRole("button", { name: "Remove uploaded RPM for tool-a.x86_64" });
+  await expect(remove).toBeVisible();
+  for (const colorScheme of ["light", "dark"] as const) {
+    await page.evaluate(
+      (dark) => document.documentElement.classList.toggle("pf-v6-theme-dark", dark),
+      colorScheme === "dark",
+    );
+    await page.waitForTimeout(300);
+    const { violations } = await new AxeBuilder({ page })
+      .include('[data-testid="excluded-zone"]')
+      .analyze();
+    expect(violations.map((v) => v.id), colorScheme).toEqual([]);
+  }
+
+  await remove.focus();
+  await page.keyboard.press("Enter");
+  await expect(row).toContainText("RPM needed");
+  await expect(
+    row.getByRole("button", { name: "Upload RPM for tool-a.x86_64" }),
+  ).toBeFocused();
+  await clearMocks(page);
 });
 
 // A repo-less package the defaults left out with `unknown_provenance`, its

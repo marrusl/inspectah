@@ -16,6 +16,7 @@ import {
   RPM_BUTTON_TESTID,
   RpmStateLabel,
   RpmVersionComparison,
+  SingleHostRpmState,
 } from "./RpmStateLabel";
 import { catalogSentence } from "../catalog/catalog";
 import {
@@ -75,7 +76,7 @@ export interface ExcludedZoneProps {
    * button clicked, which gets focus back when the upload dialog closes.
    */
   onUploadClick?: (pkg: PackageIdentity, trigger: HTMLElement) => void;
-  /** Callback when an uploaded fleet row's Remove button is clicked. */
+  /** Callback when an uploaded row's Remove button is clicked. */
   onRemoveRpmUpload?: (pkg: PackageIdentity) => void;
   /** The package (`name.arch`) a navigation reveals; opens the area when it is here. */
   revealPackage?: string;
@@ -207,16 +208,14 @@ export function ExcludedZone({
           const included = isIncluded(pkg.disposition);
           const pending = pendingKeys?.has(packagePendingKey(pkg)) ?? false;
           // A <label> implicitly associates with a labelable descendant.
-          // That's the point for the control's branch (clicking the name
-          // toggles it), but `button` is also labelable, so wrapping the
-          // blocked branch's Upload button in the same <label> would make
-          // clicking the package name activate the file picker. Use a plain
-          // <span> container there instead. A fleet row has both, so its
-          // <label> leaves the button out.
-          const Container = isBlocked || mode === "aggregate" ? "span" : "label";
-          const Label = mode === "aggregate" ? "label" : Fragment;
+          // That's the point for the control (clicking the name toggles
+          // it), but `button` is also labelable, so a <label> around the
+          // Upload button would make clicking the package name open the
+          // dialog. A row with only that button has no <label>, and the
+          // others leave the button for their RPM out of it.
+          const Label = isBlocked ? Fragment : "label";
           return (
-            <Container
+            <span
               key={
                 pkg.identity
                   ? rpmUploadKey(pkg.identity)
@@ -234,7 +233,7 @@ export function ExcludedZone({
                 gap: "var(--pf-t--global--spacer--xs)",
               }}
             >
-              <Label {...(mode === "aggregate" ? { style: { display: "contents" } } : {})}>
+              <Label {...(isBlocked ? {} : { style: { display: "contents" } })}>
                 {isBlocked ? (
                   <Button
                     variant="plain"
@@ -274,13 +273,19 @@ export function ExcludedZone({
                 >
                   {pkg.name}
                 </span>
-                {mode === "single" && rowState && <RpmStateLabel rowState={rowState} />}
                 {fleetRpmStateId && rowState && (
                   <span id={fleetRpmStateId} data-testid="fleet-rpm-state">
                     <RpmStateLabel rowState={rowState} />
                   </span>
                 )}
               </Label>
+              {mode === "single" && rowState && (
+                <SingleHostRpmState
+                  name={pkg.name}
+                  rowState={rowState}
+                  onRemove={() => pkg.identity && onRemoveRpmUpload?.(pkg.identity)}
+                />
+              )}
               {mode === "aggregate" && (
                 <FleetRpmButton
                   name={pkg.name}
@@ -292,7 +297,7 @@ export function ExcludedZone({
                 />
               )}
               <RpmVersionComparison mode={mode} pkg={pkg} />
-            </Container>
+            </span>
           );
         })}
       </div>

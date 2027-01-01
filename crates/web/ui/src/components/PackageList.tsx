@@ -34,8 +34,9 @@ import { repoDisplayName, repoToTurnOn } from "./repoControl";
 import {
   FleetRpmButton,
   FleetRpmState,
-  RpmStateLabel,
+  isRpmUploaded,
   RpmVersionComparison,
+  SingleHostRpmState,
 } from "./RpmStateLabel";
 import {
   offersRpmUpload,
@@ -792,13 +793,11 @@ function PackageRow({
   // RPM upload row state derivations. Only on a single host does the
   // Upload button replace the switch.
   const isBlocked = mode === "single" && rowState === "needs_upload";
-  const isUploaded =
-    rowState === "uploaded_excluded" || rowState === "uploaded_included";
 
   // Repo text transitions per spec
   const repoText = isBlocked
     ? "none"
-    : isUploaded
+    : isRpmUploaded(rowState)
       ? "uploaded"
       : repoDisplayName(pkg.source_repo);
 
@@ -926,21 +925,11 @@ function PackageRow({
           </>
         )}
         {rowState && mode === "single" && (
-          <RpmStateLabel rowState={rowState}>
-            {isUploaded && (
-              <Button
-                variant="plain"
-                size="sm"
-                aria-label={`Remove uploaded RPM for ${pkg.name}`}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  if (pkg.identity) onRemoveRpmUpload?.(pkg.identity);
-                }}
-              >
-                x
-              </Button>
-            )}
-          </RpmStateLabel>
+          <SingleHostRpmState
+            name={pkg.name}
+            rowState={rowState}
+            onRemove={() => pkg.identity && onRemoveRpmUpload?.(pkg.identity)}
+          />
         )}
         <RpmVersionComparison mode={mode} pkg={pkg} />
         {mode === "aggregate" && (

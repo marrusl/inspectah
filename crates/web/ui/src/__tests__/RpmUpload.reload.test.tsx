@@ -193,6 +193,35 @@ describe("an RPM uploaded before the page loaded", () => {
     ).toBeInTheDocument();
   });
 
+  // The main list and "From excluded repos" share the label, its Remove
+  // button and what a removal does with the focus the button held.
+  it.each([
+    ["the main list", "repos.view", "package-row-tool-a.x86_64", "row"],
+    ["From excluded repos", "repos-excluded.view", "excluded-package-row-tool-a.x86_64", "button"],
+  ])("removes an upload in %s from the keyboard, and keeps the focus there", async (_, recording, testId, focused) => {
+    serve(viewWith(UPLOADED, 0, recording), viewWith(NOT_UPLOADED, 1, recording));
+    render(<App />);
+
+    const row = await screen.findByTestId(testId);
+    const remove = await within(row).findByRole("button", {
+      name: "Remove uploaded RPM for tool-a.x86_64",
+    });
+    const checkbox = within(row).getByRole("checkbox");
+    const checked = (checkbox as HTMLInputElement).checked;
+    remove.focus();
+    await userEvent.keyboard("{Enter}");
+    expect(deletes).toEqual(["/api/upload-rpm/tool-a/x86_64"]);
+    expect(checked).toBe((checkbox as HTMLInputElement).checked);
+
+    const upload = await within(screen.getByTestId(testId)).findByRole("button", {
+      name: "Upload RPM for tool-a.x86_64",
+    });
+    expect(screen.getByTestId(testId)).toHaveTextContent("RPM needed");
+    await waitFor(() =>
+      expect(focused === "row" ? screen.getByTestId(testId) : upload).toHaveFocus(),
+    );
+  });
+
   // The page's own state can only say "no upload". The host-cache RPM the
   // upload had displaced is the server's to report, in the view the page
   // fetches after the removal.

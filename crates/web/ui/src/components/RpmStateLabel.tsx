@@ -30,6 +30,41 @@ export function RpmStateLabel({
   );
 }
 
+/** Whether the row's RPM is one the operator uploaded, so can remove. */
+export function isRpmUploaded(rowState: RpmUploadRowState | undefined): boolean {
+  return rowState === "uploaded_excluded" || rowState === "uploaded_included";
+}
+
+/** The label on a single host's row, with Remove in it for an uploaded RPM. */
+export function SingleHostRpmState({
+  name,
+  rowState,
+  onRemove,
+}: {
+  /** `name.arch`. */
+  name: string;
+  rowState: RpmUploadRowState;
+  onRemove: () => void;
+}) {
+  return (
+    <RpmStateLabel rowState={rowState}>
+      {isRpmUploaded(rowState) && (
+        <Button
+          variant="plain"
+          size="sm"
+          aria-label={`Remove uploaded RPM for ${name}`}
+          onClick={(e) => {
+            e.stopPropagation();
+            onRemove();
+          }}
+        >
+          x
+        </Button>
+      )}
+    </RpmStateLabel>
+  );
+}
+
 /**
  * The version of a package's uploaded RPM beside the one the scan found,
  * when they differ: the image gets the uploaded one.
@@ -135,7 +170,7 @@ export function FleetRpmButton({
       </Button>
     );
   }
-  if (rowState === "uploaded_excluded" || rowState === "uploaded_included") {
+  if (isRpmUploaded(rowState)) {
     return (
       <Button
         key="remove"
