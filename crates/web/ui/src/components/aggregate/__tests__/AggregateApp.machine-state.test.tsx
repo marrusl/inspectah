@@ -90,14 +90,19 @@ beforeEach(() => {
   vi.mocked(applyOp).mockResolvedValue(OP_ANSWER);
 });
 
-/** Renders the app on `view` and opens Configuration Files' machine state. */
-async function openMachineState(view: AggregateViewResponse) {
+/** Renders the app on `view` at Configuration Files; its machine state is collapsed. */
+async function renderConfigFiles(view: AggregateViewResponse) {
   mockFetchAggregateView.mockResolvedValue(structuredClone(view));
   render(<AggregateApp aggregate={AGGREGATE} health={HEALTH} />);
   const sidebar = await screen.findByTestId("aggregate-sidebar");
   await within(sidebar).findByText("System Configuration");
   await userEvent.click(within(sidebar).getByRole("link", { name: /^Configuration Files/ }));
-  const group = await screen.findByTestId("machine-state-group");
+  return screen.findByTestId("machine-state-group");
+}
+
+/** `renderConfigFiles`, with the machine state opened. */
+async function openMachineState(view: AggregateViewResponse) {
+  const group = await renderConfigFiles(view);
   await userEvent.click(within(group).getByRole("button", { name: /^Machine state/ }));
   return group;
 }
@@ -110,14 +115,18 @@ function sentOps(): RefinementOp[] {
   return vi.mocked(applyOp).mock.calls.map(([op]) => op as RefinementOp);
 }
 
-it("says that a host's default certificate was left out", async () => {
-  const group = await openMachineState({
+it("says that a host's default certificate was left out with the rows collapsed", async () => {
+  const group = await renderConfigFiles({
     ...machineStateView,
     default_certificate_left_out: true,
   });
-  expect(within(group).getByTestId("default-certificate-note")).toHaveTextContent(
-    "/etc/pki/tls/certs/localhost.crt is not carried.",
+  expect(within(group).getByRole("button", { name: /^Machine state/ })).toHaveAttribute(
+    "aria-expanded",
+    "false",
   );
+  const note = screen.getByTestId("default-certificate-note");
+  expect(note).toBeVisible();
+  expect(note).toHaveTextContent("/etc/pki/tls/certs/localhost.crt is not carried.");
 });
 
 describe("the confirmation of a fleet row that names the machine", () => {

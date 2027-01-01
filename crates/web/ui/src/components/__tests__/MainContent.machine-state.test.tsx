@@ -180,6 +180,30 @@ describe("MainContent: the machine-state block", () => {
     ).toBeInTheDocument();
   });
 
+  it("says that the default certificate was left out with the block collapsed", () => {
+    render(<Harness initial={{ ...VIEW, default_certificate_left_out: true }} />);
+    expect(screen.getByRole("button", { name: /^Machine state/ })).toHaveAttribute(
+      "aria-expanded",
+      "false",
+    );
+    expect(screen.getByTestId("default-certificate-note")).toBeVisible();
+  });
+
+  it("does not say there are no items above the certificate note", () => {
+    render(
+      <Harness
+        initial={{
+          ...VIEW,
+          config_files: [],
+          machine_state: [],
+          default_certificate_left_out: true,
+        }}
+      />,
+    );
+    expect(screen.getByTestId("default-certificate-note")).toBeVisible();
+    expect(screen.queryByText(/^No /)).toBeNull();
+  });
+
   it("finds the default certificate the scan left out by its path", async () => {
     const user = userEvent.setup();
     render(

@@ -1102,10 +1102,10 @@ export function MainContent({
   if (activeSection === "configs" || activeSection === "config") {
     const hasFilter = filterText.trim().length > 0;
     const machineStateRows = viewData?.machine_state ?? [];
-    const machineStateMatches = hasFilter
-      ? filterMachineStateRows(machineStateRows, filterText).length +
-        (defaultCertificateNote(viewData?.default_certificate_left_out, filterText) ? 1 : 0)
-      : machineStateRows.length;
+    // What the block shows: its rows, and the certificate note as one more.
+    const machineStateMatches =
+      filterMachineStateRows(machineStateRows, filterText).length +
+      (defaultCertificateNote(viewData?.default_certificate_left_out, filterText) ? 1 : 0);
     // "All excluded" is a statement about decisions the user made, so only
     // actionable entries can produce it. Advisories are not excluded — they
     // were never candidates — and a host whose only config findings are

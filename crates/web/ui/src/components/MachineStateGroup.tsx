@@ -420,7 +420,7 @@ export interface MachineStateGroupProps {
   rows: MachineStateRowDto[];
   /** `machine_state_steps.length`. */
   stepCount: number;
-  /** The view's `default_certificate_left_out`, said beside the keys. */
+  /** The view's `default_certificate_left_out`, said above the collapsed rows. */
   defaultCertificateLeftOut?: boolean;
   /** The section search query. While set, only matching rows show. */
   filterText?: string;
@@ -570,52 +570,55 @@ export function MachineStateGroup({
       data-testid="machine-state-group"
       className="inspectah-machine-state"
     >
-      <ExpandableSection
-        toggleText={machineStateToggleText(rows, stepCount)}
-        isExpanded={expanded}
-        onToggle={(_e, isExpanded) => setExpanded(isExpanded)}
-      >
-        <p className="inspectah-machine-state__help">
-          Files that belong to this host, not to the image. inspectah leaves
-          them out; provisioning or first boot recreates them.
+      {/* Outside the collapsed part: an operator with their own certificate
+          has to see it before the export. */}
+      {certificateNote !== null && (
+        <p
+          className="inspectah-machine-state__help"
+          data-testid="default-certificate-note"
+        >
+          {certificateNote}
         </p>
-        {SUBLISTS.map(({ reason, heading, help }) => {
-          const members = shown.filter((r) => sublistOf(r) === reason);
-          const note = reason === "host_credential" ? certificateNote : null;
-          if (members.length === 0 && note === null) return null;
-          return (
-            <div
-              key={reason}
-              className="inspectah-machine-state__sublist"
-              data-testid={`machine-state-sublist-${reason}`}
-            >
-              <h3 className="inspectah-machine-state__heading">{heading}</h3>
-              <p className="inspectah-machine-state__help">{help}</p>
-              <ul className="inspectah-machine-state__list">
-                {members.map((row) => (
-                  <MachineStateRow
-                    key={row.path}
-                    row={row}
-                    isPending={pendingKeys.has(machineStateItemId(row.path))}
-                    failure={failures.get(machineStateItemId(row.path))}
-                    onChange={send}
-                    onDismissFailure={onDismissFailure}
-                    detail={renderRowDetail?.(row)}
-                  />
-                ))}
-              </ul>
-              {note !== null && (
-                <p
-                  className="inspectah-unit-note inspectah-machine-state__row"
-                  data-testid="default-certificate-note"
-                >
-                  {note}
-                </p>
-              )}
-            </div>
-          );
-        })}
-      </ExpandableSection>
+      )}
+      {rows.length > 0 && (
+        <ExpandableSection
+          toggleText={machineStateToggleText(rows, stepCount)}
+          isExpanded={expanded}
+          onToggle={(_e, isExpanded) => setExpanded(isExpanded)}
+        >
+          <p className="inspectah-machine-state__help">
+            Files that belong to this host, not to the image. inspectah leaves
+            them out; provisioning or first boot recreates them.
+          </p>
+          {SUBLISTS.map(({ reason, heading, help }) => {
+            const members = shown.filter((r) => sublistOf(r) === reason);
+            if (members.length === 0) return null;
+            return (
+              <div
+                key={reason}
+                className="inspectah-machine-state__sublist"
+                data-testid={`machine-state-sublist-${reason}`}
+              >
+                <h3 className="inspectah-machine-state__heading">{heading}</h3>
+                <p className="inspectah-machine-state__help">{help}</p>
+                <ul className="inspectah-machine-state__list">
+                  {members.map((row) => (
+                    <MachineStateRow
+                      key={row.path}
+                      row={row}
+                      isPending={pendingKeys.has(machineStateItemId(row.path))}
+                      failure={failures.get(machineStateItemId(row.path))}
+                      onChange={send}
+                      onDismissFailure={onDismissFailure}
+                      detail={renderRowDetail?.(row)}
+                    />
+                  ))}
+                </ul>
+              </div>
+            );
+          })}
+        </ExpandableSection>
+      )}
       <div className="pf-v6-screen-reader" aria-live="polite" role="status">
         {announcement}
       </div>

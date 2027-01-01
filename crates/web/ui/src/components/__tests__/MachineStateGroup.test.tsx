@@ -69,36 +69,39 @@ describe("MachineStateGroup", () => {
     expect(container).toBeEmptyDOMElement();
   });
 
-  it("says beside the keys that the default certificate was left out", async () => {
+  it("says above the collapsed rows that the default certificate was left out", () => {
     const note = () => screen.queryByTestId("default-certificate-note");
-    await renderExpanded();
-    expect(note()).toBeNull();
-    cleanup();
-
     const text = catalogSentence({ kind: "default_certificate_left_out" });
-    // A host can have the certificate and no class row.
-    for (const rows of [VIEW.machine_state, []]) {
-      const group = (filterText: string) => (
-        <MachineStateGroup
-          rows={rows}
-          stepCount={0}
-          defaultCertificateLeftOut
-          filterText={filterText}
-          onSetInclude={vi.fn()}
-        />
-      );
-      const { rerender } = render(group("LOCALHOST.crt"));
-      expect(
-        within(screen.getByTestId("machine-state-sublist-host_credential")).getByTestId(
-          "default-certificate-note",
-        ),
-      ).toHaveTextContent(text);
-      rerender(group("keytab"));
-      expect(note()).toBeNull();
-      rerender(group(""));
-      expect(note()).toHaveTextContent(text);
-      cleanup();
-    }
+    const group = (filterText: string, leftOut = true, rows = VIEW.machine_state) => (
+      <MachineStateGroup
+        rows={rows}
+        stepCount={0}
+        defaultCertificateLeftOut={leftOut}
+        filterText={filterText}
+        onSetInclude={vi.fn()}
+      />
+    );
+    const { rerender } = render(group("", false));
+    expect(note()).toBeNull();
+
+    rerender(group(""));
+    const toggle = screen.getByRole("button", { name: /^Machine state \(6\)/ });
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    expect(screen.getAllByText(text)).toEqual([note()]);
+    expect(note()).toBeVisible();
+    expect(
+      note()!.compareDocumentPosition(toggle) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+
+    rerender(group("keytab"));
+    expect(note()).toBeNull();
+    rerender(group("LOCALHOST.crt"));
+    expect(note()).toBeVisible();
+
+    // A host can have the certificate and no class row: nothing to open.
+    rerender(group("", true, []));
+    expect(note()).toBeVisible();
+    expect(screen.queryByRole("button")).toBeNull();
   });
 
   it("states the counts in the collapsed toggle", () => {

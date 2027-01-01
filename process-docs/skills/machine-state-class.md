@@ -735,8 +735,8 @@ alone, never from its path, member or reason: `never` shows the text
 switch, whose include waits on a confirm dialog, and `locked` the lock
 with its reason and no switch. The default `httpd` certificate is no
 class row: both views send `default_certificate_left_out`, read from the
-scan warning's code, and the block says it below the credentials, outside
-the toggle's counts. The block sits at the foot of
+scan warning's code, and the block says it above the collapsed rows, outside
+the toggle's counts, and on its own when there are no rows. The block sits at the foot of
 Configuration in both modes; on a fleet a withheld row is `never`, a
 carried one is at its disposition's fleet level, and an identity lock is
 `locked`, its hosts' values behind a read-only disclosure; the fleet
