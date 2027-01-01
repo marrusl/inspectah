@@ -1568,12 +1568,12 @@
     "sentence": "The image mounts /tmp from this file instead of its own unit. Exclude the file unless you need its settings."
   },
   "nsswitch_without_altfiles": {
-    "label": "No altfiles source",
-    "sentence": "This file has no altfiles source for {databases}, so the image does not find the accounts that its base keeps in /usr/lib/passwd and /usr/lib/group, and the build or a service can fail. Add altfiles to the sources on each such line, directly after files, and keep the other sources. If files has [SUCCESS=merge] after it, add altfiles [SUCCESS=merge] after that. If the line has no files, add altfiles as the first source."
+    "label": "Adds altfiles",
+    "sentence": "This file has no altfiles source for {databases}, and without it the image does not find most of its own accounts and sshd does not start: its base keeps them in /usr/lib/passwd and /usr/lib/group, which only altfiles reads. Nothing is needed: the Containerfile adds altfiles at the end of each such line."
   },
   "nsswitch_line_missing": {
     "label": "Line missing",
-    "sentence": "This file has no {database} line, so the image does not find the accounts that its base keeps in /usr/lib/{database}, and the build or a service can fail. Add this line: {database}: files altfiles"
+    "sentence": "This file has no {database} line, so the image does not find the accounts that its base keeps in /usr/lib/{database}. The build stops until you add this line: {database}: files altfiles"
   },
   "default_certificate_left_out": {
     "label": "Certificate not carried",

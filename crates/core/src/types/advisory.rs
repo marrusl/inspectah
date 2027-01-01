@@ -132,6 +132,16 @@ pub enum NssDatabase {
     Group,
 }
 
+impl NssDatabase {
+    /// The name its line in `nsswitch.conf` starts with.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Passwd => "passwd",
+            Self::Group => "group",
+        }
+    }
+}
+
 /// An owner and group, and the hosts that recorded them.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

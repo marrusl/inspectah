@@ -2372,6 +2372,9 @@ fn config_section_lines(
 
     // authselect profile: after the COPY, so a custom profile is in place
     lines.extend(super::authselect::authselect_lines(snap));
+    // Or the plain nsswitch.conf the COPY put in place. Either comes before
+    // anything that looks up an account.
+    lines.extend(super::nsswitch::plain_nsswitch_lines(snap));
 
     lines
 }

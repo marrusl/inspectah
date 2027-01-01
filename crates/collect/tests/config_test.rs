@@ -2608,12 +2608,12 @@ enum NsswitchOwner {
 
 /// The bases keep most accounts in `/usr/lib/passwd` and `/usr/lib/group`,
 /// which only `altfiles` reads. A carried file that lacks it on either
-/// line gets a warning that names the line, and its content stays. The
-/// remedy keeps the line's other sources, and the one line to paste ends
-/// the message with nothing after it.
+/// line gets a warning that names the line and says that the Containerfile
+/// adds the source. For a missing line, the line to paste ends the message
+/// with nothing after it.
 #[test]
 fn a_carried_nsswitch_conf_without_altfiles_is_named() {
-    let lacking = |lines: &str| format!("This file has no altfiles source for {lines}, ");
+    let lacking = |lines: &str| format!("This file has no altfiles source for {lines}, and ");
     for (content, named) in [
         (
             "passwd: files sss systemd\ngroup: compat\n",
@@ -2640,12 +2640,17 @@ fn a_carried_nsswitch_conf_without_altfiles_is_named() {
         assert!(carried, "{content}");
         assert_eq!(warnings.len(), named.len(), "{content}: {warnings:?}");
         for (warning, start) in warnings.iter().zip(&named) {
-            let start = format!("/etc/nsswitch.conf is carried as it is on the host. {start}");
+            let start = format!(
+                "/etc/nsswitch.conf is carried, because authselect does not manage it. {start}"
+            );
             assert!(warning.starts_with(&start), "{content}: {warning}");
             if start.ends_with(" line, ") {
-                assert!(warning.ends_with("Add this line: group: files altfiles"));
+                assert!(warning.ends_with("until you add this line: group: files altfiles"));
             } else {
-                assert!(warning.contains("keep the other sources"), "{warning}");
+                assert!(
+                    warning.contains("the Containerfile adds altfiles"),
+                    "{warning}"
+                );
             }
         }
     }

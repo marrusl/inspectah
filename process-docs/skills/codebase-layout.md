@@ -99,7 +99,7 @@ Each module defines the data model for a snapshot section:
 **Core helper modules:** `crates/core/src/`
 - `selinux_config.rs`: `parse_selinux_config`, the one reader of `/etc/selinux/config` (`SELINUX=` and `SELINUXTYPE=`, as libselinux reads them) for the scanned host and the base image
 - `locale.rs`: `LocaleSettings`, the one reader of `/etc/locale.conf` (`LANG` and the `LC_*` names `locale.conf(5)` lists, as systemd reads them) for the scanned host and the base image, and `locale_outcome`, the one decision of what the image's file gets: the host's plain settings written, those that are not plain locale names refused (a backslash included, since escapes and continuations are not read), or the base's emptied when the host sets none. The kernel and boot section writes from it, and the audit report and refine report it
-- `nsswitch.rs`: `nsswitch_advisories`, what a carried `/etc/nsswitch.conf` lacks for the image to find the accounts under `/usr/lib` (`altfiles`), for the scan warning and for the row in refine, on a single host and a fleet
+- `nsswitch.rs`: `altfiles_gap`, the one judgement of what an `nsswitch.conf` or authselect template lacks for the image to find the accounts under `/usr/lib` (`altfiles`); the Containerfile's edit follows it, and so does `nsswitch_advisories`, for a plain `/etc/nsswitch.conf`'s scan warning and row in refine
 - `cmdline.rs`: the kernel command line parser (`kernel_args`) and the SELinux readings built on it: `last_kernel_switch` for `selinux=`, `policy_loader_enforcing` and `boot_enforcing` for `enforcing=`, which is `Conflicting` when RHEL 9 and 10 would disagree
 - `crontab.rs`: `cron_lines`, the one parser of a crontab's job lines (schedule, user, command), by `CrontabFormat`; the scheduled inspector's credential hints and refine's Scheduled Tasks rows read it
 - `types/task_outcome.rs`: what the image does with each scheduled task (`CronFileOutcome`, `LocalTimerOutcome`, `AtJobOutcome`), as catalog keys; refine's `projection/scheduled.rs` sets them from the export's plans
@@ -157,6 +157,7 @@ only when the subscription is preserved), and the pipeline runs it through
 Artifact generators invoked after triage decisions finalized:
 - `containerfile.rs` — Containerfile generation
 - `authselect.rs`: the collected authselect selection rendered as `RUN authselect select <profile> <features> --force` after the config `COPY`, or a FIXME naming the files a custom profile is missing
+- `nsswitch.rs`: the `sed` line that adds `altfiles` to a custom profile's `nsswitch.conf` or a plain `/etc/nsswitch.conf`, and the `getent` check after it
 - `kickstart.rs` — Kickstart file for traditional installs
 - `report.rs`, `report_data.rs`: HTML migration report; one template per section under `crates/pipeline/templates/report/` (`units.html` for the unit section)
 - `audit.rs` — Audit trail of decisions

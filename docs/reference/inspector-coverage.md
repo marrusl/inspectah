@@ -114,21 +114,26 @@ This section is for security teams who review the scan or see it in the logs of 
 
 **Skipped files.** Metadata-only changes to an RPM-owned file are skipped, as are system-generated files that are not RPM-owned (machine identity, `/etc/resolv.conf`, host keys, SELinux policy store files, `/etc/audit/audit.rules.prev`, and similar), and dev artifacts (`.git`, `node_modules`, and similar directories). So is `/etc/containers/networks/systemd-<name>.json`, which podman writes when a quadlet `.network` unit starts: the unit is carried and makes it again. Known limit: a unit with `NetworkName=` writes a file with that name, which is listed like a network made by hand with `podman network create`. Exclude it if the unit is carried. Known limit: only the name is read, so a network that was made by hand and named `systemd-office`, or one whose `.network` unit was removed, is skipped too. Add a `.network` unit for it. `/etc/pki/tls/certs/localhost.crt`, the certificate that `httpd` makes for `mod_ssl` on its first start, is skipped too, and a scan warning and a note above the Machine state list in `refine` say so: its private key is never carried, and `httpd` does not start when it finds the certificate without the key. The image makes a new pair. If you put your own certificate at that path, deliver it together with its key when you deploy a machine. Known limit: when a package other than `sscg` owns that path as its own configuration file and the certificate was renewed since, the file is carried like any changed configuration file, without its key. Exclude it, or deliver the key. A file whose content cannot be captured, because it is over 256 KiB, cannot be read, or is not text, is kept as a `content_not_captured` advisory with no content, so no export copies it into the image. An oversized or permission-denied file also marks the section degraded.
 
-**`/etc/nsswitch.conf` without authselect.** The base image keeps most of its accounts in `/usr/lib/passwd` and `/usr/lib/group`, which are read only when the `passwd:` and `group:` lines name `altfiles`. When the host has left authselect, for example with `authselect opt-out`, RHEL 10 carries the file as it is. If `altfiles` is missing from a line, or a line is missing, a scan warning says so, and so does the file's row in `refine` while it is included, because a build can stop with `chown: invalid group: 'root:sssd'`. Before you build, add `altfiles` to the sources that each of the two lines has, directly after `files`, and keep the other sources:
+**How the image finds its base's accounts.** The base image keeps most of its accounts in `/usr/lib/passwd` and `/usr/lib/group`, which are read only when the `passwd:` and `group:` lines of `nsswitch.conf` name `altfiles`. A package-mode host's file usually does not. Without `altfiles` the image still builds and passes the lint, but `sshd` does not start. Two exports carry the host's lines:
+
+- **A custom authselect profile**, whose template is `/etc/authselect/custom/<name>/nsswitch.conf`. If `create-profile --symlink-nsswitch` made it a link, the export carries the host's template as a file.
+- **An `/etc/nsswitch.conf` that authselect does not manage**, which RHEL 10 carries as it is, for example after `authselect opt-out`. A scan warning names what it lacks, and so does the file's row in `refine` while it is included.
+
+For both, the Containerfile adds `altfiles` after the last source of each line that lacks it, so what the host lists still comes first. The file in the export's `config/` stays as the host had it. For a custom profile named `hardening`:
 
 ```
-passwd: files altfiles sss systemd
-group: files [SUCCESS=merge] altfiles [SUCCESS=merge] sss [SUCCESS=merge] systemd
+RUN sed -i -E '/^(passwd|group):/s/systemd/systemd altfiles/' /etc/authselect/custom/hardening/nsswitch.conf
+RUN authselect select custom/hardening with-faillock --force
 ```
 
-If the file has no such line, add it whole:
+A `getent` check follows, whether or not the lines needed the edit. It stops the build when the accounts are still not found and names the file to change. This is the case for a file with no `passwd:` or `group:` line, which inspectah does not add, or with an action such as `[NOTFOUND=return]` before `altfiles`. Add a missing line whole:
 
 ```
 passwd: files altfiles
 group: files altfiles
 ```
 
-inspectah does not edit the file, but you can in `refine`, and the row's notice goes when both lines name `altfiles`. Known limit: two lines for one database, and an action such as `[NOTFOUND=return]` before `altfiles`, which stops the lookup there, are not judged.
+A profile that ships with authselect gets neither, because the base's own copy names `altfiles`.
 
 Known limit: on RHEL 9, when authselect does not manage the file, a change made by hand is not carried, and the scan cannot tell that there is one, because `rpm -V` does not show it. Add the file to the image yourself, with `altfiles` on both lines.
 

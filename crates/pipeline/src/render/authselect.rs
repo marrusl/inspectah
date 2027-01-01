@@ -15,7 +15,11 @@
 //! which the config tree carries as ordinary files, are in place when it
 //! runs. A custom profile is selected only when the export carries every
 //! file of it the scan found, `README` included
-//! ([`missing_profile_files`]); otherwise the section is a FIXME.
+//! ([`missing_profile_files`]); otherwise the section is a FIXME. Its
+//! `nsswitch.conf` comes from the host, a link into the shipped profiles
+//! included, which the export carries as a file with the host's content.
+//! So the section also adds `altfiles` to it where it is missing, and
+//! checks the result ([`super::nsswitch`]).
 
 use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::types::config::AUTHSELECT_CONF_PATH;
@@ -23,6 +27,7 @@ use inspectah_core::types::config::AUTHSELECT_CONF_PATH;
 use super::comment::escape_comment_text;
 use super::configtree::{StagedWrites, is_staged, staged_writes};
 use super::containerfile::section;
+use super::nsswitch::{accounts_check, altfiles_edit};
 use super::safety::{BareWord, BareWordError};
 
 /// The directory part of a custom profile's id (`custom/<name>`).
@@ -36,6 +41,9 @@ const CUSTOM_PROFILE_DIR: &str = "/etc/authselect/custom/";
 /// it fails with "Unable to find profile" (measured in rhel-bootc 9.8 and
 /// 10.2), which fails the build.
 const PROFILE_README: &str = "README";
+
+/// The profile's template for `/etc/nsswitch.conf`.
+const PROFILE_NSSWITCH: &str = "nsswitch.conf";
 
 /// The Containerfile section the line is written under.
 const SECTION_HEADER: &str = "Authentication Profile (authselect)";
@@ -142,6 +150,30 @@ fn missing_profile_files(
     paths
 }
 
+/// The `authselect select` line and, for a custom profile, the edit its
+/// `nsswitch.conf` needs before it and the check of the result after it.
+fn select_lines(snap: &InspectionSnapshot, selection: &Selection) -> Vec<String> {
+    let select = [SELECT_COMMENT.to_string(), selection.run_line()];
+    let Some(name) = selection.custom_name() else {
+        return select.into();
+    };
+    let path = format!("{CUSTOM_PROFILE_DIR}{name}/{PROFILE_NSSWITCH}");
+    let features: Vec<&str> = selection.features.iter().map(BareWord::as_str).collect();
+    let mut lines = snap
+        .config
+        .iter()
+        .flat_map(|config| config.files.iter())
+        .find(|f| f.path == path && f.disposition.is_included())
+        .map(|f| altfiles_edit(&f.content, &features, &path))
+        .unwrap_or_default();
+    lines.extend(select);
+    lines.extend(accounts_check(&format!(
+        "config{path} (or config/etc/authselect/user-nsswitch.conf for a line the profile \
+         leaves out)"
+    )));
+    lines
+}
+
 /// The authselect section of the Containerfile: the `authselect select`
 /// line when an included config entry records the selection, a FIXME
 /// when that entry cannot be read as one or names a custom profile the
@@ -162,7 +194,7 @@ pub(crate) fn authselect_lines(snap: &InspectionSnapshot) -> Vec<String> {
                 .map(|name| missing_profile_files(snap, &staged_writes(snap), name))
                 .unwrap_or_default();
             if missing.is_empty() {
-                vec![SELECT_COMMENT.to_string(), selection.run_line()]
+                select_lines(snap, &selection)
             } else {
                 vec![format!(
                     "# FIXME: authselect profile {} not selected: the export does not carry {}; \

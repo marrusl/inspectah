@@ -3213,17 +3213,14 @@ The redaction, compose and runtime-file fixes were checked again at
   `httpd-init` then shows as `inactive` with `Result=success`, which is
   normal for it. Another package's own configuration file at that path is
   still carried once it was changed.
-- **A plain `nsswitch.conf` needs `altfiles` in the image.** The bases keep
-  most accounts in `/usr/lib/passwd` and `/usr/lib/group`. On RHEL 10,
-  `authselect opt-out` removes `/etc/authselect/authselect.conf` and leaves a
-  plain file with no `altfiles`, which is carried as it is. In the image,
-  `getent group sssd` then finds nothing. The build stops only when a step
-  needs such an account, as `chown root:sssd` did for a carried `sssd.conf`.
-  Without one it finishes and passes the lint, and at `716d82496` 54 of the
-  60 groups in `/usr/lib/group` were not found in that image. So check with
-  `getent`, not with the build. Later builds still carry the file unedited,
-  with a scan warning and a notice on its row in refine. After the edit that
-  the notice describes, all 60 were found.
+- **Check the accounts with `getent`, not with the build.** A custom
+  authselect profile on either release, or the plain file `authselect
+  opt-out` leaves on RHEL 10, has no `altfiles`, so the image does not find
+  its base's accounts. At `716d82496` such an image built and passed the
+  lint, unless a step needed such an account, as `chown root:sssd` did for a
+  carried `sssd.conf`. It then booted with no ssh. Later builds add the
+  source in the Containerfile and run `getent passwd bin && getent group
+  bin`. See [bootc-base-groups-and-users](bootc-base-groups-and-users.md).
 - **RHEL 9.8 has no `authselect opt-out`.** `authselect` 1.2.6 prints its
   usage and exits 1, and a stock host's `nsswitch.conf` is already a plain
   file. A hand edit to it is not carried, and no report names it: the file is

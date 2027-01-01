@@ -316,6 +316,11 @@ fn authselect_files_render_as_authselect_select_on_both_export_paths() {
                 2,
                 "{release} {path}: one line and its comment"
             );
+            assert_eq!(
+                account_lookup_commands(&cf),
+                [SELECT_LINE.trim_end()],
+                "{release} {path}: the base's own profile needs no edit and no check"
+            );
         }
     }
 }
@@ -1116,7 +1121,7 @@ fn a_custom_profile_missing_a_file_is_a_fixme_not_a_select_line() {
         })
         .expect("the exclude applies");
     let cf = containerfile(export_session(&refine).path());
-    assert!(!cf.contains("RUN authselect select"), "{cf}");
+    assert!(account_lookup_commands(&cf).is_empty(), "{cf}");
     let fixme = cf
         .lines()
         .find(|l| l.starts_with("# FIXME: authselect profile custom/corp not selected"))
@@ -1129,6 +1134,222 @@ fn a_custom_profile_missing_a_file_is_a_fixme_not_a_select_line() {
         fixme.contains("authselect select custom/corp with-faillock --force"),
         "{fixme}"
     );
+}
+
+const CORP_NSSWITCH: &str = "/etc/authselect/custom/corp/nsswitch.conf";
+const SELECT_CORP: &str = "RUN authselect select custom/corp with-faillock --force";
+const SED_SYSTEMD: &str = "RUN sed -i -E '/^(passwd|group):/s/systemd/systemd altfiles/'";
+const GETENT: &str = "RUN getent passwd bin && getent group bin \\";
+
+/// A profile template as a package-mode host has it, and one that reads
+/// `altfiles` when its feature is selected.
+const TEMPLATE: &str = "passwd: files sss systemd   {exclude if \"with-custom-passwd\"}\n\
+     group: files sss systemd   {exclude if \"with-custom-group\"}\n";
+const TEMPLATE_WITH_FEATURE: &str = "passwd: files {if \"with-altfiles\":altfiles }sss systemd\n\
+     group: files {if \"with-altfiles\":altfiles }sss systemd\n";
+
+/// The Containerfile's commands that decide how accounts are found, in
+/// order.
+fn account_lookup_commands(containerfile: &str) -> Vec<&str> {
+    containerfile
+        .lines()
+        .filter(|l| {
+            ["RUN sed", "RUN authselect", "RUN getent"]
+                .iter()
+                .any(|start| l.starts_with(start))
+        })
+        .collect()
+}
+
+/// A custom profile whose `nsswitch.conf` lacks `altfiles` for the
+/// selected features gets it before the select line, and the check follows
+/// whether or not it did. The profile in the config tree is the host's.
+#[test]
+fn a_custom_profile_finds_the_accounts_of_the_base() {
+    let sed = format!("{SED_SYSTEMD} {CORP_NSSWITCH}");
+    let with_feature = "RUN authselect select custom/corp with-altfiles --force";
+    for (template, features, want) in [
+        (
+            TEMPLATE,
+            "with-faillock",
+            vec![sed.as_str(), SELECT_CORP, GETENT],
+        ),
+        (
+            TEMPLATE_WITH_FEATURE,
+            "with-faillock",
+            vec![sed.as_str(), SELECT_CORP, GETENT],
+        ),
+        (
+            TEMPLATE_WITH_FEATURE,
+            "with-altfiles",
+            vec![with_feature, GETENT],
+        ),
+        (
+            "passwd: files altfiles\ngroup: files altfiles\n",
+            "with-faillock",
+            vec![SELECT_CORP, GETENT],
+        ),
+    ] {
+        let snap = scan(
+            custom_profile_host()
+                .file(
+                    "/etc/authselect/authselect.conf",
+                    &format!("custom/corp\n{features}\n"),
+                )
+                .file(CORP_NSSWITCH, template),
+        );
+        for (path, tree) in both_exports(&snap) {
+            let cf = containerfile(tree.path());
+            assert_eq!(account_lookup_commands(&cf), want, "{path}:\n{cf}");
+            assert!(
+                cf.contains(&format!("In config{CORP_NSSWITCH} (or ")),
+                "{path}: the message names the file:\n{cf}"
+            );
+            let staged = tree.path().join(format!("config{CORP_NSSWITCH}"));
+            assert_eq!(std::fs::read_to_string(staged).unwrap(), template, "{path}");
+        }
+    }
+}
+
+/// `authselect create-profile --symlink-nsswitch` links the template into
+/// the shipped profiles. The export carries the link as a file with what
+/// the host's template holds, which the base's `altfiles` is not in, so it
+/// is edited as a copied one is.
+#[test]
+fn a_linked_profile_template_is_a_file_in_the_export_and_is_edited() {
+    let shipped = "/usr/share/authselect/vendor/sssd/nsswitch.conf";
+    let mut host = sssd_host()
+        .ghost("authselect-libs", "g", "/etc/authselect/authselect.conf")
+        .file(
+            "/etc/authselect/authselect.conf",
+            "custom/corp\nwith-faillock\n",
+        )
+        .command(
+            "authselect check",
+            CHECK_VALID.0,
+            CHECK_VALID.1,
+            CHECK_VALID.2,
+        )
+        .file("/etc/authselect/custom/corp/README", "corp\n");
+    host = host.file(shipped, TEMPLATE).link(CORP_NSSWITCH, shipped);
+    for (path, tree) in both_exports(&scan(host)) {
+        let staged = tree.path().join(format!("config{CORP_NSSWITCH}"));
+        assert!(
+            std::fs::symlink_metadata(&staged).is_ok_and(|m| m.is_file()),
+            "{path}"
+        );
+        assert_eq!(std::fs::read_to_string(&staged).unwrap(), TEMPLATE);
+        let cf = containerfile(tree.path());
+        assert_eq!(
+            account_lookup_commands(&cf),
+            [
+                format!("{SED_SYSTEMD} {CORP_NSSWITCH}").as_str(),
+                SELECT_CORP,
+                GETENT
+            ],
+            "{path}:\n{cf}"
+        );
+    }
+}
+
+const NSSWITCH: &str = "/etc/nsswitch.conf";
+
+/// A host that left authselect, with `content` as its `nsswitch.conf`.
+fn plain_nsswitch_host(content: &str) -> SysctlHost {
+    sssd_host()
+        .ghost("authselect-libs", "g", NSSWITCH)
+        .file(NSSWITCH, content)
+}
+
+/// A plain `nsswitch.conf` is edited after the `COPY` when it lacks the
+/// source, and the check follows, edited or not. A missing line is not
+/// added: the check stops the build. Nothing comes with an excluded row.
+#[test]
+fn a_plain_nsswitch_conf_finds_the_accounts_of_the_base() {
+    use inspectah_refine::types::{ItemId, RefinementOp};
+
+    let sed = format!("{SED_SYSTEMD} {NSSWITCH}");
+    for (content, want) in [
+        (
+            "passwd: files systemd\ngroup: files systemd\n",
+            vec![sed.as_str(), GETENT],
+        ),
+        (
+            "passwd: files altfiles\ngroup: files altfiles\n",
+            vec![GETENT],
+        ),
+        ("hosts: files dns\n", vec![GETENT]),
+    ] {
+        let snap = scan(plain_nsswitch_host(content));
+        for (path, tree) in both_exports(&snap) {
+            let cf = containerfile(tree.path());
+            assert_eq!(account_lookup_commands(&cf), want, "{path}:\n{cf}");
+            let copy = cf.find("COPY config/etc/ /etc/").expect("the COPY");
+            let lookup = cf.find(want[0]).expect("the first command");
+            assert!(copy < lookup, "{path}");
+            let chown = cf.find("RUN chown").unwrap_or(cf.len());
+            assert!(lookup < chown, "{path}");
+            assert!(
+                cf.contains("In config/etc/nsswitch.conf, give"),
+                "{path}:\n{cf}"
+            );
+            let staged = tree.path().join("config/etc/nsswitch.conf");
+            assert_eq!(std::fs::read_to_string(staged).unwrap(), content, "{path}");
+        }
+
+        let mut refine = session(&snap);
+        refine
+            .apply(RefinementOp::SetInclude {
+                item_id: ItemId::Config {
+                    path: NSSWITCH.into(),
+                },
+                include: false,
+                acknowledged: false,
+            })
+            .expect("the exclude applies");
+        let cf = containerfile(export_session(&refine).path());
+        assert!(account_lookup_commands(&cf).is_empty(), "{cf}");
+    }
+}
+
+/// In a fleet, the version the operator chose decides the edit.
+#[test]
+fn a_fleet_edits_the_chosen_nsswitch_conf() {
+    use inspectah_refine::types::{ContentHash, ItemId, RefinementOp};
+
+    const LACKS: &str = "passwd: sss files\ngroup: sss files\n";
+    const HAS: &str = "passwd: files altfiles\ngroup: files altfiles\n";
+    let hosts = [("web-01", LACKS), ("web-02", LACKS), ("web-03", HAS)]
+        .map(|(name, content)| {
+            scan(plain_nsswitch_host(content).file("/etc/hostname", &format!("{name}\n")))
+        })
+        .to_vec();
+    let (merged, _) =
+        inspectah_core::aggregate::merge_snapshots(hosts, None, None).expect("the hosts merge");
+    let fleet = crate::sysctl_hosts::reload(&inspectah_pipeline::defaults::decide_fleet(merged));
+    let sed = "RUN sed -i -E '/^(passwd|group):/s/$/ altfiles/' /etc/nsswitch.conf";
+    for (chosen, want) in [(LACKS, vec![sed, GETENT]), (HAS, vec![GETENT])] {
+        let mut refine = session(&fleet);
+        let item_id = ItemId::Config {
+            path: NSSWITCH.into(),
+        };
+        for op in [
+            RefinementOp::SelectVariant {
+                item_id: item_id.clone(),
+                target: ContentHash::from_content(chosen.as_bytes()),
+                acknowledged: false,
+            },
+            RefinementOp::SetInclude {
+                item_id,
+                include: true,
+                acknowledged: false,
+            },
+        ] {
+            refine.apply(op).expect("the choice applies");
+        }
+        let cf = containerfile(export_session(&refine).path());
+        assert_eq!(account_lookup_commands(&cf), want, "{chosen}:\n{cf}");
+    }
 }
 
 /// `/etc/fstab` is a `%ghost` file of `setup` on RHEL 9.8 and 10.2, and

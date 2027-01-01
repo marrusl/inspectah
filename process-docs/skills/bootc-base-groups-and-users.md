@@ -247,6 +247,23 @@ reads `passwd: sss files altfiles systemd` on 9.8 and
 `group: files [SUCCESS=merge] altfiles [SUCCESS=merge] systemd` on
 10.2.
 
+Without `altfiles` on both lines, an image builds and passes the lint, and
+then boots with no ssh. Measured 2027-01-01 with a custom authselect profile
+on RHEL 9 and with the lines `authselect opt-out` leaves on RHEL 10:
+
+- 34 of 34 users and 51 of 56 groups are not found on RHEL 9, 35 of 36 and
+  54 of 60 on RHEL 10.
+- `sshd` restarts without end (`Privilege separation user sshd does not
+  exist`). `polkit`, `chronyd` and `systemd-sysusers` fail, on RHEL 10 also
+  `gssproxy`.
+- With the source added, ssh works and no unit fails on either release.
+
+The end of the line is the right place. It found every account for `files
+systemd`, `files sss systemd`, `sss files`, `files [SUCCESS=merge] systemd`,
+`files [SUCCESS=merge] sss [SUCCESS=merge] systemd` and `compat`, and `/etc`
+wins when both hold a name. It does not work after `[NOTFOUND=return]`. The
+bases leave `shadow:`, `gshadow:` and `initgroups:` without the source.
+
 ## `/home` is a symlink to a `/var/home` that does not exist at build time
 
 `useradd -m` exits 12 and `install -d /home/<u>/...` exits 1. The bases set

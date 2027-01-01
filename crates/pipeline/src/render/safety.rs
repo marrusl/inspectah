@@ -325,6 +325,11 @@ fn is_allowed_url_byte(b: u8) -> bool {
 pub struct BareWord(String);
 
 impl BareWord {
+    /// The validated word.
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+
     /// Validate a remote name, application id or branch.
     pub fn parse_name(value: &str) -> Result<Self, BareWordError> {
         ExportToken::parse(value)?;

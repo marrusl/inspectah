@@ -554,6 +554,17 @@ file is dropped there, but nothing on that host loads it either.
   only when every config entry under `/etc/authselect/custom/<name>/`
   and its `README` are staged; otherwise the section is a FIXME naming
   the missing files and the command to run.
+- **A custom profile's `nsswitch.conf` needs `altfiles` in the image.** It
+  comes from the host, and RHEL 9.8's `sssd` template has neither the
+  source nor a `with-altfiles` feature, so selecting that feature fails
+  there (`Unknown profile feature`). `render/nsswitch.rs` edits the image's
+  copy before the select line instead, which works on both releases. A
+  template linked with `--symlink-nsswitch` is carried as a file with the
+  host's content, as the other links are, so it is edited too.
+  `altfiles_gap` in core judges the line as authselect writes it for the
+  selected features. The check after the select line covers what it does
+  not judge. Shipped profiles get neither. What happens without the source:
+  [bootc-base-groups-and-users](bootc-base-groups-and-users.md).
 
 ### Measured in rhel-bootc 9.8 and 10.2, 2026-11-21
 

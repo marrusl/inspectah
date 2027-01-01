@@ -780,7 +780,7 @@ fn nsswitch_warnings(exec: &dyn Executor, collector: &ConfigCollector<'_>) -> Ve
         .map(|advisory| Warning {
             inspector: "config".into(),
             message: format!(
-                "{NSSWITCH_CONF} is carried as it is on the host. {}",
+                "{NSSWITCH_CONF} is carried, because authselect does not manage it. {}",
                 inspectah_core::catalog::sentence(advisory)
             ),
             ..Default::default()
