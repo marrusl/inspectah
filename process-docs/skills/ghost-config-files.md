@@ -527,7 +527,11 @@ file is dropped there, but nothing on that host loads it either.
   `AUTHSELECT_GENERATED`, because that list also drives the `authselect
   test` comparison below, which has not been measured for it.
   `user-nsswitch.conf` is admin input and is carried as a file (a ghost
-  of `authselect-libs` on RHEL 9, unowned on RHEL 10).
+  of `authselect-libs` on RHEL 9, unowned on RHEL 10). Only RHEL 9's
+  authselect reads it: on RHEL 10, 1.5.2 ignored its `passwd:` line, no
+  package owns it and the library does not contain its name (measured
+  2027-01-01). A line for an image there goes in a custom profile's own
+  `nsswitch.conf`.
 - **Hand edits to the generated files** become `Modernization`
   advisories (an existing entry at that path is turned into one, so it
   is not copied over what `select` writes). Two sources, because
@@ -578,7 +582,7 @@ The bytes the tests use are in `testdata/fixtures/config/authselect/`.
 | base image before any select | `No existing configuration detected.`, exit 2; `/etc/pam.d/system-auth` and `/etc/nsswitch.conf` regular files | profile `local`, no features; files are links into `/etc/authselect/` |
 | `COPY` of `user-nsswitch.conf`, then `RUN authselect select sssd with-faillock with-mkhomedir --force` | exit 0 | exit 0 |
 | what `--force` overwrote (its backup under `/var/lib/authselect/backups/`) | the base's own `fingerprint-auth`, `nsswitch.conf`, `password-auth`, `postlogin`, `smartcard-auth`, `system-auth`, replaced by links into `/etc/authselect/` | the `local` profile's output: `authselect.conf`, `dconf-db`, `dconf-locks`, the PAM files, `nsswitch.conf`, `switchable-auth` |
-| carried `user-nsswitch.conf` line `hosts: files dns myhostname` | in the generated `nsswitch.conf` | in it, as `hosts:      files  dns myhostname` |
+| carried `user-nsswitch.conf` line `hosts: files dns myhostname` | in the generated `nsswitch.conf` | in it, as `hosts:      files  dns myhostname`, which is the profile's own line: 1.5.2 does not read the file |
 | `authselect check` afterwards | `Current configuration is valid.`, exit 0 | the same |
 | `bootc container lint` | 12 passed, 1 skipped, 1 warning: `var-tmpfiles` for the select backup under `/var/lib/authselect/backups` | the same |
 | `--nobackup` added | fails: `Directory [/var/lib/authselect] does not exist`, exit 5 | builds, check valid; lint still warns `var-tmpfiles`, for other files in `/var` |

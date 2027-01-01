@@ -591,8 +591,8 @@ fn keys_existing_file() {
 /// `altfiles`: the rendered edit, the base's `authselect select` and the
 /// check work together, and the check stops the build when an action ends
 /// the lookup before the added source. The profile's other files are the
-/// base's own `sssd` ones. The template has the operators authselect's
-/// `sssd` template uses.
+/// base's own `sssd` ones. Both releases' template lines run on either
+/// base.
 #[test]
 #[ignore = "needs podman and INSPECTAH_BUILD_TEST_BASE; see the module docs"]
 fn custom_profile_finds_the_base_accounts() {
@@ -600,28 +600,21 @@ fn custom_profile_finds_the_base_accounts() {
         "RUN authselect create-profile corp -b sssd",
         "COPY config/etc/ /etc/",
     ];
-    const SOURCES: &str = r#"{if "with-tlog":sss files|files sss} systemd"#;
-    for (case, passwd, features, user_file, finds) in [
-        ("plain", SOURCES, "with-faillock", "", true),
-        (
-            "custom-passwd",
-            SOURCES,
-            "with-custom-passwd",
-            "passwd: files altfiles\n",
-            true,
-        ),
-        (
-            "early-return",
-            "files [NOTFOUND=return] systemd",
-            "with-faillock",
-            "",
-            false,
-        ),
+    /// The `passwd:` and `group:` lines of authselect's `sssd` template on
+    /// RHEL 9.8 and on RHEL 10.2.
+    const RHEL_9_8: &str = r#"passwd:     {if "with-files-domain":sss files|files sss} systemd   {exclude if "with-custom-passwd"}
+group:      {if "with-files-domain":sss [SUCCESS=merge] files [SUCCESS=merge]|files [SUCCESS=merge] sss [SUCCESS=merge]} systemd   {exclude if "with-custom-group"}
+"#;
+    const RHEL_10_2: &str = r#"passwd:     {if "with-tlog":sss }files {if "with-altfiles":altfiles }{if not "with-tlog":sss }systemd
+group:      {if "with-tlog":sss [SUCCESS=merge] }files [SUCCESS=merge] {if "with-altfiles":altfiles [SUCCESS=merge] }{if not "with-tlog":sss [SUCCESS=merge] }systemd
+"#;
+    const EARLY_RETURN: &str =
+        "passwd: files [NOTFOUND=return] systemd\ngroup: files [NOTFOUND=return] systemd\n";
+    for (case, template, finds) in [
+        ("rhel-9-8", RHEL_9_8, true),
+        ("rhel-10-2", RHEL_10_2, true),
+        ("early-return", EARLY_RETURN, false),
     ] {
-        let template = format!(
-            "passwd:     {passwd}   {{exclude if \"with-custom-passwd\"}}\n\
-             group:      {SOURCES}   {{exclude if \"with-custom-group\"}}\n"
-        );
         let file = |path: &str, content: &str| ConfigFileEntry {
             path: format!("/etc/authselect/{path}"),
             content: content.into(),
@@ -632,10 +625,9 @@ fn custom_profile_finds_the_base_accounts() {
         snap.config = Some(ConfigSection {
             withheld: Vec::new(),
             files: vec![
-                file("authselect.conf", &format!("custom/corp\n{features}\n")),
+                file("authselect.conf", "custom/corp\nwith-faillock\n"),
                 file("custom/corp/README", "corp\n"),
-                file("custom/corp/nsswitch.conf", &template),
-                file("user-nsswitch.conf", user_file),
+                file("custom/corp/nsswitch.conf", template),
             ],
         });
         let build = build_section(case, &snap, &EARLIER, AUTHSELECT_SECTION);

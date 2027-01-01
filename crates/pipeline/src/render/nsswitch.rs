@@ -165,12 +165,26 @@ mod tests {
                 "systemd files systemd altfiles # twice",
             ),
             (
-                r#"files {if "with-altfiles":altfiles }systemd   {exclude if "with-custom-passwd"}"#,
-                r#"files {if "with-altfiles":altfiles }systemd altfiles   {exclude if "with-custom-passwd"}"#,
+                r#"files {include if "with-x"}"#,
+                r#"files altfiles {include if "with-x"}"#,
+            ),
+            // The passwd and group lines of authselect's sssd template on
+            // RHEL 9.8, then on RHEL 10.2.
+            (
+                r#"{if "with-files-domain":sss files|files sss} systemd   {exclude if "with-custom-passwd"}"#,
+                r#"{if "with-files-domain":sss files|files sss} systemd altfiles   {exclude if "with-custom-passwd"}"#,
             ),
             (
-                r#"{if "with-tlog":sss files|files sss} {include if "with-x"}"#,
-                r#"{if "with-tlog":sss files|files sss} altfiles {include if "with-x"}"#,
+                r#"{if "with-files-domain":sss [SUCCESS=merge] files [SUCCESS=merge]|files [SUCCESS=merge] sss [SUCCESS=merge]} systemd   {exclude if "with-custom-group"}"#,
+                r#"{if "with-files-domain":sss [SUCCESS=merge] files [SUCCESS=merge]|files [SUCCESS=merge] sss [SUCCESS=merge]} systemd altfiles   {exclude if "with-custom-group"}"#,
+            ),
+            (
+                r#"{if "with-tlog":sss }files {if "with-altfiles":altfiles }{if not "with-tlog":sss }systemd"#,
+                r#"{if "with-tlog":sss }files {if "with-altfiles":altfiles }{if not "with-tlog":sss }systemd altfiles"#,
+            ),
+            (
+                r#"{if "with-tlog":sss [SUCCESS=merge] }files [SUCCESS=merge] {if "with-altfiles":altfiles [SUCCESS=merge] }{if not "with-tlog":sss [SUCCESS=merge] }systemd"#,
+                r#"{if "with-tlog":sss [SUCCESS=merge] }files [SUCCESS=merge] {if "with-altfiles":altfiles [SUCCESS=merge] }{if not "with-tlog":sss [SUCCESS=merge] }systemd altfiles"#,
             ),
         ] {
             let lines = |sources: &str| {

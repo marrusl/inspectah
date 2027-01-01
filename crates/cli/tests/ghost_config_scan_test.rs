@@ -1202,7 +1202,7 @@ fn a_custom_profile_finds_the_accounts_of_the_base() {
             let cf = containerfile(tree.path());
             assert_eq!(account_lookup_commands(&cf), want, "{path}:\n{cf}");
             assert!(
-                cf.contains(&format!("In config{CORP_NSSWITCH} (or ")),
+                cf.contains(&format!("In config{CORP_NSSWITCH} (or, on RHEL 9, ")),
                 "{path}: the message names the file:\n{cf}"
             );
             let staged = tree.path().join(format!("config{CORP_NSSWITCH}"));

@@ -199,8 +199,10 @@ tests take seconds.
 `crates/pipeline/tests/users_build_test.rs` render a users block and
 build it `FROM` a real `rhel-bootc` base with podman, then check the
 users, groups and homes in the image. The last one builds the authselect
-section instead, and has not run on a real base yet. They need podman, a
-`registry.redhat.io` login, and for the two `httpd` cases,
+section instead. At `38d5f6329` it passed on RHEL 9 and failed on RHEL 10,
+in a case that needed `user-nsswitch.conf`, which RHEL 10 does not read.
+That case is gone, and the corrected test has not run yet. They need podman,
+a `registry.redhat.io` login, and for the two `httpd` cases,
 `b1_missing_name_occupied_gid` and `b1_same_name_different_gid`, a base
 whose builds can install `httpd`.
 
@@ -3222,7 +3224,9 @@ The redaction, compose and runtime-file fixes were checked again at
   lint, unless a step needed such an account, as `chown root:sssd` did for a
   carried `sssd.conf`. It then booted with no ssh. Later builds add the
   source in the Containerfile and run `getent passwd bin && getent group
-  bin`. See [bootc-base-groups-and-users](bootc-base-groups-and-users.md).
+  bin`: at `38d5f6329`, images from a custom `sssd` profile (both releases)
+  and from `opt-out` (RHEL 10) booted with ssh and no name lost.
+  See [bootc-base-groups-and-users](bootc-base-groups-and-users.md).
 - **RHEL 9.8 has no `authselect opt-out`.** `authselect` 1.2.6 prints its
   usage and exits 1, and a stock host's `nsswitch.conf` is already a plain
   file. A hand edit to it is not carried, and no report names it: the file is

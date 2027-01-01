@@ -168,8 +168,8 @@ fn select_lines(snap: &InspectionSnapshot, selection: &Selection) -> Vec<String>
         .unwrap_or_default();
     lines.extend(select);
     lines.extend(accounts_check(&format!(
-        "config{path} (or config/etc/authselect/user-nsswitch.conf for a line the profile \
-         leaves out)"
+        "config{path} (or, on RHEL 9, config/etc/authselect/user-nsswitch.conf for a line \
+         that the profile leaves out)"
     )));
     lines
 }

@@ -256,7 +256,10 @@ on RHEL 9 and with the lines `authselect opt-out` leaves on RHEL 10:
 - `sshd` restarts without end (`Privilege separation user sshd does not
   exist`). `polkit`, `chronyd` and `systemd-sysusers` fail, on RHEL 10 also
   `gssproxy`.
-- With the source added, ssh works and no unit fails on either release.
+- With the source added by the Containerfile (`38d5f6329`, bases 9.9 and
+  10.3, 2027-01-01), images from a custom `sssd` profile on both releases and
+  from `opt-out` on RHEL 10 lose no name. They boot with a working ssh login
+  and no failed unit.
 
 The end of the line is the right place. It found every account for `files
 systemd`, `files sss systemd`, `sss files`, `files [SUCCESS=merge] systemd`,
