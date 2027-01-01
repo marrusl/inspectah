@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.9.2] - 2027-01-01
+
 ### Added
 - **A fleet's sections have "Exclude all"**: when refine opens an aggregate, each section with something to exclude has the Actions menu a single host already had, with `Ctrl+Shift+X` and the confirmation for Packages. One undo reverses it. Locked items and the versions you chose stay as they are.
 - **Reset to defaults works on a fleet**: when refine opens an aggregate, the toolbar now has the button a single host already had. It clears every decision, every version you chose or edited, the steps you could redo and your "Reviewed" marks, after a confirmation. It cannot be undone.
@@ -1085,7 +1087,8 @@ Final release of the Go implementation before the Rust rewrite.
 
 ---
 
-[Unreleased]: https://github.com/marrusl/inspectah/compare/v0.9.1-beta.5...HEAD
+[Unreleased]: https://github.com/marrusl/inspectah/compare/v0.9.2...HEAD
+[0.9.2]: https://github.com/marrusl/inspectah/compare/v0.9.1-beta.5...v0.9.2
 [0.9.1-beta.5]: https://github.com/marrusl/inspectah/compare/v0.9.1-beta.4...v0.9.1-beta.5
 [0.9.1-beta.4]: https://github.com/marrusl/inspectah/compare/v0.9.1-beta.3...v0.9.1-beta.4
 [0.9.1-beta.3]: https://github.com/marrusl/inspectah/compare/v0.9.1-beta.2...v0.9.1-beta.3
