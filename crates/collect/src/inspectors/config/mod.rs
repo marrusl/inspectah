@@ -27,8 +27,8 @@ use inspectah_core::types::warnings::Warning;
 use std::collections::HashSet;
 use std::path::Path;
 use walk::{
-    DirectoryLink, dhcp_connection_paths, is_dev_artifact, is_excluded_unowned,
-    is_excluded_unowned_path, is_never_carried_unowned, is_rpm_backup_copy,
+    DEFAULT_HTTPD_CERTIFICATE, DirectoryLink, dhcp_connection_paths, is_dev_artifact,
+    is_excluded_unowned, is_excluded_unowned_path, is_never_carried_unowned, is_rpm_backup_copy,
     user_unit_enablement_link, walk_etc_recursive, walk_etc_with_reasons,
 };
 
@@ -424,6 +424,7 @@ impl Inspector for ConfigInspector {
                 .count();
             Some(directory_link_warning(link, Some(carried)))
         }));
+        warnings.extend(default_certificate_warning(exec, &collector));
 
         let (section, degraded_reasons) = collector.into_parts();
         let hints = kernel_key_hints::kernel_key_hints(&section.files);
@@ -745,6 +746,29 @@ fn directory_link_warning(link: &DirectoryLink, carried: Option<usize>) -> Warni
         message,
         ..Default::default()
     }
+}
+
+/// What the scan warning says of [`DEFAULT_HTTPD_CERTIFICATE`]; the path
+/// comes first.
+const DEFAULT_CERTIFICATE_LEFT_OUT: &str = "is not carried. If httpd made this certificate \
+     itself, do nothing: the image makes a new certificate and key when httpd first starts. If \
+     you put your own certificate there, deliver it together with its private key when you \
+     deploy a machine, because the scan does not carry the key either.";
+
+/// The scan warning for a default `httpd` certificate on the host that the
+/// section does not hold. The path alone cannot tell the generated
+/// certificate from a site's own, so the warning covers both.
+fn default_certificate_warning(
+    exec: &dyn Executor,
+    collector: &ConfigCollector<'_>,
+) -> Option<Warning> {
+    (exec.file_exists(Path::new(DEFAULT_HTTPD_CERTIFICATE))
+        && !collector.contains(DEFAULT_HTTPD_CERTIFICATE))
+    .then(|| Warning {
+        inspector: "config".into(),
+        message: format!("{DEFAULT_HTTPD_CERTIFICATE} {DEFAULT_CERTIFICATE_LEFT_OUT}"),
+        ..Default::default()
+    })
 }
 
 /// Where the readLink flag `L` sits in an `rpm -Va` flags field

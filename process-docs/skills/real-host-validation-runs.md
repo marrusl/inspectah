@@ -3206,7 +3206,8 @@ The redaction, compose and runtime-file fixes were checked again at
   host that has started `httpd` with `mod_ssl`, the certificate is an unowned
   file, so the export carries it without its key. `httpd-init` then stops
   with `Missing certificate key!`, and `httpd` does not start on the image
-  (seen on RHEL 9). `v0.9.1-beta.5` carries it too.
+  (seen on RHEL 9). `v0.9.1-beta.5` carries it too. Later builds leave the
+  certificate out under any ownership, with a scan warning.
 - **A plain `nsswitch.conf` needs `altfiles` in the image.** The bases keep
   most accounts in `/usr/lib/passwd` and `/usr/lib/group`. After `authselect
   opt-out`, a RHEL 10 host's file is carried as it is. With no `altfiles` in

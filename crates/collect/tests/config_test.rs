@@ -2464,3 +2464,111 @@ fn rpm_va_keeps_directory_metadata_flags() {
         ]
     );
 }
+
+/// The config section and the scan warnings for a host.
+fn inspect_host(
+    exec: &MockExecutor,
+    rpm_state: &RpmState,
+) -> (
+    inspectah_core::types::config::ConfigSection,
+    Vec<inspectah_core::types::warnings::Warning>,
+) {
+    let source = pkg_source();
+    let ctx = InspectionContext {
+        source_system: &source,
+        executor: &inspectah_core::machine_state::ScreenedExecutor::new(exec),
+        rpm_state: Some(rpm_state),
+        baseline_data: &inspectah_core::test_support::test_base(),
+        accounts: &inspectah_core::accounts::HostAccounts::empty(),
+        ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
+    };
+    let output = ConfigInspector::new()
+        .inspect(&ctx, &NullProgress)
+        .expect("the inspector succeeds");
+    match output.section {
+        SectionData::Config(section) => (section, output.warnings),
+        other => panic!("expected a config section, got {other:?}"),
+    }
+}
+
+/// `httpd-init` makes the pair at `localhost.crt` and `localhost.key` when
+/// neither is there, and fails when it finds only the certificate. The key
+/// is never carried, so the certificate is not either, whether `sscg` owns
+/// it as a `%ghost` file or, since 4.0.3, no package does. The scan says
+/// so, with or without a key on the host. Other TLS files are carried.
+#[test]
+fn the_default_httpd_certificate_is_left_out_with_a_warning() {
+    const CERTIFICATE: &str = "/etc/pki/tls/certs/localhost.crt";
+    const KEY: &str = "/etc/pki/tls/private/localhost.key";
+    for (case, owned, has_key) in [
+        ("unowned", false, true),
+        ("unowned, no key", false, false),
+        ("a ghost file", true, true),
+    ] {
+        let ghosts = if owned {
+            format!("sscg g '{CERTIFICATE}'\n")
+        } else {
+            String::new()
+        };
+        let mut exec = MockExecutor::new()
+            .with_command(GHOST_QUERY, ok_stdout(&ghosts))
+            .with_dir("/etc", vec!["httpd", "pki"])
+            .with_dir("/etc/httpd", vec!["conf.d"])
+            .with_dir("/etc/httpd/conf.d", vec!["site.conf"])
+            .with_file("/etc/httpd/conf.d/site.conf", "Listen 8443\n")
+            .with_dir("/etc/pki", vec!["tls"])
+            .with_dir("/etc/pki/tls", vec!["certs", "private"])
+            .with_dir("/etc/pki/tls/certs", vec!["localhost.crt", "site.crt"])
+            .with_file(CERTIFICATE, "default certificate\n")
+            .with_file("/etc/pki/tls/certs/site.crt", "site certificate\n")
+            .with_dir(
+                "/etc/pki/tls/private",
+                if has_key {
+                    vec!["localhost.key"]
+                } else {
+                    vec![]
+                },
+            );
+        if has_key {
+            exec = exec.with_file(KEY, "key\n");
+        }
+        let mut owned_paths = vec![PathBuf::from("/etc/httpd")];
+        if owned {
+            owned_paths.push(PathBuf::from(CERTIFICATE));
+        }
+        let rpm_state = RpmState {
+            owned_paths: owned_paths.into_iter().collect(),
+            ..Default::default()
+        };
+
+        let (section, warnings) = inspect_host(&exec, &rpm_state);
+        let carried: Vec<&str> = section.files.iter().map(|f| f.path.as_str()).collect();
+        assert_eq!(
+            carried,
+            ["/etc/httpd/conf.d/site.conf", "/etc/pki/tls/certs/site.crt"],
+            "{case}"
+        );
+        assert_eq!(section.withheld.len(), usize::from(has_key), "{case}");
+        let messages: Vec<&str> = warnings
+            .iter()
+            .map(|w| w.message.as_str())
+            .filter(|m| m.contains(CERTIFICATE))
+            .collect();
+        assert_eq!(messages.len(), 1, "{case}: {warnings:?}");
+        assert!(messages[0].contains("do nothing"), "{case}");
+        assert!(messages[0].contains("private key"), "{case}");
+    }
+}
+
+/// A host without the certificate gets no warning about it.
+#[test]
+fn no_certificate_warning_without_the_default_certificate() {
+    let exec = MockExecutor::new()
+        .with_dir("/etc", vec!["app.conf"])
+        .with_file("/etc/app.conf", "a=1\n");
+    let (_, warnings) = inspect_host(&exec, &RpmState::default());
+    assert!(
+        !warnings.iter().any(|w| w.message.contains("localhost.crt")),
+        "{warnings:?}"
+    );
+}

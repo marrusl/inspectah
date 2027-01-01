@@ -268,11 +268,13 @@ type PathClaim = fn(&str) -> bool;
 /// Ghost files a tool writes on the host, each from input the image has
 /// or writes again, so the copy would be stale or wrong in the image:
 ///
-/// - `/etc/pki/tls/certs/localhost.crt`: the self-signed certificate
-///   `sscg` generates beside `/etc/pki/tls/private/localhost.key`, a
-///   machine-state member that is never carried; the certificate alone
-///   would not match the key the image generates. The `unbound_*.pem`
-///   certificates are the same case for the unbound keys.
+/// - `/etc/unbound/unbound_*.pem`: the certificates
+///   `unbound-control-setup` generates beside their keys, machine-state
+///   members that are never carried; a certificate alone would not match
+///   the key the image generates. The default `httpd` certificate is the
+///   same case, on the unowned walk's list
+///   ([`DEFAULT_HTTPD_CERTIFICATE`](super::walk::DEFAULT_HTTPD_CERTIFICATE))
+///   because newer `sscg` releases do not own it.
 /// - `/etc/avahi/etc/localtime`: `avahi`'s `%post` copies
 ///   `/etc/localtime` into the daemon's chroot.
 /// - `/etc/modprobe.d/kvm.rt.tuned.conf`: written by tuned's
@@ -282,7 +284,6 @@ type PathClaim = fn(&str) -> bool;
 /// - `/etc/cni/net.d/87-podman-bridge.conflist`: the default network
 ///   podman's CNI backend wrote on first use.
 const GHOST_GENERATED_EXACT: &[&str] = &[
-    "/etc/pki/tls/certs/localhost.crt",
     "/etc/unbound/unbound_control.pem",
     "/etc/unbound/unbound_server.pem",
     "/etc/avahi/etc/localtime",

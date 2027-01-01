@@ -42,6 +42,14 @@ pub fn is_dev_artifact(path: &str) -> bool {
 // System-generated exclusion lists
 // ---------------------------------------------------------------------------
 
+/// The certificate `httpd-init.service` has `sscg` make, with its key at
+/// `/etc/pki/tls/private/localhost.key`, when `mod_ssl` first starts. The key
+/// is a machine-state member and never carried, and `httpd-init` fails when
+/// it finds the certificate alone, so neither is this file. An administrator
+/// can have put a site certificate here, so the scan warns when it leaves
+/// one out (`default_certificate_warning` in `mod.rs`).
+pub(super) const DEFAULT_HTTPD_CERTIFICATE: &str = "/etc/pki/tls/certs/localhost.crt";
+
 /// Exact paths that are system-generated and should not appear as "unowned".
 ///
 /// Files that identify one machine are not here: they are members of the
@@ -93,6 +101,8 @@ pub(crate) const UNOWNED_EXCLUDE_EXACT: &[&str] = &[
     "/etc/pki/tls/ct_log_list.cnf",
     "/etc/pki/tls/fips_local.cnf",
     "/etc/pki/tls/openssl.cnf",
+    // sscg, run by httpd-init.service. A %ghost of older sscg releases
+    DEFAULT_HTTPD_CERTIFICATE,
     // SELinux policy store
     "/etc/selinux/targeted/setrans.conf",
     "/etc/selinux/targeted/seusers",

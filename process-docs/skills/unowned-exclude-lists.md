@@ -33,6 +33,10 @@ An entry belongs in these lists only when something writes unowned or
   `.xml.old` copies),
 - host identity written at registration (`/etc/pki/product/`,
   `/etc/rhsm/facts/`),
+- a generated certificate whose key is never carried, when the service
+  fails on the certificate alone (`localhost.crt`, which `httpd-init` has
+  `sscg` make). An administrator can put a file of their own at such a
+  path, so the scan warns when it leaves one out,
 - or state another section owns (systemd `.wants`, `.requires` and
   `.upholds` links).
 
